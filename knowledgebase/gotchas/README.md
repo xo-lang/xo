@@ -1858,3 +1858,4 @@ One file per gotcha: symptom, cause, fix or workaround. Mark each as
 - [std-near-code-runtime-module.md](std-near-code-runtime-module.md): Observed 2026-12-14, fixed (#2163): after a heapos.xo edit every darwin build failed on `_xo_thread_exit` (looked like a poisoned cache): the near code set split the runtime; a runtime module in the set now builds the full code set
 - [offload-gate-step-host-pin.md](offload-gate-step-host-pin.md): a gate step needing one host's tools was rerouted and skipped to a pass; fail when missing and pin the hosts
 - [golden-diff-binary-output.md](golden-diff-binary-output.md): Observed 2026-12-14, fixed (#2178): a golden with NUL bytes in its output failed with an empty diff and read as a flake
+- [stdcov-header-regex-dropped-ran-scope.md](stdcov-header-regex-dropped-ran-scope.md): stdcov readHdr stopped at `ran-scope:` (hyphen), so 0807 scoping never applied to a real row; keys may hold - and space since #2190

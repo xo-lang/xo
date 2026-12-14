@@ -91,7 +91,8 @@ first tag after the stages are in the repo.
     the kinds each still lacks ("decision 0769 backfill by the 0.57
     tag: ..."). From a v0.57.0 tag, or a `-release -minor` of v0.56.0 or
     later, every module needs them, so the release check holds 0.57
-    for a module that has not backfilled.
+    for a module that has not backfilled. (Decision 0820, 2026-12-14:
+    the window and proven-0769.txt are gone; every module needs them.)
 
 
 - More evidence per module; interop stages need peers on a host

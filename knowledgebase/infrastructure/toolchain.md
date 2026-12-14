@@ -369,13 +369,12 @@ and runs `gh release create`. The order:
    release; the cut needs main green on every target. Decision 0801,
    2026-12-08: Proven is an internal bar, never named in release notes.)
    `go run ./scripts/stdcov -release` at the release commit (decision
-   0760 as amended 2026-11-23, tasks #789 and #793), with
-   `-minor=v0.(N-1).0` at a 0.N.0 cut (for 0.56.0: `-minor=v0.55.0`):
-   exit 1 lists each std module short of Proven (no code of its own
-   changed since its evidence, every used module Proven, and with
-   -minor every evidence commit after that tag). No module is named
-   stable or experimental in the release notes (decision 0783: all of
-   Xo is experimental until 1.0). Last verified: 2026-12-02. Then
+   0760 as amended 2026-11-23, tasks #789 and #793; no `-minor` since
+   decision 0820, 2026-12-14): exit 1 lists each std module short of
+   Proven (evidence whose executed code changed by more than 40 lines
+   since its run, a missing or failed kind, or a used module short). No
+   module is named stable or experimental in the release notes (decision
+   0783: all of Xo is experimental until 1.0). Last verified: 2026-12-14. Then
    in `../xo-publish`, `scripts/release.sh`, then release-verify.sh per
    host. The release host sets
    `XO_CLANG=~/xo-tools/winxc/LLVM-23.1.3-macOS-ARM64/bin/clang` (with

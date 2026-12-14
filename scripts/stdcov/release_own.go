@@ -9,9 +9,9 @@ package main
 // belong to no other std module (the closure never holds _test.xo files,
 // testdata, std/changes or evidence); a diff only in // comments, blank
 // lines or trailing space is no change. -mode=hash is #789's strict bar
-// (the whole closure hash equal). -minor=TAG, at a 0.N.0 cut with TAG the
-// previous minor's release tag (v0.(N-1).0): every evidence commit must also
-// be one TAG does not contain, so each minor reruns all evidence.
+// (the whole closure hash equal). Decision 0820 (owner, 2026-12-14) dropped
+// 0760's minor rule (-minor, every evidence commit after the previous
+// minor's tag): a cut reruns only stale evidence.
 
 import (
 	"bufio"
@@ -83,171 +83,43 @@ func git(args ...string) ([]byte, error) {
 	return cmd.Output()
 }
 
-// changedSince: whether any of files differs in code between commit and
-// HEAD (a diff only in // comments, blank lines or trailing space is none).
-func changedSince(commit string, files []string) bool {
-	if commit == "" {
-		return true
-	}
-	if len(files) == 0 {
-		return false
-	}
-	out, err := git(append([]string{"diff", "--name-only", commit, "HEAD", "--"}, files...)...)
-	if err != nil {
-		return true
-	}
-	for _, f := range strings.Fields(string(out)) {
-		old, err1 := git("show", commit+":"+f)
-		cur, err2 := git("show", "HEAD:"+f)
-		if err1 != nil || err2 != nil || stripComments(string(old)) != stripComments(string(cur)) {
-			return true
-		}
-	}
-	return false
-}
-
-// apiDiff: the exit status of `xo api-diff std/M COMMIT HEAD` (decision
-// 0765: 0 no change, 1 body, 2 surface, else it could not tell), with
-// $XO_CLI, else the checkout's bin/xo. A variable for tests.
-var apiDiff = func(m, commit string) int {
-	xo := os.Getenv("XO_CLI")
-	if xo == "" {
-		xo = filepath.Join(repo, "bin", "xo")
-	}
-	cmd := exec.Command(xo, "api-diff", "std/"+m, commit, "HEAD")
-	cmd.Dir = repo
-	if err := cmd.Run(); err != nil {
-		if e, ok := err.(*exec.ExitError); ok {
-			return e.ExitCode()
-		}
-		return -1
-	}
-	return 0
-}
-
-// ownChanged: whether module m's own code (own, its closure files no other
-// module owns) changed between commit and HEAD (task #829, decision 0765
-// step 4a). m's own files (std/m.xo, its std/native files and the llrt
-// files whose header names it) are unchanged when xo api-diff exits 0, so
-// a doc edit, a reformat or a moved declaration is no change; the shared
-// files (`// owner: rt`, std/m/ helpers) go through changedSince. An
-// api-diff that cannot tell (exit 3, no xo) falls back to changedSince on
-// all of own.
-func ownChanged(m, commit string, own []string, mods map[string]bool) bool {
-	if commit == "" {
-		return true
-	}
-	var shared []string
-	for _, f := range own {
-		if ownerOf(f, mods) != m {
-			shared = append(shared, f)
-		}
-	}
-	switch apiDiff(m, commit) {
-	case 0:
-		return changedSince(commit, shared)
-	case 1, 2:
-		return true
-	}
-	return changedSince(commit, own)
-}
-
 // staleKey (-stale, decision 0789, accepted by the owner 2026-12-06):
-// what makes evidence of any
-// kind stale. "rt" is the rule of task #829: the module's own files, and
-// every shared `// owner: rt` file of its closure. "api": only the
-// module's own code (xo api-diff 1 or 2; when api-diff cannot tell, a code
-// diff of its own files without the rt ones). "reach": api's rule, plus
-// the rt files the evidence's header `reach:` lists (the runtime files its
-// program was built with, recorded by stdproven) when their code changed;
-// a row without a reach: header keeps "rt". reach is the default.
+// the code decision 0820 counts for the kinds 0813 leaves alone (gotests,
+// review, invariants). "rt": every file of the module's closure, shared
+// `// owner: rt` runtime too. "api": only the module's own code. "reach"
+// (the default): its own code, and the runtime functions its ran: header
+// lists or else the runtime files its reach: header lists; a row with
+// neither counts as "rt".
 var staleKey = "reach"
 
-// staleWhy: why kindStale found evidence with header hdr stale, for the
-// report (task #1558, 2026-12-08: 11 rows said "own code changed since C
-// (0 lines; rerun)" when the runtime functions their runs executed had
-// changed and none of the module's own code had): its own code's changed
-// lines when there are any, else the changed runtime functions the run
-// recorded (ran:) or the changed runtime files it was built with (reach:).
-func staleWhy(hdr map[string]string, own []string) string {
-	commit := hdr["commit"]
-	if commit != "" && ownScoped(hdr) {
-		if fns := ownRanChanged(commit, parseRanHdr(hdr["ran"]), ownCode(own)); len(fns) > 0 {
-			return fmt.Sprintf("own code its runs executed changed since %s (%s; rerun)", commit, firstOf(fns))
-		}
-	}
-	n := 0
-	if len(own) > 0 {
-		n = codeLines(commit, own)
-	}
-	if n > 0 || commit == "" {
-		return fmt.Sprintf("own code changed since %s (%d lines; rerun)", commit, n)
-	}
-	if ranRecorded(hdr) {
-		if fns := ranChanged(commit, parseRanHdr(hdr["ran"]), rtPaths()); len(fns) > 0 {
-			return fmt.Sprintf("runtime code its runs executed changed since %s (%s; rerun)", commit, firstOf(fns))
-		}
-	}
-	if reach, ok := hdr["reach"]; ok {
-		var files []string
-		for _, f := range strings.Fields(strings.ReplaceAll(reach, ",", " ")) {
-			if changedSince(commit, []string{f}) {
-				files = append(files, f)
-			}
-		}
-		if len(files) > 0 {
-			return fmt.Sprintf("runtime files it was built with changed since %s (%s; rerun)", commit, strings.Join(files, ", "))
-		}
-	}
-	return fmt.Sprintf("own code changed since %s (xo api-diff: changed; rerun)", commit)
-}
-
 // lineKinds (decision 0813, owner 2026-12-11, xw #853): the kinds whose
-// rows go stale only when the module's own code changed by ownLineBar
-// lines or more since the row's commit (codeLines, cumulative).
+// rows count only the module's own code, never the runtime (0813's bar of
+// 10 lines became decision 0820's staleLines for every kind).
 var lineKinds = map[string]bool{"fuzz": true, "scaling": true, "perf": true}
 
-const ownLineBar = 10
-
-// mineOf: own without the shared `// owner: rt` files.
-func mineOf(own []string) []string {
-	var mine []string
-	for _, f := range own {
-		if headerOwner(filepath.Join(repo, f)) != "rt" {
-			mine = append(mine, f)
-		}
-	}
-	return mine
+// kindStale: whether evidence of kind k with header hdr is stale for
+// module m (own: m's own closure files): decision 0813's stress row never
+// is; a row with no commit always is; else decision 0820's count over the
+// kind's scope (staleCount) is over staleBar.
+func kindStale(m, k string, hdr map[string]string, own []string, mods map[string]bool) bool {
+	return staleReason(m, k, hdr, own, mods) != ""
 }
 
-// kindStale: whether evidence of kind k with header hdr is stale for
-// module m (own: m's own closure files). Decision 0813 (owner,
-// 2026-12-11, xw #852 and #853): a stress row never goes stale; fuzz,
-// scaling and perf rows only on ownLineBar or more own-code lines; a race
-// row only on the module's own code, never on runtime code alone; the
-// other kinds under staleKey.
-func kindStale(m, k string, hdr map[string]string, own []string, mods map[string]bool) bool {
-	commit := hdr["commit"]
-	switch {
-	case k == "stress":
-		return false
-	case lineKinds[k]:
-		return commit == "" || codeLines(commit, mineOf(own)) >= ownLineBar
-	case k == "interop":
-		// decision 0813's addendum (owner 2026-12-12, xw #858, task #2052):
-		// only the module's own source files, never shared runtime it
-		// reaches (tlsio, rt, heap, poll)
-		return commit == "" || codeLines(commit, interopFiles(m, own, mods)) > 0
-	case k == "race":
-		if commit == "" {
-			return true
-		}
-		if staleKey == "reach" && ownScoped(hdr) {
-			return len(ownRanChanged(commit, parseRanHdr(hdr["ran"]), ownCode(own))) > 0
-		}
-		return ownOnlyStale(m, commit, own)
+// staleReason: why kindStale finds the row stale, "" when it does not;
+// the report names the line count (decision 0820).
+func staleReason(m, k string, hdr map[string]string, own []string, mods map[string]bool) string {
+	if k == "stress" {
+		return ""
 	}
-	return staleRule(m, hdr, own, mods)
+	commit := hdr["commit"]
+	if commit == "" {
+		return "no commit: header (rerun)"
+	}
+	n, where := staleCount(m, k, hdr, own, mods)
+	if n <= staleBar {
+		return ""
+	}
+	return staleText(commit, n, where)
 }
 
 // interopFiles: the files an interop row of module m goes stale on
@@ -288,56 +160,6 @@ func interopFiles(m string, own []string, mods map[string]bool) []string {
 	return out
 }
 
-// ownOnlyStale: staleKey api's rule, the module's own code only: xo
-// api-diff 1 or 2, or when it cannot tell, a code diff of own without the
-// rt files.
-func ownOnlyStale(m, commit string, own []string) bool {
-	switch apiDiff(m, commit) {
-	case 0:
-		return false
-	case 1, 2:
-		return true
-	}
-	return changedSince(commit, mineOf(own))
-}
-
-// staleRule: kindStale under staleKey for the kinds 0813 leaves alone
-// (interop, gotests, review and the rest).
-func staleRule(m string, hdr map[string]string, own []string, mods map[string]bool) bool {
-	commit := hdr["commit"]
-	reach, hasReach := hdr["reach"]
-	hasRan := ranRecorded(hdr)
-	if staleKey == "rt" || commit == "" || (staleKey == "reach" && !hasReach && !hasRan) {
-		return ownChanged(m, commit, own, mods)
-	}
-	if staleKey == "reach" && ownScoped(hdr) {
-		// decision 0807: own code stales the row only where its runs
-		// executed a changed function
-		if len(ownRanChanged(commit, parseRanHdr(hdr["ran"]), ownCode(own))) > 0 {
-			return true
-		}
-		return ranStale(commit, parseRanHdr(hdr["ran"]), rtPaths())
-	}
-	switch apiDiff(m, commit) {
-	case 0:
-	case 1, 2:
-		return true
-	default:
-		if changedSince(commit, mineOf(own)) {
-			return true
-		}
-	}
-	if staleKey == "reach" {
-		// decision 0790: the runtime functions the runs executed, when
-		// recorded; else the files the program links (0789)
-		if hasRan {
-			return ranStale(commit, parseRanHdr(hdr["ran"]), rtPaths())
-		}
-		return changedSince(commit, strings.Fields(strings.ReplaceAll(reach, ",", " ")))
-	}
-	return false
-}
-
 // stripComments: src without // comments (outside string literals), trailing
 // space and blank lines.
 func stripComments(src string) string {
@@ -367,22 +189,6 @@ func stripComments(src string) string {
 	return b.String()
 }
 
-// codeLines: lines added or removed between commit and HEAD in files,
-// whitespace ignored, // comment lines and blank lines left out.
-func codeLines(commit string, files []string) int {
-	out, _ := git(append([]string{"diff", "-w", "-U0", commit, "HEAD", "--"}, files...)...)
-	n := 0
-	for _, l := range strings.Split(string(out), "\n") {
-		if len(l) < 1 || (l[0] != '+' && l[0] != '-') || strings.HasPrefix(l, "+++") || strings.HasPrefix(l, "---") {
-			continue
-		}
-		if t := strings.TrimSpace(l[1:]); t != "" && !strings.HasPrefix(t, "//") {
-			n++
-		}
-	}
-	return n
-}
-
 // hasCommit: whether this clone holds commit's object. A variable for
 // tests.
 var hasCommit = func(commit string) bool {
@@ -390,18 +196,8 @@ var hasCommit = func(commit string) bool {
 	return err == nil
 }
 
-// inTag: whether tag contains commit (an evidence run before that release).
-func inTag(commit, tag string) bool {
-	if commit == "" {
-		return true
-	}
-	_, err := git("merge-base", "--is-ancestor", commit, tag)
-	return err == nil
-}
-
-// releaseOwn: the modules short of Proven, each with its reasons; minor is
-// the previous minor's release tag at a 0.N.0 cut, else "".
-func releaseOwn(mods []string, minor string) (map[string][]string, int) {
+// releaseOwn: the modules short of Proven, each with its reasons.
+func releaseOwn(mods []string) (map[string][]string, int) {
 	set := map[string]bool{}
 	for _, m := range mods {
 		set[m] = true
@@ -432,21 +228,15 @@ func releaseOwn(mods []string, minor string) (map[string][]string, int) {
 				why = append(why, fmt.Sprintf("%s result %q", rel, hdr["result"]))
 			case k == "stress":
 				// decision 0813 (owner, 2026-12-11): a passing stress row
-				// never goes stale (no code change, missing commit or
-				// minor cut makes it rerun)
+				// never goes stale (no code change or missing commit
+				// makes it rerun)
 			case hdr["source"] != cur && hdr["commit"] != "" && !hasCommit(hdr["commit"]):
 				// task #1620: a commit this clone lacks is an error to fix
 				// (fetch it, or `stdproven landed` maps it to main), not a
 				// code change
 				why = append(why, fmt.Sprintf("%s: ERROR commit %s is not in this clone: fetch it or run go run ./scripts/stdproven landed", rel, hdr["commit"]))
 			case hdr["source"] != cur && kindStale(m, k, hdr, own, set):
-				w := staleWhy(hdr, own)
-				if lineKinds[k] && hdr["commit"] != "" {
-					w = fmt.Sprintf("own code changed since %s (%d lines, at least %d; rerun)", hdr["commit"], codeLines(hdr["commit"], mineOf(own)), ownLineBar)
-				}
-				why = append(why, rel+": "+w)
-			case minor != "" && inTag(hdr["commit"], minor):
-				why = append(why, fmt.Sprintf("%s: commit %s is in %s (a minor reruns all evidence)", rel, hdr["commit"], minor))
+				why = append(why, rel+": "+staleReason(m, k, hdr, own, set))
 			}
 		}
 		infos[m] = info{why, uses}
@@ -471,13 +261,8 @@ func releaseOwn(mods []string, minor string) (map[string][]string, int) {
 }
 
 // releaseOwnCheck prints each module short of Proven and answers how many.
-func releaseOwnCheck(mods []string, minor string) int {
-	if minor != "" {
-		if _, err := git("rev-parse", "--verify", "-q", minor+"^{commit}"); err != nil {
-			die("-minor=%s: no such tag or commit", minor)
-		}
-	}
-	short, _ := releaseOwn(mods, minor)
+func releaseOwnCheck(mods []string) int {
+	short, _ := releaseOwn(mods)
 	for m, r := range sharedScopeShort(mods) {
 		short[m] = append(short[m], r)
 	}
@@ -488,23 +273,12 @@ func releaseOwnCheck(mods []string, minor string) int {
 		}
 	}
 	bar := "own code"
-	if minor != "" {
-		bar += ", evidence after " + minor
-	}
 	if n == 0 {
 		fmt.Printf("release check (%s): all %d std modules Proven (decision 0760)\n", bar, len(mods))
 	} else {
 		fmt.Printf("release check (%s): %d of %d std modules short of Proven (decision 0760): get their evidence, or the owner ships them as experimental, named in the release notes\n", bar, n, len(mods))
 	}
 	return n
-}
-
-// firstOf: the first three of names, then how many more.
-func firstOf(names []string) string {
-	if len(names) <= 3 {
-		return strings.Join(names, ", ")
-	}
-	return fmt.Sprintf("%s and %d more", strings.Join(names[:3], ", "), len(names)-3)
 }
 
 // ownCode: own without the runtime's files (`// owner: rt`), which the

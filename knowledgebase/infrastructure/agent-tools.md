@@ -941,17 +941,23 @@ yourself.
   deque): its bar is spec/std.md's declared surface plus that checklist.
   scripts/stdcov reads both: a module is features Proven only with no open
   gap and no done outside row left unpinned.
-- `go run ./scripts/stdcov -release [-minor=TAG] [-mode=hash]` (decision
-  0760, tasks #789 and #793; a report only since 0774, Proven an
-  internal quality bar and never a release-notes label, 0801): the release Proven check; each std module
-  short of Proven at this commit (missing kind, failed result, own code
-  changed since the evidence's `commit:` with comment, test and doc
-  edits ignored (the module's own files by `xo api-diff` exit 0 with
-  `$XO_CLI` or bin/xo, the `// owner: rt` files it uses by a comment-blind
-  diff; decision 0765 step 4a, task #829), or a used module short; `-mode=hash`: any `source:`
-  hash other than `go run ./scripts/stdproven hash MODULE`; `-minor=TAG`:
-  evidence the previous minor's tag contains), exit 1 while any remain.
-  No 90-day grace as on the stdcov page.
+- `go run ./scripts/stdcov -release [-mode=hash]` (decision 0760, tasks
+  #789 and #793; a report only since 0774, Proven an internal quality bar
+  and never a release-notes label, 0801): the release Proven check; each
+  std module short of Proven at this commit (missing kind, failed result,
+  stale evidence, or a used module short), exit 1 while any remain.
+  Stale (decision 0820, owner 2026-12-14, tasks #2189 and #2190): the
+  code the record's run executed changed by more than 40 lines since its
+  `commit:` (added plus deleted, comments, blank lines, whitespace and
+  `use` lines left out, one diff to HEAD); the report says "executed code
+  changed since C: N lines, over 40 (FILE N; rerun)". Stress never goes
+  stale; race, fuzz, scaling and perf count own code only, interop its
+  own files; own code counts only in the executed functions when the row
+  has `ran-scope: own`. No `-minor` (0760's minor rule is gone: a cut
+  reruns only stale evidence). `-mode=hash`: any `source:` hash other than
+  `go run ./scripts/stdproven hash MODULE`. No 90-day grace as on the
+  stdcov page. Last verified: 2026-12-14 (all 106 modules Proven at the
+  branch on host 2, 3 short at main, 7 s).
 - Evidence `ran:` header (decision 0790, task #874): race, stress, fuzz,
   scaling, interop and invariants runs set `XO_COVER=func` with a private
   `XO_COVERPROFILE` (the environment form of `--cover=func`, task #1627)
@@ -959,9 +965,11 @@ yourself.
   (reach) then stales such a row only when one of them changed. Until
   #1627 lands xo writes no profile and rows keep `reach:`. Since decision
   0807 (task #1843) the record holds the module's own executed functions
-  too, with `ran-scope: rt, own`, and such a row goes stale on own code
-  only when a changed function is one its runs executed; a row without
-  the scope keeps 0789's rule 1. Last verified: 2026-12-08.
+  too, with `ran-scope: rt, own`, and such a row counts own code only in
+  the functions its runs executed; a row without the scope counts all
+  its own code (decision 0820's 40-line bar applies to both). stdcov read
+  no `ran-scope:` before task #2190 (its header regex stopped at the
+  hyphen). Last verified: 2026-12-14.
 - `go run ./scripts/stdproven landed [-n] [FILE...]` (task #1620):
   rewrites evidence `commit:` lines that name a branch commit to the main
   commit equal to it on the module's closure and evidence programs; run

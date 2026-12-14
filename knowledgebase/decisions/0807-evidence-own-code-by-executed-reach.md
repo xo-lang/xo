@@ -1,6 +1,6 @@
 # 0807: std evidence stale on its own code only where its runs executed
 
-Status: Accepted 2026-12-08 (owner, via the lead's recommendation 5; lead review). Written by xo-lang-2 for task #1843. Amends 0789 rule 1 and 0790 item 2.
+Status: Any-change trigger replaced by 0820 (owner, 2026-12-14: stale only past 40 changed lines in the executed functions; the scoping stays). Accepted 2026-12-08 (owner, via the lead's recommendation 5; lead review). Written by xo-lang-2 for task #1843. Amends 0789 rule 1 and 0790 item 2.
 
 ## Context
 

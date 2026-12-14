@@ -1,6 +1,6 @@
 # 0789: std evidence goes stale by the module's reach, not every shared runtime file
 
-Status: Accepted 2026-12-06 by the owner (xw ask #743, decision #744; proposed by xo-lang-2, task #874; amends 0769 and the release check of 0760 as amended by task #829). `stdcov -release` uses reach by default; `-stale=rt` and `-stale=api` remain for comparison. Amended by 0807 (Accepted 2026-12-08: own code stales a row only where its runs executed).
+Status: Any-change trigger replaced by 0820 (owner, 2026-12-14: stale only past 40 changed lines of executed code; the scopes stay). Accepted 2026-12-06 by the owner (xw ask #743, decision #744; proposed by xo-lang-2, task #874; amends 0769 and the release check of 0760 as amended by task #829). `stdcov -release` uses reach by default; `-stale=rt` and `-stale=api` remain for comparison. Amended by 0807 (Accepted 2026-12-08: own code stales a row only where its runs executed).
 
 ## Context
 

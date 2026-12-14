@@ -27,7 +27,7 @@ reruns cost more than they find.
    - not the module's own code, the runtime, a dependency, or the
      stress program;
    - not a commit the clone lacks;
-   - not a minor cut (`-minor`).
+   - not a minor cut (`-minor`, removed by 0820).
 2. Only a module with no passing stress row needs a stress run: a new
    module (std/grapheme and std/width on 2026-12-11), or one whose row
    failed.

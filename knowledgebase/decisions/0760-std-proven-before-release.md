@@ -1,6 +1,6 @@
 # 0760: Std modules are Proven before a release ships them
 
-Status: Superseded by 0774 (owner, 2026-12-01); item 3's release-notes clause also by 0801 (owner, 2026-12-08: Proven is an internal quality bar). Was: Accepted (owner, 2026-11-23: "Ensure all the std lib features going
+Status: Superseded by 0774 (owner, 2026-12-01); the minor rule (`-minor`, every evidence commit after the previous minor's tag) superseded by 0820 (owner, 2026-12-14); item 3's release-notes clause also by 0801 (owner, 2026-12-08: Proven is an internal quality bar). Was: Accepted (owner, 2026-11-23: "Ensure all the std lib features going
 forward are proven before we release them"; xw decision #332); item 1's
 currency rule amended by the owner the same day, xw ask #335).
 
@@ -62,9 +62,9 @@ module) changed between the evidence's `commit:` and the release
 commit; a diff only in comments, blank lines or trailing space, a
 `_test.xo` or testdata file, std/changes or the evidence itself is no
 change. Every std module the module uses must be Proven the same way.
-At a 0.N.0 cut, `-minor=v0.(N-1).0` also requires every evidence commit
-to be one the previous minor's release tag does not contain, so each
-minor reruns all evidence. `-mode=hash` keeps the strict closure-hash
+(Superseded by 0820: at a 0.N.0 cut, `-minor=v0.(N-1).0` also required
+every evidence commit to be one the previous minor's release tag does not
+contain, so each minor reran all evidence.) `-mode=hash` keeps the strict closure-hash
 bar. On origin/main at b02aaa7440 the own-code bar left 87 of 100 short
 (82 with code changes since their evidence, task #791).
 

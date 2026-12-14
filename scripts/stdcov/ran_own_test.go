@@ -9,17 +9,17 @@ import (
 )
 
 // TestOwnRanStale (decision 0807, task #1843): a row whose ran: header
-// records the module's own functions (ran-scope: rt, own) goes stale on
-// an own-code change only when a changed function is one its runs
-// executed, even when xo api-diff says the API changed; a row without the
-// scope keeps 0789's rule 1 (any own-code change). A changed method counts
-// for the method, not for the function above it, and a fuzz row's ran: of
-// case counts is no record.
+// records the module's own functions (ran-scope: rt, own) counts an
+// own-code change only in a function its runs executed; a row without the
+// scope counts any own-code change. A changed method counts for the
+// method, not for the function above it, and a fuzz row's ran: of case
+// counts is no record. At staleBar 0 (any counted line) this tests which
+// code decision 0820 counts.
 func TestOwnRanStale(t *testing.T) {
-	saveRepo, saveAD, saveKey := repo, apiDiff, staleKey
-	defer func() { repo, apiDiff, staleKey = saveRepo, saveAD, saveKey }()
+	saveRepo, saveKey := repo, staleKey
+	defer func() { repo, staleKey = saveRepo, saveKey }()
+	anyLine(t)
 	repo = t.TempDir()
-	apiDiff = func(string, string) int { return 1 }
 	staleKey = "reach"
 	run := func(args ...string) string {
 		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
@@ -75,14 +75,23 @@ func TestOwnRanStale(t *testing.T) {
 		}
 	}
 
-	// the report names the executed function that changed
+	// the report names the line count and the file
 	run("reset", "-q", "--hard", c0)
 	write("std/m.xo", strings.Replace(m0, "s.w * 2", "s.w * 3", 1))
 	run("commit", "-q", "-am", "x")
-	why := staleWhy(map[string]string{"commit": c0, "ran": "std/m.xo: area", "ran-scope": "rt, own"}, own)
-	if !strings.Contains(why, "std/m.xo area") {
-		t.Errorf("staleWhy: %q, want it to name std/m.xo area", why)
+	why := staleReason("m", "race", map[string]string{"commit": c0, "ran": "std/m.xo: area", "ran-scope": "rt, own"}, own, map[string]bool{"m": true})
+	if want := "executed code changed since " + c0 + ": 2 lines, over 0 (std/m.xo 2; rerun)"; why != want {
+		t.Errorf("staleReason: %q, want %q", why, want)
 	}
+}
+
+// anyLine sets staleBar to 0 for a test of which code decision 0820
+// counts: any counted line makes a row stale.
+func anyLine(t *testing.T) {
+	t.Helper()
+	save := staleBar
+	t.Cleanup(func() { staleBar = save })
+	staleBar = 0
 }
 
 // TestEnclosingDecl: a method's receiver is skipped, and a line in a test

@@ -16,16 +16,11 @@ import (
 // row (perfRows), which needs none.
 func TestReleaseCheck(t *testing.T) {
 	saveRepo, saveHash := repo, curHash
-	saveSet, saveMinor, saveOverSet, saveOverRead := proven0769Set, releaseMinor, backfillOverSet, backfillOverRead
-	defer func() {
-		repo, curHash = saveRepo, saveHash
-		proven0769Set, releaseMinor, backfillOverSet, backfillOverRead = saveSet, saveMinor, saveOverSet, saveOverRead
-	}()
+	defer func() { repo, curHash = saveRepo, saveHash }()
 	repo = t.TempDir()
 	curHash = func(m string) string { return "cur-" + m }
-	// Decision 0769's window open, no module in it: every module needs
-	// interop and scaling (task #873).
-	proven0769Set, releaseMinor, backfillOverSet, backfillOverRead = map[string]bool{}, "", false, true
+	// every module needs interop and scaling (decision 0769, task #873;
+	// no backfill window since decision 0820)
 	perfRows["zzrow"] = perfRow{"Proven", "bench/results/x.md", "x"}
 	defer delete(perfRows, "zzrow")
 
@@ -92,20 +87,11 @@ func TestReleaseCheck(t *testing.T) {
 		t.Errorf("releaseCheck of the Proven modules = %d short, want 0", n)
 	}
 
-	// Decision 0769 (task #873): a module without scaling.md is short,
-	// unless it was Proven when the kinds landed and 0.57 is not cut yet.
+	// Decision 0769 (task #873): a module without scaling.md is short
 	if err := os.Remove(filepath.Join(repo, "std/evidence/zzok/scaling.md")); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(releaseShort("zzok"), "|"); got != "no std/evidence/zzok/scaling.md" {
 		t.Errorf("zzok without scaling.md: %q", got)
-	}
-	proven0769Set = map[string]bool{"zzok": true}
-	if got := releaseShort("zzok"); got != nil {
-		t.Errorf("zzok in 0769's backfill window: %q, want nil", got)
-	}
-	releaseMinor = "v0.56.0"
-	if got := strings.Join(releaseShort("zzok"), "|"); got != "no std/evidence/zzok/scaling.md" {
-		t.Errorf("zzok at the 0.57 cut: %q", got)
 	}
 }

@@ -35,8 +35,9 @@ import (
 	"strings"
 )
 
-// depthLines: rule 2's threshold, lines added plus deleted.
-const depthLines = 40
+// depthLines: rule 2's threshold, lines added plus deleted: decision
+// 0820's staleLines, one constant for both (task #2190).
+const depthLines = staleLines
 
 // depthShared: rule 4's count of modules whose stress programs one
 // commit changes at or above which it is a shared harness edit: the

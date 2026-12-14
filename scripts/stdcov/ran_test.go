@@ -15,10 +15,10 @@ import (
 // FILE.NAME in another rt file), a comment for none, any other top-level
 // change for the whole file; the reach rule then no longer applies.
 func TestRanStale(t *testing.T) {
-	saveRepo, saveAD, saveKey := repo, apiDiff, staleKey
-	defer func() { repo, apiDiff, staleKey = saveRepo, saveAD, saveKey }()
+	saveRepo, saveKey := repo, staleKey
+	defer func() { repo, staleKey = saveRepo, saveKey }()
+	anyLine(t)
 	repo = t.TempDir()
-	apiDiff = func(string, string) int { return 0 }
 	staleKey = "reach"
 	run := func(args ...string) string {
 		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
@@ -86,13 +86,13 @@ func TestRanStale(t *testing.T) {
 		t.Errorf("ran: f only: stale through lookup_frame, which the runs did not execute")
 	}
 
-	// the report names the changed runtime function, not "own code
-	// changed (0 lines)" (task #1558: 11 rows said that on 2026-12-08)
-	if w := staleWhy(map[string]string{"commit": c0, "ran": "std/native/llrt/a.xo: f, lookup_frame"}, nil); w != "runtime code its runs executed changed since "+c0+" (std/native/llrt/a.xo lookup_frame; rerun)" {
-		t.Errorf("staleWhy, ran: %q", w)
+	// the report names the changed runtime file and its lines, not "own
+	// code changed (0 lines)" (task #1558: 11 rows said that on 2026-12-08)
+	if w := staleReason("m", "gotests", map[string]string{"commit": c0, "ran": "std/native/llrt/a.xo: f, lookup_frame"}, nil, nil); w != "executed code changed since "+c0+": 2 lines, over 0 (std/native/llrt/a.xo 2; rerun)" {
+		t.Errorf("staleReason, ran: %q", w)
 	}
-	if w := staleWhy(map[string]string{"commit": c0, "reach": "std/native/llrt/a.xo std/native/llrt/b.xo"}, nil); w != "runtime files it was built with changed since "+c0+" (std/native/llrt/a.xo; rerun)" {
-		t.Errorf("staleWhy, reach: %q", w)
+	if w := staleReason("m", "gotests", map[string]string{"commit": c0, "reach": "std/native/llrt/a.xo std/native/llrt/b.xo"}, nil, nil); w != "executed code changed since "+c0+": 2 lines, over 0 (std/native/llrt/a.xo 2; rerun)" {
+		t.Errorf("staleReason, reach: %q", w)
 	}
 
 	// the header round trip

@@ -736,7 +736,10 @@ type evFile struct {
 }
 
 var evidenceReview = set("crypto", "tls", "http", "x509")
-var reHdr = regexp.MustCompile(`^([a-z]+): (.*)$`)
+// A key may hold a hyphen or a space (ran-scope, race runtime): `[a-z]+`
+// stopped the header at ran-scope:, so 0807's scoping and every later
+// key (go:, command:, a measure: after them) went unread (task #2190).
+var reHdr = regexp.MustCompile(`^([a-z][a-z0-9 -]*): (.*)$`)
 
 // evidence returns the module's evidence files that count: `result: pass`, and
 // fresh by decision 0616 section 3 (fresh below).
@@ -870,9 +873,7 @@ func testNeed(m string) []string {
 	if gotestsRequired || has("gotests") {
 		need = append(need, "gotests")
 	}
-	if !grandfathered0769(m) {
-		need = append(need, need0769(m)...)
-	}
+	need = append(need, need0769(m)...)
 	return need
 }
 
@@ -902,7 +903,7 @@ func test(m string) mark {
 		}
 	}
 	if all {
-		return mark{"Proven", fmt.Sprintf("Proven evidence (%s; decision 0616): %s%s", strings.Join(need, ", "), e["fuzz"].hdr["measure"], gotestsNote(m)+owedNote(m)),
+		return mark{"Proven", fmt.Sprintf("Proven evidence (%s; decision 0616): %s%s", strings.Join(need, ", "), e["fuzz"].hdr["measure"], gotestsNote(m)),
 			"std/evidence/" + m}
 	}
 	hasCorpus := corpus[m]
@@ -1234,11 +1235,9 @@ func main() {
 	js := flag.String("json", "", "also write each module's marks to `FILE` (xw std reads these snapshots; ADR 0658 stage 3)")
 	release := flag.Bool("release", false, "list each std module short of Proven at this commit and exit 1 while any remain (decision 0760; release.go, release_own.go)")
 	relMode := flag.String("mode", "own", "with -release: own (the default; owner 2026-11-23, task #793: no code of the module's own changed since its evidence, and every used module Proven) or hash (the whole closure hash equal, task #789)")
-	stale := flag.String("stale", "reach", "with -release: what makes evidence stale (decision 0789): rt (the module's own code or any `// owner: rt` file of its closure), api (only its own code, by xo api-diff), reach (the default: its own code, or an rt file its evidence's reach: header lists; a row without the header keeps rt)")
+	stale := flag.String("stale", "reach", "with -release: the code whose changed lines make evidence stale past 40 (decisions 0789 and 0820): rt (every file of the module's closure), api (only its own code), reach (the default: its own code, and the runtime its evidence's ran: or reach: header lists; a row with neither counts as rt)")
 	replay := flag.String("depth-replay", "", "decision 0812: classify every stress rerun since `YYYY-MM-DD` as full or short and print the split and the host-hours short runs save (task #1995)")
-	minor := flag.String("minor", "", "with -release, at a 0.N.0 cut: the previous minor's release `TAG` (v0.(N-1).0); evidence that TAG contains is short (task #793)")
 	flag.Parse()
-	releaseMinor = *minor
 	switch staleKey = *stale; staleKey {
 	case "rt", "api", "reach":
 	default:
@@ -1253,7 +1252,7 @@ func main() {
 		return
 	}
 	if *release && *relMode == "own" {
-		if releaseOwnCheck(stdModules(), *minor) > 0 {
+		if releaseOwnCheck(stdModules()) > 0 {
 			os.Exit(1)
 		}
 		return
