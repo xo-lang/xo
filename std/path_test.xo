@@ -236,6 +236,16 @@ fn m_valid(p: Bytes) -> Bool {
   true
 }
 
+// m_match models Go's Match: the pattern is chunks, each after any run of
+// `*`, and a chunk matches one rune per element (a literal byte, `?`, a
+// class). A chunk is tried where the name stands, then, after a star, one
+// byte further each time up to the next `/`, and the first place it
+// matches is kept: Go never goes back to try a later one, so a later
+// chunk can fail where a backtracking glob would match (task #2173: a
+// backtracking model said true for "/*[a/[a-c]*" and "/xx[a/bxx", as the
+// class can match the `/`; Go takes the `[` first and says false). Only
+// the last chunk must end the name, and a trailing star matches the rest
+// when it has no `/`.
 fn m_match(pattern: Str, name: Str) -> Str {
   let p = pattern.bytes()
   if !m_valid(p) {
@@ -243,57 +253,98 @@ fn m_match(pattern: Str, name: Str) -> Str {
   }
   let s = name.bytes()
   let sn = s.len()
-  // cur[k]: the pattern read so far matches s[0..k]
-  var cur = List.filled(sn + 1, false)
-  cur[0] = true
+  var ni = 0
   var i = 0
   while i < p.len() {
-    let c = p[i]
-    var next = List.filled(sn + 1, false)
-    var end = i + 1
-    if c == 42 {
-      for k in 0..sn + 1 {
-        if cur[k] {
-          next[k] = true
-          var j = k
-          while j < sn && s[j] != 47 {
-            j += 1
-            next[j] = true
-          }
+    var star = false
+    while i < p.len() && p[i] == 42 {
+      star = true
+      i += 1
+    }
+    let cs = i
+    while i < p.len() && p[i] != 42 {
+      i = m_elem_end(p, i)
+    }
+    let ce = i
+    let last = i >= p.len()
+    if star && cs == ce {
+      var k = ni
+      while k < sn {
+        if s[k] == 47 {
+          return "false"
         }
+        k += 1
       }
-    } else {
-      if c == 91 {
-        let (_, e, _) = m_class(p, i, -1)
-        end = e
-      } else if c == 92 {
-        end = i + 2
-      }
-      for k in 0..sn {
-        if cur[k] {
-          let (r, n) = s.decode_rune(k)
-          if c == 63 {
-            if s[k] != 47 {
-              next[k + n] = true
-            }
-          } else if c == 91 {
-            let (_, _, hit) = m_class(p, i, Int(r))
-            if hit {
-              next[k + n] = true
-            }
-          } else {
-            let lit = if c == 92 { p[i + 1] } else { c }
-            if s[k] == lit {
-              next[k + 1] = true
-            }
-          }
+      return "true"
+    }
+    let (ok, t) = m_chunk(p, cs, ce, s, ni)
+    if ok && (t == sn || !last) {
+      ni = t
+      continue
+    }
+    var found = false
+    if star {
+      var k = ni
+      while k < sn && s[k] != 47 && !found {
+        let (ok2, t2) = m_chunk(p, cs, ce, s, k + 1)
+        if ok2 && !(last && t2 < sn) {
+          ni = t2
+          found = true
         }
+        k += 1
       }
     }
-    cur = next
-    i = end
+    if !found {
+      return "false"
+    }
   }
-  if cur[sn] { "true" } else { "false" }
+  if ni == sn { "true" } else { "false" }
+}
+
+// The index after the pattern element at i: a class, an escape, or a byte.
+fn m_elem_end(p: Bytes, i: Int) -> Int {
+  if p[i] == 91 {
+    let (_, e, _) = m_class(p, i, -1)
+    return e
+  }
+  if p[i] == 92 {
+    return i + 2
+  }
+  i + 1
+}
+
+// Whether the chunk p[cs..ce] matches s from k, one rune per element, and
+// the index in s after it.
+fn m_chunk(p: Bytes, cs: Int, ce: Int, s: Bytes, k0: Int) -> (Bool, Int) {
+  var k = k0
+  var i = cs
+  while i < ce {
+    if k >= s.len() {
+      return (false, 0)
+    }
+    let c = p[i]
+    if c == 63 || c == 91 {
+      let (r, n) = s.decode_rune(k)
+      if c == 63 && s[k] == 47 {
+        return (false, 0)
+      }
+      if c == 91 {
+        let (_, _, hit) = m_class(p, i, Int(r))
+        if !hit {
+          return (false, 0)
+        }
+      }
+      k += n
+    } else {
+      let lit = if c == 92 { p[i + 1] } else { c }
+      if s[k] != lit {
+        return (false, 0)
+      }
+      k += 1
+    }
+    i = m_elem_end(p, i)
+  }
+  (true, k)
 }
 
 fn pt_pieces() -> List[Str] { ["/", "/", "//", ".", "..", "a", "b", "abc", "x.y", ".z", "a.b.c", "", "日本", "é.go", "-", "a b"] }
@@ -709,6 +760,20 @@ test "Match is Go's path.Match (TestMatch)" {
     }
   }
   expect(bad) == []
+}
+
+// Go's Match keeps the first place a chunk after a star matches and never
+// tries a later one (task #2173, the fuzz input c94be5a3ddde8580): for
+// "/*[a/[a-c]*" the class takes the name's `[`, the last star then meets a
+// `/`, and Go 1.26.11 says false, though the class could match the `/`.
+// The property's model (m_match) said true by backtracking.
+test "Match: a chunk after a star keeps its first match, as Go's" {
+  expect(is_match("/*[a/[a-c]*", "/xx[a/bxx")) == Ok(false)
+  expect(m_match("/*[a/[a-c]*", "/xx[a/bxx")) == "false"
+  expect(is_match("*[/]*", "x/y")) == Ok(true)
+  expect(m_match("*[/]*", "x/y")) == "true"
+  expect(m_match("a*b", "axxb")) == "true"
+  expect(m_match("a*b*c", "abxbc")) == "true"
 }
 
 // ---- Go's path/filepath SplitList, ToSlash, FromSlash and Abs -----------
