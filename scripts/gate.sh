@@ -1877,6 +1877,8 @@ run_step() {
     kill "$pk" 2>/dev/null
     wait "$pk" 2>/dev/null
     mb=$(cat "$logs/peak-$1.mb" 2>/dev/null)
+    # a step that ended before its first sample: 0, so its row exists
+    mb=${mb:-0}
     if [ -n "$mb" ]; then
       printf '%s\t(peak)\t%s\tmem\n' "$1" "$mb" >>"$logs/times.tsv"
       echo "gate.sh: $1 peak $mb MB resident (its process tree, ${XO_GATE_PEAK_S:-5} s samples)"
@@ -2759,6 +2761,7 @@ job() {
       kill "$pk" 2>/dev/null
       wait "$pk" 2>/dev/null
       mb=$(cat "$logs/peak-$k.mb" 2>/dev/null)
+      mb=${mb:-0}
       if [ -n "$mb" ]; then
         printf '%s\t(peak)\t%s\tmem\n' "$k" "$mb" >>"$logs/times.tsv"
         echo "gate.sh: $k peak $mb MB resident (its process tree, ${XO_GATE_PEAK_S:-5} s samples)" >>"$logs/.job-$k.out"
@@ -2779,11 +2782,13 @@ case $gmem in '' | *[!0-9]*) gmem=0 ;; esac
 # job_mem KEY: the MB a job of KEY is expected to take at its peak:
 # scripts/gatelib/step-mem.txt's measured line for KEY ("KEY MB", the
 # largest peak seen, rounded up; XO_GATE_MEM_TABLE names another file),
-# else XO_GATE_MEM_DEFAULT_MB (2000)
+# else XO_GATE_MEM_DEFAULT_MB, else the whole budget: a job with no
+# measured line runs alone (lead msg #1609, alert 620831; its peak row then
+# reaches the table through stepmemsched.sh)
 job_mem() {
   local mb
   mb=$(awk -v k="$1" '$1 == k { print $2; exit }' "${XO_GATE_MEM_TABLE:-$(dirname "$0")/gatelib/step-mem.txt}" 2>/dev/null)
-  case $mb in '' | *[!0-9]*) mb=${XO_GATE_MEM_DEFAULT_MB:-2000} ;; esac
+  case $mb in '' | *[!0-9]*) mb=${XO_GATE_MEM_DEFAULT_MB:-$gmem} ;; esac
   echo "$mb"
 }
 # job_fits NEED: whether one more job may start (0): fewer than

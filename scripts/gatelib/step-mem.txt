@@ -1,8 +1,9 @@
 # scripts/gatelib/step-mem.txt: each concurrent gate job's expected resident
 # peak in MB ("KEY MB"), which gate.sh's job() admits against the lease's
 # memory share (LEASE_PEAK_MB, or XO_GATE_MEM_MB; task #2233). A job not
-# listed counts XO_GATE_MEM_DEFAULT_MB (2000). A job larger than the share
-# still runs, alone.
+# listed counts XO_GATE_MEM_DEFAULT_MB, else the whole share, so it runs
+# alone (lead msg #1609). A job larger than the share still runs, alone.
+# stepmemsched.sh (an xw schedule job, daily) raises lines from xw gates.
 #
 # Sources (2026-12-14, host 2, linux/arm64): the serial measurement gate
 # l2-2233b-5e5b9f70fb (XO_GATE_JOBS=1, each step's process tree sampled
