@@ -150,15 +150,20 @@ fn (g: G) file_header(var out: List[Str]) {
     // took it, so Debian's Docker and the Macs never saw it). sha3 for
     // the Keccak (bcax, eor3) and SHA-512 (sha512h) instructions: GNU as
     // and clang 19 rejected them without it, which failed the public
-    // CI's seed build of compiler/xo (task #1255; clang 23 took them)
+    // CI's seed build of compiler/xo (task #1255; clang 23 took them).
+    // lse for the ARMv8.1 atomics (cas, swp, ldadd and their orderings)
+    // the inline atomics run after the CPU check: GNU as and clang 19
+    // reject them for plain ARMv8.0 (task #2155: public CI's GNU as on
+    // `swpl`, once xo-setup's -march wrapper went)
     if !g.x86 && !g.rv {
-      out.push("\t.arch_extension crypto\n\t.arch_extension aes\n\t.arch_extension sha2\n\t.arch_extension sha3\n\t.arch_extension crc\n")
+      out.push("\t.arch_extension crypto\n\t.arch_extension aes\n\t.arch_extension sha2\n\t.arch_extension sha3\n\t.arch_extension crc\n\t.arch_extension lse\n")
     }
   }
   if g.win_a64() {
     // the same for clang's aarch64-windows-msvc assembler, which also
     // wants sha3 for the Keccak instructions (eor3, rax1, xar, bcax)
-    out.push("\t.arch_extension crypto\n\t.arch_extension aes\n\t.arch_extension sha2\n\t.arch_extension sha3\n\t.arch_extension crc\n")
+    // and lse for the atomics
+    out.push("\t.arch_extension crypto\n\t.arch_extension aes\n\t.arch_extension sha2\n\t.arch_extension sha3\n\t.arch_extension crc\n\t.arch_extension lse\n")
   }
 }
 

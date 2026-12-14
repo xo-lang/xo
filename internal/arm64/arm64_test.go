@@ -542,6 +542,75 @@ func TestLinuxEmitSHA3(t *testing.T) {
 	}
 }
 
+// lseRE matches the ARMv8.1 LSE atomics the arm64 backend emits (rt.slot_*
+// and Atomic[T]: cas, swp, ldadd with their a, l and al orderings), which
+// run only after the CPU check finds LSE.
+var lseRE = regexp.MustCompile(`(?m)^\s*(cas|swp|ldadd|ldclr|ldset|ldeor)(a|l|al)?\s`)
+
+// TestLinuxEmitLSE emits a program that uses the LSE atomics (golden
+// atomic_ops) for linux/arm64 and assembles it for generic ARMv8.0: the
+// file header must enable lse (task #2155: public CI run 49176275830's
+// GNU as rejected `swpl x11,x10,[x12]` with "selected processor does not
+// support" once xo-setup's -Wa,-march=armv8.2-a+sha3 wrapper, which had
+// enabled LSE too, was dropped; every release since decision 0200's
+// inline atomics, 2026-10-13, emits them). The program is built without
+// the C library, a Linux program's default (decision 0243), whose atomics
+// are the inline LSE ones; xotool's assembly links the C library unless
+// XO_NOLIBC is set.
+func TestLinuxEmitLSE(t *testing.T) {
+	t.Setenv("XO_NOLIBC", "1")
+	text := asm(t, filepath.Join("..", "llvm", "testdata", "golden", "atomic_ops"), "linux")
+	if !lseRE.MatchString(text) {
+		t.Fatal("the emitted assembly has no LSE atomic: the test no longer covers them")
+	}
+	path := filepath.Join(t.TempDir(), "lse.s")
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	assembleELF(t, path)
+	// GNU as, CI's assembler, on a linux/arm64 host
+	if gas, err := exec.LookPath("as"); err == nil && runtime.GOOS == "linux" && runtime.GOARCH == "arm64" {
+		out, err := exec.Command(gas, "-march=armv8-a", "-o", filepath.Join(t.TempDir(), "lse.o"), path).CombinedOutput()
+		if err != nil {
+			t.Errorf("GNU as: %v\n%.2000s", err, out)
+		} else {
+			t.Logf("GNU as (%s) assembled it for armv8-a", gas)
+		}
+	}
+}
+
+// TestArm64HeaderExtensions checks that the linux/arm64 and windows/arm64
+// assembly headers enable the same extensions, lse among them (task
+// #2155): an extension the encoder uses and one header lacks fails only
+// through an assembler for plain ARMv8.0, which the hosts' clang is not.
+func TestArm64HeaderExtensions(t *testing.T) {
+	t.Parallel()
+	ext := func(goos string) map[string]bool {
+		text := asm(t, filepath.Join(benchDir, "fib"), goos)
+		m := map[string]bool{}
+		for _, l := range strings.Split(text, "\n") {
+			if e, ok := strings.CutPrefix(strings.TrimSpace(l), ".arch_extension "); ok {
+				m[strings.TrimSpace(e)] = true
+			}
+		}
+		return m
+	}
+	lin, win := ext("linux"), ext("windows")
+	for _, e := range []string{"crypto", "aes", "sha2", "sha3", "crc", "lse"} {
+		if !lin[e] {
+			t.Errorf("linux/arm64 assembly does not enable %s", e)
+		}
+		if !win[e] {
+			t.Errorf("windows/arm64 assembly does not enable %s", e)
+		}
+	}
+	for e := range lin {
+		if !win[e] {
+			t.Errorf("linux/arm64 enables %s and windows/arm64 does not", e)
+		}
+	}
+}
+
 // TestLinuxEmitDecidedExit emits golden loop_exit_decided for linux/arm64:
 // `while true` is a branch the backend decides, and its exit carries the
 // loop's values; the jump kept the exit only as a reachability target,

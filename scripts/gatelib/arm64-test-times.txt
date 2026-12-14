@@ -243,3 +243,5 @@
 1 TestXoName
 1 TestXProtectRules
 1 TestBgChildDumpTree
+32 TestLinuxEmitLSE
+3 TestArm64HeaderExtensions
