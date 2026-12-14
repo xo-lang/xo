@@ -702,6 +702,11 @@ are only valid while it is idle. Last verified: 2026-11-01.
 
 ### linux/riscv64 under qemu-user (lead-approved 2026-11-08, decision 0571)
 
+Hosts with it: 2 (2026-11-08), 4 (2026-12-02, #1173) and 3 (2026-12-14,
+#2182: qemu-riscv64 10.0.13); host 1 has none. offload-gate.sh leases a
+riscv64 step on hosts 3, 4 and 2 only, host 3 first, with OFF_PIN=1.
+Last verified: 2026-12-14.
+
 `scripts/riscv64-toolchain.sh` installs, under /work/riscv64 only (no
 root, no system packages, no binfmt registration), the static qemu-user
 for the host's architecture (trixie's qemu-user, which is static since
