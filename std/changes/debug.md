@@ -1,6 +1,27 @@
 # std/debug changes
 
 
+## 2026-12-14: fix: `GET /profile?seconds=` treats zero or less as 30, as Go does (task #2177)
+
+- Kind: fix
+- Commit: this push
+- Found by: task #2177 (the std test-oracle audit); the profile route's property test
+  compared against a model in `std/debug_test.xo` rather than against Go, and the model
+  had the rule wrong too
+- Go reference: net/http/pprof (`pprof.go`, `Profile`):
+  `sec, _ := strconv.ParseInt(r.FormValue("seconds"), 10, 64); if sec <= 0 { sec = 30 }`
+- Test: `std/debug_test.xo` "the profile route reads seconds as Go's net/http does" through
+  `internal/goref/debug` (`xo test --ref`), plus its fixed cases
+
+`GET /profile?seconds=N` with `N` of zero or less slept **1** second: the route parsed the
+value and clamped it to 1..300. Go's net/http/pprof maps every value of zero or less (and
+every value that is not a number) to the 30 second default, and only caps the top at 300,
+so `seconds=0` and `seconds=-5` now sleep 30. Anything above 300 is still 300, and a
+positive value is unchanged.
+
+`internal/goref/debug` (new) is the reference program the test now asks: it reads the raw
+query with Go's own `url.ParseQuery` and `strconv.ParseInt` and applies pprof's rule.
+
 ## 2026-12-07: feature: runtime_stat and heap_count_on; fds_open counts through libproc on macOS (task #1667)
 
 - Kind: feature
