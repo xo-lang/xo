@@ -12,9 +12,18 @@ log_amd64.s, floor/ceil/trunc/modf/dim/sqrt) that are selected by build tags.
 `-d=fmahash=n` only turns the compiler's FMA fusion off; it does not make the
 package call the pure Go function. The assembly's last bit can differ.
 
-Fix: in a reference program, call a copy of the pure Go algorithm
-(internal/goref/math/pure.go copies exp.go and log.go with attribution), so
-the reference is the same on every host. Check `go tool nm` or the build tags
-of the math files before trusting math.<Fn>.
+A copy of only the functions themselves is not enough: math.Pow, Sinh,
+Erf, Gamma and Log10 call math.Exp or math.Log inside, so they still run the
+assembly (task #2200, 2026-12-14: the reference's exp was a pure copy and its
+pow was math.Pow, and the prelude fuzz reported pow(0x3fe000000001b7b4,
+0xc027397829cbc14e) as 1 ULP from Go: ...383 against the assembly's ...384).
+Go's amd64 Exp is also a different algorithm from its arm64 one, so "Go's
+bits" for exp depend on the host.
+
+Fix: the reference calls Go's whole math package with its assembly off
+(internal/goref/math/portable: the generic .go files and the *_noasm.go
+stubs, every haveArch* false), so every function and everything it calls is
+the portable algorithm on every host. Check `go tool nm` or the build tags of
+the math files before trusting math.<Fn>.
 
 See also [[goref-no-fma]] and decision 0287.

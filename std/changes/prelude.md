@@ -1,5 +1,15 @@
 # prelude changes
 
+## 2026-12-14: test: Float math's reference is Go's portable math throughout (task #2200)
+
+- Kind: test
+- Commit: this push
+- Found by: ds-2's prelude fuzz row (task #2197): pow(0x3fe000000001b7b4, 0xc027397829cbc14e) answered 0x40a8754b01a0a383 where the reference said 0x40a8754b01a0a384
+- Go reference: Go 1.26.11's math source with its assembly off (internal/goref/math/portable); the reference had called math.Pow, whose Exp is exp_arm64.s or exp_amd64.s (fused c = r - t*p), while its exp row was a portable copy
+- Change: none in std: Float math keeps Go's portable algorithms on every CPU (decision 0287's addendum, xw decision #888); the reference now agrees with it for every function that calls exp or log inside
+- Measured: no speed claim
+- Test: internal/goref/math TestReferencePortable (failed before: pow ...384); std/native/llrt/gomath_test.xo "exp and pow are Go's portable exp.go and pow.go"; the fuzz input testdata/fuzz/float_s_math_and_parse_give_go_s_bits_nan_payloads_and_signs_included/13c3911ce9c8a3cb
+
 ## 2026-12-13: feature: Scope.spawn_pinned runs a task on an OS thread of its own (decision 0816)
 
 - Kind: feature

@@ -58,6 +58,19 @@ peephole, LLVM's contract flag, Go's compiler).
   has), which makes it seed aware; it is its own change.
   `Float.parse("inf")` gives infinity meanwhile.
 
+Addendum (owner, 2026-12-14, xw decision #888, superseding #887; task
+#2200): std's Float math stays Go's portable algorithms (exp.go, log.go,
+pow.go and the rest, every operation rounded) on every CPU and backend,
+even where Go's own math runs assembly that fuses (exp_arm64.s,
+exp_amd64.s's FMA path) or is a different algorithm (exp_amd64.s): no
+Float.fma in gomath to match an architecture's assembly, since Go's
+amd64 and arm64 Exp do not agree with each other. The reference
+(internal/goref/math) is Go's math source with its assembly off
+(internal/goref/math/portable), so a function that calls exp or log
+inside (pow, sinh, erf, gamma, log10) is compared with the same portable
+exp and log; it called math.Pow, whose assembly Exp made the prelude fuzz
+report pow 1 ULP from "Go" at a correctly ported input.
+
 ## Tests
 
 Go's results generated from Go's own code: strconv on 2,813 random and

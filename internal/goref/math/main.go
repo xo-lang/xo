@@ -20,6 +20,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+
+	"github.com/xo-lang/xo/internal/goref/math/portable"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,19 +31,19 @@ import (
 )
 
 var unary = map[string]func(float64) float64{
-	"exp": expPure, "exp2": math.Exp2, "expm1": math.Expm1,
-	"log": logPure, "log2": math.Log2, "log10": math.Log10, "log1p": math.Log1p,
-	"sin": math.Sin, "cos": math.Cos, "tan": math.Tan,
-	"asin": math.Asin, "acos": math.Acos, "atan": math.Atan,
-	"sinh": math.Sinh, "cosh": math.Cosh, "tanh": math.Tanh, "cbrt": math.Cbrt,
-	"asinh": math.Asinh, "acosh": math.Acosh, "atanh": math.Atanh,
-	"erf": math.Erf, "erfc": math.Erfc, "erfinv": math.Erfinv, "erfcinv": math.Erfcinv,
-	"gamma": math.Gamma,
+	"exp": portable.Exp, "exp2": portable.Exp2, "expm1": portable.Expm1,
+	"log": portable.Log, "log2": portable.Log2, "log10": portable.Log10, "log1p": portable.Log1p,
+	"sin": portable.Sin, "cos": portable.Cos, "tan": portable.Tan,
+	"asin": portable.Asin, "acos": portable.Acos, "atan": portable.Atan,
+	"sinh": portable.Sinh, "cosh": portable.Cosh, "tanh": portable.Tanh, "cbrt": portable.Cbrt,
+	"asinh": portable.Asinh, "acosh": portable.Acosh, "atanh": portable.Atanh,
+	"erf": portable.Erf, "erfc": portable.Erfc, "erfinv": portable.Erfinv, "erfcinv": portable.Erfcinv,
+	"gamma": portable.Gamma,
 }
 
 var binaryFns = map[string]func(float64, float64) float64{
-	"pow": math.Pow, "atan2": math.Atan2, "hypot": math.Hypot,
-	"mod": math.Mod, "remainder": math.Remainder,
+	"pow": portable.Pow, "atan2": portable.Atan2, "hypot": portable.Hypot,
+	"mod": portable.Mod, "remainder": portable.Remainder,
 }
 
 func want(kind string, in []byte) (string, bool) {

@@ -4032,3 +4032,13 @@ test "frexp and ldexp: Go's bits at the exponent edges (normal, subnormal, -1022
   expect(is_nan(frexp(nan()).0)) == true
   expect(is_nan(ldexp(nan(), 4))) == true
 }
+
+test "exp and pow are Go's portable exp.go and pow.go, not its assembly (task #2200)" {
+  // Go 1.26.11's portable algorithms (internal/goref/math/portable): Go's
+  // math.Pow on arm64 and amd64 calls its assembly Exp, which fuses
+  // c = r - t*p and answers 0x40a8754b01a0a384 and 0x3ff4ef06a864b86f
+  // here; std keeps the portable bits on every CPU (decision #888)
+  // (y is 0xc027397829cbc14e, the bits of a negative Float)
+  expect(bits(exp(rt.float_from_bits(0x3fd1338cc5ba2a28)))) == 0x3ff4ef06a864b870
+  expect(bits(pow(rt.float_from_bits(0x3fe000000001b7b4), rt.float_from_bits(-4600645306075594418)))) == 0x40a8754b01a0a383
+}
