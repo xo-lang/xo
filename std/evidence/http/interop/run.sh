@@ -4,9 +4,10 @@
 # XO_CLI set. Two real peers and one property:
 #
 #  1. the real library: std/http's HTTP/1.1 reader checked against Go's
-#     net/http through internal/goref/http by four property tests in
+#     net/http through internal/goref/http by five property tests in
 #     std/native/llrt/http1_test.xo (generated and mutated requests,
-#     responses, and both field blocks). std/http is a library, not a peer
+#     responses, both field blocks, and chunked bodies and trailers).
+#     std/http is a library, not a peer
 #     of an external implementation: the parser is the operation Go's
 #     package answers.
 #  2. the real peer over TLS through a proxy (task #2091, ds-2's #2087 step
@@ -35,7 +36,7 @@ trap cleanup EXIT
 
 # --- 1. the reader's property tests against Go's net/http ------------------
 n=0
-for t in "HTTP/1.1 request parsing" "HTTP/1.1 response parsing" "request head fields" "response head fields"; do
+for t in "HTTP/1.1 request parsing" "HTTP/1.1 response parsing" "request head fields" "response head fields" "chunked bodies and trailers"; do
   out=$("$XO_CLI" test --std-module=native/llrt/http1 --fuzz="$t" --cases=20000 --ref 2>&1)
   rc=$?
   echo "$out" | tail -12
@@ -46,7 +47,7 @@ for t in "HTTP/1.1 request parsing" "HTTP/1.1 response parsing" "request head fi
 done
 v=$(cd internal/goref/http && go env GOVERSION)
 [ -n "$v" ] || { echo "interop: no Go version"; exit 1; }
-echo "measure: Go's net/http ${v} through internal/goref/http: 20,000 generated cases of each of ${n} reference properties (HTTP/1.1 requests, responses and both head field blocks), every answer matched"
+echo "measure: Go's net/http ${v} through internal/goref/http: 20,000 generated cases of each of ${n} reference properties (HTTP/1.1 requests, responses, both head field blocks, and chunked bodies and trailers), every answer matched"
 
 # --- 2. the https-proxy chain, Go client and Xo client ---------------------
 # peer.go.txt is the Go side (std library only, built here so the row never

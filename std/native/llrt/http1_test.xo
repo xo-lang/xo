@@ -244,6 +244,21 @@ fn h1_request_answer(msg: Bytes) -> Str {
   "ok m=${h.method} t=${h.target} p=${h.major}.${h.minor} host=${h.host} clen=${h.clen} chunked=${h1_bit(h.chunked)} close=${h1_bit(h.close)} h=${h1_pairs_text(h.headers)} body=${h1_hex(body)} tr=${tr}"
 }
 
+/// The goref's chunkbody answer for a raw chunked body block, rendered as
+/// internal/goref/http's renderChunkBody reads it through ReadRequest and
+/// ReadAll: "bad", or "ok body=HEX tr=NAME=HEX|...".
+fn h1_chunkbody_answer(b: Bytes) -> Str {
+  let s = match b.to_str() {
+    Some(v) => v
+    None => return "bad"
+  }
+  let c = chunked(s, true)
+  if c.res != HB_OK {
+    return "bad"
+  }
+  "ok body=${h1_hex(c.body)} tr=${h1_pairs_text(c.trailers)}"
+}
+
 // The fixed messages the probe and the unit rows use: accepted and
 // rejected requests, bodies by Content-Length and chunked, trailers,
 // duplicated Content-Length, Content-Length with Transfer-Encoding, a
@@ -395,6 +410,39 @@ fn h1_gen_chunked_bad(g: testing.Gen) -> Str {
     "5\r\nhello"
   } else {
     "5\r\nhello\r\n0\r\nX-T"
+  }
+}
+
+/// A chunked body block for the goref's chunkbody kind: a valid body, the
+/// malformed shapes Go's net/http chunked reader tests (bad size, missing
+/// CRLF after data, an oversized size line, a size overflow, an invalid
+/// trailer, a missing final CRLF), or a mutation of a valid body. The
+/// reader smuggling surface is malformed framing, so most draws are
+/// malformed.
+fn h1_gen_chunkbody(g: testing.Gen) -> Str {
+  let k = g.int_in(0, 9)
+  if k <= 2 {
+    h1_gen_chunked(g)
+  } else if k == 3 {
+    h1_gen_chunked_bad(g)
+  } else if k == 4 {
+    "a".repeat(5000) + "\r\nhello\r\n0\r\n\r\n"
+  } else if k == 5 {
+    "5\r\nhello0\r\n\r\n"
+  } else if k == 6 {
+    h1_pick(g, ["FFFFFFFFFFFFFFFF", "-1", "+5", "0x10", "5 x"]) + "\r\nhello\r\n0\r\n\r\n"
+  } else if k == 7 {
+    // Trailer shapes: an empty value, a repeated name (Go joins the values
+    // with ", ") and a line with no colon. A trailer name that is not an
+    // HTTP token, or one the spec forbids (Host, Content-Length and the
+    // rest of Go's list), is dropped by std on receive (spec/std.md's
+    // trailer rule) where Go's trailer map keeps it: a deliberate
+    // divergence, so neither is drawn.
+    "5\r\nhello\r\n0\r\n" + h1_pick(g, ["X-T: v\r\nX-T: w", "X-T: ", "X-T\r\nX-U: v", "X-T: v\r\nX-U: w\r\nX-V: z"]) + "\r\n\r\n"
+  } else if k == 8 {
+    "5\r\nhello\r\n0\r\n"
+  } else {
+    h1_mutate(g, h1_gen_chunked(g))
   }
 }
 
@@ -574,6 +622,18 @@ test "std/http's HTTP/1.1 request parsing agrees with Go's net/http on generated
   testing.reference("http")
   let msg = h1_request_gen(g)
   g.expect("request", msg, h1_request_answer(msg))
+}
+
+// The goref's chunkbody kind had no caller (task #2244, lead #1640): the
+// request property answered chunked bodies only inside a whole message.
+// This asks Go's net/http chunked reader through ReadAll directly, on
+// valid bodies and on the malformed framing Go's chunked reader tests
+// (bad and oversized sizes, a missing CRLF after data, an invalid trailer,
+// a missing final CRLF), which request smuggling turns on.
+test "std/http's chunked bodies and trailers read as Go's net/http (reference internal/goref/http chunkbody)" for g: testing.Gen {
+  testing.reference("http")
+  let body = h1_gen_chunkbody(g)
+  g.expect("chunkbody", body.bytes(), h1_chunkbody_answer(body.bytes()))
 }
 
 /// Whether Go reads a body for a response of this status: every status but
