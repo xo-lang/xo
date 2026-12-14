@@ -340,6 +340,48 @@ fn expand(fields: Map[Str, Debug]) -> (Map[Str, Str], Map[Str, log.Value]) {
   (fs, vs)
 }
 
+/// The JSON text of s as log/slog's JSONHandler writes it (task #2188).
+/// slog has its own escaper (internal/json) rather than encoding/json's, and
+/// the two differ: encoding/json letter-escapes a backspace and a form feed
+/// as \b and \f (Go 1.22+), while slog writes \u0008 and \u000c. std/json
+/// keeps encoding/json's rule, so this is std/log's own and must not be
+/// shared back into it.
+fn json_str(acc: Str, s: Str) -> Str {
+  var line = acc + "\""
+  for r in s.runes() {
+    let c = Int(r)
+    if c == 34 {
+      line = line + "\\\""
+    } else if c == 92 {
+      line = line + "\\\\"
+    } else if c == 10 {
+      line = line + "\\n"
+    } else if c == 13 {
+      line = line + "\\r"
+    } else if c == 9 {
+      line = line + "\\t"
+    } else if c < 32 || c == 0x2028 || c == 0x2029 {
+      line = line + "\\u" + json_hex4(c)
+    } else {
+      line = line + "${r}"
+    }
+  }
+  line + "\""
+}
+
+/// c as exactly four lowercase hex digits, slog's \u00XX form.
+fn json_hex4(c: Int) -> Str {
+  let digits = "0123456789abcdef"
+  var out = ""
+  var v = c
+  for _ in 0..4 {
+    let d = v & 15
+    out = digits[d..d + 1] + out
+    v = v.shr_logical(4)
+  }
+  out
+}
+
 /// A Time as encoding/json and log/slog's JSONHandler write it: an
 /// RFC 3339 string with the nanoseconds' trailing zeros removed
 /// (time.RFC3339Nano), in UTC (task #1437).
@@ -373,7 +415,9 @@ fn json_value(v: log.Value) -> Str {
       }
       json_obj(es)
     }
-    _ => rtjson.json_enc("", value_text(v))
+    // a string (and a LogValuer's text) takes std/log's slog-shaped
+    // escape, not std/json's, which differs on \b and \f (task #2188)
+    _ => json_str("", value_text(v))
   }
 }
 
@@ -386,7 +430,7 @@ fn json_seq(es: List[(Str, Str)]) -> Str {
     if i > 0 {
       line = line + ","
     }
-    line = rtjson.json_enc(line, k) + ":" + j
+    line = json_str(line, k) + ":" + j
   }
   line + "}"
 }
@@ -415,7 +459,7 @@ fn json_obj(es: List[(Str, Str)]) -> Str {
     if i > 0 {
       line = line + ","
     }
-    line = rtjson.json_enc(line, k) + ":" + vals[i]
+    line = json_str(line, k) + ":" + vals[i]
   }
   line + "}"
 }
@@ -645,8 +689,8 @@ fn format_json(level: Int, msg: Str, vs: Map[Str, log.Value], from: Str) -> Str 
   // about 60 bytes)
   var line = rt.rs_with_cap(128 + msg.len()) + "{\"time\":"
   line = rtjson.json_enc(line, logstate.now(true)) + ",\"level\":"
-  line = rtjson.json_enc(line, level_name(level)) + ",\"msg\":"
-  line = rtjson.json_enc(line, msg)
+  line = json_str(line, level_name(level)) + ",\"msg\":"
+  line = json_str(line, msg)
   // every field after them, one named time, level or msg a second key
   // as log/slog's JSONHandler writes it (task #1962)
   for (k, v) in vs {
@@ -657,7 +701,7 @@ fn format_json(level: Int, msg: Str, vs: Map[Str, log.Value], from: Str) -> Str 
     line = json_value_to(line, v)
   }
   if from != "" {
-    line = rtjson.json_enc(line + ",\"module\":", from)
+    line = json_str(line + ",\"module\":", from)
   }
   line + "}"
 }
@@ -728,13 +772,13 @@ fn format_json_fields(level: Int, msg: Str, fields: Map[Str, Debug], from: Str) 
     if g >= 0 {
       line = json_value_to(line, vals[g])
     } else if g == -1 {
-      line = rtjson.json_enc(line, level_name(level))
+      line = json_str(line, level_name(level))
     } else if g == -2 {
-      line = rtjson.json_enc(line, msg)
+      line = json_str(line, msg)
     } else if g == -3 {
       line = rtjson.json_enc(line, logstate.now(true))
     } else {
-      line = rtjson.json_enc(line, from)
+      line = json_str(line, from)
     }
   }
   Some(line + "}")
@@ -750,7 +794,7 @@ fn json_value_to(acc: Str, v: log.Value) -> Str {
     log.Value.Time(t) => acc + json_time(t)
     log.Value.Dur(d) => rtjson.json_enc(acc, d.nanos())
     log.Value.Group(_) => acc + json_value(v)
-    log.Value.Str(s) => rtjson.json_enc(acc, s)
+    log.Value.Str(s) => json_str(acc, s)
     _ => rtjson.json_enc(acc, value_text(v))
   }
 }
@@ -1188,7 +1232,7 @@ fn render_b(json: Bool, r: log.Record, b: Builtins) -> Str {
       all.push(("time", b.time.map(json_value) ?? json_time(r.time)))
     }
     if !b.drop_level {
-      all.push(("level", b.level.map(json_value) ?? rtjson.json_enc("", level_name(level))))
+      all.push(("level", b.level.map(json_value) ?? json_str("", level_name(level))))
     }
     if let Some(src) = r.source {
       if !b.drop_source {
@@ -1196,13 +1240,13 @@ fn render_b(json: Bool, r: log.Record, b: Builtins) -> Str {
       }
     }
     if !b.drop_msg {
-      all.push(("msg", b.msg.map(json_value) ?? rtjson.json_enc("", r.msg)))
+      all.push(("msg", b.msg.map(json_value) ?? json_str("", r.msg)))
     }
     for e in es {
       all.push(e)
     }
     if r.module != "" {
-      all.push(("module", rtjson.json_enc("", r.module)))
+      all.push(("module", json_str("", r.module)))
     }
     return json_seq(all)
   }

@@ -1,3 +1,5 @@
+use std/json
+
 /// A JSON record with its time as T.
 fn time_t(line: Str) -> Str {
   match line.cut("\"time\":\"") {
@@ -615,4 +617,27 @@ test "replace sees each of a logger's fields, a name in with and the call twice 
     out.push(time_t(l))
   }
   expect(out) == ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"m\",\"z\":1,\"z\":2,\"b\":\"x\"}", "{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"plain\",\"z\":3}"]
+}
+
+test "a JSON string escapes a backspace and a form feed as \\u0008 and \\u000c, as log/slog's JSONHandler writes them (task #2188)" {
+  // slog has its own escaper, not encoding/json's: encoding/json letter-
+  // escapes these since Go 1.22 ("a\bc\f"), slog writes \u0008 and \u000c.
+  // std/json keeps encoding/json's rule; only std/log follows slog.
+  let got = json_lines(fn() {
+    info("a\u{8}c\u{c}", {})
+  })
+  expect(got) == ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"a\\u0008c\\u000c\"}"]
+  // a field's string too, not only the message
+  let f = json_lines(fn() {
+    info("m", {"k": "a\u{8}"})
+  })
+  expect(f) == ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"m\",\"k\":\"a\\u0008\"}"]
+}
+
+test "std/json keeps encoding/json's \\b and \\f, unlike std/log (task #2188)" {
+  // The two escapers differ on purpose: encoding/json letter-escapes a
+  // backspace and a form feed (Go 1.22+), slog writes \u0008 and \u000c.
+  // This pins the std/json side so a future "fix" cannot copy std/log's
+  // rule into the shared encoder.
+  expect(json.encode("a\u{8}b\u{c}d").to_hex()) == "22615c62625c666422"
 }

@@ -1,5 +1,14 @@
 # std/log changes
 
+## 2026-12-14: fix: a JSON string escapes a backspace and a form feed as \u0008 and \u000c, as log/slog writes them (task #2188)
+
+- Kind: fix (task #2188; found by routing std/testing's std/log fuzz property's JSON half through internal/goref/log, xw #1314/#1315)
+- Before: `log.info("a\bc")` wrote `{"msg":"a\bc"}`; a backspace and a form feed were letter-escaped
+- After: `{"msg":"a\u0008c"}`. slog has its own escaper (internal/json), not `encoding/json`'s, and they differ: `encoding/json` letter-escapes `\b` and `\f` since Go 1.22, slog writes `\u0008` and `\u000c`. `std/log` now has its own `json_str`/`json_hex4` for every string it writes (message, keys, and a field's string value); **`std/json` keeps `encoding/json`'s rule** and is untouched
+- Test: std/log_test.xo "a JSON string escapes a backspace and a form feed as \u0008 and \u000c, as log/slog's JSONHandler writes them (task #2188)" (fails at the base); the std/log fuzz property in std/testing_test.xo now compares its JSON half against Go (internal/goref/log) instead of an Xo model that shared the same wrong rule
+- Shipped in: not yet released
+
+
 ## 2026-12-11: fix: a key in both a logger's with and the call is written twice, as log/slog writes it (task #1980)
 
 - Kind: fix (task #1980; found in #1962's logfuzz rewrite; owner answer to ask #844, xw #849)
