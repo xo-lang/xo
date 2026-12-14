@@ -1,7 +1,7 @@
 kind: perf
 module: idna
 result: pass
-commit: 843935844
+commit: eb049482f
 source: 434b231ceb57e7a7f739eae46864dca522c812bab6c1107c28408902363df10f
 date: 2026-12-14
 host: linux/amd64 host
