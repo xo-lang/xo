@@ -1,5 +1,27 @@
 # std/bufio changes
 
+## 2026-12-14: test: the chunking and scanner properties ask Go, not an Xo model (task #2239)
+
+- Kind: test
+- Commit: this commit
+- Found by: ds-1's #2234 method over ds-3's #2177 oracle audit: the
+  chunking property built its want with the Xo model bf_want/BfModel, and
+  internal/goref/bufio's ops kind (L/U/E/P/R) and scan kind had no
+  g.expect caller.
+- Go reference: bufio.Reader and bufio.Scanner (go1.26.11) through
+  internal/goref/bufio's new chunkops and chunkscan kinds, which take the
+  source's chunk sizes (std's BfFake) and answer neutral tokens.
+- Test: std/bufio_test.xo's two properties, 2000 cases each against Go on
+  arm64: chunkops over the range both readers share (a read first, peek
+  within the 4096 byte buffer, a short peek compares its bytes not Go's
+  io.EOF), chunkscan over the scanner rows. bf_want/BfModel are deleted;
+  the model had compared Xo with Xo.
+- Not changed, and why: peek past the buffer (Go's ErrBufferFull where
+  this module joins chunks) and the end-of-stream peek (Go's io.EOF where
+  std's TestPeek is "the end reads empty, not an error") are documented
+  deviations; the properties stay in the range both share, as test 455
+  (bg_ops) already did.
+
 ## 2026-12-08: fix: Writer.read_from stops on 100 empty reads with Go's no-progress error (task #1777)
 
 - Kind: fix

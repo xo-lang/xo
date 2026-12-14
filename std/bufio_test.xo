@@ -56,175 +56,54 @@ fn bf_got(data: Bytes, sizes: List[Int], ops: List[(Int, Int)]) -> List[Str] use
   var r = reader(BfFake{st: Mutex[BfChunks].new(BfChunks{data: data, sizes: sizes})})
   var out: List[Str] = []
   for (kind, n) in ops {
-    if kind == 0 {
+    out.push(if kind == 0 {
       match r.read_line() {
-        Ok(Some(s)) => out.push("s:" + bf_hex(s.bytes()))
-        Ok(None) => out.push("none")
-        Err(e) => out.push("err " + e.display())
+        Ok(Some(s)) => "d" + bf_hex(s.bytes())
+        Ok(None) => "n"
+        Err(_) => "err"
       }
     } else if kind == 1 {
       match r.read_until(UInt8(n)) {
-        Ok(Some(b)) => out.push("b:" + bf_hex(b))
-        Ok(None) => out.push("none")
-        Err(e) => out.push("err " + e.display())
+        Ok(Some(b)) => "d" + bf_hex(b)
+        Ok(None) => "n"
+        Err(_) => "err"
       }
     } else if kind == 2 {
       match r.read_exact(n) {
-        Ok(b) => out.push("b:" + bf_hex(b))
-        Err(_) => out.push("eof")
+        Ok(b) => "d" + bf_hex(b)
+        Err(_) => "eof"
       }
     } else if kind == 3 {
       match r.peek(n) {
-        Ok(b) => out.push("b:" + bf_hex(b))
-        Err(e) => out.push("err " + e.display())
+        Ok(b) => "d" + bf_hex(b)
+        Err(_) => "err"
       }
     } else {
       match r.read(n) {
-        Ok(Some(b)) => out.push("b:" + bf_hex(b))
-        Ok(None) => out.push("none")
-        Err(e) => out.push("err " + e.display())
+        Ok(Some(b)) => "d" + bf_hex(b)
+        Ok(None) => "n"
+        Err(_) => "err"
       }
-    }
+    })
   }
   out
 }
 
-/// Go's bufio.Reader over the chunks, by positions: data[r..w] is
-/// buffered, w is where the source is, eof an end a fill recorded.
-struct BfModel {
-  data: Bytes
-  sizes: List[Int]
-  k: Int = 0
-  r: Int = 0
-  w: Int = 0
-  eof: Bool = false
-}
-
-/// One source read into the buffer: a chunk, or the end recorded.
-fn (var m: BfModel) fill() -> Int {
-  if m.w >= m.data.len() {
-    m.eof = true
-    return 0
-  }
-  let n = m.sizes[m.k % m.sizes.len()].min(m.data.len() - m.w)
-  m.k += 1
-  m.w += n
-  n
-}
-
-/// readErr: the recorded end, cleared as it is reported.
-fn (var m: BfModel) take_eof() -> Bool {
-  let e = m.eof
-  m.eof = false
-  e
-}
-
-/// ReadBytes(d): through d, or at the end the rest (None for nothing).
-fn (var m: BfModel) through(d: Int) -> Bytes? {
-  var i = m.r
-  while {
-    while i < m.w {
-      if Int(m.data[i]) == d {
-        let out = m.data[m.r..i + 1]
-        m.r = i + 1
-        return Some(out)
-      }
-      i += 1
-    }
-    if m.eof {
-      let _ = m.take_eof()
-      let out = m.data[m.r..m.w]
-      m.r = m.w
-      return if out.len() == 0 { None } else { Some(out) }
-    }
-    let _ = m.fill()
-  }
-}
-
-/// Read(p) of n bytes: the buffered bytes, or one chunk; None when the
-/// read reports an end.
-fn (var m: BfModel) read(n: Int) -> Bytes? {
-  if n == 0 {
-    if m.w > m.r || !m.take_eof() {
-      return Some(b"")
-    }
-    return None
-  }
-  if m.r == m.w {
-    if m.take_eof() {
-      return None
-    }
-    if m.fill() == 0 {
-      let _ = m.take_eof()
-      return None
-    }
-  }
-  let c = n.min(m.w - m.r)
-  let out = m.data[m.r..m.r + c]
-  m.r += c
-  Some(out)
-}
-
-fn (var m: BfModel) answer(kind: Int, n: Int) -> Str {
-  if kind == 0 || kind == 1 {
-    match m.through(if kind == 0 { 10 } else { n }) {
-      None => "none"
-      Some(b) => {
-        if kind == 1 {
-          return "b:" + bf_hex(b)
-        }
-        var e = b.len()
-        if e > 0 && b[e - 1] == 10 {
-          e -= 1
-          if e > 0 && b[e - 1] == 13 {
-            e -= 1
-          }
-        }
-        "s:" + bf_hex(b[0..e].to_str_lossy().bytes())
-      }
-    }
-  } else if kind == 2 {
-    // io.ReadFull: Read until n bytes or an end; what was read is gone
-    var got = 0
-    while got < n {
-      match m.read(n - got) {
-        Some(b) => got += b.len()
-        None => return "eof"
-      }
-    }
-    "b:" + bf_hex(m.data[m.r - n..m.r])
-  } else if kind == 3 {
-    while m.w - m.r < n && !m.eof {
-      let _ = m.fill()
-    }
-    if m.w - m.r < n {
-      let _ = m.take_eof()
-    }
-    "b:" + bf_hex(m.data[m.r..m.r + n.min(m.w - m.r)])
-  } else {
-    match m.read(n) {
-      Some(b) => "b:" + bf_hex(b)
-      None => "none"
-    }
-  }
-}
-
-fn bf_want(data: Bytes, sizes: List[Int], ops: List[(Int, Int)]) -> List[Str] {
-  var m = BfModel{data: data, sizes: sizes}
-  var out: List[Str] = []
-  for (kind, n) in ops {
-    out.push(m.answer(kind, n))
-  }
-  out
-}
 
 // TestBufioFuzz's cases: 0 to 60 bytes of delimiters, \r, a bad byte and
 // é (a tenth of the time up to 9,000, past the 4,096 byte buffer), a cut
 // UTF-8 sequence at the front when the size is 7 mod 13, chunks of 1 to 9
 // bytes (or up to 4,096 for the long data), and 4 to 40 operations:
 // read_line, read_until a delimiter, read_exact, peek and read of 0 to 14
-// bytes (up to 5,000 for the long data).
-test "std/bufio's Reader answers as Go's bufio.Reader on every chunking" for g: testing.Gen {
+// bytes (up to 5,000 for the long data). The answers are Go's through
+// internal/goref/bufio's chunkops, over the ops both readers share: a read
+// is the first op (Go fills only its buffer's free part where this module
+// joins a whole chunk), peek is within the buffer (Go's Peek refuses n
+// past it, this module joins chunks), and a peek cut short by the end
+// compares its bytes, not Go's io.EOF (std/bufio's TestPeek case is "the
+// end reads empty, not an error").
+test "std/bufio's Reader answers as Go's bufio.Reader over the ops both share" for g: testing.Gen {
+  testing.reference("bufio")
   let alphabet: List[UInt8] = [97, 98, 44, 10, 13, 32, 120, 255, 195, 169]
   let long = g.chance(10)
   let size = if long { g.int_in(0, 9000) } else { g.int_in(0, 60) }
@@ -250,19 +129,27 @@ test "std/bufio's Reader answers as Go's bufio.Reader on every chunking" for g: 
   let max_n = if long { 5000 } else { 14 }
   var ops: List[(Int, Int)] = []
   for _ in 0..g.int_in(4, 40) {
-    let kind = g.int_in(0, 4)
-    ops.push((kind, if kind == 1 { g.pick([44, 10, 120, 32, 255]) } else if kind == 0 { 0 } else { g.int_in(0, max_n) }))
+    var kind = g.int_in(0, 4)
+    // a read answers what is buffered: Go fills only the free part of its
+    // buffer where this module joins a whole chunk, so the amounts after a
+    // peek can differ and a read is the first op on a fresh reader only,
+    // as test 455's bg_ops keeps it (task #1365)
+    if kind == 4 && !ops.is_empty() {
+      kind = 3
+    }
+    // Go's Peek refuses n past the buffer and this module joins chunks, so
+    // the shared range is n at most the reader's size (4096), as test
+    // 455's bg_ops keeps it (task #1365)
+    ops.push((kind, if kind == 1 { g.pick([44, 10, 120, 32, 255]) } else if kind == 0 { 0 } else if kind == 3 { g.int_in(0, max_n).min(4096) } else { g.int_in(0, max_n) }))
   }
   let got = bf_got(data, sizes, ops)
-  let want = bf_want(data, sizes, ops)
-  var i = 0
-  while i < got.len() && i < want.len() && got[i] == want[i] {
-    i += 1
-  }
-  let at = "${data.len()} bytes, chunks ${sizes.debug()}, ops ${ops[0..(i + 1).min(ops.len())].debug()}"
-  let g1 = if i < got.len() { got[i] } else { "(none)" }
-  let w1 = if i < want.len() { want[i] } else { "(none)" }
-  expect("${at}: ${g1[0..g1.len().min(80)]}") == "${at}: ${w1[0..w1.len().min(80)]}"
+  let sizes_text = sizes.map(fn(x) { "${x}" }).join(",")
+  let ops_text = ops.map(fn(p) {
+    let (k, n) = p
+    if k == 0 { "L" } else if k == 1 { "U${n}" } else if k == 2 { "E${n}" } else if k == 3 { "P${n}" } else { "R${n}" }
+  }).join(",")
+  let input = "${sizes_text}:${ops_text}:".bytes() + data
+  g.expect("chunkops", input, ("ok " + got.join(";")).bytes().to_hex())
 }
 
 // The four cases below are Go's bufio_test.go, which the frozen corpus and
@@ -526,23 +413,52 @@ fn bf_scan(data: Str, split: Split, max: Int, chunk: Int) -> List[Str] uses net 
   out
 }
 
-test "as Go's bufio Scanner: lines, words, runes, bytes and a custom split" uses (net) {
-  expect(bf_scan("a\nbb\r\n\nccc", Split.Lines, 1048576, 3)) == ["61", "6262", "", "636363"]
-  expect(bf_scan("  one\ttwo\n three ", Split.Words, 1048576, 4)) == ["6f6e65", "74776f", "7468726565"]
-  // Go's ScanRunes waits for the rest of a rune the chunk cut, so the
-  // chunk size does not change the tokens
-  expect(bf_scan("héllo", Split.Runes, 1048576, 2)) == ["68", "c3a9", "6c", "6c", "6f"]
-  expect(bf_scan("héllo", Split.Runes, 1048576, 4)) == ["68", "c3a9", "6c", "6c", "6f"]
-  // a byte that is not UTF-8 is one U+FFFD (the corpus's scanTests row
-  // holds Go's \x81, which an Xo Str cannot)
-  expect(bf_scan("ab", Split.Bytes, 1048576, 1)) == ["61", "62"]
-  expect(bf_scan("1,2,3", Split.Custom(bf_comma), 1048576, 2)) == ["31", "32", "33"]
-  expect(bf_scan("1,2,3,", Split.Custom(bf_comma), 1048576, 2)) == ["31", "32", "33", ""]
-  // a line past max_token: TooLong, as Go's MaxTokenSize (the delimiter
-  // counts, so 8 bytes hold 7 and a newline)
-  expect(bf_scan("123456789\n", Split.Lines, 8, 4)) == ["err bufio: record too long"]
-  expect(bf_scan("12345678\n", Split.Lines, 9, 4)) == ["3132333435363738"]
-  expect(bf_scan("1234567\n", Split.Lines, 8, 4)) == ["31323334353637"]
+fn bf_split_name(split: Split) -> Str {
+  match split {
+    Split.Lines => "lines"
+    Split.Words => "words"
+    Split.Runes => "runes"
+    Split.Bytes => "bytes"
+    // bf_comma is scan_test.go's commaSplit, the goref's final form "f<hex>"
+    Split.Custom(_) => "f2c"
+  }
+}
+
+// Go's bufio Scanner over the chunked stream: each row a split, its max
+// token and the source's chunk size, answered by internal/goref/bufio's
+// chunkscan (token bytes, and whether the Scanner erred).
+test "as Go's bufio Scanner: lines, words, runes, bytes and a custom split" for g: testing.Gen uses (net) {
+  testing.reference("bufio")
+  let rows: List[(Str, Split, Int, Int)] = [
+    ("a\nbb\r\n\nccc", Split.Lines, 1048576, 3),
+    ("  one\ttwo\n three ", Split.Words, 1048576, 4),
+    // Go's ScanRunes waits for the rest of a rune the chunk cut, so the
+    // chunk size does not change the tokens
+    ("héllo", Split.Runes, 1048576, 2),
+    ("héllo", Split.Runes, 1048576, 4),
+    ("ab", Split.Bytes, 1048576, 1),
+    ("1,2,3", Split.Custom(bf_comma), 1048576, 2),
+    ("1,2,3,", Split.Custom(bf_comma), 1048576, 2),
+    // a line past max_token: TooLong, as Go's MaxTokenSize (the delimiter
+    // counts, so 8 bytes hold 7 and a newline)
+    ("123456789\n", Split.Lines, 8, 4),
+    ("12345678\n", Split.Lines, 9, 4),
+    ("1234567\n", Split.Lines, 8, 4),
+  ]
+  for (data, split, max, chunk) in rows {
+    var hexes: List[Str] = []
+    var err = false
+    for t in bf_scan(data, split, max, chunk) {
+      if t.starts_with("err ") {
+        err = true
+      } else {
+        hexes.push(t)
+      }
+    }
+    let want = "ok " + hexes.join(";") + (if err { "!" } else { "" })
+    let input = "${max}:${bf_split_name(split)}:${chunk}:".bytes() + data.bytes()
+    g.expect("chunkscan", input, want.bytes().to_hex())
+  }
 }
 
 // ---------------------------------------------------------------------------

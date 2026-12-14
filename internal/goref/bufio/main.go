@@ -17,6 +17,14 @@
 // for data ("d" for none), "n" for the end, "eeof" and "efull". The scan
 // kind's answer adds "!<error text>" when the Scanner erred and "&<hex>"
 // of Text() of the last token (lossy, as std's Scanner.text).
+//
+// KIND "chunkops" is `SIZES:OPS:DATA`: SIZES a comma list of the source's
+// chunk sizes (std/bufio's BfFake, 0 an empty read), OPS as above. KIND
+// "chunkscan" is `MAX:SPLIT:CHUNK:DATA`, the Scanner over a source that
+// returns CHUNK bytes a read. Both answer the neutral tokens, without Go's
+// error texts: chunkops "ok " and "d<hex>"/"n"/"eof"/"err" joined by ";",
+// chunkscan "ok " and the tokens hexed and joined by ";" with a final "!"
+// when the Scanner erred.
 package main
 
 import (
@@ -213,42 +221,15 @@ func (r *emptyThenNonEmptyReader) Read(p []byte) (int, error) {
 // scan is Go's Scanner with split over data: each token hexed, joined by
 // ";", then "!" and Go's error text when Err is not nil (too long).
 func scan(max int, split string, data []byte) string {
-	var fn bufio.SplitFunc
-	switch split {
-	case "bytes":
-		fn = bufio.ScanBytes
-	case "runes":
-		fn = bufio.ScanRunes
-	case "lines":
-		fn = bufio.ScanLines
-	case "words":
-		fn = bufio.ScanWords
-	default:
-		if len(split) < 2 || (split[0] != 'x' && split[0] != 'f') {
-			return ""
-		}
-		b, err := hex.DecodeString(split[1:])
-		if err != nil || len(b) != 1 {
-			return ""
-		}
-		d := b[0]
-		final := split[0] == 'f'
-		fn = func(data []byte, atEOF bool) (int, []byte, error) {
-			if i := bytes.IndexByte(data, d); i >= 0 {
-				return i + 1, data[:i], nil
-			}
-			if final {
-				// scan_test.go's commaSplit: the rest is the last token,
-				// an empty one included (ErrFinalToken)
-				return 0, data, bufio.ErrFinalToken
-			}
-			if atEOF && len(data) > 0 {
-				return len(data), data, nil
-			}
-			return 0, nil, nil
-		}
+	return scanReader(max, split, bytes.NewReader(data))
+}
+
+func scanReader(max int, split string, rd io.Reader) string {
+	fn := splitFunc(split)
+	if fn == nil {
+		return ""
 	}
-	s := bufio.NewScanner(bytes.NewReader(data))
+	s := bufio.NewScanner(rd)
 	s.Split(fn)
 	if max > 0 {
 		s.Buffer(make([]byte, max), max)
@@ -265,6 +246,171 @@ func scan(max int, split string, data []byte) string {
 	}
 	// Text() of the last token, lossy as std's Scanner.text
 	return a + "&" + hex.EncodeToString(lossy([]byte(last)))
+}
+
+// chunkReader is a source that returns the drawn chunk sizes in turn,
+// cycling, capped by the read's length and the data left, as std/bufio's
+// BfFake does; a 0 size is an empty read.
+type chunkReader struct {
+	data  []byte
+	sizes []int
+	k     int
+	pos   int
+}
+
+func (c *chunkReader) Read(p []byte) (int, error) {
+	if c.pos >= len(c.data) || len(c.sizes) == 0 {
+		return 0, io.EOF
+	}
+	n := c.sizes[c.k%len(c.sizes)]
+	c.k++
+	if n > len(p) {
+		n = len(p)
+	}
+	if n > len(c.data)-c.pos {
+		n = len(c.data) - c.pos
+	}
+	copy(p, c.data[c.pos:c.pos+n])
+	c.pos += n
+	return n, nil
+}
+
+// chunkOps runs OPS over a bufio.Reader whose source returns the chunk
+// sizes in SIZES (std/bufio's BfFake, so the chunking is the test's), with
+// neutral tokens: "d<hex>" data, "n" the end, "eof" a short io.ReadFull,
+// "err" any other error. Same op letters as run().
+func chunkOps(sizes []int, ops []string, data []byte) string {
+	r := bufio.NewReader(&chunkReader{data: data, sizes: sizes})
+	var out []string
+	for _, op := range ops {
+		switch {
+		case op == "L":
+			s, err := r.ReadString('\n')
+			if s == "" && err == io.EOF {
+				out = append(out, "n")
+				continue
+			}
+			if err != nil && err != io.EOF {
+				out = append(out, "err")
+				continue
+			}
+			out = append(out, "d"+hex.EncodeToString([]byte(line(s))))
+		case strings.HasPrefix(op, "U"):
+			d, err := strconv.Atoi(op[1:])
+			if err != nil || d < 0 || d > 255 {
+				return ""
+			}
+			b, err := r.ReadBytes(byte(d))
+			if len(b) == 0 && err == io.EOF {
+				out = append(out, "n")
+				continue
+			}
+			if err != nil && err != io.EOF {
+				out = append(out, "err")
+				continue
+			}
+			out = append(out, "d"+hex.EncodeToString(b))
+		case strings.HasPrefix(op, "E"):
+			n, err := strconv.Atoi(op[1:])
+			if err != nil || n < 0 {
+				return ""
+			}
+			buf := make([]byte, n)
+			if _, err := io.ReadFull(r, buf); err != nil {
+				out = append(out, "eof")
+				continue
+			}
+			out = append(out, "d"+hex.EncodeToString(buf))
+		case strings.HasPrefix(op, "P"):
+			n, err := strconv.Atoi(op[1:])
+			if err != nil || n < 0 {
+				return ""
+			}
+			b, err := r.Peek(n)
+			// std/bufio's peek returns the bytes it has at the end with no
+			// error (its own TestPeek case), where Go also returns io.EOF:
+			// the bytes are what is compared here
+			if err != nil && err != io.EOF {
+				out = append(out, "err")
+				continue
+			}
+			out = append(out, "d"+hex.EncodeToString(b))
+		case strings.HasPrefix(op, "R"):
+			n, err := strconv.Atoi(op[1:])
+			if err != nil || n < 0 {
+				return ""
+			}
+			buf := make([]byte, n)
+			m, err := r.Read(buf)
+			if m == 0 && err == io.EOF {
+				out = append(out, "n")
+				continue
+			}
+			if err != nil && err != io.EOF {
+				out = append(out, "err")
+				continue
+			}
+			out = append(out, "d"+hex.EncodeToString(buf[:m]))
+		default:
+			return ""
+		}
+	}
+	return "ok " + strings.Join(out, ";")
+}
+
+// chunkScan is scan over a source that returns one chunk size (the
+// Scanner's chunking), with neutral tokens: "ok " and the tokens hexed and
+// joined by ";" and a final "!" when the Scanner erred.
+func chunkScan(max int, split string, chunk int, data []byte) string {
+	s := bufio.NewScanner(&chunkReader{data: data, sizes: []int{chunk}})
+	s.Split(splitFunc(split))
+	if max > 0 {
+		s.Buffer(make([]byte, max), max)
+	}
+	var out []string
+	for s.Scan() {
+		out = append(out, hex.EncodeToString(s.Bytes()))
+	}
+	a := "ok " + strings.Join(out, ";")
+	if s.Err() != nil {
+		a += "!"
+	}
+	return a
+}
+
+// splitFunc is the splitter SPLIT names in a scan kind's input.
+func splitFunc(split string) bufio.SplitFunc {
+	switch split {
+	case "bytes":
+		return bufio.ScanBytes
+	case "runes":
+		return bufio.ScanRunes
+	case "lines":
+		return bufio.ScanLines
+	case "words":
+		return bufio.ScanWords
+	}
+	if len(split) < 2 || (split[0] != 'x' && split[0] != 'f') {
+		return nil
+	}
+	b, err := hex.DecodeString(split[1:])
+	if err != nil || len(b) != 1 {
+		return nil
+	}
+	d := b[0]
+	final := split[0] == 'f'
+	return func(data []byte, atEOF bool) (int, []byte, error) {
+		if i := bytes.IndexByte(data, d); i >= 0 {
+			return i + 1, data[:i], nil
+		}
+		if final {
+			return 0, data, bufio.ErrFinalToken
+		}
+		if atEOF && len(data) > 0 {
+			return len(data), data, nil
+		}
+		return 0, nil, nil
+	}
 }
 
 func answer(kind string, in []byte) (string, bool) {
@@ -289,6 +435,59 @@ func answer(kind string, in []byte) (string, bool) {
 			return "", false
 		}
 		return a, true
+	}
+	if kind == "chunkops" {
+		// SIZES:OPS:DATA: SIZES a comma list of the source's chunk sizes
+		// (0 is an empty read), OPS as in ops, DATA the stream. The
+		// tokens are neutral: "d<hex>", "n", "eof", "err".
+		parts := bytes.SplitN(in, []byte(":"), 3)
+		if len(parts) != 3 {
+			return "", false
+		}
+		var sizes []int
+		for _, f := range strings.Split(string(parts[0]), ",") {
+			if f == "" {
+				continue
+			}
+			n, err := strconv.Atoi(f)
+			if err != nil || n < 0 {
+				return "", false
+			}
+			sizes = append(sizes, n)
+		}
+		if len(sizes) == 0 {
+			return "", false
+		}
+		var ops []string
+		if opstr := string(parts[1]); opstr != "" {
+			ops = strings.Split(opstr, ",")
+		}
+		a := chunkOps(sizes, ops, parts[2])
+		if a == "" {
+			return "", false
+		}
+		return a, true
+	}
+	if kind == "chunkscan" {
+		// MAX:SPLIT:CHUNK:DATA: the Scanner over a source that returns
+		// CHUNK bytes a read; neutral tokens plus a final "!" on an error
+		parts := bytes.SplitN(in, []byte(":"), 4)
+		if len(parts) != 4 {
+			return "", false
+		}
+		max, err := strconv.Atoi(string(parts[0]))
+		if err != nil || max < 0 {
+			return "", false
+		}
+		chunk, err := strconv.Atoi(string(parts[2]))
+		if err != nil || chunk < 1 {
+			return "", false
+		}
+		split := string(parts[1])
+		if splitFunc(split) == nil {
+			return "", false
+		}
+		return chunkScan(max, split, chunk, parts[3]), true
 	}
 	if kind == "partial" {
 		return partial(), true
