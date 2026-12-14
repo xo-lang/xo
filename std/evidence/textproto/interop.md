@@ -1,12 +1,12 @@
 kind: interop
 module: textproto
 result: pass
-commit: 0171c7bb9
+commit: 5bfb6c066
 source: 3ee6c206038dafad864801f91bf39b968b19e5e2a161726cd9d33bc0552b0da8
-date: 2026-12-06
+date: 2026-12-14
 host: darwin/arm64
 command: go run ./scripts/stdproven interop -host "darwin/arm64" textproto
-measure: Go's net/textproto go1.26.11 through internal/goref/textproto: 20,000 generated cases of the property test (header blocks, dot-encoded bodies and lines read and written), every answer matched, 5s
+measure: Go's net/textproto go1.26.11 through internal/goref/textproto: 20,000 generated cases of the property test (header blocks, dot-encoded bodies and lines read and written), every answer matched, 6s
 
 Interop evidence (decision 0769): std/evidence/textproto/interop/run.sh, the last 40 lines of its output.
 
