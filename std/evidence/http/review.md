@@ -2,11 +2,11 @@ kind: review
 module: http
 part: the HTTP/1.1 server and client (std/native/llrt/http1.xo, http1w.xo, hclient.xo), the HTTP/2 server and client (h2srv.xo, h2w.xo, hpack.xo, http1.xo h2_*), std/native/http.xo (router, file server, serve_content, ReverseProxy, CrossOriginProtection), std/url.xo and neturl.xo, std/multipart.xo, std/textproto.xo, std/cookiejar.xo, std/httpproxy.xo, std/idna.xo, the prelude Fs, and the Go backend's std/rt/http_net.go and caps.go
 result: pass
-commit: 2375e4b0b
-source: ad615615872e786d789e14dc7f9c4f4d4d27bbb7785371375d15d4b0fa9fef9d
-date: 2026-12-13
+commit: 354242864
+source: 9eea6fa9a645a6dd5dab4aa3753cd5d99c761e4b9deb3d26b2922b9e7f027693
+date: 2026-12-14
 host: darwin/arm64 and linux/arm64 hosts 1 and 2 (probes and tests against go1.26.1, then go1.26.11 after the toolchain bump)
-command: read the changes 391c8c3f40..2375e4b0b0 (three commits; the behavioural one is 2375e4b0b0, task #2104: an https request through an https proxy, new TLS inside TLS) against Go go1.26.11 net/http Transport (/usr/local/go/src/net/http/transport.go); the prior sweep of 56 Go advisories stands, since the files carrying them (http1.xo, http1w.xo, the HTTP/2 server) are untouched by the diff
+command: read the changes 391c8c3f40..354242864 (the three commits of the 2026-12-13 pass, the behavioural one 2375e4b0b0 task #2104, an https request through an https proxy, new TLS inside TLS; since then 047ae1de41 task #2144, test only) against Go go1.26.11 net/http Transport (/usr/local/go/src/net/http/transport.go); the prior sweep of 56 Go advisories stands, since the files carrying them (http1.xo, http1w.xo, the HTTP/2 server) are untouched by the diff
 measure: #2104 checked on its verification surface: the proxy is verified against the proxy URL host with the client roots (client_with(.., proxy_tls, roots, .., VERIFY_FULL)), the target inside the tunnel against the target name (client_nested(.., tls_host, roots, ..) -> client_conf with VERIFY_FULL, tlsio.xo:641), roots are the caller's in both layers, the tunnel offers only http/1.1 to the proxy while the target negotiates h2, and a failed proxy handshake reports as Go's "proxyconnect tcp"; no secret crosses the proxy in the clear; no finding
 
 Security review of std/http for decision 0616, by aws-43. First reader:
@@ -293,3 +293,12 @@ Re-read 2026-12-12 (advisories) at 413e4df18: the Go vulnerability database (htt
 - GO-2026-7051 (https://vuln.go.dev/GO-2026-7051, IDNA label length before conversion): affected the shared std/idna, fixed there at 291e318425 (label code points checked before encoding under the DNS length limit), with its test. Fixed in std/idna.
 - GO-2026-7052 (https://vuln.go.dev/GO-2026-7052, many trailers and the server's dedup): a received trailer section is capped at 8192 bytes and 64 fields (MAX_TRAILER_BYTES, MAX_TRAILER_COUNT, std/native/llrt/http1.xo) and merged into bounded lists, so the quadratic dedup does not exist. Not affected.
 5 new advisories, 1 fixed (in std/idna), 0 new finding here. Result: pass.
+
+Re-read 2026-12-14 at 354242864: since 2375e4b0b0 the module's only change is
+047ae1de41 (task #2144), and it changes only std/native/http_test.xo: the
+hostile server property now ends each case's connection inside the case
+(close_write, read to the client's EOF, close) and disables the client's
+idle pool, so the test world stays clean and xo test --fuzz no longer
+restarts its served binary every case. No product code, limit, header
+parser or default changes, so the findings and the advisory line above
+stand unchanged.

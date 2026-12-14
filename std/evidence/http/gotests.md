@@ -1,9 +1,9 @@
 kind: gotests
 module: http
 result: pass
-commit: 011097ecc
-source: f7f61562a083b71fd11a589f4eb551c59bb60cd3297dc2ec8e3498ccdb27408f
-date: 2026-12-13
+commit: 354242864
+source: 9eea6fa9a645a6dd5dab4aa3753cd5d99c761e4b9deb3d26b2922b9e7f027693
+date: 2026-12-14
 host: linux/arm64 host 4
 command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "linux/arm64 host 4" http
 measure: 244 cases from 5 tables of Go's tests (go1.26.11), 2 backends (arm64,llvm), 0 mismatches with Go, 1 element skipped (inputs not literals)
@@ -17,4 +17,4 @@ Go test table evidence (task #357): the inputs of these tables of Go's own tests
 - net/url url_test.go resolveReferenceTests (parse_url): 93 cases, 0 skipped
 
 - arm64: 244 cases, 0 mismatches, 1ms
-- llvm: 244 cases, 0 mismatches, 6ms
+- llvm: 244 cases, 0 mismatches, 1ms
