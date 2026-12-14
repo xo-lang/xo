@@ -612,11 +612,23 @@ pub fn keeps(k: Int, bytes: Int, size: Int, mapped: Int, peak: Int, want: Bool) 
 fn wanted(t: Int, size: Int) -> Bool {
   for i in 0..WANT_N {
     let n = rt.mem_load(t, CACHE_WANT + 8 * i, 8)
-    if n > 0 && size >= n && size <= fit_most(n) {
+    if n > 0 && size >= n && size <= want_most(n) {
       return true
     }
   }
   false
+}
+
+/// The largest mapping wanted counts for a request of need bytes: take's
+/// rounded bound (fit_most, task #2021: on linux the 8 MB join of a nest
+/// was unmapped and faulted in each round), but four times need on
+/// darwin, where a kept mapping's pages count in max RSS even advised
+/// reusable: a growing block's mapping is fit_most of its need, so every
+/// buffer gunzip's growing output freed was kept, and a 256 MB max_size
+/// peaked at 371 MB against 260 at 0.60.2 (cmd/xo TestGunzipPeakMemory,
+/// task #2161).
+fn want_most(need: Int) -> Int {
+  if target.os == TargetOs.Darwin { need.wrapping_shl(2) } else { fit_most(need) }
 }
 
 /// The largest mapping a request of need bytes takes from the cache: four

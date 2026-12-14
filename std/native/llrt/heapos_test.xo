@@ -44,7 +44,10 @@ test "a mapping a growth made for a recent need is wanted, as take would take it
   rt.mem_store(t, CACHE_WANT, need, 8)
   let grown = (4 * 8000000 + 16 + GRAIN - 1) & (0 - GRAIN)
   expect(grown == 32047104)
-  expect(wanted(t, grown))
+  // on darwin wanted keeps four times the need (task #2161: a kept
+  // mapping's pages count in max RSS there)
+  expect(wanted(t, grown) == (target.os != TargetOs.Darwin))
+  expect(wanted(t, 4 * need))
   expect(grown <= fit_most(need))
   // past the bound, and below the need: not wanted
   expect(!wanted(t, fit_most(need) + GRAIN))
