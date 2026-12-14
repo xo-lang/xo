@@ -173,8 +173,8 @@ fn rf_of(text: Str, fcond: Str) -> Str {
 test "rv_fault_tpl checks overflow and bounds without flags" {
   expect(rf_of("adds $d0, $u0, #1", "vs")) == "addi t5, $u0, 1; ?fault blt t5, $u0; mv $d0, t5"
   expect(rf_of("subs $d0, $u0, #8", "vs")) == "addi t5, $u0, -8; ?fault blt $u0, t5; mv $d0, t5"
-  expect(rf_of("adds $d0, $u0, $u1", "vs")) == "add t5, $u0, $u1; slt t6, t5, $u0; slti $d0, $u1, 0; ?fault bne t6, $d0; mv $d0, t5 (early)"
-  expect(rf_of("subs $d0, $u0, $u1", "vs")) == "sub t5, $u0, $u1; slt t6, $u0, t5; slti $d0, $u1, 0; ?fault bne t6, $d0; mv $d0, t5 (early)"
+  expect(rf_of("adds $d0, $u0, $u1", "vs")) == "add $d0, $u0, $u1; slt t6, $d0, $u0; slti t5, $u1, 0; ?fault bne t6, t5 (early)"
+  expect(rf_of("subs $d0, $u0, $u1", "vs")) == "sub $d0, $u0, $u1; slt t6, $u0, $d0; slti t5, $u1, 0; ?fault bne t6, t5 (early)"
   expect(rf_of("cmp $u0, $u1", "hs")) == "?fault bgeu $u0, $u1"
   expect(rf_of("cmp $u0, $u1, asr #63", "ne")) == "srai t6, $u1, 63; ?fault bne $u0, t6"
   expect(rf_of("cmp $u0, #0", "eq")) == "?fault beq $u0, zero"

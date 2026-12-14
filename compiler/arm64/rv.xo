@@ -2228,18 +2228,19 @@ fn rv_fault_tpl(text: Str, fcond: Str) -> (RT, Bool) {
       return (x, false)
     }
     // overflow iff (sum < a) differs from (b < 0) for an add, and
-    // (a < difference) from (b < 0) for a sub; d is a scratch register
-    // until the end (the definition is early)
+    // (a < difference) from (b < 0) for a sub. The definition is early
+    // (d is neither a nor b), so the result goes straight to d, which
+    // stays readable on the fault path's compare (task #2216: a copy
+    // through t5 cost one instruction per checked add)
     if m == "adds" {
-      x.lines.push("add t5, ${a}, ${b}")
-      x.lines.push("slt t6, t5, ${a}")
+      x.lines.push("add ${d}, ${a}, ${b}")
+      x.lines.push("slt t6, ${d}, ${a}")
     } else {
-      x.lines.push("sub t5, ${a}, ${b}")
-      x.lines.push("slt t6, ${a}, t5")
+      x.lines.push("sub ${d}, ${a}, ${b}")
+      x.lines.push("slt t6, ${a}, ${d}")
     }
-    x.lines.push("slti ${d}, ${b}, 0")
-    x.lines.push("${RV_FAULT}bne t6, ${d}")
-    x.lines.push("mv ${d}, t5")
+    x.lines.push("slti t5, ${b}, 0")
+    x.lines.push("${RV_FAULT}bne t6, t5")
     return (x, true)
   }
   if m == "cmp" {
