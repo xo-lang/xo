@@ -46,16 +46,13 @@ pub fn e4m3_bits(x: Float) -> UInt8 {
     sig = man | 4503599627370496
     field = 0
   }
-  let rem = sig & ((1 << shift) - 1)
-  let half = 1 << (shift - 1)
-  var out = (field << 3) | (sig >> shift)
-  if rem > half || (rem == half && (out & 1) == 1) {
-    out += 1
-  }
-  if out >= 0x7F {
-    out = 0x7E
-  }
-  UInt8(sign | out)
+  // round to nearest even with no branch (task #2222): adding half - 1
+  // and the kept bits' lowest bit carries exactly when the dropped bits
+  // are over half, or half with an odd result; a carry out of the
+  // mantissa steps the exponent, as it should
+  let lsb = (sig >> shift) & 1
+  let out = (field << 3) + ((sig + (1 << (shift - 1)) - 1 + lsb) >> shift)
+  UInt8.wrapping_from(sign | (if out >= 0x7F { 0x7E } else { out }))
 }
 
 /// Widens an OCP FP8 E4M3FN bit pattern to its exact `Float32` value.

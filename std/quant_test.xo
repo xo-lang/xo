@@ -195,3 +195,64 @@ test "an FP8 round trip stays linear (scaling guard: roundtrip_e4m3)" {
   })
   expect(g.or_fault("growth")) < 24.0
 }
+
+// The branchy rounding e4m3_bits had before task #2222 (compare, then add
+// one when the dropped bits are over half or half with an odd result).
+fn e4m3_bits_ref(x: Float) -> UInt8 {
+  let b = x.to_bits()
+  let sign = ((b >> 63) & 1) << 7
+  let exp = (b >> 52) & 2047
+  let man = b & 4503599627370495
+  if exp == 2047 {
+    return UInt8(sign | 0x7F)
+  }
+  if exp == 0 {
+    return UInt8(sign)
+  }
+  let e = exp - 1023
+  if e > 8 {
+    return UInt8(sign | 0x7E)
+  }
+  var shift = 49
+  var sig = man
+  var field = e + 7
+  if e < -6 {
+    shift = shift + (-6 - e)
+    if shift > 54 {
+      return UInt8(sign)
+    }
+    sig = man | 4503599627370496
+    field = 0
+  }
+  let rem = sig & ((1 << shift) - 1)
+  let half = 1 << (shift - 1)
+  var out = (field << 3) | (sig >> shift)
+  if rem > half || (rem == half && (out & 1) == 1) {
+    out += 1
+  }
+  if out >= 0x7F {
+    out = 0x7E
+  }
+  UInt8(sign | out)
+}
+
+test "e4m3_bits rounds as the compare and add form on every exponent, at ties and next to them" {
+  var bad: List[Str] = []
+  for exp in 1000..1034 {
+    // the mantissa's top 8 bits every way, with the dropped bits at 0, a
+    // tie, either side of a tie, and all ones
+    for top in 0..256 {
+      for low in [0, 1, (1 << 41) - 1, 1 << 41, (1 << 41) + 1, (1 << 42) - 1, 1 << 40, (1 << 44) + (1 << 43) - 1] {
+        for sign in [0, 1] {
+          let man = (top << 44) | (low & ((1 << 44) - 1))
+          let m = Float.from_bits((exp << 52) | man)
+          let x = if sign == 1 { -m } else { m }
+          if e4m3_bits(x) != e4m3_bits_ref(x) && bad.len() < 10 {
+            bad.push("${x}: ${e4m3_bits(x)} want ${e4m3_bits_ref(x)}")
+          }
+        }
+      }
+    }
+  }
+  expect(bad.join("; ")) == ""
+}

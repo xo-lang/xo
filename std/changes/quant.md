@@ -1,5 +1,14 @@
 # std/quant changes
 
+## 2026-12-14: perf: Float8E4M3 encoding rounds with no branch (task #2222)
+
+- Kind: perf
+- Commit: this push
+- Found by: ds-1's perf margin rows (notes/ds-1/2215-perf-margin.md): bench/perf/quant roundtrip 1.049 of Go on linux/amd64, e4m3_bits 49% of the profile at its round-to-nearest-even compare
+- Change: e4m3_bits adds half - 1 and the kept bits' lowest bit and shifts, in place of a compare and add; results unchanged
+- Measured: xo bench --ab on the linux/amd64 host, roundtrip 40, 16 rounds: wall_ms B/A 0.982 (0.945 to 0.997), better
+- Test: std/quant_test.xo "e4m3_bits rounds as the compare and add form on every exponent, at ties and next to them" (the old form as the reference)
+
 ## 2026-12-09: fix: every E5M2 NaN widens to the canonical quiet NaN (task #1841)
 
 - Fixed: `e5m2_value` (and so `to_f32`/`to_f64`) left the NaN payload in the binary32 mantissa, so bytes 0x7D and 0x7F decoded to 0x7FE00000 instead of 0x7FC00000. Every E5M2 NaN now widens to the canonical quiet NaN, as ml_dtypes 0.5.4 answers it; the sign bit is kept. The quant stress program's ml_dtypes table caught it at byte 125 (2145386496 want 2143289344). The Go-reference property ignores NaN payloads (internal/goref/quant masks them), so it had not.
