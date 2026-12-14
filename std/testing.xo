@@ -227,10 +227,25 @@ fn (s: FakeStdio) read_secret(prompt: Str) -> Str? ! IoErr uses stdio
 fn (s: FakeStdio) raw_input(on: Bool) -> Bool uses stdio
 fn (s: FakeStdio) read_bytes(max: Int) -> Bytes? ! IoErr uses stdio
 fn (s: FakeStdio) read_all_bytes() -> Bytes ! IoErr uses stdio
+/// The size set_size gave (24 rows after set_tty), None when the streams
+/// are not terminals.
+fn (s: FakeStdio) size() -> TermSize? uses stdio
+/// As Stdio's: a read waiting past it is `IoErr.Timeout` (a read waits
+/// only on an input hold_input keeps open).
+fn (s: FakeStdio) set_read_deadline(clock: Clock, t: Time?) uses (stdio, clock)
 fn (s: FakeStdio) set_input(text: Str)
 /// The streams are terminals of `width` columns (0: not terminals, the
 /// default), for code that checks `stdout_is_tty` or `width`.
 fn (s: FakeStdio) set_tty(width: Int)
+/// The streams are terminals of `rows` by `cols` (either not positive:
+/// not terminals), for code that calls `size` (task #2226). A size that
+/// changes while they are terminals sends `Signal.WindowChange` to the
+/// channels `Proc.notify` gave, as a terminal's resize does.
+fn (s: FakeStdio) set_size(rows: Int, cols: Int)
+/// Standard input stays open after the text set_input gave: a read with
+/// none left fails with `IoErr.Timeout` while a read deadline is set (at
+/// once: the virtual clock does not move), and ends the input otherwise.
+fn (s: FakeStdio) hold_input()
 /// Standard input holds these bytes (any bytes, for `read_bytes`).
 fn (s: FakeStdio) set_input_bytes(data: Bytes)
 fn (s: FakeStdio) output() -> Str

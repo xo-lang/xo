@@ -54,7 +54,16 @@ const R_TIO_SIZE = 80
 /// poll(2) and kqueue report nothing at its end of input (the last
 /// writer closed): sysread probes it with a read that does not block.
 const R_FIFO = 104
-const R_SIZE = 112
+/// The fake terminals' rows of a test binary (FakeStdio.set_size; 24
+/// after set_tty), the read deadline (Stdio.set_read_deadline: 0 none,
+/// RDL_PAST one already passed, else the timers' clock's time), and
+/// whether a test binary's input stays open after its text
+/// (FakeStdio.hold_input; task #2226).
+const R_ROWS = 112
+const R_DL = 120
+const R_HOLD = 128
+const R_SIZE = 136
+const RDL_PAST = -1
 
 /// sysread's result when nothing is available yet (wait).
 const WAIT = -1000000
@@ -111,24 +120,31 @@ fn take(n: Int, skip: Int) -> Str {
 }
 
 /// Reads what is available into the buffer, waiting on the poller when
-/// nothing is: true when the reader was canceled or a stop was requested.
-fn fill() -> Bool {
+/// nothing is: 0 when it read, saw the end or an error, 1 when the
+/// reader was canceled or a stop was requested, 2 when it would wait past
+/// the read deadline.
+fn fill() -> Int {
   let r = rec()
   if rt.mem_load(r, R_OPEN, 8) == 0 {
     rt.mem_store(r, R_OPEN, 1, 8)
     ws(rt.static_word(W_PD), open())
   }
   let t = rt.heap_large(65536)
-  var stopped = false
+  var stopped = 0
   while true {
     if stopped_now() {
-      stopped = true
+      stopped = 1
       break
     }
     let n = sysread(t, 65536, w(rt.static_word(W_PD)))
     if n == WAIT {
-      if wait(w(rt.static_word(W_PD))) {
-        stopped = true
+      let dl = rt.slot_load[Int](r, R_DL / 8, ACQUIRE)
+      if dl == RDL_PAST || (dl != 0 && poll.now() >= dl) {
+        stopped = 2
+        break
+      }
+      if wait(w(rt.static_word(W_PD)), dl) {
+        stopped = 1
         break
       }
       continue
@@ -186,7 +202,7 @@ pub fn read(all: Bool) -> (Str, Int, Str) {
   }
   if twflags.fake(TW_REAL_STDIO) {
     let (s, st) = testworld.stdin_read(if all { 1 } else { 0 }, 0)
-    return (s, st, "")
+    return (s, held(st), "")
   }
   if !turn() {
     return ("", 3, "")
@@ -213,7 +229,11 @@ pub fn read(all: Bool) -> (Str, Int, Str) {
       out = (take(k, n - k), if all || n > 0 { 0 } else { 1 }, "")
       break
     }
-    if fill() {
+    let f = fill()
+    if f == 2 {
+      out = ("", 4, "")
+    }
+    if f != 0 {
       break
     }
   }
@@ -228,7 +248,7 @@ pub fn read_bytes(max: Int) -> (Bytes, Int, Str) {
   }
   if twflags.fake(TW_REAL_STDIO) {
     let (s, st) = testworld.stdin_read(2, max)
-    return (s.bytes(), st, "")
+    return (s.bytes(), held(st), "")
   }
   if !turn() {
     return (b"", 3, "")
@@ -251,12 +271,34 @@ pub fn read_bytes(max: Int) -> (Bytes, Int, Str) {
       out = (b"", 1, "")
       break
     }
-    if fill() {
+    let f = fill()
+    if f == 2 {
+      out = (b"", 4, "")
+    }
+    if f != 0 {
       break
     }
   }
   give()
   out
+}
+
+/// A test binary's read status st: the end of input (1) of an input
+/// FakeStdio.hold_input keeps open is the read deadline's timeout (4)
+/// when one is set, as a read would wait for it (the virtual clock does
+/// not move).
+fn held(st: Int) -> Int {
+  let r = rec()
+  if st == 1 && rt.slot_load[Int](r, R_HOLD / 8, RELAXED) != 0 && rt.slot_load[Int](r, R_DL / 8, ACQUIRE) != 0 {
+    return 4
+  }
+  st
+}
+
+/// Stdio.set_read_deadline (task #2226): d ns from now when set, none
+/// otherwise; a read waiting now looks again within its 50 ms step.
+pub fn set_read_deadline(set: Bool, d: Int) {
+  rt.slot_store[Int](rec(), R_DL / 8, if !set { 0 } else if d <= 0 { RDL_PAST } else { poll.deadline(d) }, RELEASE)
 }
 
 // ---------------------------------------------------------------------------
@@ -523,11 +565,12 @@ fn deadline(d: Int) -> Int {
   sysio.mono_ns() + d
 }
 
-/// Waits up to 50 ms on the poller for input on pd: true when the reader
-/// was canceled.
-fn wait(pd: Int) -> Bool {
+/// Waits up to 50 ms on the poller for input on pd, or to the read
+/// deadline dl when it comes first: true when the reader was canceled.
+fn wait(pd: Int, dl: Int) -> Bool {
   stdio.flush()
-  poll.pd_wait(pd, false, deadline(50000000)) == poll.CANCELED
+  let step = deadline(50000000)
+  poll.pd_wait(pd, false, if dl > 0 && dl < step { dl } else { step }) == poll.CANCELED
 }
 
 /// Waits a millisecond for another reader's turn: true when the reader was
@@ -547,12 +590,38 @@ fn turn_wait() -> Bool {
 // Terminals (decision 0162). A test binary's streams are terminals only
 // after FakeStdio.set_tty, of the width it gave.
 
-/// `stdio.set_tty(width)` of a test binary.
-pub fn set_tty(width: Int) { rt.slot_store[Int](rec(), R_TTY / 8, if width > 0 { width } else { 0 }, RELAXED) }
+/// `stdio.set_tty(width)` of a test binary: terminals of 24 rows.
+pub fn set_tty(width: Int) {
+  rt.slot_store[Int](rec(), R_TTY / 8, if width > 0 { width } else { 0 }, RELAXED)
+  rt.slot_store[Int](rec(), R_ROWS / 8, if width > 0 { 24 } else { 0 }, RELAXED)
+}
 
-/// No fake terminal (a test of a batch starts so: the native prelude's
-/// llrt_test_next).
-pub fn tw_reset() { rt.slot_store[Int](rec(), R_TTY / 8, 0, RELAXED) }
+/// `stdio.set_size(rows, cols)` of a test binary (task #2226): terminals
+/// of that size, none when either is not positive; true when the size
+/// changed while they were terminals before and after (the caller sends
+/// Signal.WindowChange to its subscribers, as the terminal would).
+pub fn set_size(rows: Int, cols: Int) -> Bool {
+  let r = rec()
+  let on = rows > 0 && cols > 0
+  let was = rt.slot_load[Int](r, R_TTY / 8, RELAXED) > 0
+  let changed = rt.slot_load[Int](r, R_TTY / 8, RELAXED) != cols || rt.slot_load[Int](r, R_ROWS / 8, RELAXED) != rows
+  rt.slot_store[Int](r, R_TTY / 8, if on { cols } else { 0 }, RELAXED)
+  rt.slot_store[Int](r, R_ROWS / 8, if on { rows } else { 0 }, RELAXED)
+  was && on && changed
+}
+
+/// `stdio.hold_input()` of a test binary (task #2226).
+pub fn hold_input() { rt.slot_store[Int](rec(), R_HOLD / 8, 1, RELAXED) }
+
+/// No fake terminal, no read deadline and no held input (a test of a
+/// batch starts so: the native prelude's llrt_test_next).
+pub fn tw_reset() {
+  let r = rec()
+  rt.slot_store[Int](r, R_TTY / 8, 0, RELAXED)
+  rt.slot_store[Int](r, R_ROWS / 8, 0, RELAXED)
+  rt.slot_store[Int](r, R_DL / 8, 0, RELAXED)
+  rt.slot_store[Int](r, R_HOLD / 8, 0, RELAXED)
+}
 
 fn tty_width() -> Int { rt.slot_load[Int](rec(), R_TTY / 8, RELAXED) }
 
@@ -597,6 +666,47 @@ pub fn term_width() -> Int {
     }
   }
   0
+}
+
+/// The rows and columns of the terminal on standard output, error, or
+/// input (the first that is one, as term_width), or (0, 0) (task #2226).
+pub fn term_size() -> (Int, Int) {
+  if twflags.fake(TW_REAL_STDIO) {
+    let c = tty_width()
+    return if c > 0 { (rt.slot_load[Int](rec(), R_ROWS / 8, RELAXED), c) } else { (0, 0) }
+  }
+  if sysio.layer() == 0 {
+    return (0, 0)
+  }
+  for fd in [1, 2, 0] {
+    let (r, c) = winsize(fd)
+    if c > 0 {
+      return (r, c)
+    }
+  }
+  (0, 0)
+}
+
+/// The rows and columns of the terminal fd, or (0, 0).
+fn winsize(fd: Int) -> (Int, Int) {
+  let b = obj_scratch()
+  match target.os {
+    // TIOCGWINSZ: struct winsize {ws_row, ws_col, ...} (16 bit fields)
+    TargetOs.Darwin => if Int(sys_darwin.ioctl(fd, 1074295912, b)) == 0 { (rt.mem_load(b, 0, 2), rt.mem_load(b, 2, 2)) } else { (0, 0) }
+    TargetOs.Linux => if rt.sys6(lnr(29, 16), fd, 21523, b, 0, 0, 0) == 0 { (rt.mem_load(b, 0, 2), rt.mem_load(b, 2, 2)) } else { (0, 0) }
+    TargetOs.FreeBSD => if rt.sys6(54, fd, 1074295912, b, 0, 0, 0) == 0 { (rt.mem_load(b, 0, 2), rt.mem_load(b, 2, 2)) } else { (0, 0) }
+    TargetOs.Windows => {
+      // CONSOLE_SCREEN_BUFFER_INFO: srWindow's Left, Top, Right, Bottom
+      // at 10, 12, 14, 16
+      if Int(sys_windows.GetConsoleScreenBufferInfo(sys_windows.GetStdHandle(-10 - fd), b)) == 0 {
+        return (0, 0)
+      }
+      let c = i16(rt.mem_load(b, 14, 2)) - i16(rt.mem_load(b, 10, 2)) + 1
+      let r = i16(rt.mem_load(b, 16, 2)) - i16(rt.mem_load(b, 12, 2)) + 1
+      if c > 0 && r > 0 { (r, c) } else { (0, 0) }
+    }
+    TargetOs.Wasi => (0, 0)
+  }
 }
 
 /// The columns of the terminal fd, or 0.

@@ -72,6 +72,8 @@ fn (t: Tee) read_secret(prompt: Str) -> Str? ! IoErr uses stdio { t.inner.read_s
 fn (t: Tee) raw_input(_on: Bool) -> Bool uses stdio { false }
 fn (t: Tee) read_bytes(max: Int) -> Bytes? ! IoErr uses stdio { t.inner.read_bytes(max) }
 fn (t: Tee) read_all_bytes() -> Bytes ! IoErr uses stdio { t.inner.read_all_bytes() }
+fn (t: Tee) size() -> TermSize? uses stdio { None }
+fn (t: Tee) set_read_deadline(_clock: Clock, _t: Time?) uses (stdio, clock) {}
 
 /// The output kept so far, as stored in an entry: a line "e TEXT" or "o
 /// TEXT" per write, the text hex encoded.

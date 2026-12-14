@@ -7063,6 +7063,9 @@ fn stdin_err(st: Int, msg: Str) -> IoErr {
   if st == 2 {
     return IoErr.Io(msg: msg)
   }
+  if st == 4 {
+    return IoErr.Timeout
+  }
   IoErr.Canceled
 }
 
@@ -8351,6 +8354,44 @@ fn stdio_width(_s: Stdio) -> Int? {
   None
 }
 
+/// Stdio.size's value (task #2226).
+struct TermSize {
+  rows: Int
+  cols: Int
+}
+
+/// Stdio.size (task #2226): the terminal's rows and columns, recorded
+/// and replayed as width is.
+fn stdio_size(_s: Stdio) -> TermSize? {
+  var r = 0
+  var c = 0
+  if fxrec.replaying() {
+    let v = fxrec.r_int(fxrec.next("stdio.size", "", ""))
+    r = v / 65536
+    c = v % 65536
+  } else {
+    let (r0, c0) = stdinrt.term_size()
+    r = r0
+    c = c0
+    if fxrec.keeping() {
+      fxrec.add("stdio.size", "", "${r * 65536 + c}", "")
+    }
+  }
+  if c > 0 {
+    return Some(TermSize{rows: r, cols: c})
+  }
+  None
+}
+
+/// Stdio.set_read_deadline (task #2226): llrt stdin.xo's deadline, d from
+/// clock's now.
+fn stdio_set_read_deadline(_s: Stdio, clock: Clock, t: Time?) uses clock {
+  match t {
+    Some(at) => stdinrt.set_read_deadline(true, (at - clock.now()).nanos())
+    None => stdinrt.set_read_deadline(false, 0)
+  }
+}
+
 /// The prompt on standard error, then a line read with the terminal's
 /// echo off; the newline the user typed was not echoed, so one is written.
 fn stdio_read_secret(s: Stdio, prompt: Str) -> Str? ! IoErr {
@@ -8811,6 +8852,18 @@ fn put_fail(loc: Str) {
 
 /// `stdio.set_tty(width)` of a test binary (compiler/ssa testmode.xo).
 fn llrt_tw_set_tty(width: Int) { stdinrt.set_tty(width) }
+
+/// `stdio.set_size(rows, cols)` of a test binary (task #2226): a size
+/// changed while the streams were terminals sends Signal.WindowChange to
+/// Proc.notify's subscribers, as a terminal's resize does.
+fn llrt_tw_set_size(rows: Int, cols: Int) {
+  if stdinrt.set_size(rows, cols) {
+    sigsub.deliver(signal_index(Signal.WindowChange))
+  }
+}
+
+/// `stdio.hold_input()` of a test binary (task #2226).
+fn llrt_tw_hold_input() { stdinrt.hold_input() }
 
 // The program's arguments and environment, for Env.args, Env.program,
 // and the runtime calls rt.env_get and rt.env_vars (std/native/llrt/process.xo).
@@ -9885,6 +9938,7 @@ fn ioerr_display(e: IoErr) -> Str {
     Closed => "closed"
     Io(msg) => msg
     Canceled => "canceled"
+    Timeout => "i/o timeout"
   }
 }
 

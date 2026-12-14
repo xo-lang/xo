@@ -1117,6 +1117,7 @@ fn io_err_text(e: IoErr) -> Str {
     IoErr.Io(msg: m) => m
     IoErr.Closed => "http: invalid Read on closed Body"
     IoErr.Canceled => "context canceled"
+    IoErr.Timeout => "i/o timeout"
   }
 }
 

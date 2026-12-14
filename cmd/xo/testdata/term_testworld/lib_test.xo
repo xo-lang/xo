@@ -1,0 +1,41 @@
+test "size follows set_tty and set_size" {
+  expect(size_line(os.stdio)) == "none"
+  os.stdio.set_tty(80)
+  expect(size_line(os.stdio)) == "24x80"
+  os.stdio.set_size(50, 132)
+  expect(size_line(os.stdio)) == "50x132"
+  expect(os.stdio.width()) == Some(132)
+  os.stdio.set_size(0, 0)
+  expect(size_line(os.stdio)) == "none"
+  expect(os.stdio.stdout_is_tty()) == false
+}
+
+test "a resize sends WindowChange to notify's channel" {
+  os.stdio.set_size(24, 80)
+  let c = os.proc.notify([Signal.WindowChange])
+  os.stdio.set_size(24, 80)
+  expect(c.try_recv()) == None
+  os.stdio.set_size(40, 120)
+  expect(c.recv()) == Some(Signal.WindowChange)
+  expect(size_line(os.stdio)) == "40x120"
+  os.proc.stop_notify(c)
+}
+
+test "a held input times out past the read deadline" {
+  os.stdio.set_input("one\n")
+  os.stdio.hold_input()
+  os.stdio.set_read_deadline(os.clock, Some(os.clock.now() + Duration.from_millis(10)))
+  expect(os.stdio.read_line()) == Ok(Some("one"))
+  expect(os.stdio.read_line()) == Err(IoErr.Timeout)
+  expect(os.stdio.read_bytes(4)) == Err(IoErr.Timeout)
+  os.stdio.set_read_deadline(os.clock, None)
+  expect(os.stdio.read_line()) == Ok(None)
+}
+
+test "an input not held ends at its text, deadline or not" {
+  os.stdio.set_input("x")
+  os.stdio.set_read_deadline(os.clock, Some(os.clock.now()))
+  expect(os.stdio.read_bytes(4)) == Ok(Some(b"x"))
+  expect(os.stdio.read_bytes(4)) == Ok(None)
+  expect(IoErr.Timeout.display()) == "i/o timeout"
+}

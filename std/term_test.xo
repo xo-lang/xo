@@ -78,6 +78,8 @@ fn (s: TtyOut) read_secret(prompt: Str) -> Str? ! IoErr uses stdio { Ok(None) }
 fn (s: TtyOut) raw_input(on: Bool) -> Bool uses stdio { false }
 fn (s: TtyOut) read_bytes(max: Int) -> Bytes? ! IoErr uses stdio { Ok(None) }
 fn (s: TtyOut) read_all_bytes() -> Bytes ! IoErr uses stdio { Ok(b"") }
+fn (s: TtyOut) size() -> TermSize? uses stdio { None }
+fn (s: TtyOut) set_read_deadline(_clock: Clock, _t: Time?) uses (stdio, clock) {}
 
 test "color_enabled follows NO_COLOR, FORCE_COLOR, CLICOLOR_FORCE, TERM=dumb and the tty" {
   // the order in the module's doc, as fatih/color's NO_COLOR and

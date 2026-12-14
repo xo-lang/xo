@@ -24,6 +24,8 @@ fn (t: Tee) read_secret(prompt: Str) -> Str? ! IoErr uses stdio { Ok(Some("pw:${
 fn (t: Tee) raw_input(on: Bool) -> Bool uses stdio { false }
 fn (t: Tee) read_bytes(max: Int) -> Bytes? ! IoErr uses stdio { Ok(Some(Bytes.zeroed(max))) }
 fn (t: Tee) read_all_bytes() -> Bytes ! IoErr uses stdio { Ok(b"xyz") }
+fn (t: Tee) size() -> TermSize? uses stdio { None }
+fn (t: Tee) set_read_deadline(_clock: Clock, _t: Time?) uses (stdio, clock) {}
 
 struct Fixed {
   at: Time

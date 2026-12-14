@@ -1,0 +1,7 @@
+/// The size line a program prints: "ROWSxCOLS", or "none".
+pub fn size_line(io: Stdio) -> Str uses stdio {
+  match io.size() {
+    Some(s) => "${s.rows}x${s.cols}"
+    None => "none"
+  }
+}

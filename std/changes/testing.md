@@ -1,5 +1,15 @@
 # std/testing changes
 
+## 2026-12-14: feature: FakeStdio.set_size, hold_input, size and set_read_deadline (task #2226)
+
+- Kind: feature
+- Commit: this commit
+- Found by: task #2226 (terminal batch 1: each new Stdio form has a fake, so tests need no terminal)
+- Go reference: none
+- Change: `set_size(rows, cols)` makes the fake streams terminals of that size, and a change of size while they are sends `Signal.WindowChange` to the channels `Proc.notify` gave; `set_tty(width)` gives 24 rows; `hold_input()` keeps standard input open after its text, so a read with none left is `IoErr.Timeout` while a read deadline is set (at once: the virtual clock does not move) and the end of input otherwise
+- Test: cmd/xo TestStdioTermTestWorld (testdata/term_testworld, 4 tests)
+- Shipped in: not yet released
+
 ## 2026-12-13: behavior: peer_listen's backoff and its helpers are removed (task #2151)
 
 - Kind: behavior

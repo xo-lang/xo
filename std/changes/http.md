@@ -1,5 +1,15 @@
 # std/http changes
 
+## 2026-12-14: behavior: a body read's IoErr.Timeout reads as i/o timeout (task #2226)
+
+- Kind: behavior
+- Commit: this commit
+- Found by: task #2226 (the prelude's IoErr gained Timeout; the darwin gate step's workspace check found this exhaustive match)
+- Go reference: os.ErrDeadlineExceeded's text, "i/o timeout"
+- Change: the text std/http gives a body read's IoErr has an arm for the new IoErr.Timeout, "i/o timeout", as Go's error reads
+- Test: cmd/xo TestCheckWorkspaceSizeMemory (its check failed with XO0301 on this match before the arm)
+- Shipped in: not yet released
+
 ## 2026-12-13: feature: an https request goes through an https proxy (task #2087)
 
 - Kind: feature

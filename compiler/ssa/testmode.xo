@@ -401,6 +401,18 @@ fn (var b: Builder) test_cap_call(x: Expr, ci: check.CallInfo, key: Str) -> Int?
       b.llrt_or_rt("tw_set_tty", -1, [b.tc_arg(es, 0, b.int_t())])
       return Some(b.unit())
     }
+    "Stdio.set_size" => {
+      // terminals of this size; a change sends WindowChange (task #2226)
+      b.expr(ci.recv[0])
+      b.llrt_or_rt("tw_set_size", -1, [b.tc_arg(es, 0, b.int_t()), b.tc_arg(es, 1, b.int_t())])
+      return Some(b.unit())
+    }
+    "Stdio.hold_input" => {
+      // the input stays open after its text (task #2226)
+      b.expr(ci.recv[0])
+      b.llrt_or_rt("tw_hold_input", -1, [])
+      return Some(b.unit())
+    }
     "Stdio.output" => return Some(b.tw_rt("test_output", st, [b.cint(1)]))
     "Stdio.errors" => return Some(b.tw_rt("test_output", st, [b.cint(2)]))
     "Clock.advance" => {

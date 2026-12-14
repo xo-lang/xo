@@ -1630,7 +1630,7 @@ them (`only(["PATH"])` admits `Path`). Native builds have it too
 ### 3.6 Stdio (`uses stdio`)
 
 ```
-enum IoErr { Closed, Io(msg: Str), Canceled }
+enum IoErr { Closed, Io(msg: Str), Canceled, Timeout }
 
 `display` prints `closed`, MSG for `Io`, and `canceled` (decision 0358).
 
@@ -1650,6 +1650,8 @@ fn (s: Stdio) read_secret(prompt: Str) -> Str? ! IoErr   // a line without echo 
 fn (s: Stdio) raw_input(on: Bool) -> Bool              // keys as typed (decision 0581)
 fn (s: Stdio) read_bytes(max: Int) -> Bytes? ! IoErr     // any bytes; None at end of input
 fn (s: Stdio) read_all_bytes() -> Bytes ! IoErr
+fn (s: Stdio) size() -> TermSize?                        // rows and columns (task #2226)
+fn (s: Stdio) set_read_deadline(clock: Clock, t: Time?)  // reads past t: IoErr.Timeout
 ```
 
 The reads of standard input are cancellation points while they wait: a
@@ -1686,6 +1688,20 @@ Terminals (decision 0162), on every backend:
   function keys arrive as the terminal's escape sequences (`ESC [ A` for
   up); decoding them is the program's (Windows: the console's virtual
   terminal input sends the same sequences).
+- `size()` is the terminal's `TermSize{rows, cols}`, found as `width()`
+  finds its terminal; `None` when none is. A program that redraws on a
+  resize subscribes to `Signal.WindowChange` with `Proc.notify` (3.7)
+  and calls `size()` again when it arrives (Go's x/term GetSize with
+  signal.Notify(SIGWINCH)).
+- `set_read_deadline(clock, t)` bounds every read of standard input
+  (task #2226; Go's SetReadDeadline, as `Pty.set_read_deadline`): a read
+  that would wait past `t` fails with `Err(IoErr.Timeout)` (`i/o
+  timeout`), and so does every later one until the deadline moves;
+  input already there is returned first, and input that arrives later
+  stays for the next read. A time already past polls: a read returns
+  what is there or times out at once. `None` removes the deadline. With
+  `raw_input(true)` it reads keys with a timeout (an escape key alone
+  against the start of an escape sequence).
 - `read_bytes(max)` returns at most `max` bytes (at most 1 MiB) of
   standard input as they arrive, any bytes, `None` at the end;
   `read_all_bytes()` the rest of the input. They share the input buffer
@@ -3877,7 +3893,9 @@ fn (e: FakeEnv) set(name: Str, value: Str)
 fn (e: FakeEnv) set_args(args: List[Str])
 fn (s: FakeStdio) set_input(text: Str)
 fn (s: FakeStdio) set_input_bytes(data: Bytes)        // set_input for any bytes
-fn (s: FakeStdio) set_tty(width: Int)                 // the streams are terminals of width columns (0: not)
+fn (s: FakeStdio) set_tty(width: Int)                 // the streams are terminals of width columns (0: not), 24 rows
+fn (s: FakeStdio) set_size(rows: Int, cols: Int)      // terminals of that size; a change sends Signal.WindowChange
+fn (s: FakeStdio) hold_input()                        // input stays open: a read past it is Timeout under a deadline
 fn (s: FakeStdio) output() -> Str                     // everything printed to stdout
 fn (s: FakeStdio) errors() -> Str                     // everything printed to stderr
 fn (p: FakeProc) exit_code() -> Int?                  // set when exit was called
@@ -8355,7 +8373,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-705 declarations.
+707 declarations.
 
 ### Range
 
@@ -9299,6 +9317,8 @@ fn read_secret(self, prompt: Str) -> Str? ! IoErr uses stdio
 fn raw_input(self, on: Bool) -> Bool uses stdio
 fn read_bytes(self, max: Int) -> Bytes? ! IoErr uses stdio
 fn read_all_bytes(self) -> Bytes ! IoErr uses stdio
+fn size(self) -> TermSize? uses stdio
+fn set_read_deadline(self, clock: Clock, t: Time?) uses (stdio, clock)
 ```
 
 ### KeyErr

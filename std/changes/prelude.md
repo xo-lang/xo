@@ -1,5 +1,29 @@
 # prelude changes
 
+## 2026-12-14: feature: Stdio.size, Stdio.set_read_deadline and IoErr.Timeout (task #2226)
+
+- Kind: feature
+- Commit: this commit
+- Found by: xo-ai-1's visor audit (owner, 2026-12-14): visor's vhv_tty_*
+  shims and hxo's stty workarounds read the window size in C and could
+  not time out a key read
+- Go reference: golang.org/x/term GetSize; os.File.SetReadDeadline on
+  os.Stdin and os.ErrDeadlineExceeded ("i/o timeout")
+- Change: `Stdio.size()` is the terminal's `TermSize{rows, cols}` (None
+  without one); `Stdio.set_read_deadline(clock, t)` makes a read of
+  standard input that would wait past t fail with the new
+  `IoErr.Timeout`, input already there read first. A resize is
+  `Proc.notify([Signal.WindowChange])`, which already existed, then
+  `size()` again. Checked too (item 4): raw input set by `raw_input` or
+  `pty.make_raw` is restored when main returns, on `Proc.exit`, a
+  SIGTERM, a fault, and a fault inside a task; no leak was found, and the
+  cases are now tests
+- Test: cmd/xo TestStdioTermSize (under script(1): a 30 by 100 terminal,
+  a resize to 40 by 120 delivered as WindowChange, None through pipes),
+  TestStdioReadDeadline (an open pipe: a timeout after 300 ms, again on
+  the next read, then the line written later), TestStdioRawInput (five
+  more ways out, and a raw control), TestStdioTermTestWorld
+
 ## 2026-12-14: test: Float math's reference is Go's portable math throughout (task #2200)
 
 - Kind: test

@@ -2281,10 +2281,20 @@ enum IoErr {
   Closed
   Io(msg: Str)
   Canceled
+  /// A read of standard input waited past its read deadline
+  /// (`Stdio.set_read_deadline`, task #2226; Go's os.ErrDeadlineExceeded).
+  Timeout
 }
 
-/// Plain text (decision 0358): `closed`, the message of an Io, `canceled`.
+/// Plain text (decision 0358): `closed`, the message of an Io, `canceled`,
+/// `i/o timeout`.
 fn (e: IoErr) display() -> Str
+
+/// A terminal's size in character cells (`Stdio.size`, task #2226).
+struct TermSize {
+  rows: Int
+  cols: Int
+}
 
 interface Stdio {
   fn print(self, text: Str) uses stdio
@@ -2317,6 +2327,16 @@ interface Stdio {
   fn read_bytes(self, max: Int) -> Bytes? ! IoErr uses stdio
   /// The rest of standard input, any bytes.
   fn read_all_bytes(self) -> Bytes ! IoErr uses stdio
+  /// The rows and columns of the terminal on standard output, error, or
+  /// input (the first that is one, as `width`); None when none is. After
+  /// a `Signal.WindowChange` (`Proc.notify`) it answers the new size.
+  fn size(self) -> TermSize? uses stdio
+  /// A read of standard input (read_line, read_all, lines, read_bytes,
+  /// read_all_bytes, read_secret) waiting past t fails with
+  /// `IoErr.Timeout`, as every later one does until the deadline moves;
+  /// input already there is read first. None waits with no limit (Go's
+  /// os.File.SetReadDeadline on os.Stdin; Pty.set_read_deadline).
+  fn set_read_deadline(self, clock: Clock, t: Time?) uses (stdio, clock)
 }
 
 struct ProcOutput {

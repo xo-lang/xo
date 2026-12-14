@@ -35,6 +35,8 @@ fn (s: BufStdio) read_secret(prompt: Str) -> Str? ! IoErr uses stdio { Ok(None) 
 fn (s: BufStdio) raw_input(on: Bool) -> Bool uses stdio { false }
 fn (s: BufStdio) read_bytes(max: Int) -> Bytes? ! IoErr uses stdio { Ok(None) }
 fn (s: BufStdio) read_all_bytes() -> Bytes ! IoErr uses stdio { Ok(b"") }
+fn (s: BufStdio) size() -> TermSize? uses stdio { None }
+fn (s: BufStdio) set_read_deadline(_clock: Clock, _t: Time?) uses (stdio, clock) {}
 
 /// A Proc whose exit first writes what the request printed so far to
 /// its files: a failure deep in the build ends the process (os.proc.exit),

@@ -151,6 +151,8 @@ pub interface UserStdio {
   fn raw_input(self, on: Bool) -> Bool uses stdio
   fn read_bytes(self, max: Int) -> Bytes? ! IoErr uses stdio
   fn read_all_bytes(self) -> Bytes ! IoErr uses stdio
+  fn size(self) -> TermSize? uses stdio
+  fn set_read_deadline(self, clock: Clock, t: Time?) uses (stdio, clock)
 }
 
 /// The Secrets an `Os` literal that leaves `secrets` out holds (decisions
@@ -320,6 +322,11 @@ fn (s: NoStdio) read_bytes(max: Int) -> Bytes? ! IoErr uses stdio {
   Ok(None)
 }
 fn (s: NoStdio) read_all_bytes() -> Bytes ! IoErr uses stdio { Ok(b"") }
+fn (s: NoStdio) size() -> TermSize? uses stdio { None }
+fn (s: NoStdio) set_read_deadline(clock: Clock, t: Time?) uses (stdio, clock) {
+  let _ = clock
+  let _t = t
+}
 
 /// The Clock methods of a user value converted to Clock (decision 0307).
 pub interface UserClock {
