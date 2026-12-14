@@ -269,14 +269,22 @@ func isAncestor(root, c string) bool {
 
 // releaseFiles are the files a release commit changes (relcommit: the
 // CHANGELOG's section, the version constants, std/VERSION and the spec
-// drafts, decision 0089).
+// drafts, decision 0089; seed-cut.sh and seed-patch-bump.sh also write
+// the Windows import list and the public CI's two seed pins). A file the
+// release scripts' bump adds goes here too (TestReleaseFilesCoverBumps):
+// task #2158, the 0.60.1 and 0.60.2 patch commits changed the CI pins
+// and win-imports-seed.txt, so their seeds read as code commits and a
+// machine at main fell back to 0.60.0, stopping the 0.61.0 cut.
 var releaseFiles = map[string]bool{
-	"CHANGELOG.md":                    true,
-	"compiler/cli/core/cli.xo":        true,
-	"compiler/cli/servers/servers.xo": true,
-	"std/VERSION":                     true,
-	"spec/core.md":                    true,
-	"spec/std.md":                     true,
+	"CHANGELOG.md":                        true,
+	"compiler/cli/core/cli.xo":            true,
+	"compiler/cli/servers/servers.xo":     true,
+	"std/VERSION":                         true,
+	"spec/core.md":                        true,
+	"spec/std.md":                         true,
+	"scripts/win-imports-seed.txt":        true,
+	".github/actions/xo-setup/action.yml": true,
+	".github/workflows/full.yml":          true,
 }
 
 // seedPlaced reports whether a seed cut at commit c can build root's

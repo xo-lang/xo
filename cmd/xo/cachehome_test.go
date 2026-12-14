@@ -33,6 +33,9 @@ func TestCacheHome(t *testing.T) {
 	for _, k := range []string{"XO_BIN_CACHE", "XO_BUILD_DIR", "XO_BACKEND_CACHE_DIR", "XO_GOCACHE", "XO_MODCACHE", "XO_CBIND_DIR"} {
 		setenv(t, k, "")
 	}
+	// an inherited XO_CACHE_HOME (the seed cut's, task #2158) would
+	// give the first subtest somewhere to write
+	unsetenv(t, "XO_CACHE_HOME")
 	setenv(t, "TMPDIR", t.TempDir())
 	t.Run("without it the caches have nowhere to go", func(t *testing.T) {
 		var out, errOut bytes.Buffer

@@ -5405,7 +5405,14 @@ gotchas/xobuild-seed-newer-than-commit.md). A release seed tagged off main
 gotchas/off-main-release-seed-skipped.md), walking first parents over
 up to 20 commits off main that change only release files or tests,
 testdata and docs (seedBase, 2026-11-09: 0.44.0 on the testdata fix
-e0f436271). A seed that fails, or whose
+e0f436271). The release files are `releaseFiles` in
+internal/xotool/seed.go: the version constants, std/VERSION,
+CHANGELOG.md, the spec drafts, scripts/win-imports-seed.txt and the
+public CI's two seed pins; TestReleaseFilesCoverBumps keeps them equal to
+what seed-cut.sh's and seed-patch-bump.sh's version commits may change
+(task #2158, 2026-12-13: the 0.60.1 and 0.60.2 patch commits also
+changed the pins and the import list, so main fell back to 0.60.0 and
+the 0.61.0 cut stopped). A seed that fails, or whose
 built xo does not run `xo version`, is reported and the next one tried. A seed built from a
 commit in a known bad builder range of `internal/xotool/badbuilders.txt`
 (`FROM FIXED WHY`: its xo miscompiles the compiler's own sources) builds
@@ -5576,7 +5583,14 @@ The version commit also moves spec/core.md and spec/std.md to draft
 X.(Y+1) with an empty "Changes in X.(Y+1)" section in core.md (decision
 0089), and step 2 runs internal/repotest TestSpecDraftFollowsVersion (the
 0.42.0 cut moved only std/VERSION, and the check refused every push after
-it until the lead's fc6023740).
+it until the lead's fc6023740). Step 2's go tests run with the caches
+on but empty, XO_CACHE_HOME=WORKDIR/cache-home (task #2158: a stale
+module check entry in the cutter's user cache, from before d783a6585b,
+made the seed xo refuse std/native/log.xo:25 with XO1406 and stopped
+the 0.61.0 cut; repotest TestSeedCutTestsPrivateCache). A test that
+empties a cache (cmd/xo TestCleanCache) unsets XO_CACHE_HOME and the
+caches' own variables first: the cut's run c emptied its private cache
+home that way and 387 later tests failed on a missing xo-lifeline.
 
 With agents running (lead, 2026-10-27; Last verified: 2026-10-27):
 pause measure jobs first, and run the cut with

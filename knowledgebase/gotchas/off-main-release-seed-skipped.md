@@ -1,6 +1,6 @@
 # Off-main release seeds were skipped by xobuild
 
-Status: Observed and fixed (2026-11-05, Xo Lang 2); observed again and fixed (2026-11-09, Xo Lang 2).
+Status: Observed and fixed (2026-11-05, Xo Lang 2); observed again and fixed (2026-11-09, Xo Lang 2); observed a third time and fixed (2026-12-13, xo-lang-2, task #2158): the 0.60.1 and 0.60.2 patch commits changed the public CI's seed pins and scripts/win-imports-seed.txt, which releaseFiles lacked, so main fell back to 0.60.0 and the 0.61.0 cut stopped; TestReleaseFilesCoverBumps now ties releaseFiles to the release scripts' bump lists.
 
 ## Symptom
 

@@ -505,6 +505,37 @@ func TestRecordCommitDirty(t *testing.T) {
 // HEAD, and skips a bin/xo built from a commit that is not an ancestor
 // (2026-10-22: seed 0.24.0 and a newer bin/xo built an xo of d33656fda
 // that called _xo_x_preempt, which its std did not have yet).
+// TestReleaseFilesCoverBumps: every file seed-cut.sh's and
+// seed-patch-bump.sh's version commit may change (the list each checks
+// its `git diff --name-only` against) is in releaseFiles, so the seed it
+// cuts off main counts as placed (task #2158)
+func TestReleaseFilesCoverBumps(t *testing.T) {
+	for _, sc := range []string{"scripts/seed-cut.sh", "scripts/seed-patch-bump.sh"} {
+		b, err := os.ReadFile(filepath.Join("..", "..", sc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, l := range strings.Split(string(b), "\n") {
+			if !strings.Contains(l, "git diff --name-only") || !strings.Contains(l, "\" = \"") {
+				continue
+			}
+			const eq = "\" = \""
+			list := l[strings.Index(l, eq)+len(eq):]
+			list = list[:strings.Index(list, "\"")]
+			for _, f := range strings.Fields(list) {
+				n++
+				if !releaseFiles[f] {
+					t.Errorf("%s's version commit changes %s, which releaseFiles lacks: its seed off main would not count as placed", sc, f)
+				}
+			}
+		}
+		if n == 0 {
+			t.Errorf("%s (%d bytes): no `[ \"$(git diff --name-only ...)\" = \"FILES \" ]` check found", sc, len(b))
+		}
+	}
+}
+
 func TestFetchSeedForAncestor(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
@@ -565,6 +596,21 @@ func TestFetchSeedForAncestor(t *testing.T) {
 	latest(vr)
 	if !seedPlaced(root, rel) || seedPlaced(root, code) {
 		t.Errorf("seedPlaced: release commit %v, code commit %v; want true, false", seedPlaced(root, rel), seedPlaced(root, code))
+	}
+	// a patch release commit as seed-patch-bump.sh makes it (0.60.1,
+	// 0.60.2): the CI seed pins and the Windows import list change too
+	// (task #2158: placed, or main falls back to an older seed)
+	git("checkout", "-q", "--detach", b)
+	for _, f := range []string{".github/actions/xo-setup/action.yml", ".github/workflows/full.yml", "scripts/win-imports-seed.txt", "std/VERSION"} {
+		os.MkdirAll(filepath.Join(root, filepath.Dir(f)), 0o755)
+		os.WriteFile(filepath.Join(root, f), []byte("0.11.1\n"), 0o644)
+		git("add", f)
+	}
+	git("commit", "-q", "-m", "Version 0.11.1")
+	patch := git("rev-parse", "HEAD")
+	git("checkout", "-q", "main")
+	if !seedPlaced(root, patch) {
+		t.Errorf("seedPlaced: a patch release commit with the CI seed pins and win-imports-seed.txt = false, want true")
 	}
 	// a release file in compiler/ placed only when the version constant is
 	// all that changed

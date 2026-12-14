@@ -16,8 +16,33 @@ import (
 // (its stamp and lock files kept), -n removes nothing, an entry whose
 // build.lock a live process holds stays, nothing outside <user cache>/xo
 // is touched, and `xo clean` alone is a usage error.
+//
+// The run's own cache variables are cleared: XO_CACHE_HOME and each
+// cache's variable win over HOME, so an inherited one (the seed cut's
+// private XO_CACHE_HOME, 2026-12-13) was what `xo clean -cache` emptied,
+// and every later test of the run failed on a missing xo-lifeline (387
+// FAILs; task #2158). decoy stands for the inherited one and must keep
+// its file.
 func TestCleanCache(t *testing.T) {
 	t.Parallel()
+	decoy := t.TempDir()
+	decoyFile := filepath.Join(decoy, "xo", "build", "0456", "bin", "prog")
+	os.MkdirAll(filepath.Dir(decoyFile), 0o755)
+	if err := os.WriteFile(decoyFile, []byte("inherited"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	setenv(t, "XO_CACHE_HOME", decoy)
+	t.Run("clean", func(t *testing.T) { cleanCacheCase(t) })
+	if _, err := os.Stat(decoyFile); err != nil {
+		t.Errorf("xo clean -cache removed a file of the inherited XO_CACHE_HOME: %v", err)
+	}
+}
+
+func cleanCacheCase(t *testing.T) {
+	unsetenv(t, "XO_CACHE_HOME")
+	for _, k := range []string{"XO_BIN_CACHE", "XO_BUILD_DIR", "XO_BACKEND_CACHE_DIR", "XO_GOCACHE", "XO_MODCACHE", "XO_CBIND_DIR"} {
+		unsetenv(t, k)
+	}
 	home := t.TempDir()
 	setenv(t, "HOME", home)
 	setenv(t, "XDG_CACHE_HOME", filepath.Join(home, ".cache"))
