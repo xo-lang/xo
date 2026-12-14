@@ -1,12 +1,12 @@
 kind: interop
 module: prelude
 result: pass
-commit: fce3884ec
-source: eb8d974c825de489ea42a66f14814dda7a123a61f761dd4f33e8fa5d219fc357
-date: 2026-12-06
-host: linux/arm64 host 2
-command: go run ./scripts/stdproven interop -host "linux/arm64 host 2" prelude
-measure: Go's math and strconv go1.26.11 through internal/goref: 20,000 generated cases of each of 2 reference properties (Float's math and parse give Go's bits, NaN payloads and signs included; Float.log, log2 and log1p answer Go's no-FMA math), every answer matched, 11s
+commit: 176c5818b
+source: 5c26bd66b5a3b6d87645619f13202d9543aa8fce35f84f020c87e1387fdb715e
+date: 2026-12-14
+host: linux/arm64
+command: go run ./scripts/stdproven interop -host "linux/arm64" prelude
+measure: Go's math and strconv go1.26.11 through internal/goref: 20,000 generated cases of each of 2 reference properties (Float's math and parse give Go's bits, NaN payloads and signs included; Float.log, log2 and log1p answer Go's no-FMA math), every answer matched, 13s
 
 Interop evidence (decision 0769): std/evidence/prelude/interop/run.sh, the last 40 lines of its output.
 
