@@ -5246,6 +5246,120 @@ fn mutbytes_store_relaxed_u64(b: MutBytes, at: Int, v: UInt64) {
   rt.mem_store_ord(mutbytes_addr(b, at, 8, "store_relaxed_u64"), 0, v.to_bits(), 8, 0)
 }
 
+fn mutbytes_cas_u32(b: MutBytes, at: Int, old: Int, new: Int) -> Int {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("cas_u32")
+    return 0
+  }
+  rt.mem_rmw(mutbytes_addr(b, at, 4, "cas_u32"), 0, 2, old, new, 4)
+}
+
+fn mutbytes_cas_u64(b: MutBytes, at: Int, old: UInt64, new: UInt64) -> UInt64 {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("cas_u64")
+    return UInt64.from_bits(0)
+  }
+  UInt64.from_bits(rt.mem_rmw(mutbytes_addr(b, at, 8, "cas_u64"), 0, 2, old.to_bits(), new.to_bits(), 8))
+}
+
+fn mutbytes_fetch_add_u32(b: MutBytes, at: Int, n: Int) -> Int {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("fetch_add_u32")
+    return 0
+  }
+  rt.mem_rmw(mutbytes_addr(b, at, 4, "fetch_add_u32"), 0, 1, n, 0, 4)
+}
+
+fn mutbytes_fetch_add_u64(b: MutBytes, at: Int, n: UInt64) -> UInt64 {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("fetch_add_u64")
+    return UInt64.from_bits(0)
+  }
+  UInt64.from_bits(rt.mem_rmw(mutbytes_addr(b, at, 8, "fetch_add_u64"), 0, 1, n.to_bits(), 0, 8))
+}
+
+fn mutbytes_swap_u32(b: MutBytes, at: Int, v: Int) -> Int {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("swap_u32")
+    return 0
+  }
+  rt.mem_rmw(mutbytes_addr(b, at, 4, "swap_u32"), 0, 0, v, 0, 4)
+}
+
+fn mutbytes_swap_u64(b: MutBytes, at: Int, v: UInt64) -> UInt64 {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("swap_u64")
+    return UInt64.from_bits(0)
+  }
+  UInt64.from_bits(rt.mem_rmw(mutbytes_addr(b, at, 8, "swap_u64"), 0, 0, v.to_bits(), 0, 8))
+}
+
+fn mutbytes_load_relaxed_i16(b: MutBytes, at: Int) -> Int {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("load_relaxed_i16")
+    return 0
+  }
+  let v = rt.mem_load_ord(mutbytes_addr(b, at, 2, "load_relaxed_i16"), 0, 2, 0)
+  (v ^ 0x8000) - 0x8000
+}
+
+fn mutbytes_load_relaxed_i32(b: MutBytes, at: Int) -> Int {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("load_relaxed_i32")
+    return 0
+  }
+  let v = rt.mem_load_ord(mutbytes_addr(b, at, 4, "load_relaxed_i32"), 0, 4, 0)
+  (v ^ 0x80000000) - 0x80000000
+}
+
+fn mutbytes_load_relaxed_f32(b: MutBytes, at: Int) -> Float32 {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("load_relaxed_f32")
+    return Float32(0)
+  }
+  Float32.from_bits(UInt32.wrapping_from(rt.mem_load_ord(mutbytes_addr(b, at, 4, "load_relaxed_f32"), 0, 4, 0)))
+}
+
+fn mutbytes_load_relaxed_f64(b: MutBytes, at: Int) -> Float {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("load_relaxed_f64")
+    return 0.0
+  }
+  Float.from_bits(rt.mem_load_ord(mutbytes_addr(b, at, 8, "load_relaxed_f64"), 0, 8, 0))
+}
+
+fn mutbytes_store_relaxed_i16(b: MutBytes, at: Int, v: Int) {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("store_relaxed_i16")
+    return
+  }
+  rt.mem_store_ord(mutbytes_addr(b, at, 2, "store_relaxed_i16"), 0, v, 2, 0)
+}
+
+fn mutbytes_store_relaxed_i32(b: MutBytes, at: Int, v: Int) {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("store_relaxed_i32")
+    return
+  }
+  rt.mem_store_ord(mutbytes_addr(b, at, 4, "store_relaxed_i32"), 0, v, 4, 0)
+}
+
+fn mutbytes_store_relaxed_f32(b: MutBytes, at: Int, v: Float32) {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("store_relaxed_f32")
+    return
+  }
+  rt.mem_store_ord(mutbytes_addr(b, at, 4, "store_relaxed_f32"), 0, Int(v.to_bits()), 4, 0)
+}
+
+fn mutbytes_store_relaxed_f64(b: MutBytes, at: Int, v: Float) {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("store_relaxed_f64")
+    return
+  }
+  rt.mem_store_ord(mutbytes_addr(b, at, 8, "store_relaxed_f64"), 0, v.to_bits(), 8, 0)
+}
+
 fn mutbytes_fence() {
   rt.fence(4)
 }

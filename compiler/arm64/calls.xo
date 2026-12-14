@@ -3885,6 +3885,7 @@ fn (var g: G) inline_raw(v: Int) -> Bool {
       g.set(v, [g.ld1(v, fpd, ins, [g.real(g.word(g.f.arg(x.args, 0))), g.real(g.word(g.f.arg(x.args, 1)))])])
     }
     "rt.mem_load_ord" | "rt.mem_store_ord" => g.mem_ord(v)
+    "rt.mem_rmw" => g.mem_rmw(v)
     "rt.mem_store" => {
       let (w, _) = g.const_int(g.f.arg(x.args, 3))
       let (off, oc) = g.const_int(g.f.arg(x.args, 1))
@@ -5050,6 +5051,86 @@ fn (var g: G) mem_ord(v: Int) {
   let r = if w == 8 { "$u0" } else { "$wu0" }
   g.store("${ins}${sfx} ${r}, [$u1]", [g.word(g.f.arg(x.args, 2)), a])
   g.set(v, [])
+}
+
+/// rt.mem_rmw (decision 0821 (b), MutBytes): one sequentially consistent
+/// swap, add, or compare and swap of 4 or 8 bytes at a + off, the old
+/// value zero extended (a 32 bit register write clears the upper half on
+/// arm64 and x86-64; riscv64's .w forms sign extend, so a shift pair
+/// clears it). arm64: LSE (swpal, ldaddal, casal) on darwin, on linux LSE
+/// or an ldaxr and stlxr loop by xo_lse, else libgcc's outline helpers;
+/// x86-64: xchg, lock xadd, lock cmpxchg; riscv64: amoswap and amoadd
+/// .aqrl, an lr and sc loop for the compare and swap (no Zacas).
+fn (var g: G) mem_rmw(v: Int) {
+  let x = g.f.values[v]
+  let (op, _) = g.const_int(g.f.arg(x.args, 2))
+  let (w, _) = g.const_int(g.f.arg(x.args, 5))
+  let (off, oc) = g.const_int(g.f.arg(x.args, 1))
+  let base = g.real(g.word(g.f.arg(x.args, 0)))
+  let a = if oc && off == 0 { base } else { g.def1(false, "add $d0, $u0, $u1", [base, g.real(g.word(g.f.arg(x.args, 1)))]) }
+  let xv = g.word(g.f.arg(x.args, 3))
+  let yv = g.word(g.f.arg(x.args, 4))
+  let q = w == 8
+  if g.x86 {
+    let (r, s) = if q { ("$d0", "q") } else { ("$wd0", "l") }
+    let u = if q { "$u0" } else { "$wu0" }
+    g.race_release(v, 4, a)
+    if op == 2 {
+      let (ax, u1) = if q { ("%rax", "$u1") } else { ("%eax", "$wu1") }
+      g.atomic_result(v, g.x86_atomic_def("mov${s} ${u}, ${ax}\nlock cmpxchg${s} ${u1}, ($u2)\nmov${s} ${ax}, ${r}", [xv, yv, a], [0]))
+    } else {
+      let t = if op == 0 { "xchg${s}" } else { "lock xadd${s}" }
+      g.atomic_result(v, g.x86_atomic_def("mov${s} ${u}, ${r}\n${t} ${r}, ($u1)", [xv, a], []))
+    }
+    g.race_acquire(v, 4, a)
+    return
+  }
+  if g.rv {
+    let sz = if q { "d" } else { "w" }
+    let zext = if q { [] } else { ["slli $d0, $d0, 32", "srli $d0, $d0, 32"] }
+    if op == 2 {
+      // t5 the value seen, t6 the store's status (and, for .w, old sign
+      // extended as lr.w loads)
+      let (lo, so) = rv_lrsc_ord(4)
+      let cmp = if q { ["bne t5, $u0, 2f"] } else { ["sext.w t6, $u0", "bne t5, t6, 2f"] }
+      let ls = ["1:", "lr.${sz}${lo} t5, ($u2)"] + cmp + ["sc.${sz}${so} t6, $u1, ($u2)", "bnez t6, 1b", "2:", "mv $d0, t5"] + zext
+      g.atomic_result(v, g.atomic_def(ls.map(fn(l) { "${RV_RAW}${l}" }).join("\n"), [xv, yv, a]))
+    } else {
+      let t = if op == 0 { "amoswap" } else { "amoadd" }
+      let ls = ["${t}.${sz}${rv_amo_ord(4)} $d0, $u0, ($u1)"] + zext
+      g.atomic_result(v, g.atomic_def(ls.map(fn(l) { "${RV_RAW}${l}" }).join("\n"), [xv, a]))
+    }
+    return
+  }
+  let (r, u0, u1) = if q { ("$d0", "$u0", "$u1") } else { ("$wd0", "$wu0", "$wu1") }
+  let name = ["swp", "ldadd", "cas"][op]
+  if g.os == "darwin" {
+    if op == 2 {
+      g.atomic_result(v, g.atomic_def("mov ${r}, ${u0}\ncasal ${r}, ${u1}, [$u2]", [xv, yv, a]))
+    } else {
+      g.atomic_result(v, g.atomic_def("${name}al ${u0}, ${r}, [$u1]", [xv, a]))
+    }
+    return
+  }
+  if g.lse_inline() {
+    let lse = g.c_sym_addr("xo_lse")
+    let (t14, t15) = if q { ("x14", "w15") } else { ("w14", "w15") }
+    if op == 2 {
+      let u2 = "$u2"
+      g.atomic_result(v, g.atomic_def_cl("ldrb w15, [$u3]\ncbz w15, 1f\nmov ${r}, ${u0}\ncasal ${r}, ${u1}, [${u2}]\nb 2f\n1:\nldaxr ${r}, [${u2}]\ncmp ${r}, ${u0}\nb.ne 2f\nstlxr ${t15}, ${u1}, [${u2}]\ncbnz ${t15}, 1b\n2:", [xv, yv, a, lse], [15]))
+    } else {
+      let alu = if op == 0 { "" } else { "add ${t14}, ${r}, ${u0}\n" }
+      let sv = if op == 0 { u0 } else { t14 }
+      g.atomic_result(v, g.atomic_def_cl("ldrb w15, [$u2]\ncbz w15, 1f\n${name}al ${u0}, ${r}, [$u1]\nb 2f\n1:\nldaxr ${r}, [$u1]\n${alu}stlxr ${t15}, ${sv}, [$u1]\ncbnz ${t15}, 1b\n2:", [xv, a, lse], if op == 0 { [15] } else { [14, 15] }))
+    }
+    return
+  }
+  // libgcc's outline helpers (old, new, address for cas; value, address
+  // for the others); a 4 byte one leaves the upper half of x0 undefined
+  g.race_release(v, 4, a)
+  let rs = g.rt("__aarch64_${name}${w}_acq_rel", if op == 2 { [rsrc(xv), rsrc(yv), rsrc(a)] } else { [rsrc(xv), rsrc(a)] }, [false])
+  g.race_acquire(v, 4, a)
+  g.atomic_result(v, if q { rs[0] } else { g.def1(false, "mov $wd0, $wu0", [rs[0]]) })
 }
 
 /// Sets v, an Int or a Bool (a Bool cell holds 0 or 1), to register r.

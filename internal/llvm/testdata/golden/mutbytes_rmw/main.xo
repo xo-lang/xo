@@ -1,0 +1,66 @@
+// MutBytes read-modify-writes and typed relaxed accesses (decision 0821
+// step 2): cas_u32/u64 return the value found and store only on a match
+// (a u32 compare looks at the low 32 bits of old), fetch_add wraps at
+// its width and returns the old value, swap returns the old value;
+// i16/i32 loads sign extend, f32/f64 move bits (a NaN payload and -0.0
+// unchanged). Then 8 tasks fetch_add_u64 and fetch_add_u32 into one
+// cell 20000 times each and cas_u64 a counter up: the sums are exact.
+/// 20000 rounds of fetch_add_u64, fetch_add_u32 and a cas_u64 loop.
+fn work(c: MutBytes) {
+  for _ in 0..20000 {
+    let _ = c.fetch_add_u64(0, UInt64(3))
+    let _ = c.fetch_add_u32(8, 1)
+    var seen = c.load_relaxed_u64(16)
+    while {
+      let got = c.cas_u64(16, seen, seen + UInt64(1))
+      if got == seen {
+        break
+      }
+      seen = got
+    }
+  }
+}
+
+fn main(os: Os) {
+  let m = MutBytes.alloc(64)
+  // cas
+  os.stdio.println("cas_u32 miss: found ${m.cas_u32(0, 5, 9)}, now ${m.load_relaxed_u32(0)}")
+  os.stdio.println("cas_u32 hit: found ${m.cas_u32(0, 0, 0xFFFFFFFF)}, now ${m.load_relaxed_u32(0)}")
+  os.stdio.println("cas_u32 high bits of old ignored: found ${m.cas_u32(0, 0x1FFFFFFFF, 7)}, now ${m.load_relaxed_u32(0)}")
+  let big = UInt64.from_bits(-2)
+  os.stdio.println("cas_u64 hit: found ${m.cas_u64(8, UInt64(0), big)}, now ${m.load_relaxed_u64(8)}")
+  os.stdio.println("cas_u64 miss: found ${m.cas_u64(8, UInt64(1), UInt64(3))}, now ${m.load_relaxed_u64(8)}")
+  // fetch_add
+  m.store_relaxed_u32(16, 0xFFFFFFFE)
+  os.stdio.println("fetch_add_u32 wraps: old ${m.fetch_add_u32(16, 3)}, now ${m.load_relaxed_u32(16)}, next word ${m.load_relaxed_u32(20)}")
+  os.stdio.println("fetch_add_u64 wraps: old ${m.fetch_add_u64(8, UInt64(5))}, now ${m.load_relaxed_u64(8)}")
+  // swap
+  os.stdio.println("swap_u32: old ${m.swap_u32(16, 0x123456789)}, now ${m.load_relaxed_u32(16)}")
+  os.stdio.println("swap_u64: old ${m.swap_u64(8, UInt64(42))}, now ${m.load_relaxed_u64(8)}")
+  // typed relaxed
+  m.store_relaxed_i16(24, -2)
+  m.store_relaxed_i32(28, -70000)
+  os.stdio.println("i16 ${m.load_relaxed_i16(24)} (u16 ${m.load_relaxed_u16(24)}), i32 ${m.load_relaxed_i32(28)} (u32 ${m.load_relaxed_u32(28)})")
+  m.store_relaxed_i16(24, 0x7FFF)
+  os.stdio.println("i16 max ${m.load_relaxed_i16(24)}")
+  m.store_relaxed_f32(32, Float32(-0.0))
+  os.stdio.println("f32 -0.0 bits ${m.load_relaxed_u32(32)}, back ${m.load_relaxed_f32(32)}")
+  m.store_relaxed_u32(32, 0x7FA00001)
+  os.stdio.println("f32 NaN payload kept: ${m.load_relaxed_f32(32).to_bits()}")
+  m.store_relaxed_f64(40, 1.5)
+  os.stdio.println("f64 ${m.load_relaxed_f64(40)}, bits ${m.load_relaxed_u64(40)}")
+  m.store_relaxed_u64(40, UInt64.from_bits(0x7FF0000000000001))
+  os.stdio.println("f64 NaN payload kept: ${m.load_relaxed_f64(40).to_bits()}")
+  // 8 tasks
+  let c = MutBytes.alloc(32)
+  scope s {
+    for _ in 0..8 {
+      // MutBytes is move only: each task takes its own window of the block
+      let w = c.slice(0, 32)
+      s.spawn(fn() {
+        work(w)
+      })
+    }
+  }
+  os.stdio.println("8 tasks: fetch_add_u64 ${c.load_relaxed_u64(0)}, fetch_add_u32 ${c.load_relaxed_u32(8)}, cas_u64 ${c.load_relaxed_u64(16)}")
+}

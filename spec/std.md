@@ -8575,7 +8575,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-717 declarations.
+731 declarations.
 
 ### Range
 
@@ -9353,6 +9353,20 @@ fn (b: MutBytes) store_relaxed_u8(at: Int, v: Int)
 fn (b: MutBytes) store_relaxed_u16(at: Int, v: Int)
 fn (b: MutBytes) store_relaxed_u32(at: Int, v: Int)
 fn (b: MutBytes) store_relaxed_u64(at: Int, v: UInt64)
+fn (b: MutBytes) cas_u32(at: Int, old: Int, new: Int) -> Int
+fn (b: MutBytes) cas_u64(at: Int, old: UInt64, new: UInt64) -> UInt64
+fn (b: MutBytes) fetch_add_u32(at: Int, n: Int) -> Int
+fn (b: MutBytes) fetch_add_u64(at: Int, n: UInt64) -> UInt64
+fn (b: MutBytes) swap_u32(at: Int, v: Int) -> Int
+fn (b: MutBytes) swap_u64(at: Int, v: UInt64) -> UInt64
+fn (b: MutBytes) load_relaxed_i16(at: Int) -> Int
+fn (b: MutBytes) load_relaxed_i32(at: Int) -> Int
+fn (b: MutBytes) load_relaxed_f32(at: Int) -> Float32
+fn (b: MutBytes) load_relaxed_f64(at: Int) -> Float
+fn (b: MutBytes) store_relaxed_i16(at: Int, v: Int)
+fn (b: MutBytes) store_relaxed_i32(at: Int, v: Int)
+fn (b: MutBytes) store_relaxed_f32(at: Int, v: Float32)
+fn (b: MutBytes) store_relaxed_f64(at: Int, v: Float)
 fn (static: MutBytes) fence()
 fn (b: MutBytes) copy_from_mut(src: MutBytes) -> Int
 fn (b: MutBytes) copy_from(src: Bytes) -> Int

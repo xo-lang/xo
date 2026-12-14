@@ -36,6 +36,15 @@ must be open for writing and not by `open_append`; those checks and a
 negative offset fail before any byte is written. `clone_file` never
 falls back to a copy, so a program that needs a clone knows when it did
 not get one; `Fs.copy` still clones on macOS when it can.
+## 2026-12-14: feature: MutBytes read-modify-writes and typed relaxed accesses (decision 0821 step 2)
+
+- Kind: feature
+- Commit: this push
+- Found by: xo-ai-1's audit of visor's C shim (task #2224; owner, xw decision #891)
+- Change: `MutBytes.cas_u32`/`cas_u64` (the value found; stores only on a match), `fetch_add_u32`/`fetch_add_u64` (wrapping, the old value), `swap_u32`/`swap_u64` (the old value), all sequentially consistent; `load_relaxed_i16`/`i32` (sign extended), `load_relaxed_f32`/`f64` and the four matching `store_relaxed_*` (floats moved as bits). One new intrinsic, `rt.mem_rmw`: LSE or an ldaxr/stlxr loop on arm64, xchg, lock xadd and lock cmpxchg on x86-64, amoswap/amoadd .aqrl and an lr/sc loop on riscv64, atomicrmw and cmpxchg seq_cst on LLVM. Every call faults with XO-F011 on a misaligned address and at the window's bounds, as the 0817 accesses do; on wasm, where no MutBytes exists, it faults.
+- Measured: no speed claim
+- Test: goldens mutbytes_rmw (each operation's result and the memory after, at the u32 wrap, the u32 compare ignoring old's high bits, -0.0 and NaN payloads kept; 8 tasks doing fetch_add_u64, fetch_add_u32 and a cas_u64 loop 20000 times each, exact sums) and mutbytes_rmw_align (XO-F011)
+
 ## 2026-12-14: feature: Stdio.size, Stdio.set_read_deadline and IoErr.Timeout (task #2226)
 
 - Kind: feature

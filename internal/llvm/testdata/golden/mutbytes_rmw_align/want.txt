@@ -1,0 +1,6 @@
+exit 70
+--- stdout
+fetch_add_u32 at 4: old 0
+load_relaxed_i16 at 2: 0
+--- stderr
+fault: XO-F011: MutBytes.fetch_add_u64(4): the address is not a multiple of 8, so the access would not be atomic at 

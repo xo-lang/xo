@@ -2374,6 +2374,34 @@ fn (var g: Gen) inline_raw(v: Int) -> Bool {
         g.emit("store atomic ${it} ${t}, ptr ${p} ${ord}, align ${w}")
       }
     }
+    "rt.mem_rmw" => {
+      // decision 0821 (b): seq_cst atomicrmw xchg or add, or cmpxchg
+      // (the value found), of i32 or i64; the old value zero extended
+      let op = match g.f.values[g.f.arg(x.args, 2)].aux {
+        I(n) => n
+        _ => 0
+      }
+      let w = match g.f.values[g.f.arg(x.args, 5)].aux {
+        I(n) => n
+        _ => 8
+      }
+      let it = "i${8 * w}"
+      let p = g.raw_at(g.f.arg(x.args, 0), g.f.arg(x.args, 1))
+      let x0 = g.op(g.f.arg(x.args, 3))
+      let a0 = if w == 8 { x0 } else { g.def("trunc i64 ${x0} to ${it}") }
+      // ins: the instruction whose result is the old value, of type it
+      var ins = ""
+      if op == 2 {
+        let y0 = g.op(g.f.arg(x.args, 4))
+        let b0 = if w == 8 { y0 } else { g.def("trunc i64 ${y0} to ${it}") }
+        let pr = g.def("cmpxchg ptr ${p}, ${it} ${a0}, ${it} ${b0} seq_cst seq_cst, align ${w}")
+        ins = "extractvalue { ${it}, i1 } ${pr}, 0"
+      } else {
+        let k = if op == 0 { "xchg" } else { "add" }
+        ins = "atomicrmw ${k} ptr ${p}, ${it} ${a0} seq_cst, align ${w}"
+      }
+      g.set(v, if w == 8 { ins } else { "zext ${it} ${g.def(ins)} to i64" })
+    }
     "rt.mem_copy" | "rt.mem_move" => {
       let f = if name == "rt.mem_move" { "@llvm.memmove.p0.p0.i64" } else { "@llvm.memcpy.p0.p0.i64" }
       g.llvm_decl(f, "declare void ${f}(ptr, ptr, i64, i1)")

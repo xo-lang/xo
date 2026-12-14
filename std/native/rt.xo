@@ -348,6 +348,12 @@ fn mem_load_ord(a: Int, off: Int, w: Int, ord: Int) -> Int uses realtime
 /// mem_store as one atomic access of order ord (0 relaxed, 2 release;
 /// decision 0817): no load or store moves across a release.
 fn mem_store_ord(a: Int, off: Int, v: Int, w: Int, ord: Int)
+/// One sequentially consistent atomic read-modify-write of w bytes (4 or
+/// 8) at a + off, aligned to w (the caller checks; decision 0821, MutBytes):
+/// op 0 swap (stores x), 1 add (adds x, wrapping at w bytes), 2 compare
+/// and swap (stores y when the cell holds x's low w bytes). The old value,
+/// zero extended.
+fn mem_rmw(a: Int, off: Int, op: Int, x: Int, y: Int, w: Int) -> Int uses realtime
 /// Copies n bytes from src to dst (the ranges do not overlap).
 fn mem_copy(dst: Int, src: Int, n: Int)
 /// Copies n bytes from src to dst (the ranges may overlap).

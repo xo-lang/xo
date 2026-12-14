@@ -268,6 +268,32 @@ is on `SharedMem`.
 - spec/std.md 2.2a and core 4.5 list the new methods and `SharedMem`;
   std/changes/prelude.md and CHANGELOG get entries when they are built.
 
+## Condition 2: the cost of the third word (owner, xw decision #895)
+
+The owner's second condition asked what the owner word costs code that
+uses C windows only. Measured with callgrind on the linux/arm64 host
+(2026-12-14): a deliberately MutBytes-bound program (a 1 MiB C window
+cut into 65,536 tiles of 16 bytes, each slice passed by value, kept in
+a `List[MutBytes]` and mixed with its neighbor, 8 rounds) ran
+256,159,871 instructions before step 1 and 280,736,079 after it,
++9.59% (base 6591454a63, new 537c00bea2: local branches with the
+program added to main at step 1's base and to step 1 (6dcd69088e, landed as 7729aadc74); neither pushed). A
+typical surface loop slices once and then loads and stores; its cost
+was not measured separately.
+
+The owner's alternative was to keep MutBytes at 2 words by finding the
+block from the window's own pointer. Xo's heap cannot: a class block
+(16 B to 256 KiB) and a big block carry their size in a prefix before
+the address handed out, with no index from an address back to that
+start; page blocks are described only at each 16 KiB page's head; and
+decision 0633's region tags name a phase region's range, not every Xo
+block. A window's pointer is anywhere in its block, and a C window's is
+outside the heap. A 2-word MutBytes would need a new aligned MutBytes
+arena and a range test on every drop and slice, C windows included.
+
+Outcome: the 3-word MutBytes stands, as decision #895 said for this
+case.
+
 ## Build order (once the owner approves)
 
 1. (a): the owner word, `alloc`, `into_mut_bytes`, `to_bytes`,
@@ -277,6 +303,16 @@ is on `SharedMem`.
 2. (b) and (g): goldens on arm64 (LSE and the loop), amd64, riscv64
    and LLVM; a stress test of `fetch_add_u64` from 8 tasks (an exact
    sum); XO-F011 tests.
+   As built (step 2): one intrinsic, `rt.mem_rmw(a, off, op, x, y, w)`
+   (op 0 swap, 1 add, 2 compare and swap; w 4 or 8; the old value zero
+   extended), lowered inline by compiler/arm64 calls.xo mem_rmw (darwin
+   swpal, ldaddal, casal; linux LSE or an ldaxr/stlxr loop by xo_lse,
+   else libgcc's `__aarch64_*_acq_rel`; x86-64 xchg, lock xadd, lock
+   cmpxchg; riscv64 amoswap/amoadd .aqrl and an lr/sc loop, a 32 bit
+   result cleared above bit 31) and compiler/llvm (atomicrmw, cmpxchg
+   seq_cst). The typed relaxed accesses reuse 0817's `rt.mem_load_ord`
+   and `rt.mem_store_ord`. Goldens mutbytes_rmw (8 tasks, exact sums)
+   and mutbytes_rmw_align.
 3. (c) `with_bytes` and its escape rule: an error pattern test for each
    escape route and a passing case for each copy.
 4. (d) `SharedMem` and (e) `write_mut`/`write_shared`.

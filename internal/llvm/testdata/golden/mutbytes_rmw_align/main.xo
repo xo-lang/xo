@@ -1,0 +1,10 @@
+// MutBytes read-modify-writes fault on an address that is not a multiple
+// of their width (decision 0821 step 2, XO-F011), as the 0817 accesses
+// do: a 4 byte aligned fetch_add_u32 runs, the same address for
+// fetch_add_u64 faults before it changes memory.
+fn main(os: Os) {
+  let m = MutBytes.alloc(32)
+  os.stdio.println("fetch_add_u32 at 4: old ${m.fetch_add_u32(4, 1)}")
+  os.stdio.println("load_relaxed_i16 at 2: ${m.load_relaxed_i16(2)}")
+  os.stdio.println("fetch_add_u64 at 4: old ${m.fetch_add_u64(4, UInt64(1))}")
+}

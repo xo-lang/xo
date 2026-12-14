@@ -1960,6 +1960,34 @@ fn (b: MutBytes) store_relaxed_u16(at: Int, v: Int)
 fn (b: MutBytes) store_relaxed_u32(at: Int, v: Int)
 /// Stores v little endian at at in one untorn access, with no order (decision 0817; C11: memory_order_relaxed).
 fn (b: MutBytes) store_relaxed_u64(at: Int, v: UInt64)
+/// Compares the 32 bit value at at with old and, when equal, stores new's low 32 bits, as one sequentially consistent atomic step; returns the value found (decision 0821; C11: atomic_compare_exchange_strong, Linux: cmpxchg). The address must be a multiple of 4 (XO-F011).
+fn (b: MutBytes) cas_u32(at: Int, old: Int, new: Int) -> Int
+/// Compares the 64 bit value at at with old and, when equal, stores new, as one sequentially consistent atomic step; returns the value found (decision 0821; C11: atomic_compare_exchange_strong). The address must be a multiple of 8 (XO-F011).
+fn (b: MutBytes) cas_u64(at: Int, old: UInt64, new: UInt64) -> UInt64
+/// Adds n to the 32 bit value at at, wrapping at 2^32, as one sequentially consistent atomic step; returns the old value (decision 0821; C11: atomic_fetch_add, Go: atomic.AddUint32 less n).
+fn (b: MutBytes) fetch_add_u32(at: Int, n: Int) -> Int
+/// Adds n to the 64 bit value at at, wrapping at 2^64, as one sequentially consistent atomic step; returns the old value (decision 0821; C11: atomic_fetch_add).
+fn (b: MutBytes) fetch_add_u64(at: Int, n: UInt64) -> UInt64
+/// Stores v's low 32 bits at at and returns the old value, as one sequentially consistent atomic step (decision 0821; C11: atomic_exchange, Go: atomic.SwapUint32).
+fn (b: MutBytes) swap_u32(at: Int, v: Int) -> Int
+/// Stores v at at and returns the old value, as one sequentially consistent atomic step (decision 0821; C11: atomic_exchange, Go: atomic.SwapUint64).
+fn (b: MutBytes) swap_u64(at: Int, v: UInt64) -> UInt64
+/// Loads the 16 bit little endian value at at, sign extended, in one untorn access with no order (decision 0821; C11: memory_order_relaxed). The address must be a multiple of 2 (XO-F011).
+fn (b: MutBytes) load_relaxed_i16(at: Int) -> Int
+/// Loads the 32 bit little endian value at at, sign extended, in one untorn access with no order (decision 0821).
+fn (b: MutBytes) load_relaxed_i32(at: Int) -> Int
+/// Loads the little endian Float32 at at in one untorn access with no order, its bits unchanged (a signaling NaN stays one; decision 0821).
+fn (b: MutBytes) load_relaxed_f32(at: Int) -> Float32
+/// Loads the little endian Float at at in one untorn access with no order, its bits unchanged (decision 0821).
+fn (b: MutBytes) load_relaxed_f64(at: Int) -> Float
+/// Stores v's low 16 bits little endian at at in one untorn access with no order (decision 0821).
+fn (b: MutBytes) store_relaxed_i16(at: Int, v: Int)
+/// Stores v's low 32 bits little endian at at in one untorn access with no order (decision 0821).
+fn (b: MutBytes) store_relaxed_i32(at: Int, v: Int)
+/// Stores v's bits little endian at at in one untorn access with no order, with no convert (decision 0821).
+fn (b: MutBytes) store_relaxed_f32(at: Int, v: Float32)
+/// Stores v's bits little endian at at in one untorn access with no order, with no convert (decision 0821).
+fn (b: MutBytes) store_relaxed_f64(at: Int, v: Float)
 /// A full (sequentially consistent) fence: no load or store moves across
 /// it, on any thread's view (decision 0817; Linux's virtio_mb).
 fn (static: MutBytes) fence()

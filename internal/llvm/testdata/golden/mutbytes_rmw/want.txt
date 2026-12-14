@@ -1,0 +1,19 @@
+exit 0
+--- stdout
+cas_u32 miss: found 0, now 0
+cas_u32 hit: found 0, now 4294967295
+cas_u32 high bits of old ignored: found 4294967295, now 7
+cas_u64 hit: found 0, now 18446744073709551614
+cas_u64 miss: found 18446744073709551614, now 18446744073709551614
+fetch_add_u32 wraps: old 4294967294, now 1, next word 0
+fetch_add_u64 wraps: old 18446744073709551614, now 3
+swap_u32: old 1, now 591751049
+swap_u64: old 3, now 42
+i16 -2 (u16 65534), i32 -70000 (u32 4294897296)
+i16 max 32767
+f32 -0.0 bits 2147483648, back -0.0
+f32 NaN payload kept: 2141192193
+f64 1.5, bits 4609434218613702656
+f64 NaN payload kept: 9218868437227405313
+8 tasks: fetch_add_u64 480000, fetch_add_u32 160000, cas_u64 160000
+--- stderr

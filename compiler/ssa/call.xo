@@ -2059,6 +2059,16 @@ fn (var b: Builder) raw_intrinsic(name: Str, vs: List[Int]) -> (Int, Bool) {
       return (b.undef(b.int_t()), true)
     }
   }
+  if name == "mem_rmw" {
+    // decision 0821 (b): the operation (0 swap, 1 add, 2 compare and
+    // swap) and the width (4 or 8) are constants
+    let (op, ok) = b.const_word(vs[2])
+    let (w, ok2) = b.const_word(vs[5])
+    if !ok || !(op is 0 | 1 | 2) || !ok2 || !(w is 4 | 8) {
+      b.unsupported("`rt.mem_rmw` of an operation that is not a constant 0, 1, or 2, or a width that is not a constant 4 or 8")
+      return (b.undef(b.int_t()), true)
+    }
+  }
   if name is "mem_load" | "mem_store" {
     let (w, ok) = b.const_word(vs[vs.len() - 1])
     if !ok || !(w is 1 | 2 | 4 | 8) {
