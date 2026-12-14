@@ -122,14 +122,14 @@ test "a randomized interval past Int's largest is Int's largest, as cenkalti/bac
 // 10s, a multiplier from 0 to 5 with 1 and below-1 values, a
 // randomization factor from 0 to 1, a max interval from 1ns to 1h, Int
 // edges from the hostile list) and a run of retries, each with a float
-// (0, values near 1, uniform ones). delay(k, r) must be the k-th
-// NextBackOff of a fresh cenkalti/backoff v4 ExponentialBackOff (Copyright
-// (c) 2014 Cenk Altı, MIT license): its current interval randomized by
-// getRandomValueFromInterval, then grown by incrementCurrentInterval, the
-// model below walking that state one retry at a time, with Go's
-// time.Duration(float64) as arm64 converts (Int's ends past them, 0 for
-// NaN). The committed corpus internal/stdtest/testdata/corpus/backofffuzz
-// keeps the Go harness's seed 1 cases.
+// (0, values near 1, uniform ones). The sequence delay(0, r0), delay(1, r1),
+// ... must be the NextBackOff sequence of a fresh cenkalti/backoff v4
+// ExponentialBackOff (Copyright (c) 2014 Cenk Altı, MIT license), its
+// current interval randomized by getRandomValueFromInterval and then grown
+// by incrementCurrentInterval: the property below asks Go through
+// internal/goref/backoff. The committed corpus
+// internal/stdtest/testdata/corpus/backofffuzz keeps the Go harness's seed 1
+// cases.
 
 /// Go's time.Duration(x) on arm64, in nanoseconds.
 fn go_duration(x: Float) -> Int {
@@ -142,17 +142,6 @@ fn go_duration(x: Float) -> Int {
   } else {
     Int(x)
   }
-}
-
-/// getRandomValueFromInterval(rf, r, ci) in nanoseconds.
-fn go_random(rf: Float, r: Float, ci: Int) -> Int {
-  if rf == 0.0 {
-    return ci
-  }
-  let delta = rf * Float(ci)
-  let lo = Float(ci) - delta
-  let hi = Float(ci) + delta
-  go_duration(lo + r * (hi - lo + 1.0))
 }
 
 /// A uniform Float in [0, 1), as Go's rand.Float64.
@@ -177,26 +166,6 @@ fn fuzz_nanos(g: testing.Gen, max: Int) -> Int {
     }
   }
   g.int_in(1, max)
-}
-
-test "backoff's delays are cenkalti/backoff's NextBackOff" for g: testing.Gen {
-  let initial = fuzz_nanos(g, 10000000000)
-  let max = fuzz_nanos(g, 3600000000000)
-  let mult = if g.chance(5) { g.pick([0.0, 0.5, 1.0, 1.5, 2.0, 1.0000001, 0.999]) } else { fuzz_unit(g) * 5.0 }
-  let rf = if g.chance(4) { g.pick([0.0, 0.5, 1.0, 0.1]) } else { fuzz_unit(g) }
-  let b = Backoff{initial: Duration.from_nanos(initial), multiplier: mult, randomization: rf, max_interval: Duration.from_nanos(max)}
-  var cur = initial
-  let n = g.int_in(1, 40)
-  for k in 0..n {
-    let r = if g.chance(5) { g.pick([0.0, 0.5, 1.0 - 1e-9, 0.9999999999999999, 1e-300]) } else { fuzz_unit(g) }
-    let got = b.delay(k, FixedFloat{f: r}).nanos()
-    let want = go_random(rf, r, cur)
-    if got != want {
-      expect("initial ${initial} max ${max} mult ${mult.to_bits()} rf ${rf.to_bits()} retry ${k} r ${r.to_bits()}: ${got}") == "... ${want}"
-      break
-    }
-    cur = if Float(cur) >= Float(max) / mult { max } else { go_duration(Float(cur) * mult) }
-  }
 }
 
 // From cenkalti/backoff v4's exponential_test.go (Copyright (c) 2014 Cenk
@@ -287,6 +256,25 @@ fn bo_seq(initial: Int, max: Int, mult: Float, rf: Float, maxe: Int, k: Int, k2:
     }
   }
   out.join(",")
+}
+
+test "backoff's NextBackOff sequence is cenkalti/backoff's (reference internal/goref/backoff)" for g: testing.Gen {
+  testing.reference("backoff")
+  let initial = fuzz_nanos(g, 10000000000)
+  let max = fuzz_nanos(g, 3600000000000)
+  let mult = if g.chance(5) { g.pick([0.0, 0.5, 1.0, 1.5, 2.0, 1.0000001, 0.999]) } else { fuzz_unit(g) * 5.0 }
+  let rf = if g.chance(4) { g.pick([0.0, 0.5, 1.0, 0.1]) } else { fuzz_unit(g) }
+  let n = g.int_in(1, 40)
+  var rs: List[Float] = []
+  for _ in 0..n {
+    rs.push(if g.chance(5) { g.pick([0.0, 0.5, 1.0 - 1e-9, 0.9999999999999999, 1e-300]) } else { fuzz_unit(g) })
+  }
+  var args: List[Str] = ["${initial}", "${max}", "${mult.to_bits()}", "${rf.to_bits()}", "0", "${n}", "0", "${n}"]
+  for r in rs {
+    args.push("${r.to_bits()}")
+  }
+  let input = args.join("\n").bytes()
+  g.expect("seq", input, bo_seq(initial, max, mult, rf, 0, n, 0, rs).bytes().to_hex())
 }
 
 test "the reference's elapsed sum wraps past 2^64 as Go's does (#1558 fuzz seed 150)" {
