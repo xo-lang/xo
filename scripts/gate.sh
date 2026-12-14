@@ -1619,11 +1619,13 @@ fi
 steps=""
 for step in "$@"; do
   case $step in
-  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness|tracebacks|inputs|targetbr|pubtree|evidence)
+  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness|tracebacks|inputs|targetbr|pubtree|evidence|darwin)
     # pushq's proving checks: run after the named steps with the ones the
     # change's paths require (gate_plan), each once, and named in the
     # PUSHQ_RAN line when they pass (lead, 2026-11-08: a named `cross
-    # codegen` ran neither, then pushq refused the push for cross)
+    # codegen` ran neither, then pushq refused the push for cross).
+    # darwin off the Mac prints its note and passes (public gate.yml names
+    # it, #2187)
     named="$named $step" ;;
   repo) ;; # ran first, above
   xo) ;; # only the xobuild above: xo-prewarm.sh's build of main's xo on a host (#264)

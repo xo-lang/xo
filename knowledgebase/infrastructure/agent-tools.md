@@ -168,7 +168,11 @@ lane's `-max`) says why in its report.
   merge base's std in private caches, cmd/xo's darwin memory tests from
   scripts/lead/darwin-cmd-tests.txt), then `PUSHQ_RAN_HAND="darwin: NAME"`.
   A gate on a linux host prints a note and does not name it (#2161 and
-  #2163 passed every linux gate). Last verified: 2026-12-14.
+  #2163 passed every linux gate), also when named (public gate.yml names
+  it). A new proving step goes in gatelib.sh's GATE_PROVE_ORDER and in
+  gate.sh's named-step case arm, or every public gate stops at "unknown
+  step" (#2187; scripts/lead/gatesteps_test.sh checks it). Last verified:
+  2026-12-14.
 - Platform-port class guard (task #362, gate step `targetbr`, gate-needs.txt
   for std/native and std/llrt changes; about 15 s). internal/repotest
   `TestTargetBranchesExercised`: each branch of a reached std/native
