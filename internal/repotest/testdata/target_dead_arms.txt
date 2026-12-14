@@ -4,11 +4,11 @@
 # for the lower count. XO_TARGETBR_DEAD=1 lists them.
 linux/arm64 2
 linux/amd64 2
-linux/riscv64 15
+linux/riscv64 13
 darwin/arm64 4
-darwin/amd64 25
+darwin/amd64 22
 windows/amd64 18
-windows/arm64 30
+windows/arm64 28
 freebsd/amd64 18
 freebsd/arm64 17
 wasi/wasm32 128

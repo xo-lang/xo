@@ -2437,6 +2437,18 @@ interface Stdio {
   /// restores its mode on the way out. False, writing nothing, when
   /// standard output is not a terminal.
   fn screen_mode(self, alt: Bool, cursor: Bool) -> Bool uses stdio
+  /// Mouse reports on standard output's terminal: mode 1000 (clicks),
+  /// 1002 (and drags), 1003 (and every move), each in SGR's encoding
+  /// (?1006), or 0 (off), and focus events (?1004) on or off; the runtime
+  /// turns them off on every way out, as screen_mode's (decision 0822
+  /// stage 3; std/term's `mouse` names the modes). False, writing
+  /// nothing, when standard output is not a terminal.
+  fn mouse_mode(self, mode: Int, focus: Bool) -> Bool uses stdio
+  /// paused true keeps raw input or echo off and the screen and mouse
+  /// modes, and restores the terminal as the way out does; false puts
+  /// them back (std/term's `suspend` around a stop). False when there is
+  /// no terminal to change.
+  fn pause_modes(self, paused: Bool) -> Bool uses stdio
 }
 
 struct ProcOutput {
@@ -2622,7 +2634,10 @@ interface Proc {
 /// A signal a program can subscribe to (Proc.notify, decision 0407).
 /// Windows delivers Interrupt (Ctrl-C, Ctrl-Break) and Terminate (the
 /// console's close, a logoff, a shutdown) only.
-enum Signal { Hangup, Interrupt, Quit, Terminate, User1, User2, WindowChange }
+/// Continue is SIGCONT (the process resumed after a stop, decision 0822
+/// stage 3); TerminalStop is SIGTSTP (Ctrl-Z outside raw input): with a
+/// subscription the program gets it instead of stopping.
+enum Signal { Hangup, Interrupt, Quit, Terminate, User1, User2, WindowChange, Continue, TerminalStop }
 
 /// A command that has not run (std.md 3.8, decision 0161). A value: each
 /// builder method returns a changed copy.

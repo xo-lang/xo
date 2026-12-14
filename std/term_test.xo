@@ -81,6 +81,8 @@ fn (s: TtyOut) read_all_bytes() -> Bytes ! IoErr uses stdio { Ok(b"") }
 fn (s: TtyOut) size() -> TermSize? uses stdio { None }
 fn (s: TtyOut) set_read_deadline(_clock: Clock, _t: Time?) uses (stdio, clock) {}
 fn (s: TtyOut) screen_mode(_alt: Bool, _cursor: Bool) -> Bool uses stdio { false }
+fn (s: TtyOut) mouse_mode(_mode: Int, _focus: Bool) -> Bool uses stdio { false }
+fn (s: TtyOut) pause_modes(_paused: Bool) -> Bool uses stdio { false }
 
 test "color_enabled follows NO_COLOR, FORCE_COLOR, CLICOLOR_FORCE, TERM=dumb and the tty" {
   // the order in the module's doc, as fatih/color's NO_COLOR and
@@ -589,24 +591,24 @@ test "focus events" {
   expect(one("\u{1b}[O")) == Key.Focus(false)
 }
 
-fn mouse(button: MouseButton, action: MouseAction, row: Int, col: Int, mods: Mods) -> Key {
+fn mouse_key(button: MouseButton, action: MouseAction, row: Int, col: Int, mods: Mods) -> Key {
   Key.Mouse(MouseEvent{button: button, action: action, row: row, col: col, mods: mods})
 }
 
 test "SGR mouse reports (x/input's mouse_test.go SGR cases)" {
-  expect(one("\u{1b}[<0;33;17M")) == mouse(MouseButton.Left, MouseAction.Press, 16, 32, NONE)
-  expect(one("\u{1b}[<0;33;17m")) == mouse(MouseButton.Left, MouseAction.Release, 16, 32, NONE)
-  expect(one("\u{1b}[<1;1;1M")) == mouse(MouseButton.Middle, MouseAction.Press, 0, 0, NONE)
-  expect(one("\u{1b}[<2;1;1M")) == mouse(MouseButton.Right, MouseAction.Press, 0, 0, NONE)
-  expect(one("\u{1b}[<32;250;100M")) == mouse(MouseButton.Left, MouseAction.Drag, 99, 249, NONE)
-  expect(one("\u{1b}[<35;5;6M")) == mouse(MouseButton.None, MouseAction.Move, 5, 4, NONE)
-  expect(one("\u{1b}[<64;10;10M")) == mouse(MouseButton.None, MouseAction.WheelUp, 9, 9, NONE)
-  expect(one("\u{1b}[<65;10;10M")) == mouse(MouseButton.None, MouseAction.WheelDown, 9, 9, NONE)
-  expect(one("\u{1b}[<66;10;10M")) == mouse(MouseButton.None, MouseAction.WheelLeft, 9, 9, NONE)
-  expect(one("\u{1b}[<67;10;10M")) == mouse(MouseButton.None, MouseAction.WheelRight, 9, 9, NONE)
-  expect(one("\u{1b}[<4;1;1M")) == mouse(MouseButton.Left, MouseAction.Press, 0, 0, SHIFT)
-  expect(one("\u{1b}[<8;1;1M")) == mouse(MouseButton.Left, MouseAction.Press, 0, 0, ALT)
-  expect(one("\u{1b}[<16;1;1M")) == mouse(MouseButton.Left, MouseAction.Press, 0, 0, CTRL)
+  expect(one("\u{1b}[<0;33;17M")) == mouse_key(MouseButton.Left, MouseAction.Press, 16, 32, NONE)
+  expect(one("\u{1b}[<0;33;17m")) == mouse_key(MouseButton.Left, MouseAction.Release, 16, 32, NONE)
+  expect(one("\u{1b}[<1;1;1M")) == mouse_key(MouseButton.Middle, MouseAction.Press, 0, 0, NONE)
+  expect(one("\u{1b}[<2;1;1M")) == mouse_key(MouseButton.Right, MouseAction.Press, 0, 0, NONE)
+  expect(one("\u{1b}[<32;250;100M")) == mouse_key(MouseButton.Left, MouseAction.Drag, 99, 249, NONE)
+  expect(one("\u{1b}[<35;5;6M")) == mouse_key(MouseButton.None, MouseAction.Move, 5, 4, NONE)
+  expect(one("\u{1b}[<64;10;10M")) == mouse_key(MouseButton.None, MouseAction.WheelUp, 9, 9, NONE)
+  expect(one("\u{1b}[<65;10;10M")) == mouse_key(MouseButton.None, MouseAction.WheelDown, 9, 9, NONE)
+  expect(one("\u{1b}[<66;10;10M")) == mouse_key(MouseButton.None, MouseAction.WheelLeft, 9, 9, NONE)
+  expect(one("\u{1b}[<67;10;10M")) == mouse_key(MouseButton.None, MouseAction.WheelRight, 9, 9, NONE)
+  expect(one("\u{1b}[<4;1;1M")) == mouse_key(MouseButton.Left, MouseAction.Press, 0, 0, SHIFT)
+  expect(one("\u{1b}[<8;1;1M")) == mouse_key(MouseButton.Left, MouseAction.Press, 0, 0, ALT)
+  expect(one("\u{1b}[<16;1;1M")) == mouse_key(MouseButton.Left, MouseAction.Press, 0, 0, CTRL)
   expect(one("\u{1b}[<0;1M")) == Key.Unknown(b"\x1b[<0;1M")
   // X10 mouse (ESC [M and three bytes) is not decoded
   expect(keys_of(b"\x1b[M`A1")[0]) == Key.Unknown(b"\x1b[M")
@@ -805,4 +807,15 @@ test "resize keeps what fits and redraws in full; fill and clear" {
   expect(s.cell(5, 5)) == Cell{}
   s.invalidate()
   expect(shown(s.render(ColorLevel.Basic))) == "^[?25l^[0m^[2J^[1;1H  ^[0m"
+}
+
+test "mouse writes its modes on a fake terminal, only what changes (task #2232)" {
+  expect(mouse(os.stdio, MouseMode.Clicks)) == false
+  os.stdio.set_tty(80)
+  expect(mouse(os.stdio, MouseMode.Drag, focus: true)) == true
+  expect(os.stdio.output()) == "\u{1b}[?1002h\u{1b}[?1006h\u{1b}[?1004h"
+  expect(mouse(os.stdio, MouseMode.Drag, focus: true)) == true
+  expect(mouse(os.stdio, MouseMode.Motion, focus: true)) == true
+  expect(mouse(os.stdio, MouseMode.Off)) == true
+  expect(os.stdio.output()) == "\u{1b}[?1002h\u{1b}[?1006h\u{1b}[?1004h\u{1b}[?1006l\u{1b}[?1002l\u{1b}[?1003h\u{1b}[?1006h\u{1b}[?1006l\u{1b}[?1003l\u{1b}[?1004l"
 }

@@ -75,6 +75,8 @@ fn (t: Tee) read_all_bytes() -> Bytes ! IoErr uses stdio { t.inner.read_all_byte
 fn (t: Tee) size() -> TermSize? uses stdio { None }
 fn (t: Tee) set_read_deadline(_clock: Clock, _t: Time?) uses (stdio, clock) {}
 fn (t: Tee) screen_mode(_alt: Bool, _cursor: Bool) -> Bool uses stdio { false }
+fn (t: Tee) mouse_mode(_mode: Int, _focus: Bool) -> Bool uses stdio { false }
+fn (t: Tee) pause_modes(_paused: Bool) -> Bool uses stdio { false }
 
 /// The output kept so far, as stored in an entry: a line "e TEXT" or "o
 /// TEXT" per write, the text hex encoded.

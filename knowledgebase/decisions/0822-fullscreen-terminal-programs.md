@@ -172,6 +172,12 @@ F12); the line editor reads through decode_key but keeps x/term's end of an unkn
 `~`), so x/term's MockTerminal rows and the term corpus pass unchanged, and its internal KEY_ codes stay, since
 `set_autocomplete` passes keys as Ints (`KEY_UNKNOWN` is public).
 
+Stage 3 landed (task #2232, 2026-12-14; spec/std.md 15.5). Mouse and focus are runtime modes
+(`Stdio.mouse_mode`, kept beside screen_mode's bits and turned off on every way out) rather than bytes the
+program writes, so a fault cannot leave the shell reporting mouse moves; `suspend` uses `Stdio.pause_modes`
+(save, restore, SIGSTOP, re-apply). Signal's per-index pending counts became 4-bit (nine signals in one
+recorded word), and the event record grew by 8 bytes.
+
 ## Consequences
 
 - Full-screen programs need no C and no escape tables of their own; the decoder is shared with the line editor.

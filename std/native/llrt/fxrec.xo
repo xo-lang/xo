@@ -68,8 +68,9 @@ const W_AT_LEN = 118
 
 
 /// rt.static_word: the signals that arrived for Proc.notify's subscribers
-/// and are not yet handed over, a count a byte by Signal index (sig_note,
-/// from the thread that polls; sig_pending, the root).
+/// and are not yet handed over, 4 bits by Signal index (sig_note, from
+/// the thread that polls; sig_pending, the root): a count that stops at
+/// 15, since sig_pending hands a signal over once however many came.
 const W_SIGS = 119
 
 /// rt.static_word: a replay's recorded picks, the address of a kept
@@ -1290,18 +1291,27 @@ pub fn timer_due(points: Int, ticks: Int) -> Int {
 /// recording): kept until the root is between tasks (sig_pending), so it
 /// reaches the channels at a place the trace can name.
 pub fn sig_note(i: Int) {
-  let _o = rt.slot_add[Int](rt.static_word(W_SIGS), 0, 1.wrapping_shl(i * 8), 4)
+  let w = rt.static_word(W_SIGS)
+  while true {
+    let v = rt.slot_load[Int](w, 0, 4)
+    if (v >> (i * 4)) & 15 == 15 {
+      return
+    }
+    if rt.slot_cas[Int](w, 0, v, v + 1.wrapping_shl(i * 4), 4) {
+      return
+    }
+  }
 }
 
 /// Whether Signal index i is waiting to be handed over; it no longer is.
 /// A recording keeps it as the effect `proc.signal` with how many picks
 /// came before it: the place a replay hands it over.
 pub fn sig_pending(i: Int) -> Bool {
-  let k = (rt.slot_load[Int](rt.static_word(W_SIGS), 0, 4) >> (i * 8)) & 255
+  let k = (rt.slot_load[Int](rt.static_word(W_SIGS), 0, 4) >> (i * 4)) & 15
   if k == 0 {
     return false
   }
-  let _o = rt.slot_add[Int](rt.static_word(W_SIGS), 0, 0 - k.wrapping_shl(i * 8), 4)
+  let _o = rt.slot_add[Int](rt.static_word(W_SIGS), 0, 0 - k.wrapping_shl(i * 4), 4)
   if recording() {
     add("proc.signal", "[${i},${picked_rec()}]", "0", "")
   }

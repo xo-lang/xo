@@ -62,15 +62,25 @@ const R_FIFO = 104
 const R_ROWS = 112
 const R_DL = 120
 const R_HOLD = 128
-/// What screen_mode set, for restore_tty to undo (task #2231; decision
-/// 0822): SCR_ALT the alternate screen, SCR_HIDDEN the cursor hidden,
-/// SCR_OUTMODE the Windows console's output mode saved at R_OUTMODE.
+/// What screen_mode and mouse_mode set, for restore_tty to undo (tasks
+/// #2231 and #2232; decision 0822): SCR_ALT the alternate screen,
+/// SCR_HIDDEN the cursor hidden, SCR_OUTMODE the Windows console's output
+/// mode saved at R_OUTMODE, SCR_FOCUS focus events, and the mouse mode in
+/// the two bits at SCR_MOUSE_SHIFT (0 off, 1 clicks ?1000, 2 drag ?1002,
+/// 3 motion ?1003, each with SGR ?1006). pause_modes keeps the input mode
+/// (R_ECHO_OFF's) and these bits at R_PAUSE_ECHO and R_PAUSE_SCR while the
+/// program is stopped.
 const R_SCREEN = 136
 const R_OUTMODE = 144
-const R_SIZE = 152
+const R_PAUSE_ECHO = 152
+const R_PAUSE_SCR = 160
+const R_SIZE = 168
 const SCR_ALT = 1
 const SCR_HIDDEN = 2
 const SCR_OUTMODE = 4
+const SCR_FOCUS = 8
+const SCR_MOUSE_SHIFT = 4
+const SCR_MOUSE = 48
 const RDL_PAST = -1
 
 /// sysread's result when nothing is available yet (wait).
@@ -781,7 +791,7 @@ pub fn echo(on: Bool) -> Bool {
 /// output processing kept), remembering the settings, or restores them
 /// (on true); decision 0581, golang.org/x/term MakeRaw's input flags.
 /// Setting it returns true when standard input is a terminal it changed.
-pub fn raw(on: Bool) -> Bool {
+pub fn set_raw(on: Bool) -> Bool {
   if twflags.fake(TW_REAL_STDIO) || sysio.layer() == 0 {
     return false
   }
@@ -868,6 +878,15 @@ fn restore_screen() {
     let show = b"\x1b[?25h"
     stdio.write_all(1, raw.bytes_addr(show), show.len())
   }
+  let mouse = (m & SCR_MOUSE) >> SCR_MOUSE_SHIFT
+  if mouse != 0 {
+    let off = mouse_off(mouse)
+    stdio.write_all(1, raw.bytes_addr(off), off.len())
+  }
+  if m & SCR_FOCUS != 0 {
+    let off = b"\x1b[?1004l"
+    stdio.write_all(1, raw.bytes_addr(off), off.len())
+  }
   if m & SCR_ALT != 0 {
     let main = b"\x1b[?1049l"
     stdio.write_all(1, raw.bytes_addr(main), main.len())
@@ -875,6 +894,113 @@ fn restore_screen() {
   if m & SCR_OUTMODE != 0 && target.os == TargetOs.Windows {
     let _ = sys_windows.SetConsoleMode(sys_windows.GetStdHandle(-11), rt.mem_load(r, R_OUTMODE, 4))
   }
+}
+
+/// The screen bits with the Windows console's VT output turned on first
+/// (ENABLE_VIRTUAL_TERMINAL_PROCESSING, 4, on the output handle, its old
+/// mode kept for restore_tty), -1 when the console takes no mode.
+fn vt_output(r: Int) -> Int {
+  let m = rt.slot_load[Int](r, R_SCREEN / 8, ACQUIRE)
+  if twflags.fake(TW_REAL_STDIO) || target.os != TargetOs.Windows || m & SCR_OUTMODE != 0 {
+    return m
+  }
+  let h = sys_windows.GetStdHandle(-11)
+  if Int(sys_windows.GetConsoleMode(h, r + R_OUTMODE)) == 0 {
+    return -1
+  }
+  let _ = sys_windows.SetConsoleMode(h, rt.mem_load(r, R_OUTMODE, 4) | 4)
+  m | SCR_OUTMODE
+}
+
+/// The sequences that turn mouse mode k (1 to 3) off, SGR's with it.
+fn mouse_off(k: Int) -> Bytes {
+  match k {
+    1 => b"\x1b[?1006l\x1b[?1000l"
+    2 => b"\x1b[?1006l\x1b[?1002l"
+    _ => b"\x1b[?1006l\x1b[?1003l"
+  }
+}
+
+/// The sequences that turn mouse mode k (1 to 3) on, with SGR's.
+fn mouse_on(k: Int) -> Bytes {
+  match k {
+    1 => b"\x1b[?1000h\x1b[?1006h"
+    2 => b"\x1b[?1002h\x1b[?1006h"
+    _ => b"\x1b[?1003h\x1b[?1006h"
+  }
+}
+
+fn out_bytes(b: Bytes) { let _ = stdio.out_write(raw.bytes_addr(b), b.len()) }
+
+/// Stdio.mouse_mode (task #2232): mouse reports (mode 1000 clicks, 1002
+/// drag, 1003 motion, each in SGR's encoding; 0 off) and focus events
+/// (?1004) on standard output's terminal, writing only what changes;
+/// restore_tty turns them off on the way out. False when standard output
+/// is not a terminal.
+pub fn mouse_mode(mode: Int, focus: Bool) -> Bool {
+  if !isatty(1) {
+    return false
+  }
+  let r = rec()
+  var m = vt_output(r)
+  if m < 0 {
+    return false
+  }
+  let cur = (m & SCR_MOUSE) >> SCR_MOUSE_SHIFT
+  let want = if mode == 1000 { 1 } else if mode == 1002 { 2 } else if mode == 1003 { 3 } else { 0 }
+  if cur != want {
+    if cur != 0 {
+      out_bytes(mouse_off(cur))
+    }
+    if want != 0 {
+      out_bytes(mouse_on(want))
+    }
+    m = (m & -(SCR_MOUSE + 1)) | (want << SCR_MOUSE_SHIFT)
+  }
+  if focus && m & SCR_FOCUS == 0 {
+    out_bytes(b"\x1b[?1004h")
+    m = m | SCR_FOCUS
+  } else if !focus && m & SCR_FOCUS != 0 {
+    out_bytes(b"\x1b[?1004l")
+    m = m & -(SCR_FOCUS + 1)
+  }
+  rt.slot_store[Int](r, R_SCREEN / 8, m, RELEASE)
+  true
+}
+
+/// Stdio.pause_modes (task #2232, term.suspend): paused true keeps the
+/// input mode and the screen modes and restores the terminal as
+/// restore_tty does; false puts them back (raw input or echo off, the
+/// alternate screen, the cursor, mouse and focus). A test binary's fake
+/// terminals keep theirs. Whether there was a terminal to change.
+pub fn pause_modes(paused: Bool) -> Bool {
+  if twflags.fake(TW_REAL_STDIO) || sysio.layer() == 0 {
+    return false
+  }
+  let r = rec()
+  if paused {
+    rt.mem_store(r, R_PAUSE_ECHO, rt.mem_load(r, R_ECHO_OFF, 8), 8)
+    rt.mem_store(r, R_PAUSE_SCR, rt.slot_load[Int](r, R_SCREEN / 8, ACQUIRE), 8)
+    restore_tty()
+    return true
+  }
+  let e = rt.mem_load(r, R_PAUSE_ECHO, 8)
+  let sc = rt.mem_load(r, R_PAUSE_SCR, 8)
+  rt.mem_store(r, R_PAUSE_ECHO, 0, 8)
+  rt.mem_store(r, R_PAUSE_SCR, 0, 8)
+  if e == 2 {
+    let _ = set_raw(false)
+  } else if e == 1 {
+    let _ = echo(false)
+  }
+  if sc & (SCR_ALT + SCR_HIDDEN) != 0 {
+    let _ = screen_mode(sc & SCR_ALT != 0, sc & SCR_HIDDEN == 0)
+  }
+  let mouse = (sc & SCR_MOUSE) >> SCR_MOUSE_SHIFT
+  if mouse != 0 || sc & SCR_FOCUS != 0 {
+    let _ = mouse_mode(if mouse == 1 { 1000 } else if mouse == 2 { 1002 } else if mouse == 3 { 1003 } else { 0 }, sc & SCR_FOCUS != 0)
+  }
+  true
 }
 
 /// Stdio.screen_mode: standard output's terminal on the alternate screen
@@ -887,17 +1013,9 @@ pub fn screen_mode(alt: Bool, cursor: Bool) -> Bool {
     return false
   }
   let r = rec()
-  var m = rt.slot_load[Int](r, R_SCREEN / 8, ACQUIRE)
-  let fake = twflags.fake(TW_REAL_STDIO)
-  if !fake && target.os == TargetOs.Windows && m & SCR_OUTMODE == 0 {
-    // ENABLE_VIRTUAL_TERMINAL_PROCESSING (4) on the output handle: the
-    // console takes the sequences, as Windows 10 and later do
-    let h = sys_windows.GetStdHandle(-11)
-    if Int(sys_windows.GetConsoleMode(h, r + R_OUTMODE)) == 0 {
-      return false
-    }
-    let _ = sys_windows.SetConsoleMode(h, rt.mem_load(r, R_OUTMODE, 4) | 4)
-    m = m | SCR_OUTMODE
+  var m = vt_output(r)
+  if m < 0 {
+    return false
   }
   if alt && m & SCR_ALT == 0 {
     let on = b"\x1b[?1049h"

@@ -1700,6 +1700,8 @@ fn (s: Stdio) read_all_bytes() -> Bytes ! IoErr
 fn (s: Stdio) size() -> TermSize?                        // rows and columns (task #2226)
 fn (s: Stdio) set_read_deadline(clock: Clock, t: Time?)  // reads past t: IoErr.Timeout
 fn (s: Stdio) screen_mode(alt: Bool, cursor: Bool) -> Bool  // restored on every way out
+fn (s: Stdio) mouse_mode(mode: Int, focus: Bool) -> Bool    // 1000, 1002, 1003 or 0; restored too
+fn (s: Stdio) pause_modes(paused: Bool) -> Bool             // std/term's suspend
 ```
 
 The reads of standard input are cancellation points while they wait: a
@@ -1750,6 +1752,16 @@ Terminals (decision 0162), on every backend:
   what is there or times out at once. `None` removes the deadline. With
   `raw_input(true)` it reads keys with a timeout (an escape key alone
   against the start of an escape sequence).
+- `mouse_mode(mode, focus)` (decision 0822 stage 3, task #2232) turns on
+  mouse reports, mode 1000 (presses, releases, the wheel), 1002 (and
+  drags) or 1003 (and every move), each in SGR's encoding (`CSI ?1006h`),
+  or off with 0, and focus events (`CSI ?1004h`), writing only what
+  changes. The runtime turns them off on every way out, as screen_mode's.
+  `pause_modes(true)` keeps raw input or echo off and the screen and
+  mouse modes, then restores the terminal as a way out does;
+  `pause_modes(false)` puts them back (std/term's `suspend`, 15.5). Both
+  return false when there is no terminal; FakeStdio writes mouse_mode's
+  sequences to its output and never pauses.
 - `screen_mode(alt, cursor)` (decision 0822 stage 2, task #2231) puts
   standard output's terminal on the alternate screen (`CSI ?1049h`) or
   back on the main one (`CSI ?1049l`) and hides (`CSI ?25l`) or shows
@@ -1850,7 +1862,7 @@ fn expand_env(env: Env, s: Str) -> Str uses env   // os.ExpandEnv through env: s
 fn temp_dir(env: Env) -> Str uses env        // os.TempDir through env: TMPDIR, else /tmp (Windows: TMP, TEMP, USERPROFILE, C:/Windows)
 
 struct ProcUsage { user: Duration, system: Duration, max_rss: Int }
-enum Signal { Hangup, Interrupt, Quit, Terminate, User1, User2, WindowChange }
+enum Signal { Hangup, Interrupt, Quit, Terminate, User1, User2, WindowChange, Continue, TerminalStop }
 ```
 
 **look_path** (decision 0606, Go's `exec.LookPath`) finds a command
@@ -6648,6 +6660,32 @@ fn (var s: Screen) render(level: ColorLevel) -> Bytes
   becomes a space) and redraws in full; a size below 1 is 1. Call it on
   `Signal.WindowChange` with `Stdio.size`.
 
+### 15.5 Mouse, focus and suspend
+
+Status: implemented on every backend (decision 0822 stage 3, task
+#2232, 2026-12-14).
+
+```
+enum MouseMode { Off, Clicks, Drag, Motion }
+fn mouse(io: Stdio, mode: MouseMode, focus: Bool = false) -> Bool uses stdio
+fn suspend(io: Stdio, proc: Proc) -> () ! ProcErr uses (stdio, proc)
+```
+
+- `mouse` is `Stdio.mouse_mode` with names: Clicks is mode 1000, Drag
+  1002, Motion 1003, always in SGR's encoding; `decode_key` returns the
+  reports as `Key.Mouse` and focus changes as `Key.Focus`. The runtime
+  turns them off on every way out.
+- `suspend` stops the program as Ctrl-Z would in cooked mode (raw input
+  reads Ctrl-Z as the byte 26, so the program calls it): the terminal is
+  restored (`Stdio.pause_modes(true)`), the process sends itself SIGSTOP,
+  and when a shell's `fg` continues it the modes come back before it
+  returns, so the program redraws next. Windows has no stop: the
+  `ProcErr` is returned with the modes back.
+- `Signal.TerminalStop` (SIGTSTP) and `Signal.Continue` (SIGCONT), for
+  `Proc.notify`: a program subscribed to TerminalStop is not stopped by
+  Ctrl-Z in cooked mode or `kill -TSTP`, and can call `suspend` itself;
+  Continue arrives after any stop ends. Windows has neither.
+
 ---
 
 ## 16. std/csv
@@ -8579,7 +8617,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-731 declarations.
+733 declarations.
 
 ### Range
 
@@ -9551,6 +9589,8 @@ fn read_all_bytes(self) -> Bytes ! IoErr uses stdio
 fn size(self) -> TermSize? uses stdio
 fn set_read_deadline(self, clock: Clock, t: Time?) uses (stdio, clock)
 fn screen_mode(self, alt: Bool, cursor: Bool) -> Bool uses stdio
+fn mouse_mode(self, mode: Int, focus: Bool) -> Bool uses stdio
+fn pause_modes(self, paused: Bool) -> Bool uses stdio
 ```
 
 ### KeyErr

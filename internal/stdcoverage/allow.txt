@@ -65,3 +65,4 @@ testing.expect	the checker's builtin in a test (compiler/check call.xo); every c
 # std/ui's wasm client entry reads the browser runtime's input on stdin; a
 # corpus test has no browser (examples/ui-todo/client calls it).
 ui.client_main  the wasm client's entry, run by the browser runtime
+term.suspend	stops the process with SIGSTOP; cmd/xo TestStdioScreenMode drives it under a pty with a shell that continues it (task #2232)

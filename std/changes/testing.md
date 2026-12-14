@@ -1,5 +1,16 @@
 # std/testing changes
 
+## 2026-12-14: feature: FakeStdio.mouse_mode and pause_modes (task #2232)
+
+- Kind: feature
+- Commit: this commit
+- Found by: Stdio.mouse_mode and Stdio.pause_modes (decision 0822 stage 3)
+- Go reference: none
+- Change: FakeStdio implements Stdio's new methods: `mouse_mode` writes the mouse and focus sequences while the streams are terminals (set_tty or set_size), as `screen_mode` does; `pause_modes` returns false, since a test's fake terminals are never paused
+- Measured: no speed claim
+- Test: none drives FakeStdio.mouse_mode yet (std/term_test.xo's mouse and suspend tests use their own Stdio); cmd/xo/testdata/term_testworld builds FakeStdio with both methods
+- Shipped in: not yet released
+
 ## 2026-12-14: feature: FakeStdio.screen_mode writes its sequences while the streams are terminals (task #2231)
 
 - Kind: feature

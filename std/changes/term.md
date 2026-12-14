@@ -1,5 +1,16 @@
 # std/term changes
 
+
+## 2026-12-14: feature: mouse, MouseMode and suspend (decision 0822 stage 3, task #2232)
+
+- Kind: feature
+- Commit: this commit
+- Found by: decision 0822 stage 3
+- Go reference: tcell v2.13.10 EnableMouse and Suspend (the modes and the order: restore, stop, re-apply)
+- Measured: no speed claim
+- Test: std/term_test.xo "mouse writes its modes on a fake terminal"; cmd/xo TestStdioScreenMode mouse and susp; corpus term/mouse_test.xo
+- Shipped in: not yet released
+
 ## 2026-12-14: feature: Screen, a cell buffer whose render writes only the cells that changed (decision 0822 stage 2, owner pick 6b, task #2231)
 
 - Kind: feature

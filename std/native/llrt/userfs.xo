@@ -154,6 +154,8 @@ pub interface UserStdio {
   fn size(self) -> TermSize? uses stdio
   fn set_read_deadline(self, clock: Clock, t: Time?) uses (stdio, clock)
   fn screen_mode(self, alt: Bool, cursor: Bool) -> Bool uses stdio
+  fn mouse_mode(self, mode: Int, focus: Bool) -> Bool uses stdio
+  fn pause_modes(self, paused: Bool) -> Bool uses stdio
 }
 
 /// The Secrets an `Os` literal that leaves `secrets` out holds (decisions
@@ -331,6 +333,15 @@ fn (s: NoStdio) set_read_deadline(clock: Clock, t: Time?) uses (stdio, clock) {
 fn (s: NoStdio) screen_mode(alt: Bool, cursor: Bool) -> Bool uses stdio {
   let _ = alt
   let _c = cursor
+  false
+}
+fn (s: NoStdio) mouse_mode(mode: Int, focus: Bool) -> Bool uses stdio {
+  let _ = mode
+  let _f = focus
+  false
+}
+fn (s: NoStdio) pause_modes(paused: Bool) -> Bool uses stdio {
+  let _ = paused
   false
 }
 

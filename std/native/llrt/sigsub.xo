@@ -66,7 +66,7 @@ fn mask_all(e: Int) -> Int {
 /// removes the handlers of the signals whose subscription began or ended.
 fn apply(e: Int, before: Int, after: Int) {
   rt.slot_store(e + poll.EV_SUBS, 0, after, 3)
-  for i in 0..7 {
+  for i in 0..poll.NSIG {
     let was = ((before >> i) & 1) != 0
     let now = ((after >> i) & 1) != 0
     if was == now || caught(i) {
@@ -102,7 +102,7 @@ pub fn subscribe(c: Int, mask: Int) {
   apply(e, before, mask_all(e))
   // Go's Notify undoes an Ignore: apply leaves the runtime's own signals
   // (and a signal some subscription already had) as they were
-  for i in 0..7 {
+  for i in 0..poll.NSIG {
     if ((mask >> i) & 1) != 0 && current(i) == SIG_IGN {
       install(i, if caught(i) { own_handler(i) } else { rt.fn_addr("on_signal") })
     }
@@ -168,7 +168,7 @@ pub fn ignore(mask: Int) {
   let before = mask_all(e)
   drop_bits(e, mask)
   apply(e, before, mask_all(e))
-  for i in 0..7 {
+  for i in 0..poll.NSIG {
     if ((mask >> i) & 1) != 0 {
       install(i, SIG_IGN)
     }
@@ -189,7 +189,7 @@ pub fn reset(mask: Int) {
   let before = mask_all(e)
   drop_bits(e, mask)
   apply(e, before, mask_all(e))
-  for i in 0..7 {
+  for i in 0..poll.NSIG {
     if ((mask >> i) & 1) != 0 {
       install(i, own_handler(i))
     }
@@ -255,18 +255,20 @@ pub fn drain() {
     var more = true
     while more {
       more = false
-      for i in 0..8 {
-        if fxrec.sig_due(i) {
-          hand(i)
+      for i in 0..poll.NSIG + 1 {
+        let k = if i == poll.NSIG { stop.STOP_SIG } else { i }
+        if fxrec.sig_due(k) {
+          hand(k)
           more = true
         }
       }
     }
     return
   }
-  for i in 0..8 {
-    if fxrec.sig_pending(i) {
-      hand(i)
+  for i in 0..poll.NSIG + 1 {
+    let k = if i == poll.NSIG { stop.STOP_SIG } else { i }
+    if fxrec.sig_pending(k) {
+      hand(k)
     }
   }
 }

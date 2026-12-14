@@ -7578,13 +7578,15 @@ fn signal_index(s: Signal) -> Int {
     Signal.User1 => 4
     Signal.User2 => 5
     Signal.WindowChange => 6
+    Signal.Continue => 7
+    Signal.TerminalStop => 8
   }
 }
 
 /// The mask of signals, every signal for none (Go's Ignore and Reset).
 fn signal_mask(signals: List[Signal]) -> Int {
   if signals.is_empty() {
-    return 127
+    return 511
   }
   var mask = 0
   for s in signals {
@@ -8708,7 +8710,7 @@ fn stdio_raw_input(_s: Stdio, on: Bool) -> Bool {
   if fxrec.replaying() {
     return fxrec.r_int(fxrec.next("stdio.raw_input", fa, "")) != 0
   }
-  let r = stdinrt.raw(!on)
+  let r = stdinrt.set_raw(!on)
   if fxrec.keeping() {
     fxrec.add("stdio.raw_input", fa, if r { "1" } else { "0" }, "")
   }
@@ -8783,6 +8785,34 @@ fn stdio_screen_mode(_s: Stdio, alt: Bool, cursor: Bool) -> Bool {
   let r = stdinrt.screen_mode(alt, cursor)
   if fxrec.keeping() {
     fxrec.add("stdio.screen_mode", fa, if r { "1" } else { "0" }, "")
+  }
+  r
+}
+
+/// Stdio.mouse_mode (task #2232): llrt stdin.xo's, recorded and
+/// replayed as raw_input is.
+fn stdio_mouse_mode(_s: Stdio, mode: Int, focus: Bool) -> Bool {
+  let fa = "[${mode},${if focus { 1 } else { 0 }}]"
+  if fxrec.replaying() {
+    return fxrec.r_int(fxrec.next("stdio.mouse_mode", fa, "")) != 0
+  }
+  let r = stdinrt.mouse_mode(mode, focus)
+  if fxrec.keeping() {
+    fxrec.add("stdio.mouse_mode", fa, if r { "1" } else { "0" }, "")
+  }
+  r
+}
+
+/// Stdio.pause_modes (task #2232): llrt stdin.xo's, recorded and
+/// replayed as raw_input is.
+fn stdio_pause_modes(_s: Stdio, paused: Bool) -> Bool {
+  let fa = "[${if paused { 1 } else { 0 }}]"
+  if fxrec.replaying() {
+    return fxrec.r_int(fxrec.next("stdio.pause_modes", fa, "")) != 0
+  }
+  let r = stdinrt.pause_modes(paused)
+  if fxrec.keeping() {
+    fxrec.add("stdio.pause_modes", fa, if r { "1" } else { "0" }, "")
   }
   r
 }

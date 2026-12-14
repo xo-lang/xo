@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+windows: no TerminalStop or Continue
+--- stderr

@@ -17,6 +17,16 @@
   host page aligned, zero when reused"
 - Shipped in: not yet released
 
+## 2026-12-14: feature: Signal.Continue and TerminalStop, Stdio.mouse_mode and pause_modes (decision 0822 stage 3, task #2232)
+
+- Kind: feature
+- Commit: this commit
+- Found by: decision 0822 stage 3: full-screen programs need Ctrl-Z, mouse and focus without leaving the terminal broken
+- Go reference: os/signal over syscall.SIGTSTP and SIGCONT (Go names any signal; Xo's enum gains the two)
+- Measured: no speed claim
+- Test: internal/llvm golden signal_tstp_cont (a subscribed TSTP does not stop the program, CONT arrives); cmd/xo TestStdioScreenMode's mouse (turned off after a fault) and susp (restored before the stop, back after SIGCONT) cases under a pty
+- Shipped in: not yet released
+
 ## 2026-12-14: feature: Stdio.screen_mode, the alternate screen and the cursor restored on every way out (decision 0822 stage 2, task #2231)
 
 - Kind: feature

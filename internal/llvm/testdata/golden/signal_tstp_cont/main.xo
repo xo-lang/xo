@@ -1,0 +1,35 @@
+// Signal.TerminalStop and Signal.Continue (decision 0822 stage 3, task
+// #2232): with a subscription, SIGTSTP reaches the program instead of
+// stopping it, and SIGCONT arrives as Continue; after stop_notify the
+// handlers are the system's again.
+
+fn send(os: Os, sig: Str) {
+  os.proc.run("sh", ["-c", "kill -${sig} $PPID"]).or_fault("kill")
+}
+
+fn name(s: Signal) -> Str {
+  match s {
+    Signal.TerminalStop => "TerminalStop"
+    Signal.Continue => "Continue"
+    _ => "other"
+  }
+}
+
+fn main(os: Os) {
+  let windows = match target.os {
+    Windows => true
+    _ => false
+  }
+  if windows {
+    // Windows has no SIGTSTP or SIGCONT
+    os.stdio.println("windows: no TerminalStop or Continue")
+    return
+  }
+  let sigs = os.proc.notify([Signal.TerminalStop, Signal.Continue])
+  send(os, "TSTP")
+  os.stdio.println("got ${name(sigs.recv() ?? Signal.Hangup)}")
+  send(os, "CONT")
+  os.stdio.println("got ${name(sigs.recv() ?? Signal.Hangup)}")
+  os.proc.stop_notify(sigs)
+  os.stdio.println("still running")
+}

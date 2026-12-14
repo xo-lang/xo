@@ -38,6 +38,8 @@ fn (s: BufStdio) read_all_bytes() -> Bytes ! IoErr uses stdio { Ok(b"") }
 fn (s: BufStdio) size() -> TermSize? uses stdio { None }
 fn (s: BufStdio) set_read_deadline(_clock: Clock, _t: Time?) uses (stdio, clock) {}
 fn (s: BufStdio) screen_mode(_alt: Bool, _cursor: Bool) -> Bool uses stdio { false }
+fn (s: BufStdio) mouse_mode(_mode: Int, _focus: Bool) -> Bool uses stdio { false }
+fn (s: BufStdio) pause_modes(_paused: Bool) -> Bool uses stdio { false }
 
 /// A Proc whose exit first writes what the request printed so far to
 /// its files: a failure deep in the build ends the process (os.proc.exit),

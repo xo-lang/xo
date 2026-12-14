@@ -236,8 +236,9 @@ pub fn signal() {
   signal_now()
 }
 
-/// The stop's place among a recording's signals: after Signal's seven.
-pub const STOP_SIG: Int = 7
+/// The stop's place among a recording's signals: past Signal's nine
+/// (fxrec.xo keeps 16, a 4 bit count each).
+pub const STOP_SIG: Int = 15
 
 /// signal's work, at once (sigsub.xo drain for a recording or a replay).
 pub fn signal_now() {

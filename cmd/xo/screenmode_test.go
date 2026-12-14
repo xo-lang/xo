@@ -39,6 +39,10 @@ func TestStdioScreenMode(t *testing.T) {
 		"term/main.xo":      "fn main(os: Os) {\n" + enter + "  os.proc.kill(os.proc.pid(), \"TERM\") ?? _ => ()\n  os.clock.sleep(Duration.from_secs_int(2))\n}\n",
 		"back/xo.mod":       "module example.com/back\n",
 		"back/main.xo":      "fn main(os: Os) {\n" + enter + "  let off = os.stdio.screen_mode(false, true)\n  os.stdio.println(\"off=${off}\")\n}\n",
+		"mouse/xo.mod":       "module example.com/mouse\n",
+		"mouse/main.xo":      "use std/term\nfn main(os: Os) {\n" + enter + "  let m = term.mouse(os.stdio, term.MouseMode.Motion, focus: true)\n  os.stdio.println(\"mouse=${m}\")\n  let xs: List[Int] = []\n  os.stdio.println(\"${xs[3]}\")\n}\n",
+		"susp/xo.mod":        "module example.com/susp\n",
+		"susp/main.xo":       "use std/term\nfn main(os: Os) {\n" + enter + "  let _m = term.mouse(os.stdio, term.MouseMode.Clicks)\n  term.suspend(os.stdio, os.proc) ?? _ => ()\n  os.stdio.println(\"resumed\")\n}\n",
 	})
 	const in, out = "\x1b[?1049h\x1b[?25l", "\x1b[?25h\x1b[?1049l"
 	for _, way := range []string{"ret", "exit", "fault", "taskfault", "term", "back"} {
@@ -62,6 +66,32 @@ func TestStdioScreenMode(t *testing.T) {
 		if !strings.Contains(rest, out) {
 			t.Errorf("%s: the way out did not show the cursor and leave the alternate screen: %q", way, got)
 		}
+	}
+	// mouse and focus are turned off on a fault's way out (task #2232)
+	mbin := filepath.Join(dir, "mouse-bin")
+	chdir(t, filepath.Join(dir, "mouse"))
+	xo(t, "build", "-o", mbin, ".").want(0)
+	got := underPty(t, mbin+" 2>/dev/null")
+	if i := strings.Index(got, "\x1b[?1003h\x1b[?1006h\x1b[?1004hmouse=true"); i < 0 || !strings.Contains(got[i:], "\x1b[?1006l\x1b[?1003l\x1b[?1004l") {
+		t.Errorf("mouse: motion and focus not on, or not off after the fault: %q", got)
+	}
+	// suspend: the terminal restored, the process stopped until SIGCONT,
+	// then the modes back before it goes on (a background job, so its
+	// stop does not stop the shell's wait)
+	sbin := filepath.Join(dir, "susp-bin")
+	chdir(t, filepath.Join(dir, "susp"))
+	xo(t, "build", "-o", sbin, ".").want(0)
+	got = underPty(t, sbin+" 2>/dev/null & p=$!; sleep 2; echo; echo STOPPED=$(ps -o stat= -p $p | cut -c1); kill -CONT $p; wait $p")
+	stop := strings.Index(got, "STOPPED=T")
+	if stop < 0 {
+		t.Fatalf("suspend: the program was not stopped: %q", got)
+	}
+	before, after := got[:stop], got[stop:]
+	if !strings.Contains(before, "\x1b[?25h\x1b[?1006l\x1b[?1000l\x1b[?1049l") {
+		t.Errorf("suspend: the terminal was not restored before the stop: %q", got)
+	}
+	if !strings.Contains(after, "\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006hresumed") {
+		t.Errorf("suspend: the modes did not come back before the program went on: %q", got)
 	}
 	// a pipe: no terminal, nothing written
 	c := exec.Command(filepath.Join(dir, "ret-bin"))

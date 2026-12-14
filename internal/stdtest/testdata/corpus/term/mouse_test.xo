@@ -1,0 +1,12 @@
+use std/term
+
+// decision 0822 stage 3 (task #2232): mouse modes through std/term's
+// public API on a fake terminal.
+test "mouse turns reports on and off, writing only what changes" {
+  expect(term.mouse(os.stdio, term.MouseMode.Clicks)) == false
+  os.stdio.set_tty(80)
+  expect(term.mouse(os.stdio, term.MouseMode.Clicks, focus: true)) == true
+  expect(term.mouse(os.stdio, term.MouseMode.Clicks, focus: true)) == true
+  expect(term.mouse(os.stdio, term.MouseMode.Off)) == true
+  expect(os.stdio.output()) == "\u{1b}[?1000h\u{1b}[?1006h\u{1b}[?1004h\u{1b}[?1006l\u{1b}[?1000l\u{1b}[?1004l"
+}

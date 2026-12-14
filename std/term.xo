@@ -531,6 +531,47 @@ pub fn (p: Painter) style(st: Style, s: Str) -> Str {
   "${st.sgr(p.level).to_str_lossy()}${s}\u{1b}[0m"
 }
 
+// Mouse, focus and suspend (decision 0822 stage 3, task #2232): the
+// modes are the runtime's (Stdio.mouse_mode), so every way out turns them
+// off, as it does raw input and screen_mode's.
+
+/// Which mouse events the terminal reports, always in SGR's encoding
+/// (?1006, so columns past 223 work): Clicks presses, releases and the
+/// wheel (?1000), Drag those and moves with a button held (?1002), Motion
+/// every move (?1003).
+pub enum MouseMode {
+  Off
+  Clicks
+  Drag
+  Motion
+} derive Eq, Display
+
+/// Mouse reports on (decode_key returns them as Key.Mouse) or off, and
+/// focus events (Key.Focus) with them; false when standard output is not
+/// a terminal.
+pub fn mouse(io: Stdio, mode: MouseMode, focus: Bool = false) -> Bool uses stdio {
+  let code = match mode {
+    MouseMode.Off => 0
+    MouseMode.Clicks => 1000
+    MouseMode.Drag => 1002
+    MouseMode.Motion => 1003
+  }
+  io.mouse_mode(code, focus)
+}
+
+/// Stops the program as Ctrl-Z would (SIGSTOP; raw input gets Ctrl-Z as
+/// the byte 26, so the program calls this): the terminal goes back to how
+/// the program found it (cooked input, the main screen, the cursor, mouse
+/// and focus off), and when a shell's fg resumes the program the modes it
+/// had come back, so it returns to redraw. Windows has no stop: the
+/// process error is returned, the modes put back.
+pub fn suspend(io: Stdio, proc: Proc) -> () ! ProcErr uses (stdio, proc) {
+  let _p = io.pause_modes(true)
+  let r = proc.kill(proc.pid(), "STOP")
+  let _b = io.pause_modes(false)
+  r
+}
+
 // The cell buffer (decision 0822 stage 2, owner pick 6b, task #2231):
 // tcell's Screen in shape: a program sets cells, and render writes only
 // the cells that changed since the last render. A cell holds one grapheme
