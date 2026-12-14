@@ -13,8 +13,11 @@ const LONG: List[(Str, Str, Bool)] = [
   ("л囿語сôâ匯éöо僱下漢m匊û嚍啥fg估üâ儻ê儇çч塭堵剴вök咓оô佴倧ñôск夲t本匷噛哝влrк勎漢儚咇оé字ê吭èç吖語еa仮本r厨ën1語文倂оlr凈語е兺ë刼c5л丝äсu境è中倳nüë亰圓保л中區â壇ö1ê語ûpûê倍妆к偄咯語日ë坊о勶юéü0еâ日о日嚰оâ塞о叾嚘3漢ск語9坃日ке吘中k呉嘤m夐中p本6êû中û啓о匫ç住俚塘各堗中ю漢ê咪y日çà到лx厢文iс偦ê日呏创侔本лh倛ü4fчеô唬文后夼仄們j勊壓êоюч俚e語本е呑ëю5û垳à卞叢圐啫佟y吒ëàвüv1", "xn--mfgktrarn1lrc5un1p039kmp6yxih4fje5yv1-88cib8bdnda8fvgdxbyl6air7afqbkbfezegfzd77a3gjb3czfg0a17a9abnarp2alvn8914ega1evmhvete63bd4aib2bvsg7ad9vlajkyfabms7wua0a1au47d0cf85fyaue88838vd8ba60cea1aced182pztc3wi90kire0wc09de2gxrm0a19av4qkyb6ss1c7zcg0cj8dz1hgyzhedn1dhshy2lh1mcon2id98be2rnyogqa64tnudk6hpqa29bj8bkxk84nd2a831ag4ew5az6crv5sun01kxzgb7aqlu15a9icm7gn0ai7w0lqphh5td6sbb49f25in8jpkcc1hiutcpdvov53abnbr34cywslwfrpix9a97f0wgb3r9qcssu53g9oc761a6h2hc1yz6cara082skabm4al8386eva1g9ay61939bgbazf7a81660o1bajg3ajz0f", false),
 ]
 
-test "long labels encode as x/net's" {
+test "long labels encode as x/net's" for g: testing.Gen {
+  testing.reference("idna")
   for (s, want, fails) in LONG {
+    g.expect("ascii", ["lookup", s].join("\n").bytes(), ri_answer(to_ascii(s)))
+    g.expect("unicode", ["lookup", want].join("\n").bytes(), ri_answer(to_unicode(want)))
     match to_ascii(s) {
       Ok(a) => {
         expect(fails) == false
@@ -38,8 +41,10 @@ test "a label of 64,000 distinct runes encodes in n log n" {
 
 // GO-2026-7051: x/net checks a label's length before converting it, so a
 // label that cannot fit in a DNS label is an error without its punycode
-test "a label past 63 code points is invalid before conversion (GO-2026-7051)" {
+test "a label past 63 code points is invalid before conversion (GO-2026-7051)" for g: testing.Gen {
+  testing.reference("idna")
   let long = "é".repeat(64)
+  g.expect("ascii", ["registration", long].join("\n").bytes(), ri_answer(to_ascii(long, Profile.Registration)))
   match to_ascii(long, Profile.Registration) {
     Ok(a) => fault("a 64 code point label converted: ${a.len()} bytes")
     Err(e) => {
@@ -49,28 +54,38 @@ test "a label past 63 code points is invalid before conversion (GO-2026-7051)" {
     }
   }
   let fits = to_ascii("é".repeat(50), Profile.Registration) ?? e => fault(e.display())
+  g.expect("ascii", ["registration", "é".repeat(50)].join("\n").bytes(), ri_answer(to_ascii("é".repeat(50), Profile.Registration)))
   expect(fits.starts_with("xn--")) == true
 }
 
-test "a punycode label that decodes to ASCII only is an invalid label (GO-2026-5026)" {
+test "a punycode label that decodes to ASCII only is an invalid label (GO-2026-5026)" for g: testing.Gen {
+  testing.reference("idna")
   // x/net's fix (CL 767220): ToUnicode("xn--example-.com") gave
   // "example.com" with no error before it
   for p in [Profile.Lookup, Profile.Display, Profile.Registration] {
+    g.expect("unicode", [idna_prof(p), "xn--example-.com"].join("\n").bytes(), ri_answer(to_unicode("xn--example-.com", p)))
+    g.expect("ascii", [idna_prof(p), "xn--example-.com"].join("\n").bytes(), ri_answer(to_ascii("xn--example-.com", p)))
     expect(to_unicode("xn--example-.com", p) ?? e => "error ${e.display()}") == "error idna: invalid label \"example-\""
     expect(to_ascii("xn--example-.com", p) ?? e => "error ${e.display()}") == "error idna: invalid label \"example-\""
   }
   // a label with a non-ASCII rune still decodes
+  g.expect("unicode", ["lookup", "xn--caf-dma.com"].join("\n").bytes(), ri_answer(to_unicode("xn--caf-dma.com")))
   expect(to_unicode("xn--caf-dma.com") ?? e => "error ${e.display()}") == "café.com"
 }
 
-test "a punycode label decodes to at most 1024 runes, as x/net's" {
+test "a punycode label decodes to at most 1024 runes, as x/net's" for g: testing.Gen {
+  testing.reference("idna")
   // x/net v0.60.0: 1024 runes round trip, 1025 are an invalid label
   let at = "é".repeat(1024)
+  g.expect("ascii", ["lookup", at].join("\n").bytes(), ri_answer(to_ascii(at)))
   let a = to_ascii(at) ?? e => "error ${e.display()}"
   expect(a.len()) == 1030
+  g.expect("unicode", ["lookup", a].join("\n").bytes(), ri_answer(to_unicode(a)))
   expect(to_unicode(a) ?? e => "error ${e.display()}") == at
   let past = to_ascii("é".repeat(1025)) ?? e => "error ${e.display()}"
+  g.expect("ascii", ["lookup", "é".repeat(1025)].join("\n").bytes(), ri_answer(to_ascii("é".repeat(1025))))
   expect(past.len()) == 1031
+  g.expect("unicode", ["lookup", past].join("\n").bytes(), ri_answer(to_unicode(past)))
   match to_unicode(past) {
     Ok(_) => expect("decoded") == "an error"
     Err(e) => expect(e.display().starts_with("idna: invalid label \"9caaaa")) == true
@@ -83,7 +98,8 @@ test "a punycode label decodes to at most 1024 runes, as x/net's" {
 // ToUnicode are its Punycode profile (no mapping or validation), the
 // profile each test names.
 
-test "as x/net/idna TestIDNA: the labels and domains, both ways" {
+test "as x/net/idna TestIDNA: the labels and domains, both ways" for g: testing.Gen {
+  testing.reference("idna")
   for (ascii, unicode) in [
     ("books", "books"),
     ("xn--bcher-kva", "bücher"),
@@ -93,6 +109,8 @@ test "as x/net/idna TestIDNA: the labels and domains, both ways" {
     ("xn--czrw28b.tw", "商業.tw"),
     ("www.xn--mller-kva.de", "www.müller.de"),
   ] {
+    g.expect("ascii", ["punycode", unicode].join("\n").bytes(), ri_answer(to_ascii(unicode, Profile.Punycode)))
+    g.expect("unicode", ["punycode", ascii].join("\n").bytes(), ri_answer(to_unicode(ascii, Profile.Punycode)))
     let a = match to_ascii(unicode, Profile.Punycode) {
       Ok(s) => s
       Err(e) => "error ${e.display()}"
@@ -106,13 +124,15 @@ test "as x/net/idna TestIDNA: the labels and domains, both ways" {
   }
 }
 
-test "as x/net/idna TestIDNASeparators: the Unicode separators by profile" {
+test "as x/net/idna TestIDNASeparators: the Unicode separators by profile" for g: testing.Gen {
+  testing.reference("idna")
   for (uni, lookup, puny) in [
     ("example\u{3002}jp", "example.jp", "xn--examplejp-ck3h"),
     ("東京\u{FF0E}jp", "xn--1lqs71d.jp", "xn--jp-l92cn98g071o"),
     ("大阪\u{FF61}jp", "xn--pssu33l.jp", "xn--jp-ku9cz72u463f"),
   ] {
     for (p, want) in [(Profile.Punycode, puny), (Profile.Lookup, lookup), (Profile.Display, lookup)] {
+      g.expect("ascii", [idna_prof(p), uni].join("\n").bytes(), ri_answer(to_ascii(uni, p)))
       let got = match to_ascii(uni, p) {
         Ok(s) => s
         Err(e) => "error ${e.display()}"
@@ -120,6 +140,7 @@ test "as x/net/idna TestIDNASeparators: the Unicode separators by profile" {
       expect("${uni} ${got}") == "${uni} ${want}"
     }
     // Registration neither maps a separator nor accepts it
+    g.expect("ascii", ["registration", uni].join("\n").bytes(), ri_answer(to_ascii(uni, Profile.Registration)))
     match to_ascii(uni, Profile.Registration) {
       Ok(s) => expect("${uni} ${s}") == "${uni} an error"
       Err(_) => {}
@@ -127,7 +148,8 @@ test "as x/net/idna TestIDNASeparators: the Unicode separators by profile" {
   }
 }
 
-test "as x/net/idna TestPunycode: the RFC 3492 vectors, both ways" {
+test "as x/net/idna TestPunycode: the RFC 3492 vectors, both ways" for g: testing.Gen {
+  testing.reference("idna")
   for (s, a) in [
     ("bücher", "xn--bcher-kva"),
     ("Hello世界", "xn--Hello-ck1hg65u"),
@@ -152,6 +174,8 @@ test "as x/net/idna TestPunycode: the RFC 3492 vectors, both ways" {
     ("パフィーdeルンバ", "xn--de-jg4avhby1noc0d"),
     ("そのスピードで", "xn--d9juau41awczczp"),
   ] {
+    g.expect("ascii", ["punycode", s].join("\n").bytes(), ri_answer(to_ascii(s, Profile.Punycode)))
+    g.expect("unicode", ["punycode", a].join("\n").bytes(), ri_answer(to_unicode(a, Profile.Punycode)))
     let got = match to_ascii(s, Profile.Punycode) {
       Ok(x) => x
       Err(e) => "error ${e.display()}"
@@ -165,8 +189,10 @@ test "as x/net/idna TestPunycode: the RFC 3492 vectors, both ways" {
   }
 }
 
-test "as x/net/idna TestPunycodeErrors: bad punycode is an error" {
+test "as x/net/idna TestPunycodeErrors: bad punycode is an error" for g: testing.Gen {
+  testing.reference("idna")
   for bad in ["xn---", "xn--foo\u{0}bar", "xn--foo#bar", "xn--foo£bar", "xn--9", "xn--99999a", "xn--9999999999a"] {
+    g.expect("unicode", ["lookup", bad].join("\n").bytes(), ri_answer(to_unicode(bad)))
     let got = match to_unicode(bad) {
       Ok(s) => "ok ${s}"
       Err(_) => "error"
@@ -6511,6 +6537,16 @@ fn ri_answer(r: Result[Str, IdnaErr]) -> Str {
   match r {
     Ok(s) => "ok " + s.bytes().to_hex()
     Err(e) => "err " + e.code
+  }
+}
+
+/// The goref's name for a profile (internal/goref/idna's first line).
+fn idna_prof(p: Profile) -> Str {
+  match p {
+    Profile.Lookup => "lookup"
+    Profile.Registration => "registration"
+    Profile.Display => "display"
+    Profile.Punycode => "punycode"
   }
 }
 

@@ -1,5 +1,25 @@
 # std/idna changes
 
+## 2026-12-14: test: the x/net table tests and advisory cases ask x/net through the goref (task #2242)
+
+- Kind: test
+- Commit: this commit
+- Found by: ds-3's #2177 oracle audit with ds-1's #2234 method: six
+  tests named x/net parity but stated their answers inline
+  (TestIDNA, TestIDNASeparators, TestPunycode, TestPunycodeErrors, the
+  long-label table and the three advisory cases), and internal/goref/idna
+  answered them but no test asked it for those rows.
+- Change: each row now also calls g.expect with internal/goref/idna's
+  ascii/unicode answer for its profile (ri_answer's "ok HEX" or "err
+  CODE"), so the table and the error codes are checked against x/net on
+  every --fuzz --ref run. The readable assertions stay.
+- Go reference: golang.org/x/net/idna v0.60.0 ToASCII/ToUnicode (the four
+  profiles, the RFC 5891 error codes)
+- Test: std/idna_test.xo, 2000 cases each against Go on arm64, 9 passed
+  0 failed; the UTS 46 IdnaTestV2 rows are unchanged (they are checked
+  against the Unicode file, a spec oracle, not a small x/net table).
+- No std code changed, so no CHANGELOG line.
+
 ## 2026-12-14: perf: the decode path builds no rune list per label (task #2215)
 
 - Kind: perf (decision 0806)
