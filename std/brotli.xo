@@ -85,14 +85,20 @@ pub struct Decompressor {
   done: Bool
   failed: BrotliErr?
   want: Int
+  // the length of the last write's output that had any, the next one's
+  // starting room (task #2159)
+  last: Int
 }
+
+/// Below this a write's output builder starts empty and grows as usual.
+const LAST_ROOM_MIN = 1048576
 
 pub fn decompressor(max_size: Int = 1073741824) -> Decompressor {
   var d = Dec{}
   d.max_size = max_size
   d.more = true
   dec_init(d)
-  Decompressor{d: d, pending: BytesBuilder.new(), started: false, done: false, failed: None, want: 0}
+  Decompressor{d: d, pending: BytesBuilder.new(), started: false, done: false, failed: None, want: 0, last: 0}
 }
 
 /// Takes the next compressed bytes; returns what they complete.
@@ -142,8 +148,14 @@ fn pump(var z: Decompressor, more: Bool) -> Bytes ! BrotliErr {
   }
   z.d.more = more
   // the output of the meta-blocks done: d.out holds only the current
-  // one's, which a SUSPEND drops
-  var done = BytesBuilder.new()
+  // one's, which a SUSPEND drops. It starts with the room the last write's
+  // output took: a stream that writes hundreds of MB a call (a 1.5 GiB run
+  // of zeros in 64 KiB writes, 347 MiB each) otherwise grew a new builder
+  // beside the last output's freed block, which the heap's large block
+  // cache keeps resident, and peaked at 655 MB on linux/arm64 against
+  // 388 MB (release-eval 31, task #2159); with the room, the new builder
+  // takes that block
+  var done = if z.last >= LAST_ROOM_MIN { BytesBuilder.with_capacity(z.last) } else { BytesBuilder.new() }
   while true {
     let snap = checkpoint(z.d)
     let r: Result[Bool, BrotliErr] = if !z.started { start(z.d) } else { meta_block(z.d) }
@@ -201,6 +213,9 @@ fn pump(var z: Decompressor, more: Bool) -> Bytes ! BrotliErr {
         break
       }
     }
+  }
+  if done.len() > 0 {
+    z.last = done.len()
   }
   done.freeze()
 }

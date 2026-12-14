@@ -1,5 +1,15 @@
 # std/brotli changes
 
+## 2026-12-14: fix: a Decompressor writing hundreds of MB a call reuses the last write's output room, so its peak memory is one write's output again (task #2159)
+
+- Kind: fix
+- Commit: this push
+- Found by: the v0.61.0 release evaluation (release-eval 31, "brotli 1.5 GiB, Decompressor 64K writes"): 655 MB on linux/arm64 against its 600 MB cap; v0.60.2 peaked at 388 MB
+- Go reference: andybalholm/brotli v1.2.2's Reader fills the caller's buffer, so it holds no output of its own; the Decompressor returns each write's output whole
+- Behavior: each 64 KiB write of that stream returns 347 MiB. Its output builder started empty and grew beside the last write's freed output, which the heap's large block cache keeps resident while a recent request fits it (decision 0492). Task #1939's dropped undo copy (fdbb14bac4) had pushed that size out of the cache's recent requests, so the freed block used to be given back. A write's output builder now starts with the room the last write's output took (when that was 1 MiB or more), so it takes the freed block instead of growing a second one. Outputs and errors are unchanged
+- Test: release-eval 31's bomb check, 371 MB on linux/arm64 (host 2, three runs; 655 MB before); the module's tests pass
+- Shipped in: not yet released
+
 ## 2026-12-10: fix: the Decompressor's error on a damaged stream is decode's at any chunking (task #1902)
 
 - Kind: fix
