@@ -4665,10 +4665,15 @@ fn numbuf_len[T](b: NumBuf[T]) -> Int { b.n }
 /// MutBytes (decision 0771): the address and the length a `use c`
 /// binding returned. A binding's result is built field by field from the
 /// C side's words (compiler/ssa json.xo, the struct result of a C call),
-/// so the order here is the binder's: the pointer, then the length.
+/// so the order here is the binder's: the pointer, then the length. o
+/// (decision 0821) is the block Xo owns behind the window (alloc,
+/// NumBuf.into_mut_bytes), counted as any Bytes is, so a slice keeps it
+/// alive and the last window frees it; empty for a C window, which the
+/// binding's result gets without a word from C (json.xo c_field_word).
 struct MutBytes {
   p: Int
   n: Int
+  o: Bytes
 }
 
 fn mutbytes_len(b: MutBytes) -> Int { b.n }
@@ -5110,7 +5115,81 @@ fn mutbytes_slice(b: MutBytes, at: Int, n: Int) -> MutBytes {
   if at < 0 || n < 0 || at > b.n || n > b.n - at {
     view_fault("slice(${at}, ${n}) is outside a MutBytes of length ${b.n}")
   }
-  MutBytes{p: b.p + at, n: n}
+  MutBytes{p: b.p + at, n: n, o: b.o}
+}
+
+/// Decision 0821: n zero bytes Xo owns, as a window; page aligned from
+/// 4096 bytes up (a block of n + 4095 bytes, the window at its first page
+/// boundary). Under 4 GiB, as the Bytes that holds it.
+fn mutbytes_alloc(n: Int) -> MutBytes {
+  if n < 0 {
+    view_fault("MutBytes.alloc of the negative length ${n}")
+  }
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("alloc")
+    return MutBytes{p: 0, n: 0, o: raw.bytes_buf(0)}
+  }
+  let pad = if n >= 4096 { 4095 } else { 0 }
+  let b = raw.bytes_buf(n + pad)
+  let a = raw.bytes_addr(b)
+  let p = if pad > 0 { (a + 4095) & -4096 } else { a }
+  if n > 0 {
+    rt.mem_set(p, 0, n)
+  }
+  MutBytes{p: p, n: n, o: b}
+}
+
+/// Decision 0821: one copy of the window's bytes (plain loads; memory
+/// another thread writes meanwhile gives some mix of old and new bytes).
+fn mutbytes_to_bytes(b: MutBytes) -> Bytes {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("to_bytes")
+    return raw.bytes_buf(0)
+  }
+  let out = raw.bytes_buf(b.n)
+  if b.n > 0 {
+    rt.mem_copy(raw.bytes_addr(out), b.p, b.n)
+  }
+  out
+}
+
+/// Decision 0821: whether every byte of the window is 0: bytes up to an
+/// 8 byte boundary, then a word at a time, then the tail (plain loads).
+fn mutbytes_is_zero(b: MutBytes) -> Bool {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("is_zero")
+    return true
+  }
+  var i = 0
+  while i < b.n && ((b.p + i) & 7) != 0 {
+    if rt.mem_load(b.p, i, 1) != 0 {
+      return false
+    }
+    i += 1
+  }
+  let w = i + ((b.n - i) & -8)
+  while i < w {
+    if rt.mem_load(b.p, i, 8) != 0 {
+      return false
+    }
+    i += 8
+  }
+  while i < b.n {
+    if rt.mem_load(b.p, i, 1) != 0 {
+      return false
+    }
+    i += 1
+  }
+  true
+}
+
+/// Decision 0821: a NumBuf[UInt8]'s memory as a window, no copy (it moves
+/// b; the window owns the Bytes behind it).
+fn numbuf_into_mut_bytes(b: NumBuf[UInt8]) -> MutBytes {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("into_mut_bytes")
+  }
+  MutBytes{p: raw.bytes_addr(b.b), n: b.n, o: b.b}
 }
 
 fn numbuf_at[T](b: NumBuf[T], i: Int) -> T {

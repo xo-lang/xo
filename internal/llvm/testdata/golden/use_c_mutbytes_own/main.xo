@@ -1,0 +1,75 @@
+// Xo-owned MutBytes memory (decision 0821 step 1): MutBytes.alloc gives
+// zeroed memory Xo owns behind a window; a slice keeps the block alive
+// after its parent window goes, and the last window frees it (400
+// windows of 16 MiB each, filled, in a process whose peak stays far
+// below their sum); to_bytes copies a window out and is_zero tests it at
+// every start alignment and length; NumBuf[UInt8].into_mut_bytes gives
+// a buffer's memory as a window without a copy. A C window (owning
+// nothing) takes the same calls.
+use c "cp.h" link "cp.c"
+
+/// A window into the middle of a block whose first window is gone.
+fn inner() -> MutBytes {
+  let a = MutBytes.alloc(100)
+  a.store_relaxed_u8(50, 7)
+  a.slice(40, 20)
+}
+
+fn main(os: Os) {
+  // a C window
+  let w = cp.cp_get()
+  w.fill(0)
+  os.stdio.println("C window: len ${w.len()}, zero ${w.is_zero()}")
+  let _ = w.copy_from(b"xo")
+  os.stdio.println("C window after a copy: zero ${w.is_zero()}, first bytes ${w.slice(0, 3).to_bytes().to_hex()}")
+  // a small block
+  let s = MutBytes.alloc(10)
+  os.stdio.println("alloc(10): len ${s.len()}, zero ${s.is_zero()}, bytes ${s.to_bytes().to_hex()}")
+  s.store_relaxed_u8(9, 255)
+  os.stdio.println("alloc(10) after a store: zero ${s.is_zero()}, last ${s.to_bytes()[9]}")
+  // a page sized block
+  let p = MutBytes.alloc(5000)
+  os.stdio.println("alloc(5000): zero ${p.is_zero()}")
+  p.store_relaxed_u8(4999, 1)
+  os.stdio.println("alloc(5000) after a store at 4999: zero ${p.is_zero()}, the slice before it zero ${p.slice(0, 4999).is_zero()}")
+  // a slice that outlives its parent window
+  let i = inner()
+  var junk: List[Bytes] = []
+  for _ in 0..1000 {
+    junk.push(MutBytes.alloc(100).to_bytes())
+  }
+  os.stdio.println("slice after its parent went: len ${i.len()}, byte 10 = ${i.load_relaxed_u8(10)}, junk ${junk.len()}")
+  // is_zero at every start alignment and length
+  let z = MutBytes.alloc(64)
+  var bad = 0
+  for off in 0..8 {
+    for n in 0..25 {
+      let v = z.slice(off, n)
+      if !v.is_zero() {
+        bad += 1
+      }
+      for k in 0..n {
+        z.store_relaxed_u8(off + k, 1)
+        if v.is_zero() {
+          bad += 1
+        }
+        z.store_relaxed_u8(off + k, 0)
+      }
+    }
+  }
+  os.stdio.println("is_zero over 8 starts and lengths 0 to 24: ${bad} wrong")
+  // a NumBuf's memory
+  var nb = NumBuf[UInt8].zeroed(16)
+  nb.set(3, UInt8(9))
+  let m = nb.into_mut_bytes()
+  os.stdio.println("into_mut_bytes: len ${m.len()}, byte 3 = ${m.load_relaxed_u8(3)}, zero ${m.is_zero()}")
+  // the last window frees its block
+  var sum = 0
+  for k in 0..400 {
+    let big = MutBytes.alloc(16777216)
+    big.fill(1)
+    sum += big.load_relaxed_u8(k * 4096)
+  }
+  let peak = os.proc.usage().max_rss
+  os.stdio.println("400 blocks of 16 MiB: sum ${sum}, peak under 2 GiB ${peak < 2147483648}")
+}

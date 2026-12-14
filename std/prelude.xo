@@ -1865,6 +1865,11 @@ fn (var b: NumBuf[T]) set(i: Int, x: T)
 /// The values as a View, without a copy; it moves b.
 /// @moves
 fn (b: NumBuf[T]) freeze() -> View[T]
+/// The bytes as a MutBytes window, without a copy; it moves b (decision
+/// 0821). There is no way back: once other code may hold the window, Xo
+/// is no longer the only writer.
+/// @moves
+fn (b: NumBuf[UInt8]) into_mut_bytes() -> MutBytes
 /// The window's length in bytes (any size: it is not a Bytes, which
 /// holds under 4 GiB).
 fn (b: MutBytes) len() -> Int
@@ -1926,6 +1931,17 @@ fn (b: MutBytes) copy_from(src: Bytes) -> Int
 /// Sets every byte of b to v's low 8 bits (decision 0819; memset). Plain
 /// accesses, not atomic.
 fn (b: MutBytes) fill(v: Int)
+/// n zero bytes that Xo owns, as a window (decision 0821): the memory
+/// lives while any window over it does (a slice keeps it) and is freed
+/// with the last. Page aligned from 4096 bytes up; under 4 GiB.
+fn (static: MutBytes) alloc(n: Int) -> MutBytes
+/// One copy of the window's bytes (decision 0821). Plain accesses, not
+/// atomic: memory another thread writes meanwhile gives some mix of old
+/// and new bytes.
+fn (b: MutBytes) to_bytes() -> Bytes
+/// Whether every byte of b is 0 (decision 0821). Plain accesses, a word
+/// at a time.
+fn (b: MutBytes) is_zero() -> Bool
 /// b[i] = b[i] + a * x[i] for every i, each product and sum rounded to
 /// Float32 and never fused. A fault when the lengths differ. SIMD where
 /// the target has it.

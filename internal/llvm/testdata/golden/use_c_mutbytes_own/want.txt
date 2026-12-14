@@ -1,0 +1,13 @@
+exit 0
+--- stdout
+C window: len 64, zero true
+C window after a copy: zero false, first bytes 786f00
+alloc(10): len 10, zero true, bytes 00000000000000000000
+alloc(10) after a store: zero false, last 255
+alloc(5000): zero true
+alloc(5000) after a store at 4999: zero false, the slice before it zero true
+slice after its parent went: len 20, byte 10 = 7, junk 1000
+is_zero over 8 starts and lengths 0 to 24: 0 wrong
+into_mut_bytes: len 16, byte 3 = 9, zero false
+400 blocks of 16 MiB: sum 400, peak under 2 GiB true
+--- stderr

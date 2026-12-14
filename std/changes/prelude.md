@@ -23,6 +23,14 @@
   TestStdioReadDeadline (an open pipe: a timeout after 300 ms, again on
   the next read, then the line written later), TestStdioRawInput (five
   more ways out, and a raw control), TestStdioTermTestWorld
+## 2026-12-14: feature: Xo-owned MutBytes memory (decision 0821 step 1)
+
+- Kind: feature
+- Commit: this push
+- Found by: xo-ai-1's audit of visor's C shim (task #2224; owner, xw decision #891)
+- Change: `MutBytes.alloc(n)` (n zero bytes Xo owns, freed with the last window over it; page aligned from 4096 bytes), `NumBuf[UInt8].into_mut_bytes()` (no copy), `MutBytes.to_bytes()` and `MutBytes.is_zero()`; a MutBytes carries its owner (an empty one for a C window)
+- Measured: no speed claim
+- Test: golden use_c_mutbytes_own (a C window, small and page sized blocks, a slice outliving its parent, is_zero at 8 starts and lengths 0 to 24, into_mut_bytes, 400 blocks of 16 MiB under a 2 GiB peak)
 
 ## 2026-12-14: test: Float math's reference is Go's portable math throughout (task #2200)
 

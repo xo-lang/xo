@@ -231,3 +231,4 @@ gen_fs_files # wasip1 wasip2 # files: WASI has no file modes or locks (tool.sh's
 http_router # wasip1 # network: the network (`rt.wasi_sock_deadline`): WASI preview1 has no sockets
 sql_basic # wasip1 # network: the network (`rt.net_status`): WASI preview1 has no sockets
 generic_iface_method # wasip1 wasip2 # native: a generic interface method through an interface value is XO1201 on every native backend (decision 0100)
+use_c_mutbytes_own # wasip1 wasip2 # c: use c: no C calls on wasm

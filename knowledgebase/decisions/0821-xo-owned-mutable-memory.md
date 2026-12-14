@@ -1,7 +1,14 @@
 # 0821: Xo-owned mutable memory and more MutBytes operations
 
-Status: Proposed (xo-lang-1, 2026-12-14, task #2224, from xo-ai-1's
-audit of visor's C shim; the owner reviews this draft before any code).
+Status: Accepted (owner, 2026-12-14, xw decision #891) with two
+conditions: (1) before step 3, show `with_bytes` works for its main use,
+std hashing and compression of a borrowed `Bytes` (if they go through
+interfaces or function values the escape rule rejects them: fix the
+API or the rule, and report which); (2) measure `MutBytes` growing from
+2 to 3 words on existing C window code and report it. Steps 1 to 4 in
+order; step 5 only after its measurement. Step 1 built 2026-12-14.
+Drafted by xo-lang-1 (task #2224) from xo-ai-1's audit of visor's C
+shim.
 Extends 0754 (`NumBuf[T]`), 0771 (`MutBytes`), 0817 (its atomic loads
 and stores) and 0819 (its bulk copy and fill).
 
@@ -91,8 +98,14 @@ A `MutBytes` gets an owner word. `alloc` and `into_mut_bytes` set it to
 a counted block; `slice` counts one more holder, so a narrower window
 keeps the block alive; the block is freed when the last window goes. A
 C window's owner stays 0 and its lifetime stays the library's (0771).
-`alloc` maps memory (not the small object heap) from 64 KiB up, so a
-surface or a gather buffer goes back to the system when it is dropped.
+As built (step 1): the owner is the `Bytes` that holds the block (the
+runtime counts it, so `slice` and drop need no code of their own), a
+`NumBuf`'s storage moves in as it is, and the C binding gives a
+`MutBytes` result an empty one (compiler/ssa json.xo c_result_field).
+A block is the heap's like any `Bytes` (its big blocks are mapped and
+unmapped by the heap), page aligned from 4096 bytes (n + 4095 bytes,
+the window at the first page boundary), and under 4 GiB, a `Bytes`'s
+bound; guest RAM, larger, stays a C window.
 There is no way back to a `NumBuf`: once other code may hold the
 window, Xo cannot assume it is the only writer.
 

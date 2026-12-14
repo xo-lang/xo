@@ -2552,7 +2552,7 @@ fn (var b: Builder) c_call(x: Expr, ci: check.CallInfo) -> Int {
       b.rt(sym, -1, args)
       var fs: List[Int] = []
       for (k, f) in b.m.types[rt].fields.indexed() {
-        fs.push(b.c_field_word("${sym}_r${k}", f.ty))
+        fs.push(b.c_result_field(rt, k, "${sym}_r${k}", f.ty))
       }
       return b.add(Op.Struct, rt, Aux.None, fs)
     }
@@ -2577,7 +2577,7 @@ fn (var b: Builder) c_call(x: Expr, ci: check.CallInfo) -> Int {
         b.rt(sym, -1, args)
         var fs: List[Int] = []
         for (i, f) in b.m.types[es[0]].fields.indexed() {
-          fs.push(b.c_field_word("${sym}_r${i}", f.ty))
+          fs.push(b.c_result_field(es[0], i, "${sym}_r${i}", f.ty))
         }
         vs.push(b.add(Op.Struct, es[0], Aux.None, fs))
       } else if b.tkind(es[0]) == Kind.Enum {
@@ -2620,6 +2620,17 @@ fn (var b: Builder) c_call(x: Expr, ci: check.CallInfo) -> Int {
     _ => {}
   }
   b.rt(sym, rt, args)
+}
+
+/// Field k (of type t) of the struct st a C call returns, read from the
+/// adapter's accessor acc, except MutBytes's owner (decision 0821): a C
+/// window owns nothing, and the adapter has no word for it (the binder
+/// gives a MutBytes result its pointer and length alone).
+fn (var b: Builder) c_result_field(st: Int, k: Int, acc: Str, t: Int) -> Int {
+  if k == 2 && b.tkind(t) == Kind.Str && (b.m.types[st].name == "MutBytes" || b.m.types[st].name.ends_with(".MutBytes")) {
+    return b.add(Op.Const, t, Aux.Bs(b: b""), [])
+  }
+  b.c_field_word(acc, t)
 }
 
 /// A field of a struct C returns, read from the adapter's accessor acc:
@@ -2766,7 +2777,7 @@ fn (var b: Builder) c_call_fx(name: Str, sym: Str, args: List[Int], rt: Int, has
     Struct => {
       b.rt(sym, -1, args)
       for (k, f) in b.m.types[rt].fields.indexed() {
-        vals.push(b.rt("${sym}_r${k}", f.ty, []))
+        vals.push(b.c_result_field(rt, k, "${sym}_r${k}", f.ty))
       }
     }
     _ => vals.push(b.rt(sym, rt, args))

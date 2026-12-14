@@ -414,6 +414,10 @@ fn (static: MutBytes) fence()                        // a full fence
 fn (b: MutBytes) copy_from_mut(src: MutBytes) -> Int  // min of the lengths, from offset 0; overlap allowed (decision 0819)
 fn (b: MutBytes) copy_from(src: Bytes) -> Int        // min of the lengths, from offset 0
 fn (b: MutBytes) fill(v: Int)                        // every byte v's low 8 bits
+fn (static: MutBytes) alloc(n: Int) -> MutBytes      // n zero bytes Xo owns (decision 0821); page aligned from 4096 up, under 4 GiB
+fn (b: MutBytes) to_bytes() -> Bytes                 // one copy of the window
+fn (b: MutBytes) is_zero() -> Bool                   // every byte 0, a word at a time
+fn (b: NumBuf[UInt8]) into_mut_bytes() -> MutBytes   // b's memory as a window, no copy; moves b
 fn open_direct(fs: Fs, path: Str) -> File ! FsErr uses fs.read   // fs.open; reads bypass the OS file cache (macOS, Linux; decision 0771)
 struct ReadReq { file: File, offset: Int, dst: MutBytes }
 fn read_ranges(reqs: List[ReadReq]) -> () ! FsErr uses fs.read   // every range in full into its window, concurrently
@@ -466,6 +470,16 @@ overlap, and `copy_from` a memcpy (a `Bytes` never shares a window's
 memory). `b.fill(v)` sets every byte to `v`'s low 8 bits (memset). None
 is a cancellation point. Memory another thread or a device reads needs
 the 0817 accesses or a fence around them for its order.
+
+Xo-owned windows (decision 0821): `MutBytes.alloc(n)` gives `n` zero
+bytes that Xo owns behind a window, and `NumBuf[UInt8].into_mut_bytes()`
+a buffer's memory, without a copy (there is no way back to a `NumBuf`).
+The memory lives while any window over it does (a `slice` keeps it)
+and is freed with the last; a C window owns nothing, as before.
+`b.to_bytes()` copies the window out and `b.is_zero()` tests it, both
+with plain accesses like 0819's copies: memory another thread writes
+meanwhile gives some mix of old and new bytes, never a fault. On wasm
+each faults, as every `MutBytes` call does.
 
 `read_ranges` (decision 0771) reads `dst.len()` bytes at `offset` of
 each request's file into its window: in full (a short read is
@@ -8373,7 +8387,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-707 declarations.
+711 declarations.
 
 ### Range
 
@@ -9118,6 +9132,7 @@ fn (b: NumBuf[T]) len() -> Int
 fn (b: NumBuf[T]) at(i: Int) -> T
 fn (var b: NumBuf[T]) set(i: Int, x: T)
 fn (b: NumBuf[T]) freeze() -> View[T]
+fn (b: NumBuf[UInt8]) into_mut_bytes() -> MutBytes
 fn (var b: NumBuf[Float32]) axpy(a: Float32, x: View[Float32])
 fn (b: NumBuf[Float32]) dot(w: View[Float32]) -> Float
 ```
@@ -9147,6 +9162,9 @@ fn (static: MutBytes) fence()
 fn (b: MutBytes) copy_from_mut(src: MutBytes) -> Int
 fn (b: MutBytes) copy_from(src: Bytes) -> Int
 fn (b: MutBytes) fill(v: Int)
+fn (static: MutBytes) alloc(n: Int) -> MutBytes
+fn (b: MutBytes) to_bytes() -> Bytes
+fn (b: MutBytes) is_zero() -> Bool
 ```
 
 ### File
