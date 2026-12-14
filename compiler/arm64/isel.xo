@@ -4298,6 +4298,24 @@ fn (var g: G) f32_single(a: Int) -> Int {
   if let Some(s) = g.f32w.get(w) {
     return s
   }
+  // a parameter of a block with one way in is the value that edge
+  // carries, whose single the predecessor (which dominates) left: an
+  // inlined call's result, as view_at's element in a loop whose call
+  // lands (task #2235: the element was widened, then narrowed again for
+  // the fadd)
+  let x = g.f.values[a]
+  if x.op == ssa.Op.Param {
+    let b = ssa.block_of(x.tb)
+    if b > 0 && g.f.blocks[b].preds.len() == 1 {
+      let i = param_index(g.f, b, a)
+      let ea = g.f.edges[g.f.blocks[b].preds[0]].args
+      if i >= 0 && i < ea.len() {
+        if let Some(s) = g.f32s.get(ea[i]) {
+          return s
+        }
+      }
+    }
+  }
   g.def1(true, "fcvt $wd0, $u0", [w])
 }
 

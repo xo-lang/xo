@@ -1769,6 +1769,29 @@ fn (var g: G) x86_disp(off: Int) -> (Int, Int)? {
 /// movl 16(%rax,%rdi,4) (task #1952).
 fn (var g: G) x86_scaled(v: Int) -> (Int, Int)? {
   let y = g.f.values[v]
+  if y.op == ssa.Op.Call && g.f.name_is(y, "rt.int_wrap") && y.args.len() == 3 {
+    // a wrapping multiply by 2, 4 or 8 or shift by 1 to 3 (task #2235:
+    // view_at's `i.wrapping_mul(4)` since task #1884 was a mov of the
+    // constant and a mul before every element's load)
+    let (op, ok) = g.const_int(g.f.arg(y.args, 0))
+    if !ok {
+      return None
+    }
+    if op == 2 {
+      for j in [2, 1] {
+        let (c, cc) = g.const_int(g.f.arg(y.args, j))
+        if cc && (c == 2 || c == 4 || c == 8) {
+          return Some((g.f.arg(y.args, 3 - j), if c == 2 { 1 } else if c == 4 { 2 } else { 3 }))
+        }
+      }
+    } else if op == 3 {
+      let (c, cc) = g.const_int(g.f.arg(y.args, 2))
+      if cc && c >= 1 && c <= 3 {
+        return Some((g.f.arg(y.args, 1), c))
+      }
+    }
+    return None
+  }
   if g.kind(ssa.ty_of(y.tb)) != ssa.Kind.Int || y.args.len() != 2 {
     return None
   }

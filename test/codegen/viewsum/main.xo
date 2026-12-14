@@ -1,0 +1,42 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): a View[Float32]
+// element read in a loop (task #2235). view_at's `i.wrapping_mul(4)`
+// is the load's scaled index (arm64 `ldr w, [b, i, lsl #2]`, x86
+// `movl 16(%b,%i,4)`), not a mov of 4 and a mul; and the loaded single
+// goes straight into the fadd/addss, not widened to a double and
+// narrowed again, also when the element reaches the add through the
+// inlined call's result (a block parameter: total's loop runs to a
+// constant, so its bounds test stays and the call's result is joined).
+const N = 4096
+
+fn sum(v: View[Float32]) -> Float32 {
+  var s = Float32(0.0)
+  for i in 0..v.len() {
+    s = s + v.at(i)
+  }
+  s
+}
+
+fn total(r: View[Float32]) -> Float32 {
+  var acc = Float32(0.0)
+  for i in 0..N {
+    acc += r.at(i)
+  }
+  acc
+}
+
+fn main(os: Os) {
+  var xs: List[Float32] = List.with_capacity(N)
+  for i in 0..N {
+    xs.push(Float32(Float(i % 251) * 0.25))
+  }
+  let v = view_of(xs)
+  os.stdio.println("${sum(v)} ${total(v)}")
+}
+
+// func sum
+// arm64: "ldr w[0-9]+, \[x[0-9]+, x[0-9]+, lsl #2\]\n\tfmov s[0-9]+, w[0-9]+\n\tfadd s" -"mul x"
+// amd64@linux: "movl 16\(%r[a-z0-9]+,%r[a-z0-9]+,4\), %r[a-z0-9]+d\n\tmovq %r[a-z0-9]+, %xmm[0-9]+\n\taddss" -"imulq"
+
+// func total
+// arm64: "ldr w[0-9]+, \[x[0-9]+, x[0-9]+, lsl #2\]\n\tfmov s[0-9]+, w[0-9]+\n" "fadd s" -"mul x" -"fmov s[0-9]+, w[0-9]+\n\tfcvt d" -"fcvt s[0-9]+, d[0-9]+\n\tfadd"
+// amd64@linux: "movl 16\(%r[a-z0-9]+,%r[a-z0-9]+,4\), %r[a-z0-9]+d\n\tmovq %r[a-z0-9]+, %xmm[0-9]+\n" "addss" -"imulq" -"cvtsd2ss %xmm[0-9]+, %xmm[0-9]+\n\taddss"

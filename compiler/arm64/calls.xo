@@ -3082,7 +3082,17 @@ fn (var g: G) inline_rt_4(v: Int) -> Bool {
     }
     "rt.float_bits" => g.set(v, [g.def1(false, "fmov $d0, $u0", [g.word(g.f.arg(x.args, 0))])])
     "rt.float_from_bits" => g.set(v, [g.def1(true, "fmov $d0, $u0", [g.word(g.f.arg(x.args, 0))])])
-    "rt.f32_widen_bits" => g.set(v, [g.def1(true, "fmov $d0, $u0\nfcvt $d0, $wd0", [g.word(g.f.arg(x.args, 0))])])
+    "rt.f32_widen_bits" => {
+      // the single kept, as rt.i64_to_f32 keeps its own: a Float32
+      // operation on the loaded element reads it, and the widen no use
+      // reads is dead (task #2235: a View[Float32] sum widened each
+      // element and narrowed it again for the fadd)
+      let s = g.def1(true, "fmov $wd0, $wu0", [g.word(g.f.arg(x.args, 0))])
+      g.f32s[v] = s
+      let d = g.def1(true, "fcvt $d0, $wu0", [s])
+      g.f32w[d] = s
+      g.set(v, [d])
+    }
     // the single form (fcvt, or the one a Float32 operation left), then
     // its 32 bits zero extended (task #835)
     "rt.f32_narrow_bits" => g.set(v, [g.def1(false, "fmov $wd0, $wu0", [g.f32_single(g.f.arg(x.args, 0))])])
@@ -3843,6 +3853,22 @@ fn (var g: G) inline_raw(v: Int) -> Bool {
         }
         g.set(v, [g.def1(false, ins, [p])])
         return true
+      }
+      if !g.x86 && !g.rv && !oc {
+        if let Some((a, k)) = g.x86_scaled(g.f.arg(x.args, 1)) {
+          // an index scaled by the width itself, as arm64's register
+          // offset takes it (task #2235: a View[Float32] element was a mov
+          // of 4, a mul and the load)
+          if (1 << k) == w {
+            let ins = match w {
+              2 => "ldrh $wd0, [$u0, $u1, lsl #1]"
+              4 => "ldr $wd0, [$u0, $u1, lsl #2]"
+              _ => "ldr $d0, [$u0, $u1, lsl #3]"
+            }
+            g.set(v, [g.def1(false, ins, [g.real(g.word(g.f.arg(x.args, 0))), g.real(g.word(a))])])
+            return true
+          }
+        }
       }
       let ins = match w {
         1 => "ldrb $wd0, [$u0, $u1]"
