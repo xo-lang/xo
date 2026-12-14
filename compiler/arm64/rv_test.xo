@@ -384,6 +384,12 @@ test "rv_tpl stores and loads a float register with fsd and fld" {
 test "rv_tpl and rv_branch translate float selects, tst selects and the Float order" {
   expect(rv_of("cmp $u0, #0\nfcsel $d0, $u1, $u2, ne")) == "sub t5, $u0, zero; snez t5, t5; beqz t5, 1f; fmv.d $d0, $u1; j 2f; 1:; fmv.d $d0, $u2; 2:"
   expect(rv_of("tst $u0, #1\nfcsel $d0, $u1, $u2, ne")) == "andi t5, $u0, 1; snez t5, t5; beqz t5, 1f; fmv.d $d0, $u1; j 2f; 1:; fmv.d $d0, $u2; 2:"
+  // cmn with an immediate, any condition: cmp with its negation (task #2180)
+  for cond in ["ge", "lt", "gt", "le", "hi", "lo", "eq"] {
+    let got = rv_of("cmn $u0, #4\nfcsel $d0, $u1, $u2, ${cond}")
+    expect(got) == rv_of("cmp $u0, #-4\nfcsel $d0, $u1, $u2, ${cond}")
+    expect(got.contains("fmv.d $d0, $u1")) == true
+  }
   expect(rv_of("tst $u0, #4503599627370496\ncsel $d0, $u1, $u2, eq")) == "li t6, 4503599627370496; and t5, $u0, t6; seqz t5, t5; neg t5, t5; mv t6, $u2; xor $d0, $u1, t6; and $d0, $d0, t5; xor $d0, $d0, t6"
   let ord = "feq.d t5, $u1, $u1; xori t5, t5, 1; feq.d t6, $u0, $u0; and t5, t5, t6; flt.d t6, $u0, $u1; or t5, t5, t6"
   expect(rv_of("fcmp $u0, $u0\nfccmp $u0, $u1, #0, vc\ncset $d0, lt")) == "${ord}; mv $d0, t5"

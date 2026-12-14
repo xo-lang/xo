@@ -1836,6 +1836,21 @@ fn rv_cond_tpl(lines: List[Str]) -> RT? {
   for i in 0..lines.len() - 1 {
     cl.push(lines[i].trim())
   }
+  if sm == "fcsel" && cl.len() == 1 && cl[0].starts_with("cmn ") {
+    // cmn a, #k sets the flags of cmp a, #-k for k other than 0, as
+    // rv_line's pairs read it: any condition, where rv_cond_bit's cmn
+    // gives only the sign and zero (`cmn $u0, #4; fcsel $d0, $u1, $u2,
+    // ge` was untranslated: 3 of 250 progen arith programs, task #2180);
+    // the integer selects reach rv_line's pairs
+    let ops = a64_ops(cl[0][4..cl[0].len()])
+    if ops.len() == 2 {
+      if let Some(v) = imm_of(ops[1]) {
+        if v != 0 {
+          cl[0] = "cmp ${ops[0]}, #${-v}"
+        }
+      }
+    }
+  }
   let first = cl[0]
   let ord = cl.len() == 2 && first.starts_with("fcmp ") && cl[1].starts_with("fccmp ")
   // a cset between the compare and the select, both reading its flags
