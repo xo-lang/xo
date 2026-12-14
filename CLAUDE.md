@@ -227,6 +227,13 @@ reasons are in test-policy.md):
   - `codegen` for compiler/ssa, compiler/arm64, compiler/llvm changes;
     `wasm` (targeted `TestSelfhostWasm`) for std/native/llrt or
     std/native/rt*.xo; pushq refuses without them;
+  - `darwin` (task #2164: a Mac xobuild, a near-build smoke and cmd/xo's
+    darwin memory tests, about a minute) for std/native/llrt,
+    std/native/rt*.xo, sys_darwin, compiler/macho or compiler/xo's
+    stdcache and sepenv: `HEAVY_CLASS=gate heavy.sh NAME bash
+    WT/scripts/gatelib/darwin-step.sh WT`, named to pushq as
+    `PUSHQ_RAN_HAND='darwin: JOB'` (linux gates cannot run it; #2161 and
+    #2163 passed every linux gate on 2026-12-14);
   - `selfbuild` and `seedbuild` when the change touches what compiler/xo
     builds from (compiler/ except compiler/macho, compiler/wasm and
     `_test.xo` files; std/native; std/llrt);
