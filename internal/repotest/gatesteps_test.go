@@ -198,3 +198,20 @@ func TestCgcheck(t *testing.T) {
 		t.Fatalf("cgcheck_test.sh: %v\n%s", err, out)
 	}
 }
+
+// TestGateStepMemUpdate: scripts/gatelib/step-mem-update.sh raises
+// step-mem.txt's expected peaks to what gates measured (xw gates' step
+// peaks plus 10%), adds missing steps and never lowers a line (task #2233,
+// alert 620831: after's line said 100 MB, it peaked at 4022 MB, and the
+// admission let three jobs pass the lease's share).
+// scripts/lead/step_mem_update_test.sh holds the cases.
+func TestGateStepMemUpdate(t *testing.T) {
+	needLeadScripts(t)
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	out, err := exec.Command("bash", filepath.Join(root, "scripts", "lead", "step_mem_update_test.sh")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("step_mem_update_test.sh: %v\n%s", err, out)
+	}
+}

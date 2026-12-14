@@ -7,22 +7,27 @@
 # Sources (2026-12-14, host 2, linux/arm64): the serial measurement gate
 # l2-2233b-5e5b9f70fb (XO_GATE_JOBS=1, each step's process tree sampled
 # every 5 s), rounded up by about 10%; the steps it did not run take the
-# 7 day maximum of `xw gates` step peaks. Remeasure with XO_GATE_JOBS=1
-# when a step's peak moves (its "(peak)" row in times.tsv).
+# 7 day maximum of `xw gates` step peaks. Raised 2026-12-14 (alert
+# 620831: after said 100 MB and peaked at 4022 MB; its checks depend on the
+# change's paths, so it takes the largest seen) by step-mem-update.sh, which
+# sets each line to the 7 day maximum plus 10% and never lowers one:
+#   ~/xo-lead/xw/bin/xw gates --since 7d | bash scripts/gatelib/step-mem-update.sh
 codegen 1600
-wasm 4700
-stdobj 3500
+wasm 4800
+stdobj 3900
 cross 2500
-targetbr 1800
-pubtree 1100
-stdfast 1000
+targetbr 1900
+pubtree 1800
+stdfast 2000
 clihelp 100
-after 100
+after 4500
 sepcomp 4200
 riscv64 2600
-short 10700
-corpora-all 13200
-cmd 14200
-arm64 14200
-devllvm 17300
-llvm 27500
+short 11800
+corpora-all 14500
+cmd 15600
+arm64 15600
+devllvm 19000
+llvm 30300
+corpora 16400
+staleref 1400
