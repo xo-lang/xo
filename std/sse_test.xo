@@ -562,7 +562,14 @@ test "std/sse's Parser reads a stream in any chunking as the WHATWG algorithm" f
     }
   }
   let last_id = if evs2.len() > 0 { evs2[evs2.len() - 1].id } else { "" }
-  if all_have_data && ss_ascii(s) && last_id == p2.last_event_id() {
+  // go-sse's ReadConfig.MaxEventSize caps a whole event, not a line, so it is
+  // not the same limit as the parser's max line length (task #2202: a draw
+  // with max=1 and a 28-byte line made Xo answer TooLong while Go, which has
+  // no line limit, dispatched). When max is below the stream's longest line
+  // Xo's TooLong is checked against the model in the m.longest > max branch
+  // below; asking Go there would compare different limits, so ask it only
+  // when max admits the stream.
+  if all_have_data && ss_ascii(s) && last_id == p2.last_event_id() && m.longest <= max {
     g.expect("parse", s, ss_go_fmt(evs2, p2.last_event_id()).bytes().to_hex())
   }
   let at = "${s.to_hex()} in ${sizes.debug()}, max ${max}"
