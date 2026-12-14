@@ -475,3 +475,22 @@ the stage 1 encoder and the branch stay for later.
   qemu-riscv64 (t1175 uc1, rva22u64 qemu cpu). Next: the full golden
   run under qemu-riscv64 on host 4 and the identity check against the
   LLVM build's output.
+- Stage 2 golden run (Xo Lang 1, 2026-12-14, task #2172): every one of
+  the 1,065 internal/llvm output goldens built at a6e4127112 with
+  `--backend=riscv64 --targets=linux/riscv64` and run under qemu-riscv64
+  on host 4, exit status and stdout against the want file
+  (want_linux_riscv64.txt, else want_linux.txt, else want.txt), as
+  scripts/lead/riscv64-tier.sh compares them: 1,036 passed, 29 failed,
+  none failed to build; LLVM's riscv64 build passed each of the 29. 28 of
+  them ordered strings wrongly (sorts, `max`, header and directory orders,
+  three way compares, `views_eq`): rv.xo's 32 bit `rev` kept the upper
+  word after reversing each word in place, which is zero, so str_cmp's 4
+  to 7 byte path (task #1534) saw every pair of words equal and ordered
+  by length. With the low word zero extended all 29 pass, so 1,065 of
+  1,065. The stage 2 criterion (the goldens pass under qemu) is met;
+  the list of the rest is empty. riscv64-tier.sh now builds
+  scripts/riscv64-sample.txt with both backends (ord_cmp_three_way and
+  sort_str added), and it runs as gate.sh's `riscv64` step, one of
+  ctier's default steps on a host with /work/riscv64: since the full tier
+  paused on 2026-11-22 nothing had run it. Stage 3 and the default
+  backend for linux/riscv64 stay the owner's.
