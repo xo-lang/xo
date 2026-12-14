@@ -1,5 +1,19 @@
 # std/asn1 changes
 
+## 2026-12-14: test: the printable string rule, every ASCII byte (task #2229)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #2229 (self-picked std test gap: the printable test graded three inline literals while internal/goref/asn1 had no printable kind)
+- Go reference: encoding/asn1 go1.26.11 makePrintableString through MarshalWithParams("printable") and Marshal's default string type
+- Test: std/asn1_test.xo "printable and default string types are Go's encoding/asn1, every ASCII byte", 140 rows (0x00-0x7f and seven non-ASCII strings, printable and default), from internal/goref/asn1's printable kind
+- Shipped in: not yet released
+
+No behavior change. Go's printable set allows * and refuses &; a string that
+is not printable marshals as UTF8String by default. The table pins the DER
+(tag 0x13 or 0x0c plus the bytes) or the refusal for every ASCII byte, so a
+wrong character in either set now fails instead of matching three literals.
+
 ## 2026-12-08: test: bit strings, OIDs, tagged SET and the nesting limit (task #1772)
 
 - Kind: test

@@ -11,7 +11,10 @@
 //     reads no byte past the end) as digits, then RightAlign as hex;
 //   - oid: a dotted OID, Go's Marshal of its ObjectIdentifier as hex or `-`;
 //   - explicit: a context specific constructed value; the answer is Go's
-//     tree of its content (the der answer's first line).
+//     tree of its content (the der answer's first line);
+//   - printable: a string's UTF-8 bytes; the answer is Go's Marshal of it
+//     with the printable option (MarshalWithParams, makePrintableString)
+//     and by default (Marshal), each a line: the DER hex or `err TEXT`.
 //
 // It is the removed scripts/stdcorpus/asn1.go's asn1Tree in this form.
 package main
@@ -251,6 +254,23 @@ func answer(kind, in string) string {
 		}
 		t, _ := asn1Tree(rv.Bytes)
 		return t
+	case "printable":
+		// the string's UTF-8 bytes in (main already decoded them); Go's
+		// Marshal of it with the printable option (MarshalWithParams,
+		// which calls makePrintableString) and by default (Marshal,
+		// which picks PrintableString or UTF8String), each the DER hex
+		// or `err TEXT` (task #2229)
+		s := in
+		one := func(f func() ([]byte, error)) string {
+			der, err := f()
+			if err != nil {
+				return "err " + err.Error()
+			}
+			return hex.EncodeToString(der)
+		}
+		p := one(func() ([]byte, error) { return asn1.MarshalWithParams(s, "printable") })
+		d := one(func() ([]byte, error) { return asn1.Marshal(s) })
+		return p + "\n" + d
 	}
 	fmt.Fprintf(os.Stderr, "asn1: unknown kind %q\n", kind)
 	os.Exit(2)
