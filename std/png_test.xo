@@ -662,6 +662,7 @@ fn pc_two_rows(ct: Int, dep: Int, width: Int, row0: Bytes, f: Int, row1: Bytes) 
 }
 
 test "as Go's image/png TestPaethDecode: a Paeth filtered row decodes as the slow unfilter" for g: testing.Gen {
+  testing.reference("png")
   // bytes per pixel 1, 2, 3, 4, 6 and 8 (gray, gray+alpha, RGB, RGBA at 8
   // bits, RGB and RGBA at 16); Go's filterPaeth test also runs 5 and 7,
   // which no PNG layout has
@@ -670,12 +671,24 @@ test "as Go's image/png TestPaethDecode: a Paeth filtered row decodes as the slo
   let n = width * bpp
   let prev = pt_rand(g, n)
   let cdat = pt_rand(g, n)
+  // Go's filterPaeth has no exported entry point, so the reference program
+  // unfilters the row itself (internal/goref/png's KIND paeth, task #2188):
+  // the property asked a Go run for its answer instead of trusting this
+  // module's own slow path.
+  var inp: List[UInt8] = [UInt8(bpp)]
+  for b in prev {
+    inp.push(b)
+  }
+  for b in cdat {
+    inp.push(b)
+  }
   var want: List[UInt8] = []
   for i in 0..n {
     let a = if i >= bpp { Int(want[i - bpp]) } else { 0 }
     let c = if i >= bpp { Int(prev[i - bpp]) } else { 0 }
     want.push(UInt8((Int(cdat[i]) + pc_slow_paeth(a, Int(prev[i]), c)) & 255))
   }
+  g.expect("paeth", Bytes.from_list(inp), Bytes.from_list(want).to_hex().bytes().to_hex())
   let got = decode(pc_two_rows(ct, dep, width, prev, 4, cdat)) ?? _ => fault("paeth rows")
   let plain = decode(pc_two_rows(ct, dep, width, prev, 0, Bytes.from_list(want))) ?? _ => fault("plain rows")
   expect(got.pix) == plain.pix

@@ -108,6 +108,53 @@ func answer(data []byte) string {
 // configAnswer is the DecodeConfig line alone: a header past std/png's
 // max_pixels guard (which Go does not have, task #1530) is still compared
 // on the config, which std answers as Go does.
+// paethAnswer unfilters one Paeth-filtered row the way Go's image/png does,
+// for std/png_test.xo's TestPaethDecode property. data is the bytes per pixel
+// (1..8) followed by the previous row and then the filtered row, the two rows
+// equal in length; the answer is the unfiltered row as hex.
+func paethAnswer(data []byte) string {
+	if len(data) < 3 || (len(data)-1)%2 != 0 {
+		return "err bad"
+	}
+	bpp := int(data[0])
+	n := (len(data) - 1) / 2
+	prev := data[1 : 1+n]
+	cdat := data[1+n:]
+	if bpp < 1 || bpp > 8 {
+		return "err bad"
+	}
+	want := make([]byte, n)
+	for i := 0; i < n; i++ {
+		a, c := 0, 0
+		if i >= bpp {
+			a = int(want[i-bpp])
+			c = int(prev[i-bpp])
+		}
+		want[i] = byte((int(cdat[i]) + paeth(a, int(prev[i]), c)) & 255)
+	}
+	return hex.EncodeToString(want)
+}
+
+// paeth is Go's image/png paeth predictor, the rule Paeth filtering names.
+func paeth(a, b, c int) int {
+	p := a + b - c
+	pa, pb, pc := abs(p-a), abs(p-b), abs(p-c)
+	if pa <= pb && pa <= pc {
+		return a
+	}
+	if pb <= pc {
+		return b
+	}
+	return c
+}
+
+func abs(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
 func configAnswer(data []byte) string {
 	cfgs := ""
 	if cfg, err := png.DecodeConfig(bytes.NewReader(data)); err != nil {
@@ -148,13 +195,16 @@ func main() {
 			h = f[2]
 		}
 		b, err := hex.DecodeString(h)
-		if err != nil || (f[1] != "png" && f[1] != "pngcfg") {
+		if err != nil || (f[1] != "png" && f[1] != "pngcfg" && f[1] != "paeth") {
 			fmt.Fprintf(os.Stderr, "png: bad line %q\n", sc.Text())
 			os.Exit(2)
 		}
 		a := answer(b)
-		if f[1] == "pngcfg" {
+		switch f[1] {
+		case "pngcfg":
 			a = configAnswer(b)
+		case "paeth":
+			a = paethAnswer(b)
 		}
 		fmt.Fprintf(w, "%s %s\n", f[0], hex.EncodeToString([]byte(a)))
 	}
