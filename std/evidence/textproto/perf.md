@@ -1,7 +1,7 @@
 kind: perf
 module: textproto
 result: pass
-commit: 288ea74ce0
+commit: 461822b6bb
 source: df8ad53b5e67bd88980ee895eae7211991049fdc505d7d28ed5b3383ed56ab0c
 date: 2026-12-14
 host: linux/amd64 host
