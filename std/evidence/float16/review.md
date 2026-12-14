@@ -1,8 +1,8 @@
 kind: review
 module: float16
 result: pass
-commit: fd5ca8b54
-source: e404dad83b3ff566c944b9e8e11289f4fb23936843e07453c7efe29a7ddebf2b
+commit: fdb420a8fc
+source: aa4867401d4595c564f1b75283bae708d9ed236973e71df98e6d7f1517944984
 date: 2026-12-14
 host: darwin/arm64 (tests, probes), linux/arm64 host 2 (fuzz, race, stress)
 command: none (section 3 does not apply: no secret); read against knowledgebase/infrastructure/std-security-checklist.md
@@ -71,3 +71,10 @@ since 0fa1905643, and the Go vulnerability database index
 (https://vuln.go.dev/index/modules.json, fetched 2026-12-14) carries no
 entry at all for github.com/x448/float16, the class this row reads, so the
 check above stands. Result stays pass.
+
+Re-read 2026-12-14 after e1a9f22375 (task #2171): half_list and bf16_list
+now narrow each element from its 32 bits (half_of32, bf16_of32) instead of
+widening to a Float and narrowing that. Both take the same one input per
+output and allocate the result list once; the new code is shifts, masks
+and one small multiply on a UInt32 widened to Int, so no input faults and
+no length or secret surface is added. The row for narrowing covers it.
