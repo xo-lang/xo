@@ -144,6 +144,27 @@ if [ -z "$patch_tag" ]; then
   [ -n "$site" ] && git -C "$site" rev-parse -q --verify HEAD >/dev/null 2>&1 ||
     die "$site is no git checkout: set XO_SEED_SITE_REPO to a checkout of the xolang.dev site repository: step 3b runs scripts/browser-memory.sh --record v$version SITE_REPO and commits the row before the tag (decision 0615, task #1802)"
 fi
+# under heavy.sh (task #2170): the cut's builds and tests are the Mac's
+# heaviest job; the 0.61.0 cut started outside it and lost 5 minutes
+if [ -z "${XO_HEAVY_SLOT:-}" ]; then
+  die "run the cut under heavy.sh: HEAVY_CLASS=bulk HEAVY_DARWIN=1 \$HOME/xo-lead/agents/heavy.sh seed-$version bash $0 $version $2 $3"
+fi
+# the tag message is checked before step 1, not at publish (task #2170):
+# publish.sh prepare refuses a commit hash in an unpublished tag's message
+# (the public mirror rewrites every commit, and never a tag message: the
+# 0.61.0 message named 11 and was tagged again), and release notes never
+# call a std module Proven (decision 0801). A patch seed's tag
+# (XO_SEED_TAG) exists already; a dry run tags nothing
+if [ -z "$patch_tag" ] && [ "$dry" != 1 ]; then
+  nrepo=$(git rev-parse --show-toplevel)
+  hashes=""
+  for h in $(grep -oE '\b[0-9a-f]{7,40}\b' "$notes" | sort -u); do
+    git -C "$nrepo" cat-file -e "$h^{commit}" 2>/dev/null && hashes="$hashes $h"
+  done
+  [ -z "$hashes" ] || die "$notes names commits of this repository:$hashes (publish.sh prepare refuses a private hash in a tag message, which is never translated): say what changed without the hash"
+  ! grep -qw Proven "$notes" || die "$notes says Proven (line $(grep -nw Proven "$notes" | head -1 | cut -d: -f1)): release notes never call a std module Proven (decision 0801)"
+fi
+[ "${XO_SEED_PRECHECK_ONLY:-0}" != 1 ] || { echo "seed-cut: prechecks ok"; exit 0; }
 [ "$(uname -s)-$(uname -m)" = Darwin-arm64 ] || die "run on the development Mac (darwin/arm64): the darwin-arm64 seed is built natively"
 command -v go >/dev/null && command -v clang >/dev/null || die "needs go and clang"
 # before anything is pushed: step 6 builds linux-arm64's race runtime in it

@@ -5501,10 +5501,17 @@ a checkout of the repository, in two steps:
     #    and commits it before the tag (task #1802, 2026-12-08: 0.58.0
     #    and 0.60.0 had none at publish): it needs the site checkout,
     #    XO_SEED_SITE_REPO, else XO_SITE_REPO, else
-    #    $HOME/godev/claude-space/xolang/website, and refuses without one
+    #    $HOME/godev/claude-space/xolang/website, and refuses without one.
+    #    Before step 1 it refuses (task #2170, 2026-12-14): a run outside
+    #    heavy.sh (it prints the bulk command), and a NOTES file that names
+    #    a commit of the repository (publish.sh prepare refuses a private
+    #    hash in a tag message, which the mirror never translates: the
+    #    0.61.0 message named 11 and was tagged again) or says Proven
+    #    (decision 0801)
     XO_PUSH_LOCK=$HOME/xo-lead/locks/push \
       XO_RACE_REMOTE_LINUX_AMD64=$HOME/xo-lead/agents/race-remote.sh \
-      scripts/seed-cut.sh X.Y.0 /tmp/notes-X.Y.0.txt WORKDIR
+      HEAVY_CLASS=bulk HEAVY_DARWIN=1 $HOME/xo-lead/agents/heavy.sh seed-X.Y.0 \
+      bash scripts/seed-cut.sh X.Y.0 /tmp/notes-X.Y.0.txt WORKDIR
     # 3. upload, latest.txt last (a minute)
     scripts/seed-upload.sh WORKDIR
     # 3b. install on the offload hosts: seed-upload.sh runs
