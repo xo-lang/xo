@@ -6365,7 +6365,7 @@ stream is a terminal, its width, and input without echo are `Stdio`
 methods (3.6).
 
 ```
-struct Painter { on: Bool }       // wraps text in ANSI styles when on
+struct Painter { on: Bool, level: ColorLevel = ColorLevel.TrueColor }  // wraps text in ANSI styles when on
 
 pub fn color_enabled(out: Stdio, env: Env) -> Bool uses (stdio, env)
 pub fn painter(out: Stdio, env: Env) -> Painter uses (stdio, env)
@@ -6540,6 +6540,92 @@ fn (var r: KeyReader) next(clock: Clock) -> Key? ! IoErr uses (stdio, clock)
   when it passes, or the input ends, the bytes decode as they stand: a
   lone Esc is `Escape`, `ESC [` alone is Alt-`[`. A paste waits for its
   end. `None` at the end of input with nothing buffered.
+
+
+### 15.3 Screen control and color
+
+Status: implemented on every backend (decision 0822 stage 2, task #2231,
+2026-12-14). xterm's ctlseqs; the 256 color conversion is xterm's cube
+and gray ramp as charmbracelet/x/ansi and termenv convert.
+
+```
+pub fn move_to(row: Int, col: Int) -> Bytes      // 1-based, CSI row;col H
+pub fn move(rows: Int, cols: Int) -> Bytes       // CSI A/B/C/D; negative is up or left, 0 nothing
+pub fn clear_screen() -> Bytes                   // CSI 2J then CSI H
+pub fn clear_line() -> Bytes                     // CSI 2K
+pub fn clear_to_end() -> Bytes                   // CSI 0J
+pub fn alt_screen(on: Bool) -> Bytes             // CSI ?1049h / l
+pub fn cursor_visible(on: Bool) -> Bytes         // CSI ?25h / l
+pub fn scroll_region(top: Int, bottom: Int) -> Bytes   // CSI top;bottom r; 0, 0 is CSI r
+pub enum Color { Default, Ansi(n: Int), Indexed(n: Int), Rgb(r: Int, g: Int, b: Int) }
+pub struct Style { pub fg: Color, pub bg: Color, pub bold: Bool, pub dim: Bool, pub italic: Bool,
+                   pub underline: Bool, pub reverse: Bool, pub strike: Bool }   // Default and false by default
+pub enum ColorLevel { None, Basic, Indexed, TrueColor }
+pub fn color_level(out: Stdio, env: Env) -> ColorLevel uses (stdio, env)
+fn (s: Style) sgr(level: ColorLevel) -> Bytes
+fn (p: Painter) fg(c: Color, s: Str) -> Str
+fn (p: Painter) bg(c: Color, s: Str) -> Str
+fn (p: Painter) style(st: Style, s: Str) -> Str
+```
+
+- `color_level`: None when NO_COLOR is set and not empty, TERM is dumb,
+  or standard output is not a terminal; FORCE_COLOR or CLICOLOR_FORCE
+  (set, not empty, not "0") color a non-terminal, and FORCE_COLOR=2 is at
+  least Indexed, 3 TrueColor (chalk's levels). Otherwise COLORTERM
+  truecolor or 24bit is TrueColor, a TERM ending in `-256color` Indexed,
+  anything else Basic.
+- `sgr` sets the style from a reset (`CSI 0;...m`): bold 1, dim 2,
+  italic 3, underline 4, reverse 7, strike 9, then the colors. A color the
+  level lacks is downgraded: Rgb to the nearest of the cube (16 to 231)
+  or the gray ramp (232 to 255), Indexed or Rgb to the nearest of the 16
+  (xterm's colors, squared distance); None drops the colors and keeps
+  the attributes (no-color.org asks only for no color). Ansi 0 to 7 is
+  30 to 37 (40 to 47 behind), 8 to 15 is 90 to 97 (100 to 107); values
+  out of range are clamped.
+- `painter` sets `level` from `color_level`; `fg`, `bg` and `style` wrap
+  `s` in the style and a reset (`CSI 0m`), and return `s` unchanged when
+  the painter is off or `s` is empty.
+
+
+### 15.4 The cell buffer
+
+Status: implemented on every backend (decision 0822 stage 2, owner pick
+6b, task #2231, 2026-12-14): tcell's Screen in shape, as bytes for the
+program to write.
+
+```
+pub struct Cell { pub text: Str = " ", pub style: Style = Style{} }
+struct Screen {}
+pub fn new_screen(rows: Int, cols: Int) -> Screen
+fn (s: Screen) rows() -> Int
+fn (s: Screen) cols() -> Int
+fn (s: Screen) cell(row: Int, col: Int) -> Cell
+fn (var s: Screen) put(row: Int, col: Int, text: Str, style: Style) -> Int
+fn (var s: Screen) fill(top: Int, left: Int, bottom: Int, right: Int, text: Str, style: Style)
+fn (var s: Screen) clear()
+fn (var s: Screen) resize(rows: Int, cols: Int)
+fn (var s: Screen) invalidate()
+fn (var s: Screen) set_cursor(at: (Int, Int)?)
+fn (var s: Screen) render(level: ColorLevel) -> Bytes
+```
+
+- Rows and columns count from 0. A cell holds one grapheme cluster
+  (std/grapheme); a wide one (2 columns) also takes the next cell, which
+  holds `""`. Writing over either half of a wide cluster blanks the
+  other. `put` writes text cluster by cluster, drops controls and
+  clusters of width 0, stops at the right edge (a wide cluster that does
+  not fit is not drawn) and returns the columns taken.
+- `render` returns what brings the terminal from the last render to the
+  cells now, in one `Bytes` for one write: the cursor hidden while
+  drawing; the whole screen (`CSI 0m`, `CSI 2J`, every cell) the first
+  time and after `resize` or `invalidate`; otherwise only the changed
+  cells, with a cursor move only where a run of them starts and an SGR
+  (`Style.sgr(level)`) only where the style changes; then `CSI 0m`, and
+  the cursor moved to `set_cursor`'s cell and shown, or left hidden with
+  `None`.
+- `resize` keeps the cells that fit (a wide cluster cut at the new edge
+  becomes a space) and redraws in full; a size below 1 is 1. Call it on
+  `Signal.WindowChange` with `Stdio.size`.
 
 ---
 

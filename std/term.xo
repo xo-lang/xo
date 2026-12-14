@@ -17,6 +17,9 @@ use std/grapheme
 /// one with `painter`; `Painter{on: false}` in tests.
 pub struct Painter {
   pub on: Bool
+  /// the colors fg, bg and style use (task #2231): painter sets it from
+  /// color_level; a literal Painter shows every color
+  pub level: ColorLevel = ColorLevel.TrueColor
 }
 
 /// Whether to color standard output: NO_COLOR set and not empty is off;
@@ -51,7 +54,7 @@ fn forced(env: Env, name: Str) -> Bool uses env {
 
 /// A Painter that colors when `color_enabled(out, env)`.
 pub fn painter(out: Stdio, env: Env) -> Painter uses (stdio, env) {
-  Painter{on: color_enabled(out, env)}
+  Painter{on: color_enabled(out, env), level: color_level(out, env)}
 }
 
 pub fn (p: Painter) bold(s: Str) -> Str { sgr(p, "1", s) }
@@ -238,6 +241,505 @@ fn sgr(p: Painter, code: Str, s: Str) -> Str {
     return s
   }
   "\u{1b}[${code}m${s}\u{1b}[0m"
+}
+
+// Screen control and color (decision 0822 stage 2, task #2231): the
+// sequences are xterm's ctlseqs; color_level follows no-color.org and
+// termenv's practice, and the 256 color downgrade is xterm's cube and gray
+// ramp as charmbracelet/x/ansi v0.12.0's (MIT License) and termenv's.
+
+/// The cursor to row and col, counted from 1 (CSI row;col H).
+pub fn move_to(row: Int, col: Int) -> Bytes { "\u{1b}[${row};${col}H".bytes() }
+
+/// The cursor by rows down (up when negative) and cols right (left when
+/// negative), nothing for 0 (CSI A, B, C, D).
+pub fn move(rows: Int, cols: Int) -> Bytes {
+  var s = ""
+  if rows < 0 {
+    s = s + "\u{1b}[${-rows}A"
+  } else if rows > 0 {
+    s = s + "\u{1b}[${rows}B"
+  }
+  if cols > 0 {
+    s = s + "\u{1b}[${cols}C"
+  } else if cols < 0 {
+    s = s + "\u{1b}[${-cols}D"
+  }
+  s.bytes()
+}
+
+/// The whole screen cleared and the cursor home (CSI 2J, CSI H).
+pub fn clear_screen() -> Bytes { b"\x1b[2J\x1b[H" }
+
+/// The cursor's line cleared (CSI 2K).
+pub fn clear_line() -> Bytes { b"\x1b[2K" }
+
+/// The screen cleared from the cursor to its end (CSI 0J).
+pub fn clear_to_end() -> Bytes { b"\x1b[0J" }
+
+/// The alternate screen on or off (CSI ?1049h or l).
+pub fn alt_screen(on: Bool) -> Bytes { if on { b"\x1b[?1049h" } else { b"\x1b[?1049l" } }
+
+/// The cursor shown or hidden (CSI ?25h or l).
+pub fn cursor_visible(on: Bool) -> Bytes { if on { b"\x1b[?25h" } else { b"\x1b[?25l" } }
+
+/// Scrolling limited to rows top to bottom, counted from 1 (CSI top;bottom
+/// r); 0 and 0 is the whole screen again (CSI r).
+pub fn scroll_region(top: Int, bottom: Int) -> Bytes {
+  if top <= 0 && bottom <= 0 {
+    return b"\x1b[r"
+  }
+  "\u{1b}[${top};${bottom}r".bytes()
+}
+
+/// A terminal color: the terminal's own (Default), one of the 16 ANSI
+/// colors (0 to 7, and 8 to 15 bright), one of the 256 palette, or 24 bit.
+pub enum Color {
+  Default
+  Ansi(n: Int)
+  Indexed(n: Int)
+  Rgb(r: Int, g: Int, b: Int)
+} derive Eq, Display
+
+/// How text looks: colors and attributes.
+pub struct Style {
+  pub fg: Color = Color.Default
+  pub bg: Color = Color.Default
+  pub bold: Bool = false
+  pub dim: Bool = false
+  pub italic: Bool = false
+  pub underline: Bool = false
+  pub reverse: Bool = false
+  pub strike: Bool = false
+} derive Eq, Display
+
+/// The colors a terminal shows: none (attributes only), the 16, the 256
+/// palette, or 24 bit.
+pub enum ColorLevel {
+  None
+  Basic
+  Indexed
+  TrueColor
+} derive Eq, Display
+
+fn level_rank(l: ColorLevel) -> Int {
+  match l {
+    ColorLevel.None => 0
+    ColorLevel.Basic => 1
+    ColorLevel.Indexed => 2
+    ColorLevel.TrueColor => 3
+  }
+}
+
+/// The colors standard output shows: None when NO_COLOR is set and not
+/// empty, TERM is dumb or the output is not a terminal; FORCE_COLOR or
+/// CLICOLOR_FORCE (set, not empty, not "0") make a non-terminal colored,
+/// FORCE_COLOR=2 at least Indexed and 3 TrueColor (chalk's levels).
+/// Otherwise COLORTERM=truecolor or 24bit is TrueColor, a TERM ending in
+/// -256color Indexed, any other Basic.
+pub fn color_level(out: Stdio, env: Env) -> ColorLevel uses (stdio, env) {
+  match env.get("NO_COLOR") {
+    Some(v) => {
+      if v != "" {
+        return ColorLevel.None
+      }
+    }
+    None => ()
+  }
+  let forced_on = forced(env, "FORCE_COLOR") || forced(env, "CLICOLOR_FORCE")
+  if !forced_on && (env.get("TERM") == Some("dumb") || !out.stdout_is_tty()) {
+    return ColorLevel.None
+  }
+  let ct = env.get("COLORTERM") ?? ""
+  let term = env.get("TERM") ?? ""
+  var level = if ct == "truecolor" || ct == "24bit" { ColorLevel.TrueColor } else if term.ends_with("-256color") { ColorLevel.Indexed } else { ColorLevel.Basic }
+  let fc = env.get("FORCE_COLOR") ?? ""
+  let want = if fc == "3" { ColorLevel.TrueColor } else if fc == "2" { ColorLevel.Indexed } else { ColorLevel.Basic }
+  if level_rank(want) > level_rank(level) {
+    level = want
+  }
+  level
+}
+
+/// The SGR sequence that sets s from a reset (CSI 0;...m), with each color
+/// the level lacks downgraded to the nearest it has: Rgb to the 256
+/// palette, either to the 16; ColorLevel.None drops colors but keeps the
+/// attributes (no-color.org asks only for no color).
+pub fn (s: Style) sgr(level: ColorLevel) -> Bytes {
+  var b = BytesBuilder.with_capacity(24)
+  b.write(b"\x1b[0")
+  if s.bold {
+    b.write(b";1")
+  }
+  if s.dim {
+    b.write(b";2")
+  }
+  if s.italic {
+    b.write(b";3")
+  }
+  if s.underline {
+    b.write(b";4")
+  }
+  if s.reverse {
+    b.write(b";7")
+  }
+  if s.strike {
+    b.write(b";9")
+  }
+  b.write(color_params(s.fg, level, false).bytes())
+  b.write(color_params(s.bg, level, true).bytes())
+  b.write(b"m")
+  b.freeze()
+}
+
+/// ";params" for c as a foreground or background at level, "" for none.
+fn color_params(c: Color, level: ColorLevel, bg: Bool) -> Str {
+  if level == ColorLevel.None {
+    return ""
+  }
+  let fit = fit_color(c, level)
+  match fit {
+    Color.Default => ""
+    Color.Ansi(n) => {
+      let base = if n < 8 { if bg { 40 } else { 30 } } else { if bg { 92 } else { 82 } }
+      ";${base + n}"
+    }
+    Color.Indexed(n) => ";${if bg { 48 } else { 38 }};5;${n}"
+    Color.Rgb(r, g, b) => ";${if bg { 48 } else { 38 }};2;${r};${g};${b}"
+  }
+}
+
+/// c as the nearest color level shows (values clamped to their range).
+fn fit_color(c: Color, level: ColorLevel) -> Color {
+  match c {
+    Color.Default => Color.Default
+    Color.Ansi(n) => Color.Ansi(clamp(n, 0, 15))
+    Color.Indexed(n) => {
+      let i = clamp(n, 0, 255)
+      if level == ColorLevel.Basic {
+        return if i < 16 { Color.Ansi(i) } else { Color.Ansi(nearest16(index_rgb(i))) }
+      }
+      Color.Indexed(i)
+    }
+    Color.Rgb(r0, g0, b0) => {
+      let r = clamp(r0, 0, 255)
+      let g = clamp(g0, 0, 255)
+      let b = clamp(b0, 0, 255)
+      if level == ColorLevel.TrueColor {
+        return Color.Rgb(r: r, g: g, b: b)
+      }
+      if level == ColorLevel.Indexed {
+        return Color.Indexed(nearest256(r, g, b))
+      }
+      Color.Ansi(nearest16((r, g, b)))
+    }
+  }
+}
+
+fn clamp(v: Int, lo: Int, hi: Int) -> Int { if v < lo { lo } else if v > hi { hi } else { v } }
+
+/// The cube's six levels (xterm's 256 color palette).
+fn cube_level(i: Int) -> Int { if i == 0 { 0 } else { 55 + 40 * i } }
+
+/// The 16 ANSI colors as xterm draws them.
+fn ansi_rgb(n: Int) -> (Int, Int, Int) {
+  match n {
+    0 => (0, 0, 0)
+    1 => (205, 0, 0)
+    2 => (0, 205, 0)
+    3 => (205, 205, 0)
+    4 => (0, 0, 238)
+    5 => (205, 0, 205)
+    6 => (0, 205, 205)
+    7 => (229, 229, 229)
+    8 => (127, 127, 127)
+    9 => (255, 0, 0)
+    10 => (0, 255, 0)
+    11 => (255, 255, 0)
+    12 => (92, 92, 255)
+    13 => (255, 0, 255)
+    14 => (0, 255, 255)
+    _ => (255, 255, 255)
+  }
+}
+
+/// Palette entry i's color: the 16, the 6x6x6 cube (16 to 231), the gray
+/// ramp (232 to 255).
+fn index_rgb(i: Int) -> (Int, Int, Int) {
+  if i < 16 {
+    return ansi_rgb(i)
+  }
+  if i >= 232 {
+    let v = 8 + 10 * (i - 232)
+    return (v, v, v)
+  }
+  let c = i - 16
+  (cube_level(c / 36), cube_level(c / 6 % 6), cube_level(c % 6))
+}
+
+fn dist2(a: (Int, Int, Int), b: (Int, Int, Int)) -> Int {
+  let (ar, ag, ab) = a
+  let (br, bg, bb) = b
+  (ar - br) * (ar - br) + (ag - bg) * (ag - bg) + (ab - bb) * (ab - bb)
+}
+
+/// The nearest of the 16 by squared distance.
+fn nearest16(c: (Int, Int, Int)) -> Int {
+  var best = 0
+  var bd = dist2(c, ansi_rgb(0))
+  var i = 1
+  while i < 16 {
+    let d = dist2(c, ansi_rgb(i))
+    if d < bd {
+      best = i
+      bd = d
+    }
+    i += 1
+  }
+  best
+}
+
+/// The nearest of the cube and the gray ramp (x/ansi's and termenv's
+/// conversion).
+fn nearest256(r: Int, g: Int, b: Int) -> Int {
+  let qr = cube_index(r)
+  let qg = cube_index(g)
+  let qb = cube_index(b)
+  let cube = (cube_level(qr), cube_level(qg), cube_level(qb))
+  let avg = (r + g + b) / 3
+  let gi = if avg > 238 { 23 } else if avg < 3 { 0 } else { (avg - 3) / 10 }
+  let gv = 8 + 10 * gi
+  if dist2((r, g, b), cube) <= dist2((r, g, b), (gv, gv, gv)) {
+    return 16 + 36 * qr + 6 * qg + qb
+  }
+  232 + gi
+}
+
+fn cube_index(v: Int) -> Int { if v < 48 { 0 } else if v < 115 { 1 } else { (v - 35) / 40 } }
+
+/// s in foreground c, for the painter's level.
+pub fn (p: Painter) fg(c: Color, s: Str) -> Str { p.style(Style{fg: c}, s) }
+
+/// s on background c.
+pub fn (p: Painter) bg(c: Color, s: Str) -> Str { p.style(Style{bg: c}, s) }
+
+/// s in style st, then a reset; s unchanged when the painter is off.
+pub fn (p: Painter) style(st: Style, s: Str) -> Str {
+  if !p.on || s == "" {
+    return s
+  }
+  "${st.sgr(p.level).to_str_lossy()}${s}\u{1b}[0m"
+}
+
+// The cell buffer (decision 0822 stage 2, owner pick 6b, task #2231):
+// tcell's Screen in shape: a program sets cells, and render writes only
+// the cells that changed since the last render. A cell holds one grapheme
+// cluster; a wide one (2 columns) takes the cell after it too, which holds
+// "" so neither is drawn alone.
+
+/// One cell: a grapheme cluster ("" in the second cell of a wide one) and
+/// its style.
+pub struct Cell {
+  pub text: Str = " "
+  pub style: Style = Style{}
+} derive Eq, Display
+
+/// A rows by cols grid of cells and what the terminal last showed of it.
+pub struct Screen {
+  rows: Int
+  cols: Int
+  cells: List[Cell]
+  shown: List[Cell]
+  /// the whole screen is drawn at the next render (the first one, after
+  /// resize or invalidate)
+  full: Bool
+  cursor_row: Int
+  cursor_col: Int
+  cursor_on: Bool
+}
+
+/// A blank screen of rows by cols (each at least 1).
+pub fn new_screen(rows: Int, cols: Int) -> Screen {
+  let r = if rows < 1 { 1 } else { rows }
+  let c = if cols < 1 { 1 } else { cols }
+  Screen{rows: r, cols: c, cells: blank_cells(r * c), shown: blank_cells(r * c), full: true, cursor_row: 0, cursor_col: 0, cursor_on: false}
+}
+
+fn blank_cells(n: Int) -> List[Cell] {
+  var l: List[Cell] = []
+  for _ in 0..n {
+    l.push(Cell{})
+  }
+  l
+}
+
+pub fn (s: Screen) rows() -> Int { s.rows }
+
+pub fn (s: Screen) cols() -> Int { s.cols }
+
+/// The cell at row and col (from 0); a blank one outside the screen.
+pub fn (s: Screen) cell(row: Int, col: Int) -> Cell {
+  if row < 0 || col < 0 || row >= s.rows || col >= s.cols {
+    return Cell{}
+  }
+  s.cells[row * s.cols + col]
+}
+
+/// Every cell blank (a space in the default style).
+pub fn (var s: Screen) clear() {
+  for i in 0..s.cells.len() {
+    s.cells.set(i, Cell{})
+  }
+}
+
+/// A new size: the cells that fit are kept, the rest blank, and the next
+/// render draws the whole screen (call it on Signal.WindowChange with
+/// Stdio.size).
+pub fn (var s: Screen) resize(rows: Int, cols: Int) {
+  let r = if rows < 1 { 1 } else { rows }
+  let c = if cols < 1 { 1 } else { cols }
+  var cells = blank_cells(r * c)
+  for row in 0..r {
+    for col in 0..c {
+      if row < s.rows && col < s.cols {
+        cells.set(row * c + col, s.cells[row * s.cols + col])
+      }
+    }
+  }
+  // a wide cluster cut at the new right edge becomes a space
+  for row in 0..r {
+    let last = cells[row * c + c - 1]
+    if grapheme.cluster_width(last.text) == 2 {
+      cells.set(row * c + c - 1, Cell{style: last.style})
+    }
+  }
+  s.rows = r
+  s.cols = c
+  s.cells = cells
+  s.shown = blank_cells(r * c)
+  s.full = true
+}
+
+/// The next render draws every cell (after something else wrote to the
+/// terminal).
+pub fn (var s: Screen) invalidate() { s.full = true }
+
+/// Writes text from row and col (from 0) in style, cluster by cluster, and
+/// returns the columns it took; it stops at the right edge (a wide
+/// cluster that does not fit is not drawn). Control characters are
+/// dropped; a cluster of width 0 joins nothing and is dropped too.
+pub fn (var s: Screen) put(row: Int, col: Int, text: Str, style: Style) -> Int {
+  if row < 0 || row >= s.rows || col < 0 {
+    return 0
+  }
+  var c = col
+  for cl in grapheme.clusters(text) {
+    let w = grapheme.cluster_width(cl)
+    if w == 0 {
+      continue
+    }
+    if c + w > s.cols {
+      break
+    }
+    s.set_at(row, c, Cell{text: cl, style: style})
+    if w == 2 {
+      s.set_at(row, c + 1, Cell{text: "", style: style})
+    }
+    c += w
+  }
+  c - col
+}
+
+/// Sets one cell, blanking the other half of a wide cluster it cuts.
+fn (var s: Screen) set_at(row: Int, col: Int, c: Cell) {
+  let i = row * s.cols + col
+  let old = s.cells[i]
+  if old.text == "" && col > 0 {
+    // the second half of a wide cluster: its first half goes too
+    s.cells.set(i - 1, Cell{style: s.cells[i - 1].style})
+  } else if grapheme.cluster_width(old.text) == 2 && col + 1 < s.cols && c.text != "" {
+    s.cells.set(i + 1, Cell{style: old.style})
+  }
+  s.cells.set(i, c)
+}
+
+/// Fills rows top to bottom and cols left to right (from 0, end not
+/// included) with text (one cluster of width 1) in style.
+pub fn (var s: Screen) fill(top: Int, left: Int, bottom: Int, right: Int, text: Str, style: Style) {
+  let t = clamp(top, 0, s.rows)
+  let b = clamp(bottom, 0, s.rows)
+  let l = clamp(left, 0, s.cols)
+  let r = clamp(right, 0, s.cols)
+  for row in t..b {
+    for col in l..r {
+      s.set_at(row, col, Cell{text: text, style: style})
+    }
+  }
+}
+
+/// Where render leaves the cursor (row and col from 0) and shown, or
+/// hidden when none.
+pub fn (var s: Screen) set_cursor(at: (Int, Int)?) {
+  match at {
+    Some((r, c)) => {
+      s.cursor_row = clamp(r, 0, s.rows - 1)
+      s.cursor_col = clamp(c, 0, s.cols - 1)
+      s.cursor_on = true
+    }
+    None => s.cursor_on = false
+  }
+}
+
+/// The bytes that bring the terminal from what the last render showed to
+/// the cells now, styles written at level (one write per frame): the whole
+/// screen the first time and after resize or invalidate, otherwise each
+/// run of changed cells, with the cursor moved only where a run starts
+/// and a style written only where it changes. The cursor is hidden while
+/// drawing and left where set_cursor put it.
+pub fn (var s: Screen) render(level: ColorLevel) -> Bytes {
+  var b = BytesBuilder.with_capacity(if s.full { s.rows * s.cols * 2 + 64 } else { 64 })
+  b.write(b"\x1b[?25l")
+  var cur: Style? = None
+  if s.full {
+    b.write(b"\x1b[0m\x1b[2J")
+    cur = Some(Style{})
+  }
+  // where the terminal's cursor is after the last cell written, None
+  // when unknown
+  var at: (Int, Int)? = None
+  for row in 0..s.rows {
+    for col in 0..s.cols {
+      let i = row * s.cols + col
+      let c = s.cells[i]
+      if c.text == "" {
+        continue
+      }
+      if !s.full && c == s.shown[i] {
+        // the second half of an unchanged wide cluster is unchanged too
+        continue
+      }
+      if at != Some((row, col)) {
+        b.write(move_to(row + 1, col + 1))
+      }
+      if cur != Some(c.style) {
+        b.write(c.style.sgr(level))
+        cur = Some(c.style)
+      }
+      b.write(c.text.bytes())
+      let w = if grapheme.cluster_width(c.text) == 2 && col + 1 < s.cols { 2 } else { 1 }
+      at = if col + w < s.cols { Some((row, col + w)) } else { None }
+    }
+  }
+  b.write(b"\x1b[0m")
+  if s.cursor_on {
+    b.write(move_to(s.cursor_row + 1, s.cursor_col + 1))
+    b.write(b"\x1b[?25h")
+  }
+  for i in 0..s.cells.len() {
+    s.shown.set(i, s.cells[i])
+  }
+  s.full = false
+  b.freeze()
 }
 
 // Key events (decision 0822 stage 1, task #2230): decode_key turns the

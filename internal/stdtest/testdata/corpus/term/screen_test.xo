@@ -1,0 +1,25 @@
+use std/term
+
+// decision 0822 stage 2 (task #2231): the screen sequences, colors and
+// styles through std/term's public API.
+test "screen sequences, styles at each level and color_level" {
+  expect(term.move_to(2, 3)) == b"\x1b[2;3H"
+  expect(term.move(1, -1)) == b"\x1b[1B\x1b[1D"
+  expect(term.clear_screen()) == b"\x1b[2J\x1b[H"
+  expect(term.clear_line()) == b"\x1b[2K"
+  expect(term.clear_to_end()) == b"\x1b[0J"
+  expect(term.alt_screen(true)) == b"\x1b[?1049h"
+  expect(term.cursor_visible(false)) == b"\x1b[?25l"
+  expect(term.scroll_region(1, 10)) == b"\x1b[1;10r"
+  let st = term.Style{fg: term.Color.Rgb(r: 255, g: 0, b: 0), underline: true}
+  expect(st.sgr(term.ColorLevel.TrueColor)) == b"\x1b[0;4;38;2;255;0;0m"
+  expect(st.sgr(term.ColorLevel.Indexed)) == b"\x1b[0;4;38;5;196m"
+  expect(st.sgr(term.ColorLevel.Basic)) == b"\x1b[0;4;91m"
+  expect(st.sgr(term.ColorLevel.None)) == b"\x1b[0;4m"
+  os.env.set("NO_COLOR", "1")
+  expect(term.color_level(os.stdio, os.env)) == term.ColorLevel.None
+  let p = term.Painter{on: true, level: term.ColorLevel.Basic}
+  expect(p.fg(term.Color.Ansi(2), "a")) == "\u{1b}[0;32ma\u{1b}[0m"
+  expect(p.bg(term.Color.Indexed(1), "b")) == "\u{1b}[0;41mb\u{1b}[0m"
+  expect(p.style(term.Style{bold: true}, "c")) == "\u{1b}[0;1mc\u{1b}[0m"
+}

@@ -1,0 +1,23 @@
+use std/term
+
+// decision 0822 stage 2 (task #2231): the cell buffer through std/term's
+// public API.
+test "Screen puts, fills, resizes and renders only what changed" {
+  var s = term.new_screen(2, 4)
+  expect((s.rows(), s.cols())) == (2, 4)
+  expect(s.put(0, 0, "ab", term.Style{})) == 2
+  expect(s.cell(0, 1).text) == "b"
+  expect(s.render(term.ColorLevel.TrueColor)) == b"\x1b[?25l\x1b[0m\x1b[2J\x1b[1;1Hab  \x1b[2;1H    \x1b[0m"
+  expect(s.render(term.ColorLevel.TrueColor)) == b"\x1b[?25l\x1b[0m"
+  s.fill(1, 0, 2, 2, "z", term.Style{})
+  expect(s.render(term.ColorLevel.TrueColor)) == b"\x1b[?25l\x1b[2;1H\x1b[0mzz\x1b[0m"
+  s.set_cursor(Some((0, 2)))
+  expect(s.render(term.ColorLevel.TrueColor)) == b"\x1b[?25l\x1b[0m\x1b[1;3H\x1b[?25h"
+  s.set_cursor(None)
+  s.clear()
+  expect(s.cell(0, 0).text) == " "
+  s.resize(1, 2)
+  expect((s.rows(), s.cols())) == (1, 2)
+  s.invalidate()
+  expect(s.render(term.ColorLevel.None)) == b"\x1b[?25l\x1b[0m\x1b[2J\x1b[1;1H  \x1b[0m"
+}

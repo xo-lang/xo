@@ -1,5 +1,25 @@
 # std/term changes
 
+## 2026-12-14: feature: Screen, a cell buffer whose render writes only the cells that changed (decision 0822 stage 2, owner pick 6b, task #2231)
+
+- Kind: feature
+- Commit: this commit
+- Found by: decision 0822 (owner pick 6b: the cell buffer now, xw #894)
+- Go reference: gdamore/tcell v2's Screen (SetContent and Show's diffed redraw)
+- Measured: no speed claim
+- Test: five tests in std/term_test.xo (full then diffed render, wide clusters, styles at a level, the cursor, resize, fill and clear)
+- Shipped in: not yet released
+
+## 2026-12-14: feature: screen sequences, Color, Style, ColorLevel and Painter's fg, bg and style (decision 0822 stage 2, task #2231)
+
+- Kind: feature
+- Commit: this commit
+- Found by: decision 0822 (owner xw #893, #894): full-screen programs wrote their own escape tables
+- Go reference: charmbracelet/x/ansi v0.12.0 and termenv (the 256 color conversion; Go's x/term has no color); xterm's ctlseqs for the sequences
+- Measured: no speed claim
+- Test: five tests in std/term_test.xo (the sequences, sgr at each level with downgrade, the 256 conversion's vectors, color_level's variables, Painter's fg, bg and style)
+- Shipped in: not yet released
+
 ## 2026-12-14: feature: Key, decode_key and KeyReader decode a terminal's keys, paste, mouse and focus (decision 0822 stage 1, task #2230)
 
 - Kind: feature

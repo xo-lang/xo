@@ -641,3 +641,167 @@ test "KeyReader decodes a stream and settles a lone Esc by its deadline" {
   // nothing buffered and no deadline: the held input ends
   expect(r.next(os.clock)) == Ok(None)
 }
+
+// Screen control and color (task #2231): xterm's ctlseqs, the 256 color
+// cube and gray ramp as charmbracelet/x/ansi v0.12.0 (MIT License) and
+// termenv convert to them.
+
+test "the screen sequences are xterm's" {
+  expect(move_to(3, 7)) == b"\x1b[3;7H"
+  expect(move(-2, 5)) == b"\x1b[2A\x1b[5C"
+  expect(move(4, -1)) == b"\x1b[4B\x1b[1D"
+  expect(move(0, 0)) == b""
+  expect(clear_screen()) == b"\x1b[2J\x1b[H"
+  expect(clear_line()) == b"\x1b[2K"
+  expect(clear_to_end()) == b"\x1b[0J"
+  expect(alt_screen(true)) == b"\x1b[?1049h"
+  expect(alt_screen(false)) == b"\x1b[?1049l"
+  expect(cursor_visible(false)) == b"\x1b[?25l"
+  expect(cursor_visible(true)) == b"\x1b[?25h"
+  expect(scroll_region(2, 20)) == b"\x1b[2;20r"
+  expect(scroll_region(0, 0)) == b"\x1b[r"
+}
+
+test "a style's SGR at each level, downgraded where the level lacks a color" {
+  expect(Style{}.sgr(ColorLevel.TrueColor)) == b"\x1b[0m"
+  let all = Style{bold: true, dim: true, italic: true, underline: true, reverse: true, strike: true}
+  expect(all.sgr(ColorLevel.Basic)) == b"\x1b[0;1;2;3;4;7;9m"
+  expect(Style{fg: Color.Ansi(1), bg: Color.Ansi(12)}.sgr(ColorLevel.Basic)) == b"\x1b[0;31;104m"
+  expect(Style{fg: Color.Ansi(9)}.sgr(ColorLevel.Basic)) == b"\x1b[0;91m"
+  expect(Style{fg: Color.Indexed(208)}.sgr(ColorLevel.Indexed)) == b"\x1b[0;38;5;208m"
+  let rgb = Style{fg: Color.Rgb(r: 255, g: 135, b: 0), bg: Color.Rgb(r: 18, g: 18, b: 18), bold: true}
+  expect(rgb.sgr(ColorLevel.TrueColor)) == b"\x1b[0;1;38;2;255;135;0;48;2;18;18;18m"
+  expect(rgb.sgr(ColorLevel.Indexed)) == b"\x1b[0;1;38;5;208;48;5;233m"
+  // NO_COLOR's level keeps the attributes, drops the colors
+  expect(rgb.sgr(ColorLevel.None)) == b"\x1b[0;1m"
+  expect(Style{fg: Color.Indexed(196)}.sgr(ColorLevel.Basic)) == b"\x1b[0;91m"
+  expect(Style{fg: Color.Indexed(4)}.sgr(ColorLevel.Basic)) == b"\x1b[0;34m"
+}
+
+test "Rgb to the 256 palette: the cube or the gray ramp, whichever is nearer (x/ansi's vectors)" {
+  expect(nearest256(0, 0, 0)) == 16
+  expect(nearest256(255, 255, 255)) == 231
+  expect(nearest256(255, 0, 0)) == 196
+  expect(nearest256(0, 255, 0)) == 46
+  expect(nearest256(0, 0, 255)) == 21
+  expect(nearest256(128, 128, 128)) == 244
+  expect(nearest256(95, 135, 175)) == 67
+  expect(nearest256(8, 8, 8)) == 232
+  expect(nearest256(238, 238, 238)) == 255
+  expect(index_rgb(67)) == (95, 135, 175)
+  expect(index_rgb(244)) == (128, 128, 128)
+  expect(nearest16((250, 10, 10))) == 9
+  expect(nearest16((20, 20, 20))) == 0
+}
+
+test "color_level follows NO_COLOR, FORCE_COLOR, COLORTERM and TERM" {
+  os.env.set("NO_COLOR", "")
+  os.env.set("FORCE_COLOR", "")
+  os.env.set("CLICOLOR_FORCE", "")
+  os.env.set("COLORTERM", "")
+  os.env.set("TERM", "xterm")
+  expect(color_level(os.stdio, os.env)) == ColorLevel.None
+  os.stdio.set_tty(80)
+  expect(color_level(os.stdio, os.env)) == ColorLevel.Basic
+  os.env.set("TERM", "xterm-256color")
+  expect(color_level(os.stdio, os.env)) == ColorLevel.Indexed
+  os.env.set("COLORTERM", "truecolor")
+  expect(color_level(os.stdio, os.env)) == ColorLevel.TrueColor
+  os.env.set("NO_COLOR", "1")
+  expect(color_level(os.stdio, os.env)) == ColorLevel.None
+  os.env.set("NO_COLOR", "")
+  os.env.set("TERM", "dumb")
+  os.env.set("COLORTERM", "")
+  expect(color_level(os.stdio, os.env)) == ColorLevel.None
+  os.stdio.set_tty(0)
+  os.env.set("TERM", "xterm")
+  os.env.set("FORCE_COLOR", "1")
+  expect(color_level(os.stdio, os.env)) == ColorLevel.Basic
+  os.env.set("FORCE_COLOR", "3")
+  expect(color_level(os.stdio, os.env)) == ColorLevel.TrueColor
+  os.env.set("FORCE_COLOR", "0")
+  expect(color_level(os.stdio, os.env)) == ColorLevel.None
+}
+
+test "Painter's fg, bg and style" {
+  let p = Painter{on: true}
+  expect(p.fg(Color.Ansi(2), "ok")) == "\u{1b}[0;32mok\u{1b}[0m"
+  expect(p.bg(Color.Rgb(r: 1, g: 2, b: 3), "x")) == "\u{1b}[0;48;2;1;2;3mx\u{1b}[0m"
+  expect(Painter{on: true, level: ColorLevel.Indexed}.fg(Color.Rgb(r: 255, g: 0, b: 0), "r")) == "\u{1b}[0;38;5;196mr\u{1b}[0m"
+  expect(p.style(Style{bold: true, fg: Color.Indexed(9)}, "b")) == "\u{1b}[0;1;38;5;9mb\u{1b}[0m"
+  expect(Painter{on: false}.fg(Color.Ansi(1), "plain")) == "plain"
+  expect(p.fg(Color.Ansi(1), "")) == ""
+}
+
+// The cell buffer (task #2231): what render writes, first in full, then
+// only the runs that changed.
+
+fn shown(b: Bytes) -> Str { b.to_str_lossy().replace("\u{1b}", "^") }
+
+test "the first render draws every cell, the next only what changed" {
+  var s = new_screen(2, 4)
+  expect(s.put(0, 0, "ab", Style{})) == 2
+  expect(shown(s.render(ColorLevel.TrueColor))) == "^[?25l^[0m^[2J^[1;1Hab  ^[2;1H    ^[0m"
+  expect(shown(s.render(ColorLevel.TrueColor))) == "^[?25l^[0m"
+  s.put(1, 2, "x", Style{bold: true})
+  expect(shown(s.render(ColorLevel.TrueColor))) == "^[?25l^[2;3H^[0;1mx^[0m"
+  // two changed cells side by side are one run, one move
+  s.put(0, 1, "yz", Style{})
+  expect(shown(s.render(ColorLevel.TrueColor))) == "^[?25l^[1;2H^[0myz^[0m"
+  // the same text again changes nothing
+  s.put(0, 1, "yz", Style{})
+  expect(shown(s.render(ColorLevel.TrueColor))) == "^[?25l^[0m"
+}
+
+test "a wide cluster takes two cells; cutting it blanks its other half" {
+  var s = new_screen(1, 5)
+  expect(s.put(0, 0, "a\u{4f60}b", Style{})) == 4
+  expect(s.cell(0, 1).text) == "\u{4f60}"
+  expect(s.cell(0, 2).text) == ""
+  expect(s.cell(0, 3).text) == "b"
+  expect(shown(s.render(ColorLevel.TrueColor))) == "^[?25l^[0m^[2J^[1;1Ha\u{4f60}b ^[0m"
+  // writing over the second half blanks the first
+  s.put(0, 2, "c", Style{})
+  expect(s.cell(0, 1).text) == " "
+  expect(shown(s.render(ColorLevel.TrueColor))) == "^[?25l^[1;2H^[0m c^[0m"
+  // a wide cluster that does not fit at the edge is not drawn
+  var t = new_screen(1, 3)
+  expect(t.put(0, 1, "x\u{4f60}", Style{})) == 1
+  expect(t.cell(0, 2).text) == " "
+}
+
+test "styles are written where they change, at the render's level" {
+  var s = new_screen(1, 3)
+  let red = Style{fg: Color.Rgb(r: 255, g: 0, b: 0)}
+  s.put(0, 0, "ab", red)
+  expect(shown(s.render(ColorLevel.Indexed))) == "^[?25l^[0m^[2J^[1;1H^[0;38;5;196mab^[0m ^[0m"
+}
+
+test "the cursor goes where set_cursor puts it, shown; hidden without" {
+  var s = new_screen(3, 3)
+  s.render(ColorLevel.Basic)
+  s.set_cursor(Some((2, 1)))
+  expect(shown(s.render(ColorLevel.Basic))) == "^[?25l^[0m^[3;2H^[?25h"
+  s.set_cursor(None)
+  expect(shown(s.render(ColorLevel.Basic))) == "^[?25l^[0m"
+  s.set_cursor(Some((9, 9)))
+  expect(shown(s.render(ColorLevel.Basic))) == "^[?25l^[0m^[3;3H^[?25h"
+}
+
+test "resize keeps what fits and redraws in full; fill and clear" {
+  var s = new_screen(2, 3)
+  s.put(0, 0, "abc", Style{})
+  s.put(1, 0, "de", Style{})
+  s.render(ColorLevel.Basic)
+  s.resize(1, 2)
+  expect(s.rows()) == 1
+  expect(s.cols()) == 2
+  expect(shown(s.render(ColorLevel.Basic))) == "^[?25l^[0m^[2J^[1;1Hab^[0m"
+  s.fill(0, 0, 1, 2, "#", Style{})
+  expect(s.cell(0, 1).text) == "#"
+  s.clear()
+  expect(s.cell(0, 0)) == Cell{}
+  expect(s.cell(5, 5)) == Cell{}
+  s.invalidate()
+  expect(shown(s.render(ColorLevel.Basic))) == "^[?25l^[0m^[2J^[1;1H  ^[0m"
+}
