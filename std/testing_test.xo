@@ -403,6 +403,110 @@ test "std/task's map_concurrent, Semaphore and Once give each item's result with
   }
 }
 
+/// "1" or "0", the bool answers of internal/goref/task.
+fn tk_b01(b: Bool) -> Str { if b { "1" } else { "0" } }
+
+// internal/goref/task answers the shapes of Go's context and sync tests
+// (task #1736) and nothing has asked it until now (task #2213). These are
+// the scenarios std/task has a designed equivalent for: Once, a group's
+// wait, a Mutex count, and with_timeout's timeout, deadline and nesting.
+// The parent/child cancel and afterfunc scenarios have no context in
+// std/task, and the RWMutex ones a natively exclusive Mutex does not
+// mirror, so they are not here.
+test "std/task's tasks, Once and Mutex answer Go's context and sync (reference internal/goref/task)" for g: Gen uses clock {
+  testing.reference("task")
+  let k = g.int_in(0, 5)
+  if k == 0 {
+    let n = g.int_in(0, 15)
+    let o: task.Once[Int, Str] = task.once()
+    let calls = Atomic[Int].new(0)
+    scope s {
+      for _ in 0..n {
+        s.spawn(fn() {
+          let _ = o.get(fn() -> Int ! Str {
+            calls.add(1)
+            1
+          }).ignore_err("the later get and the calls count are what this case checks")
+        })
+      }
+    }
+    let second = Atomic[Int].new(0)
+    let _ = o.get(fn() -> Int ! Str {
+      second.add(1)
+      2
+    }).ignore_err("its value is not read, only whether it ran")
+    g.expect("once", "${n}".bytes(), "${calls.get()} ${second.get()}".bytes().to_hex())
+  } else if k == 1 {
+    let n = g.int_in(0, 15)
+    let done = Atomic[Int].new(0)
+    scope s {
+      for _ in 0..n {
+        s.spawn(fn() { done.add(1) })
+      }
+    }
+    g.expect("wg", "${n}".bytes(), "${n} ${tk_b01(done.get() == n)}".bytes().to_hex())
+  } else if k == 2 {
+    let n = g.int_in(1, 8)
+    let q = g.int_in(1, 40)
+    let mu = Mutex[Int].new(0)
+    scope s {
+      for _ in 0..n {
+        s.spawn(fn() {
+          for _ in 0..q {
+            mu.with(fn(var v) { v += 1 })
+          }
+        })
+      }
+    }
+    let c = mu.with(fn(v) { v })
+    g.expect("mutexhammer", "${n} ${q}".bytes(), "${c} ${tk_b01(c == n * q)}".bytes().to_hex())
+  } else if k == 3 {
+    let d = g.int_in(5, 30)
+    let set = Atomic[Bool].new(false)
+    let r = task.with_timeout(os.clock, Duration.from_millis(d), fn() -> Int ! Str {
+      if task.deadline(os.clock).is_some() {
+        set.set(true)
+      }
+      os.clock.sleep(Duration.from_millis(d * 5))
+      0
+    })
+    let timed = match r {
+      Err(task.Timed.TimedOut) => true
+      _ => false
+    }
+    g.expect("timedout", "${d}".bytes(), "timedout ${tk_b01(timed)} deadline ${tk_b01(set.get())}".bytes().to_hex())
+  } else if k == 4 {
+    let d = g.int_in(5, 30)
+    let within = task.with_timeout(os.clock, Duration.from_millis(d), fn() -> Bool ! Str {
+      match task.deadline(os.clock) {
+        Some(_) => true
+        None => false
+      }
+    })
+    let ok = match within {
+      Ok(true) => true
+      _ => false
+    }
+    g.expect("deadline", "${d}".bytes(), "some ${tk_b01(ok)}".bytes().to_hex())
+  } else {
+    let outer = g.int_in(20, 60)
+    let inner = g.int_in(5, outer - 5)
+    let near = task.with_timeout(os.clock, Duration.from_millis(outer), fn() -> Bool ! task.Timed[Str] {
+      task.with_timeout(os.clock, Duration.from_millis(inner), fn() -> Bool ! Str {
+        match task.deadline(os.clock) {
+          Some(_) => true
+          None => false
+        }
+      })
+    })
+    let nearest = match near {
+      Ok(true) => true
+      _ => false
+    }
+    g.expect("layers", "${outer} ${inner}".bytes(), "nearest ${tk_b01(nearest)}".bytes().to_hex())
+  }
+}
+
 // The records against a model, as a property test (decision 0764 stage
 // E; was internal/stdtest TestLogFuzz). The JSON record is Go's
 // encoding/json Marshal of a map, written out by Go's rules: keys sorted
