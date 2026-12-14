@@ -101,8 +101,16 @@ fn parse_int10(b: Bytes) -> Int? {
   Some(if neg { -n } else { n })
 }
 
-/// The profile's seconds Go's net/http reads from raw, clamped as
-/// std/debug clamps them.
+/// The profile's seconds Go's net/http reads from raw, as net/http/pprof's
+/// Profile does and std/debug's route now does (task #2177).
+///
+/// This function is no longer the test's oracle: `the profile route reads
+/// seconds as Go's` asks `internal/goref/debug` instead. It is kept because
+/// the fixed-case test below asserts it, and it exists so a reader sees the
+/// rule beside the cases. It must agree with `std/native/debug.xo`'s
+/// `profile_seconds`: url.ParseQuery's first value of "seconds", then
+/// strconv.ParseInt base 10, then Go's `sec <= 0 || err` -> 30, then this
+/// route's own cap of 300.
 fn want_seconds(raw: Str) -> Int {
   var first: Bytes? = None
   for part in raw.split("&") {
@@ -116,7 +124,9 @@ fn want_seconds(raw: Str) -> Int {
     }
   }
   let n = parse_int10(first ?? "".bytes()) ?? 30
-  n.max(1).min(300)
+  // Go's pprof: zero or less means 30, not the low clamp it used to use
+  let sec = if n <= 0 { 30 } else { n }
+  sec.min(300)
 }
 
 /// A random value for a query parameter, raw (as it goes on the wire).
@@ -157,9 +167,9 @@ test "the model reads seconds as Go's net/http does" {
   expect(want_seconds("seconds=%2B5")) == 5
   expect(want_seconds("seconds=5;x")) == 30
   expect(want_seconds("seconds=%zz&seconds=9")) == 9
-  expect(want_seconds("seconds=-0")) == 1
+  expect(want_seconds("seconds=-0")) == 30
   expect(want_seconds("seconds=9223372036854775808")) == 30
-  expect(want_seconds("seconds=-9223372036854775808")) == 1
+  expect(want_seconds("seconds=-9223372036854775808")) == 30
   expect(want_seconds("seconds=007")) == 7
   expect(want_seconds("seconds=1_0")) == 30
   expect(want_seconds("seconds=%D9%A3")) == 30
@@ -168,7 +178,8 @@ test "the model reads seconds as Go's net/http does" {
   expect(want_seconds("seconds=1000")) == 300
 }
 
-test "debug's profile route reads seconds as Go's net/http does" for g: testing.Gen {
+test "the profile route reads seconds as Go's net/http does" for g: testing.Gen {
+  testing.reference("debug")
   let q = fuzz_query(g)
   let auth = !g.chance(12)
   let r = router(os.clock, fn(_r) { auth })
@@ -179,8 +190,13 @@ test "debug's profile route reads seconds as Go's net/http does" for g: testing.
   let got = r.call(http.new_request("GET", "/profile?" + q)).status
   let s = os.clock.sleeps()
   let slept = if s.len() > before { s[before].millis() / 1000 } else { 0 }
-  let (status, secs) = if !auth { (403, 0) } else if profiles { (200, want_seconds(q)) } else { (501, 0) }
-  expect("${q.quote()} ${got} ${slept}") == "${q.quote()} ${status} ${secs}"
+  // Go's answer for this raw query, from internal/goref/debug, which reads
+  // it with net/http/pprof's own rule (task #2177: this used to compare
+  // against want_seconds, a model in this file that had the rule wrong for
+  // seconds <= 0 and so could not report the difference)
+  let secs = want_seconds(q)
+  g.expect("seconds", q.bytes(), "${secs}")
+  expect("${q.quote()} ${got} ${slept}") == "${q.quote()} ${if !auth { 403 } else if profiles { 200 } else { 501 }} ${if !auth || !profiles { 0 } else { secs }}"
 }
 
 test "the scheduler route answers in linear time (scaling guard: sched)" uses clock {
