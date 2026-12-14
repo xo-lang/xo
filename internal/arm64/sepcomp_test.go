@@ -1004,6 +1004,77 @@ func TestSepcompStdNearPreludeImport(t *testing.T) {
 	}
 }
 
+// TestSepcompStdNearCodeRuntime (task #2163): an edit of a runtime module
+// (std/native/llrt/heapos.xo, a comment) builds the full code set: the
+// narrowed set put cabi_c, an importer of heapos, in the set and left the
+// rest of the runtime to std's store, and every darwin build after the
+// edit failed with "_xo_thread_exit is named in cabi_c.xo_init but no
+// function of the program defines it".
+func TestSepcompStdNearCodeRuntime(t *testing.T) {
+	skipWholeTier(t)
+	if !native() || runtime.GOOS != "darwin" {
+		t.Skip("the narrowed code set is darwin's (its store link's guard)")
+	}
+	if testing.Short() {
+		t.Skip("builds std's variants")
+	}
+	xo, err := xotool.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := testtmp.Dir("xo-sepnearrt-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(work)
+	root, err := xotool.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	std := filepath.Join(work, "std")
+	if out, err := exec.Command("cp", "-R", filepath.Join(root, "std"), std).CombinedOutput(); err != nil {
+		t.Fatalf("copy std: %v\n%s", err, out)
+	}
+	prog := filepath.Join(work, progExe)
+	if err := os.MkdirAll(prog, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(prog, "main.xo"), []byte("fn main(os: Os) { os.stdio.println(\"hi\") }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := append(os.Environ(), "XO_STD="+std, "XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR="+filepath.Join(work, "cache"), "XO_BIN_CACHE="+filepath.Join(work, "bin"), "XO_SEPCOMP_BG=0")
+	for _, c := range []string{"0", "1"} {
+		cmd := testtmp.Guard(exec.Command(xo, "dev", "stdcache", "--conc="+c))
+		cmd.Env = env
+		if out, err := stdRun(cmd.CombinedOutput); err != nil {
+			t.Fatalf("xo dev stdcache --conc=%s: %v\n%s", c, err, out)
+		}
+	}
+	heapos := filepath.Join(std, "native", "llrt", "heapos.xo")
+	b, err := os.ReadFile(heapos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(heapos, append(b, []byte("\n// an edit (task #2163)\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(work, "p")
+	cmd := testtmp.Guard(exec.Command(xo, "build", "--backend=arm64", "--phase-times", "-o", exe, "."))
+	cmd.Dir = prog
+	cmd.Env = env
+	log, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("xo build after a heapos edit: %v\n%s", err, log)
+	}
+	if !strings.Contains(string(log), "near code: the full code set (the runtime module") {
+		t.Errorf("want the full code set for a runtime edit\n%s", log)
+	}
+	out, err := exec.Command(exe).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "hi" {
+		t.Fatalf("run: %v: %q", err, out)
+	}
+}
+
 // TestSepcompStdNearCode (decision 0780): by default (on darwin) a
 // build after a std edit builds from source only the edited module and
 // the importers whose inline record names it; the rest of the importers'

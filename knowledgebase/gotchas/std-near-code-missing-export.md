@@ -39,3 +39,7 @@ does not build".
 To check a near build by hand: `xo dev stdcache --conc=0` and
 `--conc=1` with `XO_STD=` a clean std, then `xo build --phase-times`
 against the edited std (the "near code:" line names the code set).
+
+A second case (2026-12-14, #2163: cabi_c's `rt.sym_addr`) led to a wider
+fix: a runtime module in the code set builds the full code set
+([std-near-code-runtime-module.md](std-near-code-runtime-module.md)).

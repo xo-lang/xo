@@ -1037,6 +1037,17 @@ fn std_near_code(os: Os, ctx: Ctx, src: Set[Str], facts: List[Str]) -> Result[Li
   if set.is_empty() {
     return Err("no module to build")
   }
+  // a runtime module (std/native/llrt): its C ABI entries and the
+  // functions the runtime names by symbol (rt.sym_addr, rt.fn_addr) are
+  // the native module's, which the narrowed set splits between source
+  // and std's store: an edit of heapos put cabi_c in the set and every
+  // darwin build failed, "_xo_thread_exit is named in cabi_c.xo_init but
+  // no function of the program defines it" (task #2163)
+  for m in set {
+    if m.starts_with("native/llrt/") {
+      return Err("the runtime module ${m} is in the set")
+    }
+  }
   if set.len() >= src.len() {
     return Err("all ${src.len()} source module(s) inline the edit: ${set.to_list().sort().join(" ")}")
   }

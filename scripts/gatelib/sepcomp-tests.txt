@@ -25,6 +25,7 @@ TestSepcompGoldens	any	skipWholeTier
 TestSepcompStdBuildEdit	any	skipWholeTier
 TestSepcompStdModuleEdits	any	skipWholeTier
 TestSepcompStdNearCode	darwin	skipWholeTier
+TestSepcompStdNearCodeRuntime	darwin	skipWholeTier
 TestSepcompStdNearPreludeImport	any	skipWholeTier
 TestSepcompStdxKeepsFrontCache	any	skipWholeTier
 TestSepcompTestVariant	any	skipWholeTier

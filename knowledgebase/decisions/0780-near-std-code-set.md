@@ -79,6 +79,7 @@ narrower check set fails to check), but their code need not be built.
 
 ## Consequences
 
+- 2026-12-14 (task #2163): a code set holding a runtime module (std/native/llrt) builds the full code set: the runtime's C ABI entries and its functions named by symbol (`rt.sym_addr`, `rt.fn_addr`) are the native module's, and a set holding part of the runtime split them (a heapos edit failed every darwin build; gotchas/std-near-code-runtime-module.md).
 - compiler/xo's first build after a body-only base64 edit: 9.2 to 10.1 s
   narrowed against 13.0 to 13.2 s by default in the same runs
   (l2-299-nearrec2, nearrec4); second edits are unchanged (about 5.4 to

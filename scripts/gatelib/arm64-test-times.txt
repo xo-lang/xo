@@ -229,6 +229,7 @@
 1 TestScratchShapes
 1 TestSepcompDebugInfo
 1 TestSepcompStdNearCode
+1 TestSepcompStdNearCodeRuntime
 1 TestSepcompZeroValWeak
 1 TestStdDebugMap
 1 TestStdHalfCache
