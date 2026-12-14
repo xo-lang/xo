@@ -241,6 +241,15 @@ fn since_selection(os: Os, o: Opts, root: Str, base0: Str) -> Result[SinceSel, S
   for n in run.keys().sort() {
     only.push((n, run.get(n) ?? ""))
   }
+  // a changed test file that selects no test (a test deleted, or only
+  // its comments edited): every test runs. Task #2198: ds-1's push
+  // 282d9522fa deleted a test from std/float16_test.xo, the deleted test
+  // reached no survivor, and the gate's stdfast ran nothing for float16
+  if only.is_empty() {
+    if let Some(f) = touched.find(fn(c) { c.ends_with("_test.xo") }) {
+      return Ok(SinceSel{base: base, changed: touched, why_all: "${f.trim_prefix(root + "/")} changed and selects no test"})
+    }
+  }
   Ok(SinceSel{base: base, changed: touched, only: Some(only)})
 }
 

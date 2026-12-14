@@ -90,6 +90,10 @@ func TestXoTestSince(t *testing.T) {
 	write("lib.xo", lib)
 	write("lib_test.xo", tests+"\ntest \"new\" { expect(1) == 1 }\n")
 	xt("a new test", "ok: 1 passed")
+	// task #2198: a test file whose only change deletes a test selects
+	// none by name; every test runs (it selected 0 before)
+	write("lib_test.xo", strings.Replace(tests, "\ntest \"greet\" { expect(greet(\"a\")) == \"hi a\" }\n", "", 1))
+	xt("a deleted test: every test", "ok: 2 passed")
 	write("lib_test.xo", tests)
 	write("xo.mod", "module example.com/since\n\n")
 	xt("xo.mod changed: every test", "ok: 3 passed")

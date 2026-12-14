@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (xo test, task #2198): `xo test --since` runs every test when a changed `_test.xo` file selects none, as when a change only deletes a test or edits a test file's comments; it ran no test, so a gate's stdfast step tested nothing for the module (`--json`'s `all` says `F changed and selects no test`)
 - Fixed (std/log, task #2188): a JSON record escapes a backspace and a form feed as `\u0008` and `\u000c`, as Go`s `log/slog` does, where it wrote `\b` and `\f`: slog has its own JSON escaper and differs from `encoding/json` (which letter-escapes both since Go 1.22), so `log.info("a\bc")` now writes `{"msg":"a\u0008c"}`. `std/json` keeps `encoding/json`s rule and is unchanged
 - Fixed (std/debug, task #2177): `GET /profile?seconds=N` with `N` of zero or less sleeps 30 seconds as Go's net/http/pprof does, not 1: the route clamped the parsed value to 1..300, where pprof maps every value of zero or less (and every non-number) to the 30 second default and only caps the top at 300, so `seconds=0` and `seconds=-5` change and positive values do not
 - Fixed (--backend=riscv64, task #2180): `xo test --backend=riscv64 --targets=linux/riscv64` runs the tests (under XO_TEST_EXEC, such as qemu-riscv64): it linked the test binary and stopped at "-o names the file". `xo build --backend=riscv64` with no -o writes the program in the build directory, as the arm64 backend does.

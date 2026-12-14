@@ -28,7 +28,12 @@ run out (its stage 1), so std's own module tests always ran.
    - otherwise a declaration whose text changed, appeared or went is
      changed, a declaration whose text names a changed one is changed
      too (to a fixed point), and a test runs when it is new or edited or
-     names a changed declaration.
+     names a changed declaration;
+   - a changed test file (`_test.xo`) that selects no test that way (a
+     test deleted, or only comments edited) runs every test (task #2198,
+     2026-12-14: a push that only deleted a test from
+     std/float16_test.xo selected none, and the gate's stdfast ran
+     nothing for float16).
    The selection goes to a child `xo test` in XO_TEST_ONLY, as --watch's
    cycles do, so the run cache's binary is reused. Names, not the
    checker's calls: the set errs toward running, never misses a caller
