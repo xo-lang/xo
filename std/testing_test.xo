@@ -2645,9 +2645,47 @@ fn bg_jacobi(g: Gen) {
   g.expect("jacobi", "${bg_hx(x)} ${bg_hx(y)}".bytes(), "${big.jacobi(x, y)}".bytes().to_hex())
 }
 
+const BG_FTEXTS: List[Str] = ["0", "-0", "1", "-1", "0.1", "1.5", "3.14159", "1e100", "-1e-300", "2.5e-10", "0x1p-10", "1_000", "", "notanumber", "1/3"]
+
+/// x.text(format, digits) of ParseFloat's x, "bad" where Go's fparse
+/// refuses: the answer of internal/goref/big's ftext kind.
+fn bg_ft_answer(text: Str, prec: Int, digits: Int, format: Int) -> Str {
+  match big.parse_float(text, 0, prec) {
+    Ok(x) => x.text(format, digits)
+    Err(_) => "bad"
+  }
+}
+
+/// Float.Text after ParseFloat against Go (goref/big's ftext kind, which
+/// nothing asked before): `PREC FORMAT DIGITS TEXT`, FORMAT the format
+/// byte's value, the answer Go's Text gives or "bad" when ParseFloat
+/// refuses. The formats Go's Text defines and std/big documents.
+fn bg_ftext(g: Gen) {
+  let text = g.pick(BG_FTEXTS)
+  let prec = g.pick([0, 1, 2, 10, 53, 64, 100, 200])
+  let digits = g.pick([-3, -1, 0, 1, 5, 20])
+  let which = g.int_in(0, 6)
+  var code = 103
+  if which == 0 {
+    code = 101
+  } else if which == 1 {
+    code = 69
+  } else if which == 2 {
+    code = 102
+  } else if which == 4 {
+    code = 71
+  } else if which == 5 {
+    code = 120
+  } else if which == 6 {
+    code = 98
+  }
+  let got = bg_ft_answer(text, prec, digits, code)
+  g.expect("ftext", "${prec} ${code} ${digits} ${text}".bytes(), got.bytes().to_hex())
+}
+
 test "std/big's BigInt is Go's math/big" for g: Gen {
   reference("big")
-  let k = g.int_in(0, 9)
+  let k = g.int_in(0, 11)
   if k == 0 {
     bg_parse(g)
   } else if k == 1 {
