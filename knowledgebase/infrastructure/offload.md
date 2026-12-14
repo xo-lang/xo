@@ -1130,7 +1130,18 @@ same way past `HEAVYD_PART_HOLD_MIN`: no non-priority lease that arrived
 after it starts on that lane, so the running ones end and the memory
 comes back (task #1248: ctier devllvm-1 waited 1h51m on pass4 while
 single-slot leases kept starting; TestMemLeaseHoldsLanePastPartHold).
-Last verified: 2026-12-03.
+The hold ends `HEAVYD_MEM_HOLD_MAX_MIN` (20; 0 never) minutes later: a
+memory lease still waiting for the Mac's memory then neither holds its
+lane nor keeps long runs behind it (#1454), and starts once the memory
+is there (task #2211, 2026-12-14 11:12am to 11:54am: the lead's
+lead-hourly-bd6d4b7d60 waited for 55% free with 45% on pass3 and held
+two agents' gates until the owner cancelled it; TestMemHoldCap). The
+hourly check's own -short lease drops itself when it is still queued
+after `HOURLY_DROP_MIN` (15) minutes and origin/main has moved past its
+commit (hourly.sh hourly_drop_watch: a cancel file for its name; the
+verdict is NOT RUN, superseded, and the next check takes the newer
+main; hourly_noslot_test.sh).
+Last verified: 2026-12-14.
 
 Early moves (heavyd, `HEAVYD_MOVE_IDLE`, default 1m, 0 off; xw-1,
 2026-11-15): a `-move=MIN:SPEC` lease (offload-gate.sh's reroute, MIN 5
