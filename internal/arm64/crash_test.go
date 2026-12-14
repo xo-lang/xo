@@ -223,13 +223,24 @@ func testCrashReport(t *testing.T, be string) {
 		t.Errorf("no XO_CRASH_SLEEP: unheld %v against held %v, a gap of %v, want at least 750ms", best, bestHeld, bestHeld-best)
 	}
 	// the hook: a 1 s hold on both sides is what a hold applied anyway looks
-	// like, and it must be reported as holding, not pass
-	h0 := time.Now()
-	_, _, _ = run("XO_CRASH_KIND=segv", "XO_CRASH_SLEEP=1")
-	hooked := time.Since(h0)
-	h1 := time.Now()
-	_, _, _ = run("XO_CRASH_KIND=segv", "XO_CRASH_SLEEP=1")
-	hookedHeld := time.Since(h1)
+	// like, and it must be reported as holding, not pass. Measured as the
+	// verdict above is, alternately and the best of three each: a single
+	// pair of held runs on a GitHub arm64 runner took 2.37 s and 3.18 s, a
+	// gap of 806ms past the bound, from the runner's noise alone (task
+	// #2184, public CI run 49271179816)
+	var hooked, hookedHeld time.Duration
+	for try := 0; try < 3; try++ {
+		h0 := time.Now()
+		_, _, _ = run("XO_CRASH_KIND=segv", "XO_CRASH_SLEEP=1")
+		if d := time.Since(h0); hooked == 0 || d < hooked {
+			hooked = d
+		}
+		h1 := time.Now()
+		_, _, _ = run("XO_CRASH_KIND=segv", "XO_CRASH_SLEEP=1")
+		if d := time.Since(h1); hookedHeld == 0 || d < hookedHeld {
+			hookedHeld = d
+		}
+	}
 	if !crashHoldsTooLong(hooked, hookedHeld) {
 		t.Errorf("the bound does not catch a hold applied anyway: both runs held, %v against %v, a gap of %v", hooked, hookedHeld, hookedHeld-hooked)
 	}
