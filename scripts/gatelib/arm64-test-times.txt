@@ -172,6 +172,7 @@
 8 TestWriteListBulk
 7 TestCacheStoreLog
 7 TestCsvFormatCost
+6 TestFloat16NarrowCost
 7 TestFarFrame
 7 TestItoaTextCost
 7 TestLinuxEmit
