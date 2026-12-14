@@ -289,12 +289,17 @@ const UDF_HOSTS: List[Str] = ["127.0.0.1", "0.0.0.0", "[::1]", "[::]", "localhos
 const UDF_BAD_PORTS: List[Str] = ["", "-1", "+0", "65536", "70000", "99999999999999999999", "0x10", "1e3", "00", "000053", "-0"]
 
 /// The port texts near Go's parsePort (task #1450): one sign before the
-/// digits, digit runs at and past the 16-bit and 32-bit ends, two signs,
-/// hex, and empty. A service name
+/// digits, digit runs at and past the 16-bit and 32-bit ends, Go's uint32
+/// saturation (a value at or past 2^30 ends the scan, so a sign after it
+/// is no service lookup) and the wrap that lets "47169766080-9" through
+/// to a lookup, two signs, hex, and empty. These are the rows of
+/// "a port with one sign before its digits is Go's parsePort" plus the
+/// drawn digit runs, so every one is checked against Go's net through
+/// internal/goref/udp. A service name
 /// ("domain", "ntp") is left out as the port test above leaves it out:
 /// the system's services file maps it to a port this process may not
 /// bind, and Go's error text then is the system's, not the reference's.
-const UDF_PORT_TEXTS: List[Str] = ["", "0", "+0", "-0", "+", "-", "00", "+00", "-00", "12345", "+12345", "-12345", "65535", "+65535", "-65535", "65536", "+65536", "-65536", "4294967296", "99999999999", "-99999999999", "99999999999999999999", "++0", "+-0", "-+0", "--0", "0x10", "1e3", "1+2", "٣٠"]
+const UDF_PORT_TEXTS: List[Str] = ["", "0", "+0", "-0", "+", "-", "00", "+00", "-00", "12345", "+12345", "-12345", "-1", "65535", "+65535", "-65535", "65536", "+65536", "-65536", "4294967296", "99999999999", "-99999999999", "99999999999999999999", "17426353483+9", "4294967296+9", "1073741824+9", "1073741823+9", "47169766080-9", "++0", "+-0", "-+0", "--0", "0x10", "0x1", "1e3", "1+2", "٣٠"]
 
 fn udf_addr(g: testing.Gen, listen: Bool) -> Str {
   let h = g.pick(UDF_HOSTS)

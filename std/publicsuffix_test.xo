@@ -243,6 +243,14 @@ const PS_FIXED: List[Str] = [
   "ec2.compute.amazonaws.com", "a.b.compute.amazonaws.com", "gov.uk",
   "service.gov.uk", "x.service.gov.uk", "pvt.k12.ma.us", "a.pvt.k12.ma.us",
   "k12.ma.us", "ma.us", "us", "test.us", "b.c.d.e.f.g.h.example.net",
+  // the odd forms "public_suffix: Go's publicSuffixTestCases" and its eTLD+1
+  // rows carry, so the reference checks them too: an IP literal, an IPv4
+  // mapped and a bare IPv6 address, a missing or extra dot, and the ao,
+  // ar and jp rule rows
+  "192.0.2.0", "::ffff:192.0.2.0", "2001:db8::", "de.", ".de", ".com.au",
+  "com.au.", "com..au", "ao", "pb.ao", "www.xxx.yyy.zzz.pb.ao", "com.ar",
+  "urn.arpa", "kobe.jp", "kyoto.jp", "ide.kyoto.jp", "b.ide.kyoto.jp",
+  "myjino.ru", "aaa.myjino.ru", "www.landing.myjino.ru",
 ]
 
 const PS_LABELS: List[Str] = [
