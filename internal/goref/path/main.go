@@ -9,7 +9,9 @@
 //   - clean P, base P, dir P, ext P, isabs P ("y" or "n");
 //   - join E1..En;
 //   - split P: the dir's and the file's hex, joined by ",";
-//   - match PATTERN NAME: "y", "n", or "err" for a bad pattern.
+//   - match PATTERN NAME: "y", "n", or "err" for a bad pattern;
+//   - rel BASE TARGET and islocal P: path/filepath's, which task #2177 found
+//     asked of std/path's own model (m_rel, m_local) with no Go answer.
 package main
 
 import (
@@ -18,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 )
 
@@ -63,6 +66,26 @@ func answer(kind, in string) (string, bool) {
 			return "err", true
 		}
 		if ok {
+			return "y", true
+		}
+		return "n", true
+	case "rel":
+		// filepath.Rel, as std/path's m_rel models it: "err" when Go gives
+		// one (a relative base against an absolute target, or a Windows
+		// volume rule this Unix-only port does not have).
+		if len(args) != 2 {
+			return "", false
+		}
+		r, err := filepath.Rel(args[0], args[1])
+		if err != nil {
+			return "err", true
+		}
+		return hex.EncodeToString([]byte(r)), true
+	case "islocal":
+		if len(args) != 1 {
+			return "", false
+		}
+		if filepath.IsLocal(args[0]) {
 			return "y", true
 		}
 		return "n", true

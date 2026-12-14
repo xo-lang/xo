@@ -531,7 +531,10 @@ const GO_IS_ABS: List[(Str, Bool)] = [
   ("lala", false),
 ]
 
-/// Go's path/filepath islocaltests on Unix: (p, IsLocal)
+/// Go's path/filepath islocaltests on Unix: (p, IsLocal). The first 13 are Go's
+/// own table; the rest were derived by task #2177 and their answers computed
+/// with Go 1.26.11's filepath.IsLocal through internal/goref/path, so the table
+/// meets the audit's 20-case bar instead of stopping at Go's 13.
 const GO_IS_LOCAL: List[(Str, Bool)] = [
   ("", false),
   (".", true),
@@ -546,6 +549,22 @@ const GO_IS_LOCAL: List[(Str, Bool)] = [
   ("a/.", true),
   ("a/./b/./c", true),
   ("a/../b:/../../c", false),
+  ("a/b", true),
+  ("a/b/c", true),
+  ("./a", true),
+  ("..a", true),
+  ("a..b", true),
+  ("a/../b", true),
+  ("x/y/../z", true),
+  ("a//b", true),
+  ("...", true),
+  (".../a", true),
+  (".hidden", true),
+  ("a/.hidden", true),
+  ("a b", true),
+  ("../", false),
+  ("a/../..", false),
+  ("x/../../y", false),
 ]
 
 /// Go's path/filepath reltests on Unix: (base, target, Rel's result; "err" where it errors)
@@ -868,11 +887,13 @@ test "filepath.Abs: an absolute path is cleaned, a relative one joins the workin
 
 
 // The Go reference property test (decision 0764 item 7, task xws-1380):
-// Go 1.26.11's path (reference internal/goref/path, asked by `xo test
-// --fuzz --ref`) answers Clean, Join, Split, Base, Dir, Ext, IsAbs and
-// Match on the generated paths; std/path must give the same. The model
-// above stays (it also covers filepath's Rel and IsLocal); this asks Go
-// itself.
+// Go 1.26.11's path and path/filepath (reference internal/goref/path, asked
+// by `xo test --fuzz --ref`) answers Clean, Join, Split, Base, Dir, Ext,
+// IsAbs and Match, and filepath's Rel and IsLocal, on the generated paths;
+// std/path must give the same. Rel and IsLocal were added by task #2177:
+// they had no Go answer at all, so the property compared std/path's result
+// against the model below instead, which is how #2173's false alarm
+// happened. The model stays as the second opinion; this asks Go itself.
 
 fn pg_hex(s: Str) -> Str { s.bytes().to_hex() }
 
@@ -894,6 +915,12 @@ test "std/path answers as Go's path (reference internal/goref/path)" for g: test
     Err(_) => "err"
   }
   g.expect("op", ["match", a, b].join("\n").bytes(), m)
+  let r = match rel(a, b) {
+    Some(x) => pg_hex(x)
+    None => "err"
+  }
+  g.expect("op", ["rel", a, b].join("\n").bytes(), r)
+  g.expect("op", ["islocal", a].join("\n").bytes(), if is_local(a) { "y" } else { "n" })
 }
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
