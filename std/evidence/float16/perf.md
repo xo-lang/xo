@@ -1,7 +1,7 @@
 kind: perf
 module: float16
 result: pass
-commit: 135507d91
+commit: e1a9f2237
 source: aa4867401d4595c564f1b75283bae708d9ed236973e71df98e6d7f1517944984
 date: 2026-12-14
 host: linux/amd64 host
