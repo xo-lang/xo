@@ -1,7 +1,11 @@
 # 0822: Full-screen terminal programs in std
 
-Status: Proposed 2026-12-14 (xo-lang-2, task #2227, for the owner). No code until the owner reviews; each
-"Owner pick" below is open.
+Status: Accepted 2026-12-14 (owner, xw decisions #893 and #894, on ask #892; drafted by xo-lang-2, task #2227).
+The owner's picks: placement A (extend std/term; the line editor moves onto the new decoder); 5a the kitty
+keyboard protocol later; 6a yes, the runtime restores the alternate screen and the cursor on every exit; 6b the
+cell buffer with diffed redraw is built now, in stage 2 (not later, as the draft proposed); 7a add
+`Signal.Continue` and `Signal.TerminalStop`, with a CHANGELOG Breaking note for exhaustive Signal matches. A
+std/tui runner (option C) is not decided: ask again after visor's console has moved. Build stages 1 to 4.
 
 ## Context
 
@@ -155,7 +159,7 @@ pub fn (s: Style) sgr(level: ColorLevel) -> Bytes   // a color the level lacks i
 
 1. decode_key and KeyReader with ported test vectors; std/term's line editor on it.
 2. Sequences, Color, Style, ColorLevel; Painter gains fg, bg and style; the screen modes with restore on every
-   way out; Windows VT output.
+   way out; Windows VT output; the cell buffer with diffed redraw (6b, owner: now).
 3. Mouse and focus modes and events; `Signal.Continue` and `Signal.TerminalStop`; `term.suspend`.
 4. visor's console and hxo move off their C shims and stty calls (the audit's goal), measured by the shims
    deleted.
