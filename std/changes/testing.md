@@ -1,5 +1,15 @@
 # std/testing changes
 
+## 2026-12-14: feature: a test's MemFs takes write_ranges, start_write_ranges and clone_file (task #2225)
+
+- Kind: feature
+- Commit: this commit
+- Found by: task #2225 (the prelude's new disk writes and clones reach a test's MemFs, never the real file system)
+- Go reference: none
+- Change: in a test, `write_ranges` writes each window into the MemFs file at its offset, `start_write_ranges` is done at once with any error at its join, and `clone_file` copies the MemFs file (an existing destination is `Exists`)
+- Test: cmd/xo TestWriteRangesTestWorld (testdata/write_ranges_testworld, 3 tests)
+- Shipped in: not yet released
+
 ## 2026-12-14: feature: FakeStdio.set_size, hold_input, size and set_read_deadline (task #2226)
 
 - Kind: feature

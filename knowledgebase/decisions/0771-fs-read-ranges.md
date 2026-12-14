@@ -344,6 +344,27 @@ under 8 after). The bar itself, xo-ai's paired rows in a quiet window,
 is run on this commit. Gotcha:
 fresh-mapping-per-call-faults-every-page.md.
 
+### Writes and clones (task #2225, 2026-12-14)
+
+The owner asked for the write side (task #2225, from xo-ai-1's visor
+audit: visor's vhv_disk_write and vhv_apfs_clonefile were C).
+`WriteReq{file, offset, src: MutBytes}`, `write_ranges` and
+`start_write_ranges` with `Writes` (done, join) are this decision's
+reads the other way: the same batch block (a request's flags word gains
+a write bit), the same threads and wait, pwrite straight from the
+window with a short write continued and no bounce buffer (a direct
+file's unaligned write is the system's to take or refuse). The checks
+File.write_at makes (open for writing, not open_append, no negative
+offset) run over every request before any byte is written. A recorded
+or replayed run, a program's own Fs and wasm write each window through
+File.write_at a MiB at a time, copied; a test's MemFs has its own forms
+(memfs_write_ranges, memfs_start_write_ranges). `clone_file(fs, src,
+dst)` is a free function for the reason read_mapped and open_direct are
+(an Fs method would break every program's own Fs; the lead confirmed
+the name, xw message #1520): clonefile(2) on macOS, ioctl FICLONE on
+Linux, dst new, and an error naming the limit anywhere else, never a
+copy, so a caller that needs shared extents knows when it has none.
+
 ## Consequences
 
 - The first std call that writes into memory Xo does not own. The

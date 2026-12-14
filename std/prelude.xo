@@ -1803,6 +1803,51 @@ fn (r: Reads) done() -> Bool
 /// names the request. It ends r.
 /// @moves
 fn (r: Reads) join() -> () ! FsErr
+/// One write of write_ranges: the src.len() bytes of src written at
+/// offset of file (task #2225).
+struct WriteReq {
+  file: File
+  offset: Int
+  src: MutBytes
+}
+/// Writes every request's window to its file at its offset, in full: a
+/// short write is continued. Each file must be open for writing (create,
+/// open_rw, create_new; not open_append, whose writes go to the end).
+/// There is no order among the requests, and all are done when the call
+/// returns; nothing is synced (File.sync). The checks (open for writing,
+/// no negative offset) are made before any byte is written; an error
+/// after that names the request, and the other requests may or may not
+/// have been written. Two requests whose ranges of one file overlap are
+/// the caller's mistake. Nothing is copied through a Bytes in a real run
+/// on a native target; elsewhere the windows are copied a piece at a
+/// time through File.write_at.
+fn write_ranges(reqs: List[WriteReq]) -> () ! FsErr uses fs.write
+/// Writes that go on behind the program (start_write_ranges), as Reads:
+/// ask with `done`, end with `join`, which it must reach; the windows are
+/// read until then.
+/// @move_only
+struct Writes {}
+/// write_ranges started and not waited for: the requests are written on
+/// other threads while the program goes on. The windows must stay valid,
+/// and unchanged, until `join`. In a test world, and where no thread can
+/// be started, the writes are made before this returns.
+fn start_write_ranges(reqs: List[WriteReq]) -> Writes uses fs.write
+/// Whether every request has finished or one has failed. It never
+/// blocks.
+fn (w: Writes) done() -> Bool
+/// Waits for the writes and gives what write_ranges would have: an error
+/// names the request. It ends w.
+/// @moves
+fn (w: Writes) join() -> () ! FsErr
+/// Makes dst a copy on write clone of the file src (task #2225): the two
+/// share their data until one is written, so it takes no time and no
+/// space. dst must not exist (Exists). macOS clones on APFS (clonefile),
+/// Linux on btrfs, xfs and bcachefs (FICLONE), both files on one volume;
+/// anywhere else, and through a program's own Fs, it is an error that
+/// says so, never a copy: use fs.copy for that. In a test world it
+/// copies the MemFs file. A function and not a method: Fs is an
+/// interface a program can implement.
+fn clone_file(fs: Fs, src: Str, dst: Str) -> () ! FsErr uses fs.write
 /// The elements of xs as their 4 byte little endian values, in order:
 /// one copy at memory speed on the native targets (decision 0754; the
 /// form for any Packed type is packed_bytes). f32_list is the reverse.

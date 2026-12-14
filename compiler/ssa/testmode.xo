@@ -485,8 +485,9 @@ fn (var b: Builder) test_cap_call(x: Expr, ci: check.CallInfo, key: Str) -> Int?
   None
 }
 
-/// read_ranges, start_ranges or open_direct in a test binary (decision
-/// 0771, task #980): prelude functions, not methods, so mem_fs_call does
+/// read_ranges, start_ranges, open_direct, write_ranges,
+/// start_write_ranges or clone_file in a test binary (decision 0771, task
+/// #980; the writes and clone_file, task #2225): prelude functions, not methods, so mem_fs_call does
 /// not see them, and their native bodies read the real file system. The
 /// function memfs_<name> of std/native/testing.xo instead, as for an Fs
 /// method (and the real one under `xo test --real`). None otherwise.
@@ -497,7 +498,7 @@ fn (var b: Builder) mem_free_call(x: Expr, ci: check.CallInfo) -> Int? {
     return None
   }
   let name = b.obj_name(fo)
-  if !(name is "read_ranges" | "start_ranges" | "open_direct") {
+  if !(name is "read_ranges" | "start_ranges" | "open_direct" | "write_ranges" | "start_write_ranges" | "clone_file") {
     return None
   }
   let nm = b.native_mod("std/testing")

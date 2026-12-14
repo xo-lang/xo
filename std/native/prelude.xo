@@ -4733,12 +4733,29 @@ fn ranges_run(reqs: List[ReadReq]) -> () ! FsErr {
   for i in 0..count {
     fsops.ranges_set(b, i, reqs[i].file.h, reqs[i].dst.p, reqs[i].dst.n, reqs[i].offset, reqs[i].file.direct)
   }
+  ranges_go(b, count)
+  let (bad, errno, at) = fsops.ranges_end(b)
+  if bad == 0 {
+    return Ok(())
+  }
+  let i = bad - 1
+  let path = reqs[i].file.path
+  if errno != 0 {
+    return Err(fs_err(fsops.ranges_fail(errno, path), path))
+  }
+  Err(FsErr.Io(path: path, msg: "read_ranges: request ${i}: the file ends at offset ${reqs[i].offset + at}, ${reqs[i].dst.n - at} byte(s) short of the range"))
+}
+
+/// Batch b of count requests (reads or writes, fsops.xo) run to its end:
+/// up to as many threads as the machine has processors, at most one a
+/// request, the calling thread one of them (ranges_run).
+fn ranges_go(b: Int, count: Int) {
   var width = pool.cpus(ctx.pool())
   if width > count {
     width = count
   }
   fsops.ranges_bounce(b, if width > 1 { width } else { 1 })
-  // width - 1 helpers, and this thread reads with them
+  // width - 1 helpers, and this thread works with them
   var helpers = 0
   if width > 1 {
     let _n = fsops.ranges_live_add(b, width - 1)
@@ -4752,28 +4769,44 @@ fn ranges_run(reqs: List[ReadReq]) -> () ! FsErr {
   }
   fsops.ranges_work(b)
   if helpers > 0 {
-    // this thread sleeps until the helpers are done: the scheduler is
-    // told as for a C call
-    pool.c_enter()
-    while true {
-      let v = fsops.ranges_live(b)
-      if v == 0 {
-        break
-      }
-      pool.futex_wait(fsops.ranges_live_addr(b), v)
+    ranges_wait(b)
+  }
+}
+
+/// Sleeps until batch b's threads are done: the scheduler is told as for
+/// a C call.
+fn ranges_wait(b: Int) {
+  pool.c_enter()
+  while true {
+    let v = fsops.ranges_live(b)
+    if v == 0 {
+      break
     }
-    pool.c_leave()
+    pool.futex_wait(fsops.ranges_live_addr(b), v)
   }
-  let (bad, errno, at) = fsops.ranges_end(b)
-  if bad == 0 {
-    return Ok(())
+  pool.c_leave()
+}
+
+/// Batch b of count requests started on threads that are not waited for
+/// (start_ranges, start_write_ranges); run here when no thread starts.
+fn ranges_start(b: Int, count: Int) {
+  var width = pool.cpus(ctx.pool())
+  if width > count {
+    width = count
   }
-  let i = bad - 1
-  let path = reqs[i].file.path
-  if errno != 0 {
-    return Err(fs_err(fsops.ranges_fail(errno, path), path))
+  fsops.ranges_bounce(b, if width > 1 { width } else { 1 })
+  let _n = fsops.ranges_live_add(b, width)
+  var started = 0
+  for _ in 0..width {
+    if pool.thread_start(rt.fn_addr("ranges_worker_bg"), b) {
+      started += 1
+    } else {
+      let _l = fsops.ranges_live_add(b, -1)
+    }
   }
-  Err(FsErr.Io(path: path, msg: "read_ranges: request ${i}: the file ends at offset ${reqs[i].offset + at}, ${reqs[i].dst.n - at} byte(s) short of the range"))
+  if started == 0 {
+    fsops.ranges_work(b)
+  }
 }
 
 /// Reads (decision 0771): a started batch. b is its block (fsops.xo), 0
@@ -4800,23 +4833,7 @@ fn start_ranges(reqs: List[ReadReq]) -> Reads uses fs.read {
   for i in 0..count {
     fsops.ranges_set(b, i, reqs[i].file.h, reqs[i].dst.p, reqs[i].dst.n, reqs[i].offset, reqs[i].file.direct)
   }
-  var width = pool.cpus(ctx.pool())
-  if width > count {
-    width = count
-  }
-  fsops.ranges_bounce(b, if width > 1 { width } else { 1 })
-  let _n = fsops.ranges_live_add(b, width)
-  var started = 0
-  for _ in 0..width {
-    if pool.thread_start(rt.fn_addr("ranges_worker_bg"), b) {
-      started += 1
-    } else {
-      let _l = fsops.ranges_live_add(b, -1)
-    }
-  }
-  if started == 0 {
-    fsops.ranges_work(b)
-  }
+  ranges_start(b, count)
   Reads{b: b, reqs: reqs, err: []}
 }
 
@@ -4831,17 +4848,7 @@ fn reads_join(r: Reads) -> () ! FsErr {
     }
     return Ok(())
   }
-  // this thread sleeps until the batch's threads are done: the scheduler
-  // is told as for a C call
-  pool.c_enter()
-  while true {
-    let v = fsops.ranges_live(r.b)
-    if v == 0 {
-      break
-    }
-    pool.futex_wait(fsops.ranges_live_addr(r.b), v)
-  }
-  pool.c_leave()
+  ranges_wait(r.b)
   let (bad, errno, at) = fsops.ranges_end(r.b)
   if bad == 0 {
     return Ok(())
@@ -4860,6 +4867,180 @@ fn reads_join(r: Reads) -> () ! FsErr {
 fn llrt_mem_file_ranges_window(reqs: List[ReadReq], i: Int) -> (Int, Int) { (reqs[i].dst.p, reqs[i].dst.n) }
 
 fn llrt_mem_file_reads_of(err: List[FsErr]) -> Reads { Reads{b: 0, reqs: [], err: err} }
+
+/// One write of write_ranges (std/prelude.xo WriteReq, task #2225).
+struct WriteReq {
+  file: File
+  offset: Int
+  src: MutBytes
+}
+
+/// The checks every write of write_ranges passes before any byte is
+/// written, as File.write_at's: the file open for writing and not by
+/// open_append, the offset not negative.
+fn wranges_check(reqs: List[WriteReq]) -> () ! FsErr {
+  for i in 0..reqs.len() {
+    let f = reqs[i].file
+    file_state(f, true)?
+    if f.append {
+      return Err(FsErr.Io(path: f.path, msg: "write_ranges: request ${i}: invalid use on a file opened with open_append"))
+    }
+    if reqs[i].offset < 0 {
+      return Err(FsErr.Io(path: f.path, msg: "write_ranges: request ${i}: negative offset"))
+    }
+  }
+}
+
+/// Whether write_ranges can write straight from the windows: as
+/// ranges_direct, for writes.
+fn wranges_direct(reqs: List[WriteReq]) -> Bool {
+  if reqs.is_empty() || sysio.layer() == 0 || testworld.on() || fxrec.replaying() || fxrec.keeping() || rt.fs_canceled() {
+    return false
+  }
+  for i in 0..reqs.len() {
+    if reqs[i].file.mem != 0 || fsops.file_closed(reqs[i].file.h) {
+      return false
+    }
+  }
+  true
+}
+
+/// The batch block of reqs' writes (fsops.ranges_set_write).
+fn wranges_block(reqs: List[WriteReq]) -> Int {
+  let b = fsops.ranges_new(reqs.len())
+  for i in 0..reqs.len() {
+    fsops.ranges_set_write(b, i, reqs[i].file.h, reqs[i].src.p, reqs[i].src.n, reqs[i].offset, reqs[i].file.direct)
+  }
+  b
+}
+
+/// A finished write batch's result, the block freed (fsops.ranges_end).
+fn wranges_end(b: Int, reqs: List[WriteReq]) -> () ! FsErr {
+  let (bad, errno, at) = fsops.ranges_end(b)
+  if bad == 0 {
+    return Ok(())
+  }
+  let i = bad - 1
+  let path = reqs[i].file.path
+  let e = fs_err(fsops.ranges_fail(errno, path), path)
+  Err(FsErr.Io(path: path, msg: "write_ranges: request ${i}: ${e.display()} after ${at} of ${reqs[i].src.n} byte(s) at offset ${reqs[i].offset}"))
+}
+
+/// write_ranges (task #2225): read_ranges' batch the other way. In a real
+/// run on a native target each window is written with pwrite from where
+/// it is, on read_ranges' threads; elsewhere (a recorded or replayed
+/// run, a program's own Fs) each goes through File.write_at a piece at a
+/// time, copied. A test's MemFs takes std/testing's memfs_write_ranges.
+fn write_ranges(reqs: List[WriteReq]) -> () ! FsErr uses fs.write {
+  wranges_check(reqs)?
+  if wranges_direct(reqs) {
+    let b = wranges_block(reqs)
+    ranges_go(b, reqs.len())
+    return wranges_end(b, reqs)
+  }
+  for i in 0..reqs.len() {
+    if reqs[i].file.mem != 0 {
+      return Err(FsErr.Io(path: reqs[i].file.path, msg: "write_ranges: request ${i}: a file of a test's MemFs is written by its test build only (task #2225)"))
+    }
+  }
+  for i in 0..reqs.len() {
+    let n = reqs[i].src.n
+    var done = 0
+    while done < n {
+      let k = if n - done > 1048576 { 1048576 } else { n - done }
+      let piece = raw.bytes_buf(k)
+      rt.mem_copy(raw.bytes_addr(piece), reqs[i].src.p + done, k)
+      file_write_at(reqs[i].file, reqs[i].offset + done, piece)?
+      done += k
+    }
+  }
+  Ok(())
+}
+
+/// Writes (task #2225): a started write batch, as Reads.
+struct Writes {
+  b: Int
+  reqs: List[WriteReq]
+  err: List[FsErr]
+}
+
+/// start_write_ranges: write_ranges' batch on threads that are not
+/// waited for; where the writes cannot be direct they are made here.
+fn start_write_ranges(reqs: List[WriteReq]) -> Writes uses fs.write {
+  if let Err(e) = wranges_check(reqs) {
+    return Writes{b: 0, reqs: [], err: [e]}
+  }
+  if !wranges_direct(reqs) {
+    return match write_ranges(reqs) {
+      Ok(_) => Writes{b: 0, reqs: [], err: []}
+      Err(e) => Writes{b: 0, reqs: [], err: [e]}
+    }
+  }
+  let b = wranges_block(reqs)
+  ranges_start(b, reqs.len())
+  Writes{b: b, reqs: reqs, err: []}
+}
+
+fn writes_done(w: Writes) -> Bool {
+  w.b == 0 || fsops.ranges_live(w.b) == 0
+}
+
+fn writes_join(w: Writes) -> () ! FsErr {
+  if w.b == 0 {
+    if w.err.len() > 0 {
+      return Err(w.err[0])
+    }
+    return Ok(())
+  }
+  ranges_wait(w.b)
+  wranges_end(w.b, w.reqs)
+}
+
+/// For std/native/testing.xo's MemFs forms of write_ranges and
+/// start_write_ranges (task #2225): a request's window, and a finished
+/// Writes.
+fn llrt_mem_file_wranges_window(reqs: List[WriteReq], i: Int) -> (Int, Int) { (reqs[i].src.p, reqs[i].src.n) }
+
+fn llrt_mem_file_writes_of(err: List[FsErr]) -> Writes { Writes{b: 0, reqs: [], err: err} }
+
+/// clone_file (task #2225): dst a copy on write clone of the file src
+/// (fsops.clone), dst new. A program's own Fs, and a system or file
+/// system that cannot clone, are errors that say so; nothing is copied.
+fn clone_file(fs: Fs, src: Str, dst: Str) -> () ! FsErr uses fs.write {
+  if let Some(_) = userfs.user(fs) {
+    return Err(FsErr.Io(path: dst, msg: "clone_file: a program's own Fs cannot clone; use fs.copy"))
+  }
+  let a = fs_check(fs, src, false)?
+  let b = fs_check(fs, dst, true)?
+  var st = 0
+  var why = 0
+  var which = ""
+  if fxrec.replaying() {
+    let r = fxrec.next("fs.clone", "[${fxrec.j_str(src)},${fxrec.j_str(dst)}]", "")
+    st = fxrec.r_list_st(r)
+    let w = fxrec.r_list(r)
+    which = w.get(0) ?? dst
+    why = if (w.get(1) ?? "") == "unsupported" { 1 } else { 0 }
+  } else {
+    let (s0, w0) = fsops.clone(a, b, src, dst)
+    st = s0
+    why = w0
+    if st != 0 {
+      which = sysio.msg()[0]
+    }
+    if fxrec.keeping() {
+      fxrec.add("fs.clone", "[${fxrec.j_str(src)},${fxrec.j_str(dst)}]", fxrec.j_list(if st != 0 { [which, if why == 1 { "unsupported" } else { "" }] } else { [] }, st), "")
+    }
+  }
+  if st == 0 {
+    return Ok(())
+  }
+  let e = fs_err(st, which)
+  if why == 1 {
+    return Err(FsErr.Io(path: dst, msg: "clone_file: cannot clone here (${e.display()}): a clone needs APFS on macOS, or btrfs, xfs or bcachefs on Linux, with both files on one volume; fs.copy copies"))
+  }
+  Err(e)
+}
 
 /// One read of read_ranges (std/prelude.xo ReadReq, with this module's
 /// File and MutBytes).

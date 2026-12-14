@@ -1,0 +1,93 @@
+// write_ranges (task #2225): windows over C memory written to two files
+// at their offsets, in full, and read back; the checks made before any
+// byte is written (a file open for reading, open_append, a negative
+// offset, a closed file); start_write_ranges asked after and joined.
+use c "winc.h" link "winc.c"
+
+fn sum(b: Bytes) -> Int {
+  var s = 0
+  for x in b {
+    s += Int(x)
+  }
+  s
+}
+
+fn main(os: Os) {
+  let pa = os.fs.create_temp(".", "wranges-a-") ?? _ => return
+  let pb = os.fs.create_temp(".", "wranges-b-") ?? _ => return
+  let pc = os.fs.create_temp(".", "wranges-c-") ?? _ => return
+  let pd = os.fs.create_temp(".", "wranges-d-") ?? _ => return
+  let small = winc.winc_buf(0)
+  let big = winc.winc_buf(1)
+  let nb = 3 * 1048576 + 5
+  winc.winc_fill(0, 0, 20, 1)
+  winc.winc_fill(0, 20, 10, 2)
+  winc.winc_fill(1, 0, nb, 3)
+  let fa = os.fs.create(pa) ?? _ => return
+  let fb = os.fs.open_rw(pb) ?? _ => return
+  let r = write_ranges([
+    WriteReq{file: fa, offset: 10, src: small.slice(0, 20)},
+    WriteReq{file: fb, offset: 0, src: big.slice(0, nb)},
+    WriteReq{file: fa, offset: 100, src: small.slice(20, 10)},
+    WriteReq{file: fa, offset: 0, src: small.slice(63, 0)},
+  ])
+  os.stdio.println("write: ${r is Ok(_)}")
+  fa.close() ?? _ => ()
+  fb.close() ?? _ => ()
+  let a = os.fs.read(pa) ?? _ => return
+  let b = os.fs.read(pb) ?? _ => return
+  os.stdio.println("a: ${a.len()} bytes")
+  os.stdio.println("a 10..30: ${sum(a[10..30])} want ${winc.winc_sum(0, 0, 20)}")
+  os.stdio.println("a hole: ${sum(a[0..10])} ${sum(a[30..100])}")
+  os.stdio.println("a 100..110: ${sum(a[100..110])} want ${winc.winc_sum(0, 20, 10)}")
+  os.stdio.println("b: ${b.len()} bytes, ${sum(b)} want ${winc.winc_sum(1, 0, nb)}")
+  // the checks come before any write: c stays empty
+  let fc = os.fs.create(pc) ?? _ => return
+  let ro = os.fs.open(pa) ?? _ => return
+  match write_ranges([WriteReq{file: fc, offset: 0, src: small.slice(0, 8)}, WriteReq{file: ro, offset: 0, src: small.slice(0, 8)}]) {
+    Ok(_) => os.stdio.println("read only: written")
+    Err(e) => os.stdio.println("read only: ${e.display().replace(pa, "A")}")
+  }
+  match write_ranges([WriteReq{file: fc, offset: 0, src: small.slice(0, 8)}, WriteReq{file: fc, offset: -1, src: small.slice(0, 8)}]) {
+    Ok(_) => os.stdio.println("negative: written")
+    Err(e) => os.stdio.println("negative: ${e.display().replace(pc, "C")}")
+  }
+  fc.close() ?? _ => ()
+  os.stdio.println("c untouched: ${(os.fs.read(pc) ?? _ => b"x").len()} bytes")
+  let fp = os.fs.open_append(pc) ?? _ => return
+  match write_ranges([WriteReq{file: fp, offset: 0, src: small.slice(0, 8)}]) {
+    Ok(_) => os.stdio.println("append: written")
+    Err(e) => os.stdio.println("append: ${e.display().replace(pc, "C")}")
+  }
+  fp.close() ?? _ => ()
+  match write_ranges([WriteReq{file: fc, offset: 0, src: small.slice(0, 8)}]) {
+    Ok(_) => os.stdio.println("closed: written")
+    Err(e) => os.stdio.println("closed: ${e.display().replace(pc, "C")}")
+  }
+  // started, asked after and joined
+  let fd = os.fs.create(pd) ?? _ => return
+  let ws = start_write_ranges([
+    WriteReq{file: fd, offset: 5, src: big.slice(0, 1048576)},
+    WriteReq{file: fd, offset: 0, src: small.slice(0, 5)},
+  ])
+  var asked = 0
+  while !ws.done() {
+    asked += 1
+  }
+  let j = ws.join()
+  os.stdio.println("started: joined ${j is Ok(_)} asked ${asked >= 0}")
+  fd.close() ?? _ => ()
+  let d = os.fs.read(pd) ?? _ => return
+  os.stdio.println("d: ${d.len()} bytes, ${sum(d[0..5])} want ${winc.winc_sum(0, 0, 5)}, ${sum(d[5..d.len()])} want ${winc.winc_sum(1, 0, 1048576)}")
+  let ro2 = os.fs.open(pd) ?? _ => return
+  let ws2 = start_write_ranges([WriteReq{file: ro2, offset: 0, src: small.slice(0, 1)}])
+  match ws2.join() {
+    Ok(_) => os.stdio.println("started read only: written")
+    Err(e) => os.stdio.println("started read only: ${e.display().replace(pd, "D")}")
+  }
+  ro2.close() ?? _ => ()
+  ro.close() ?? _ => ()
+  for p in [pa, pb, pc, pd] {
+    os.fs.remove(p) ?? _ => ()
+  }
+}

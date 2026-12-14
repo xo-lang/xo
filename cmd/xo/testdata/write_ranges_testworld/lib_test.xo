@@ -1,0 +1,20 @@
+// A test's fs is a MemFs: write_ranges, start_write_ranges and
+// clone_file go to std/testing's forms there (task #2225), as read_ranges
+// does, and never reach the real file system.
+
+test "write_ranges writes windows into a MemFs file at their offsets" {
+  // window bytes (i * 7 + 1) % 251: 1, 8, 15, 22, 29, 36
+  expect(put(os.fs, "f")) == "29,36,0,0,1,8,15,22"
+}
+
+test "start_write_ranges on a MemFs file is done at once, and a file open for reading is the join's error" {
+  os.fs.write("g", b"\x09\x09\x09") ?? e => fault("${e}")
+  expect(started(os.fs, "g")) == "done: g: file is open for reading"
+}
+
+test "clone_file in a test world copies the MemFs file, and an existing dst is Exists" {
+  os.fs.write("h", b"\x01\x02\x03\x04\x05") ?? e => fault("${e}")
+  expect(cloned(os.fs, "h", "h2")) == "cloned 5"
+  expect(cloned(os.fs, "h", "h2")) == "h2: file exists"
+  expect(cloned(os.fs, "nope", "h3")) == "nope: no such file or directory"
+}

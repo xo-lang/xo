@@ -1,5 +1,31 @@
 # prelude changes
 
+## 2026-12-14: feature: write_ranges, start_write_ranges and clone_file (task #2225)
+
+- Kind: feature
+- Commit: this commit
+- Found by: xo-ai-1's visor audit (owner, 2026-12-14): visor's
+  vhv_disk_write (a pwrite loop) and vhv_apfs_clonefile were C because Xo
+  could not write from a MutBytes or clone a file
+- Change: `write_ranges(List[WriteReq])` writes windows over existing
+  memory at file offsets, concurrently, on read_ranges' threads, with no
+  Bytes in between; `start_write_ranges` and `Writes` (done, join) are
+  its started form; `clone_file(fs, src, dst)` makes a copy on write
+  clone (APFS clonefile, Linux FICLONE) or says it cannot, never copying
+- Go reference: none (Go has no batch pwrite and no clone call; os.File
+  WriteAt per range, and golang.org/x/sys's Clonefile and IoctlFileClone
+  are the system calls this uses)
+- Test: llvm golden use_c_write_ranges (two files, holes, a 3 MiB window,
+  the checks before any write, the started form); cmd/xo
+  TestWriteRangesTestWorld (the MemFs forms) and TestCloneFile (a clone,
+  or the cannot-clone error on a file system without clones; Exists,
+  NotFound, IsDir everywhere)
+
+`write_ranges` is `read_ranges` (decision 0771) the other way. Each file
+must be open for writing and not by `open_append`; those checks and a
+negative offset fail before any byte is written. `clone_file` never
+falls back to a copy, so a program that needs a clone knows when it did
+not get one; `Fs.copy` still clones on macOS when it can.
 ## 2026-12-14: feature: Stdio.size, Stdio.set_read_deadline and IoErr.Timeout (task #2226)
 
 - Kind: feature

@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- New (prelude, task #2225): `write_ranges(List[WriteReq])` writes windows over existing memory (`MutBytes`) to files at their offsets, concurrently and with no copy, as `read_ranges` reads them; `start_write_ranges` returns a `Writes` to `done()` and `join()`. `clone_file(fs, src, dst)` makes a copy on write clone (APFS on macOS; btrfs, xfs, bcachefs on Linux) or returns an error saying it cannot; it never copies.
 - Faster and smaller (--backend=riscv64, tasks #2217 and #2218): a 64 bit constant that takes more than 3 instructions to build is loaded from a pool in .rodata (auipc and ld), as LLVM's constant pool does: Int.trailing_zeros (and the fault unwinder's rule loop) is 23 instructions where it was 48, num.layout (Float to text) 850 where it was 1054, and bench/perf/text's .text 2.3% smaller
 - Added (decision 0821 step 1): `MutBytes.alloc(n)`, Xo-owned zeroed memory behind a window that is freed with the last window over it; `NumBuf[UInt8].into_mut_bytes()`; `MutBytes.to_bytes()` and `is_zero()`
 - Smaller (--backend=riscv64, task #2219): a call to a function of the same program within 1 MiB is one `jal` instead of `auipc` and `jalr` (bench/perf/text .text 0.93 of the RV64C build)

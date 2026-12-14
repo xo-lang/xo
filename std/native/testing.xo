@@ -1240,6 +1240,52 @@ fn memfs_start_ranges(reqs: List[ReadReq]) -> Reads {
   }
 }
 
+/// write_ranges on a test's MemFs files (task #2225): each window copied
+/// a piece at a time and written with the file's own write_at, one
+/// request after another; the checks and errors are the real call's.
+fn memfs_write_ranges(reqs: List[WriteReq]) -> () ! FsErr {
+  for i in 0..reqs.len() {
+    if reqs[i].offset < 0 {
+      return Err(FsErr.Io(path: rt.mem_file_path(reqs[i].file), msg: "write_ranges: request ${i}: negative offset"))
+    }
+  }
+  for i in 0..reqs.len() {
+    let f = reqs[i].file
+    let (a, n) = rt.mem_file_wranges_window(reqs, i)
+    var done = 0
+    while done < n {
+      let k = if n - done > 1048576 { 1048576 } else { n - done }
+      let piece = raw.bytes_buf(k)
+      rt.mem_copy(raw.bytes_addr(piece), a + done, k)
+      memfile_write_at(f, reqs[i].offset + done, piece)?
+      done += k
+    }
+  }
+  Ok(())
+}
+
+/// start_write_ranges on a test's MemFs: the writes are made here, as
+/// memfs_start_ranges' reads.
+fn memfs_start_write_ranges(reqs: List[WriteReq]) -> Writes {
+  match memfs_write_ranges(reqs) {
+    Ok(_) => rt.mem_file_writes_of([])
+    Err(e) => rt.mem_file_writes_of([e])
+  }
+}
+
+/// clone_file on a test's MemFs (task #2225): a MemFs has no extents to
+/// share, so the clone is a copy, made only when dst does not exist (the
+/// real call's Exists).
+fn memfs_clone_file(f: Fs, src: Str, dst: Str) -> () ! FsErr {
+  if let Some(_) = userfs.user(f) {
+    return Err(FsErr.Io(path: dst, msg: "clone_file: a program's own Fs cannot clone; use fs.copy"))
+  }
+  if memfs_exists(f, dst)? {
+    return Err(FsErr.Exists(path: dst))
+  }
+  memfs_copy(f, src, dst)
+}
+
 fn memfile_read_at(f: File, offset: Int, max: Int) -> Bytes? ! FsErr {
   var st = memfs_load()
   let r = memfile_read_at_in(st, f, offset, max)

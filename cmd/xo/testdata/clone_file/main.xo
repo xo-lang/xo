@@ -1,0 +1,36 @@
+// clone_file on the real file system (task #2225), in the directory
+// $XO_CLONE_DIR: a clone has the source's bytes, or the error says this
+// file system cannot clone; an existing destination, a missing source and
+// a directory are the same errors everywhere. cmd/xo's TestCloneFile.
+fn main(os: Os) {
+  let dir = os.env.get("XO_CLONE_DIR") ?? "."
+  let fs = os.fs.sub(dir)
+  fs.write("src", b"cloned bytes") ?? e => fault("${e}")
+  match clone_file(fs, "src", "dst") {
+    Ok(_) => {
+      let b = fs.read("dst") ?? e => fault("${e}")
+      os.stdio.println("clone: ${b == b"cloned bytes"} ${(fs.mode("dst") ?? _ => 0) == (fs.mode("src") ?? _ => 1)}")
+      // the clone is its own file: writing it leaves the source alone
+      fs.write("dst", b"changed") ?? e => fault("${e}")
+      os.stdio.println("independent: ${(fs.read("src") ?? _ => b"") == b"cloned bytes"}")
+    }
+    Err(e) => {
+      os.stdio.println("clone: ${e.display()}")
+      fs.write("dst", b"x") ?? e => fault("${e}")
+    }
+  }
+  match clone_file(fs, "src", "dst") {
+    Ok(_) => os.stdio.println("exists: cloned")
+    Err(e) => os.stdio.println("exists: ${e is FsErr.Exists(_)}")
+  }
+  match clone_file(fs, "missing", "dst2") {
+    Ok(_) => os.stdio.println("missing: cloned")
+    Err(e) => os.stdio.println("missing: ${e is FsErr.NotFound(_)}")
+  }
+  fs.create_dir_all("sub") ?? e => fault("${e}")
+  match clone_file(fs, "sub", "dst3") {
+    Ok(_) => os.stdio.println("dir: cloned")
+    Err(e) => os.stdio.println("dir: ${e is FsErr.IsDir(_)}")
+  }
+  os.stdio.println("dst2 or dst3 made: ${(fs.exists("dst2") ?? _ => true) || (fs.exists("dst3") ?? _ => true)}")
+}

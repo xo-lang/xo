@@ -899,6 +899,10 @@ fn mem_lock_id(l: FileLock) -> Int
 /// send to the prelude, compiler/ssa call.xo).
 fn mem_file_ranges_window(reqs: List[ReadReq], i: Int) -> (Int, Int)
 fn mem_file_reads_of(err: List[FsErr]) -> Reads
+/// write_ranges on a test's MemFs (task #2225): request i's window, and
+/// a finished Writes, as the two above.
+fn mem_file_wranges_window(reqs: List[WriteReq], i: Int) -> (Int, Int)
+fn mem_file_writes_of(err: List[FsErr]) -> Writes
 /// File handles, copies, modes, links, and locks (decisions 0163, 0172):
 /// a handle of the C runtime; the status as for the other operations.
 struct FsFile {}

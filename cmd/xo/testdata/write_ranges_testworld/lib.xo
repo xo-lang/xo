@@ -1,0 +1,44 @@
+// write_ranges, start_write_ranges and clone_file in a test world (task
+// #2225): the helpers lib_test.xo calls on a test's MemFs. cmd/xo's
+// TestWriteRangesTestWorld runs it.
+use c "winc.h" link "winc.c"
+
+pub fn put(fs: Fs, path: Str) -> Str uses (fs, ffi) {
+  winc.winc_fill(0, 0, 8, 1)
+  let f = fs.create(path) ?? e => return "create: ${e.display()}"
+  let small = winc.winc_buf(0)
+  let r = write_ranges([WriteReq{file: f, offset: 4, src: small.slice(0, 4)}, WriteReq{file: f, offset: 0, src: small.slice(4, 2)}])
+  f.close() ?? _ => ()
+  match r {
+    Ok(_) => {
+      let b = fs.read(path) ?? e => return "read: ${e.display()}"
+      var s: List[Str] = []
+      for x in b {
+        s.push("${x}")
+      }
+      s.join(",")
+    }
+    Err(e) => e.display()
+  }
+}
+
+pub fn started(fs: Fs, path: Str) -> Str uses (fs, ffi) {
+  let f = fs.open(path) ?? e => return "open: ${e.display()}"
+  let small = winc.winc_buf(0)
+  let w = start_write_ranges([WriteReq{file: f, offset: 0, src: small.slice(0, 2)}])
+  let was = w.done()
+  match w.join() {
+    Ok(_) => "written"
+    Err(e) => "${if was { "done" } else { "not done" }}: ${e.display()}"
+  }
+}
+
+pub fn cloned(fs: Fs, src: Str, dst: Str) -> Str uses fs {
+  match clone_file(fs, src, dst) {
+    Ok(_) => {
+      let b = fs.read(dst) ?? e => return "read: ${e.display()}"
+      "cloned ${b.len()}"
+    }
+    Err(e) => e.display()
+  }
+}

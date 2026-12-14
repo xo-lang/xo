@@ -138,8 +138,15 @@ const R_BNEXT = 56
 const R_BSIZE = 64
 const R_JOBS = 72
 /// A request is five words: the descriptor, the address, the length, the
-/// file offset, and 1 for a file opened by open_direct.
+/// file offset, and its flags: R_DIRECT for a file opened by open_direct,
+/// R_WRITE for a write of write_ranges (task #2225).
 const R_JOB = 40
+const R_DIRECT = 1
+const R_WRITE = 2
+
+/// Whether request word w (the flags) is a read of a direct file, the
+/// only kind that may need a bounce buffer.
+fn ranges_direct_read(w: Int) -> Bool { w & R_DIRECT != 0 && w & R_WRITE == 0 }
 
 /// What a read past the file cache must be a multiple of, in its file
 /// offset, its length and its memory's address: 16384, the page of the
@@ -258,7 +265,7 @@ pub fn ranges_bounce(b: Int, threads: Int) {
   var need = false
   for i in 0..count {
     let j = b.wrapping_add(R_JOBS + i * R_JOB)
-    if rt.mem_load(j, 32, 8) != 0 && !ranges_aligned(rt.mem_load(j, 8, 8), rt.mem_load(j, 16, 8), rt.mem_load(j, 24, 8)) {
+    if ranges_direct_read(rt.mem_load(j, 32, 8)) && !ranges_aligned(rt.mem_load(j, 8, 8), rt.mem_load(j, 16, 8), rt.mem_load(j, 24, 8)) {
       need = true
     }
   }
@@ -321,7 +328,15 @@ pub fn ranges_set(b: Int, i: Int, f: rt.FsFile, a: Int, n: Int, off: Int, direct
   rt.mem_store(j, 8, a, 8)
   rt.mem_store(j, 16, n, 8)
   rt.mem_store(j, 24, off, 8)
-  rt.mem_store(j, 32, if direct { 1 } else { 0 }, 8)
+  rt.mem_store(j, 32, if direct { R_DIRECT } else { 0 }, 8)
+}
+
+/// Request i of batch b as a write (write_ranges, task #2225): the n
+/// bytes at address a written at offset off of file f.
+pub fn ranges_set_write(b: Int, i: Int, f: rt.FsFile, a: Int, n: Int, off: Int, direct: Bool) {
+  ranges_set(b, i, f, a, n, off, direct)
+  let j = b.wrapping_add(R_JOBS + i * R_JOB)
+  rt.mem_store(j, 32, rt.mem_load(j, 32, 8) | R_WRITE, 8)
 }
 
 /// What a thread of read_ranges runs (cabi.xo ranges_worker_bg, and the
@@ -352,7 +367,26 @@ pub fn ranges_work(b: Int) {
     let n = rt.mem_load(j, 16, 8)
     let off = rt.mem_load(j, 24, 8)
     var done = 0
-    if rt.mem_load(j, 32, 8) != 0 && !ranges_aligned(a, n, off) {
+    if rt.mem_load(j, 32, 8) & R_WRITE != 0 {
+      // a write (write_ranges): pwrite from the window, a short write
+      // continued, at most 1 GiB a call; no bounce buffer (a direct
+      // file's unaligned write is the system's to take or refuse)
+      while done < n {
+        let want = if n - done > 1073741824 { 1073741824 } else { n - done }
+        let r = pwrite_fd(l, fd, a.wrapping_add(done), want, off + done)
+        if r <= 0 {
+          if rt.slot_cas(b + R_BAD, 0, 0, i + 1, ACQ_REL) {
+            // no progress and no errno: EIO (5)
+            rt.mem_store(b, R_ERR, if r < 0 { -r } else { 5 }, 8)
+            rt.mem_store(b, R_AT, done, 8)
+          }
+          return
+        }
+        done += r
+      }
+      continue
+    }
+    if ranges_direct_read(rt.mem_load(j, 32, 8)) && !ranges_aligned(a, n, off) {
       if buf == 0 {
         buf = ranges_take_bounce(b)
         if buf == 0 {
@@ -364,7 +398,7 @@ pub fn ranges_work(b: Int) {
     // what is left, a buffer's worth at a time, read into the bounce
     // buffer and its part copied to the window. With no buffer to have
     // the range is read as any other (through the cache)
-    while buf > 0 && rt.mem_load(j, 32, 8) != 0 && !ranges_aligned(a, n, off) && done < n {
+    while buf > 0 && ranges_direct_read(rt.mem_load(j, 32, 8)) && !ranges_aligned(a, n, off) && done < n {
       let at = off + done
       let base = at - at % R_PAGE
       let skip = at - base
@@ -1392,6 +1426,56 @@ pub fn file_close(f: rt.FsFile, x: Str) -> Int {
 
 // ---------------------------------------------------------------------------
 // Copies, modes, links
+
+/// clone_file (task #2225): b made a copy on write clone of file a, b
+/// new (it must not exist): APFS clonefile(2) on macOS, ioctl FICLONE
+/// (btrfs, xfs, bcachefs reflinks) on Linux. The status, and 1 when the
+/// clone could not be made where a copy could (the system has none, or
+/// the file system or a volume boundary refused it), so the caller says
+/// so; 0 with any other status. Never a copy of the bytes.
+pub fn clone(a: Str, b: Str, xa: Str, xb: Str) -> (Int, Int) {
+  let l = if sysio.layer() == 0 { 0 } else { layer() }
+  if l != 1 && l != 2 {
+    return (fail(if l == 0 { 1 } else { l }, if l == 2 || l == 4 { 45 } else { 95 }, xb), 1)
+  }
+  // a first: its errors name it, and a directory is no file to clone
+  // (clonefile(2) would clone a tree)
+  let fin = open(l, a, 0, 0)
+  if fin < 0 {
+    return (fail(l, -fin, xa), 0)
+  }
+  let (m, se) = fstat_mode(l, fin)
+  if se != 0 || mode_dir(m) {
+    close(l, fin)
+    return (fail(l, if se != 0 { se } else { EISDIR }, xa), 0)
+  }
+  if l == 2 {
+    close(l, fin)
+    let r = darwin.clonefile(a, b)
+    if r == 0 {
+      return (ok(), 0)
+    }
+    // ENOTSUP (45), EXDEV (18): another volume, or not APFS
+    return (fail(l, -r, xb), if r == -45 || r == -18 { 1 } else { 0 })
+  }
+  let fout = open(l, b, 5, m & 511)
+  if fout < 0 {
+    close(l, fin)
+    return (fail(l, -fout, xb), 0)
+  }
+  // FICLONE, _IOW(0x94, 9, int)
+  let r = linux.ioctl(fout, 1074041865, fin)
+  close(l, fin)
+  close(l, fout)
+  if r < 0 {
+    // the empty file made for the clone goes again
+    unlink(l, b, false)
+    // EOPNOTSUPP (95), EXDEV (18), EINVAL (22, ext4 and tmpfs), ENOTTY
+    // (25): the file system or the pair cannot share extents
+    return (fail(l, -r, xb), if r == -95 || r == -18 || r == -22 || r == -25 { 1 } else { 0 })
+  }
+  (ok(), 0)
+}
 
 /// std/rt's realFs.copy: the contents of a into b (created or truncated)
 /// with a's permission bits, also set on an existing b. An error names

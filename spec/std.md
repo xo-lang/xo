@@ -425,6 +425,13 @@ struct Reads {}                                      // move only: reads started
 fn start_ranges(reqs: List[ReadReq]) -> Reads uses fs.read
 fn (r: Reads) done() -> Bool                         // never blocks
 fn (r: Reads) join() -> () ! FsErr                   // waits; ends r
+struct WriteReq { file: File, offset: Int, src: MutBytes }
+fn write_ranges(reqs: List[WriteReq]) -> () ! FsErr uses fs.write   // every window in full to its file at its offset, concurrently
+struct Writes {}                                     // move only: writes started and not waited for
+fn start_write_ranges(reqs: List[WriteReq]) -> Writes uses fs.write
+fn (w: Writes) done() -> Bool                        // never blocks
+fn (w: Writes) join() -> () ! FsErr                  // waits; ends w
+fn clone_file(fs: Fs, src: Str, dst: Str) -> () ! FsErr uses fs.write   // dst a copy on write clone of src; never a copy
 fn (var b: NumBuf[Float32]) axpy(a: Float32, x: View[Float32])
 fn (b: NumBuf[Float32]) dot(w: View[Float32]) -> Float
 ```
@@ -519,6 +526,28 @@ request has finished or one has failed, and `join()` waits and gives
 threads write into the windows, and its memory is freed there. A
 blocking `read_ranges` may run while a `Reads` is in flight, on the
 same files.
+
+`write_ranges` (task #2225) is `read_ranges` the other way: each
+request's `src.len()` bytes are written at its `offset` of its file, in
+full (a short write is continued), on the same threads and with nothing
+copied through a `Bytes` in a real run on a native target; a recorded or
+replayed run, and wasm, write each window through `File.write_at` a
+piece at a time. Every file must be open for writing (`create`,
+`open_rw`, `create_new`); one opened by `open_append`, a negative
+offset or a closed file is an error found before any byte is written.
+An error after that names the request, and the other requests may or
+may not have been written. Nothing is synced: `File.sync` does that.
+`start_write_ranges` and `Writes` are `start_ranges` and `Reads` for
+writes: the windows must stay valid and unchanged until `join`.
+
+`clone_file(fs, src, dst)` makes `dst` a copy on write clone of the
+file `src`: the two share their data until one is written. `dst` must
+not exist (`Exists`); `src` must be a file (`IsDir` for a directory).
+macOS clones on APFS (clonefile), Linux on btrfs, xfs and bcachefs
+(`FICLONE`), both files on one volume. Anywhere else, and through a
+program's own `Fs`, it is an `Io` error that says it cannot clone, and
+nothing is left at `dst`; it never copies the bytes (`Fs.copy` does,
+cloning on macOS when it can). In a test world it copies the MemFs file.
 
 `read_mapped_at(fs, path, offset, n)` (section 3.1) gives the bytes a
 view of a file range is taken over, and `std/region` (section 92) a
@@ -8387,7 +8416,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-711 declarations.
+716 declarations.
 
 ### Range
 
@@ -9111,6 +9140,13 @@ fn (r: Reads) done() -> Bool
 fn (r: Reads) join() -> () ! FsErr
 ```
 
+### Writes
+
+```
+fn (w: Writes) done() -> Bool
+fn (w: Writes) join() -> () ! FsErr
+```
+
 ### View
 
 ```
@@ -9467,6 +9503,9 @@ fn read_mapped_at(fs: Fs, path: Str, offset: Int, n: Int) -> Bytes ! FsErr uses 
 fn open_direct(fs: Fs, path: Str) -> File ! FsErr uses fs.read
 fn read_ranges(reqs: List[ReadReq]) -> () ! FsErr uses fs.read
 fn start_ranges(reqs: List[ReadReq]) -> Reads uses fs.read
+fn write_ranges(reqs: List[WriteReq]) -> () ! FsErr uses fs.write
+fn start_write_ranges(reqs: List[WriteReq]) -> Writes uses fs.write
+fn clone_file(fs: Fs, src: Str, dst: Str) -> () ! FsErr uses fs.write
 fn f32_bytes(xs: List[Float32]) -> Bytes
 fn f32_list(b: Bytes) -> List[Float32]
 fn i32_bytes(xs: List[Int32]) -> Bytes
