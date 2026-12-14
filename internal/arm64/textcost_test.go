@@ -61,6 +61,32 @@ fn main(os: Os) {
 }
 `
 
+// tpWalkCostProg reads a 12 field MIME header 2,000,000 times and walks it
+// with Header.entries(). Task #2215: the walk was keys() then values(key)
+// per key, which canonicalizes and scans the keys again (71.2G instructions
+// on the Mac, 3.18 s); entries() is one pass (65.3G, 2.88 s).
+const tpWalkCostProg = `use std/textproto
+
+fn main(os: Os) {
+  let head = "Host: example.com\r\nuser-agent: xo-bench/1.0\r\nAccept: text/html,application/xhtml+xml\r\naccept-encoding: gzip, deflate\r\nAccept-Language: en-US,en;q=0.9\r\nCache-Control: no-cache\r\nX-Request-Id: 7f3a9c2e-1b4d-4e8f-a6b0-3c5d7e9f1a2b\r\nX-Forwarded-For: 10.0.0.1\r\nx-forwarded-for: 10.0.0.2\r\nCookie: session=abc123; theme=dark\r\nX-Long: first part\r\n second part\r\nConnection: keep-alive\r\n\r\n".bytes()
+  var sum = 0
+  for _ in 0..2000000 {
+    var r = textproto.reader(head)
+    let h = match r.read_header() {
+      Ok(h) => h
+      Err(_) => return
+    }
+    for (k, vs) in h.entries() {
+      sum += k.len()
+      for v in vs {
+        sum += v.len()
+      }
+    }
+  }
+  os.stdio.println("${sum}")
+}
+`
+
 // TestTextCost guards the cost of Int.parse and Str.trim_chars (task
 // #302). On the Mac (2026-11-17) the atoi program ran 540M instructions
 // with the overflow checked loop alone and 370M with strconv.Atoi's fast
@@ -86,6 +112,7 @@ func TestTextCost(t *testing.T) {
 		{"atoi", atoiCostProg, "-948823852", 450_000_000, 120 * time.Millisecond, "Int.parse lost strconv.Atoi's fast path"},
 		{"match", matchCostProg, "400000", 1_600_000_000, 400 * time.Millisecond, "path.is_match decodes an ASCII byte of a class or `?` with a call (Go inlines utf8.DecodeRuneInString's ASCII test)"},
 		{"trim", trimCostProg, "58800000", 850_000_000, 250 * time.Millisecond, "Str.trim_chars no longer trims both ends of an ASCII cutset in one pass"},
+		{"textproto", tpWalkCostProg, "622000000", 68_000_000_000, 3_100 * time.Millisecond, "Header.entries() lost its one pass (keys() then values(key) per key canonicalizes and scans twice)"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
