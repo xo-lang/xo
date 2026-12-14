@@ -67,6 +67,22 @@ func unicodeTable(name string) (*unicode.RangeTable, int) {
 	if t := unicode.Scripts[name]; t != nil {
 		return t, +1
 	}
+	// regexp/syntax's own fallback: unicode.CategoryAliases holds names like
+	// "Control" and "cntrl" that resolve to a category Go's Categories map
+	// does not key directly (parse.go's categoryAliases branch). Without this
+	// the program answered "err" for \p{Cntrl}, which Go accepts and matches
+	// as Cc, so a correct std/uniclass looked wrong.
+	// A key like "Combining_Mark" must canonicalize to this file's canonical
+	// name "Combiningmark": canonicalName keeps a separator as a space, which
+	// Go's own drops ("Combining mark" never matches), so strip them here.
+	for alias, actual := range unicode.CategoryAliases {
+		if strings.NewReplacer("_", "", "-", "", " ", "").Replace(alias) == name ||
+			canonicalName(strings.NewReplacer("_", "", "-", "", " ", "").Replace(alias)) == name {
+			if t := unicode.Categories[actual]; t != nil {
+				return t, +1
+			}
+		}
+	}
 	return nil, 0
 }
 

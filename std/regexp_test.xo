@@ -19153,6 +19153,23 @@ test "std/regexp's Unicode classes (std/uniclass) match as Go's regexp" for g: t
     }
   }
   expect("${p.quote()}: ${uc_got(p, rs)}") == "${p.quote()}: ${uc_want(kind, hn, depth, rs)}"
+  // uc_want resolves the pattern's expectation from uc_mem, which reads
+  // std/uniclass's OWN tables, so it can agree with std/regexp while both
+  // diverge from Go (the debug/want_seconds shape, task #2177). Ask Go
+  // itself, per rune, through internal/goref/uniclass (unicode.Is on Go's
+  // tables): the membership facts uc_want is built from, plus Greek for the
+  // kind 3 union, so a wrong table or name shows up here rather than passing.
+  if depth <= 1000 {
+    testing.reference("uniclass")
+    for c in rs {
+      let m = uc_mem(hn, c, false)
+      g.expect("uc", "${hn}\n${c}".bytes(), (if m < 0 { "err" } else if m == 1 { "y" } else { "n" }).bytes().to_hex())
+      if kind == 3 {
+        let gk = uc_mem("Greek", c, false)
+        g.expect("uc", "Greek\n${c}".bytes(), (if gk < 0 { "err" } else if gk == 1 { "y" } else { "n" }).bytes().to_hex())
+      }
+    }
+  }
 }
 
 // The Go reference property test (decision 0764 stage F, task #816; it
