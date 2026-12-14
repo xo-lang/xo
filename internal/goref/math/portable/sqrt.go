@@ -4,6 +4,8 @@
 
 package portable
 
+import "math"
+
 // The original C code and the long comment below are
 // from FreeBSD's /usr/src/lib/msun/src/e_sqrt.c and
 // came with this notice. The go code is a simplified
@@ -91,7 +93,14 @@ package portable
 //	Sqrt(x < 0) = NaN
 //	Sqrt(NaN) = NaN
 func Sqrt(x float64) float64 {
-	return sqrt(x)
+	// Xo change (task #2200): Go's math.Sqrt is the CPU's square root
+	// instruction on every arch Go compiles math for (the compiler's
+	// intrinsic), as Xo's Float.sqrt is. Both are correctly rounded, so
+	// only the NaN differs from the portable sqrt below: the CPU's default
+	// NaN (arm64 0x7ff8000000000000, x86 0xfff8000000000000) where sqrt
+	// answers NaN() (0x7ff8000000000001). The reference runs on the CPU Xo
+	// runs on (decision 0361), so it calls the intrinsic.
+	return math.Sqrt(x)
 }
 
 // Note: On systems where Sqrt is a single instruction, the compiler
