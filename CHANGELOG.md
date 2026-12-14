@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Faster (--backend=riscv64, task #2216): decision 0577's acc_range pass runs by default on linux/riscv64 (xw decision #890; `XO_PASSES=-acc_range` turns it off; arm64 and amd64 keep it off), and it bounds an accumulator an `if` adds to (`if c { n += 1 }` in a counted loop): such an add loses its three instruction overflow test, so bench/perf/atomic's cas loop runs 11 instructions an iteration where it ran 15 (LLVM 10)
 - Faster (--backend=riscv64, task #2216): a checked Int add or subtract of two registers writes its result straight to the destination, one instruction fewer each (`add d, a, b; slt; slti; bne`, where it went through t5 and a copy): bench/perf atomic's cas loop runs 15 instructions an iteration where it ran 16 (LLVM 10), and its .text is about 3 KB smaller
 - Perf (std/idna, task #2215): `to_unicode` decodes a punycode label's runes in place and sizes its output list once, not a rune list per label and a growing list: the idna dec benchmark is 0.794 times Go's time on linux/amd64 (it was 0.882), with the same names and errors
 - Perf (std/log, task #2206): a JSON record's strings whose text has no backspace or form feed take the runtime's JSON encoder again instead of std/log's per-rune slog escaper, which task #2188 put on every string: the log json benchmark is back to 0.970 times Go's time (it was 1.115, and 0.962 before #2188). The output is unchanged, including `\u0008`/`\u000c` for those two bytes

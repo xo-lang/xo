@@ -1,6 +1,8 @@
 # 0577: Induction bounds for loop accumulators (checked adds without a fault)
 
-Status: Accepted (owner, 2026-11-08, on the lead's recommendation, as a
+Status: Accepted; on by default for linux/riscv64 since 2026-12-14 (owner,
+xw decision #890: riscv64 has no overflow flag, so a checked add's test is
+three instructions; arm64 and amd64 stay off). Was: Accepted (owner, 2026-11-08, on the lead's recommendation, as a
 prototype off by default (2026-11-08 measurements: no gain on Zen 5 and
 arm64, Intel bytesum slower)). The owner's text named the flag
 XO_ACC_RANGE=1; the prototype is the optional pass `XO_PASSES=+acc_range`
@@ -202,6 +204,19 @@ the accumulator tie (swap_carry, gotchas/amd64-accumulator-live-out.md)
 still pay? Forcing swap_carry off: bytesum 1.004 and adler32 1.004
 within noise, fnv64a 1.019 worse (1.005 to 1.019). The tie stays; the
 range bound does not make it redundant.
+
+## riscv64 default (2026-12-14, task #2216, xw decision #890)
+
+On riscv64 a checked add is `add; slt; slti; bne` (no flags), where arm64
+pays one `b.vs`; bench/perf/atomic's cas loop ran 15 instructions an
+iteration natively against LLVM's 10 (bench/results/riscv64-native-vs-llvm-2026-12-14.md),
+3 of them the accumulator's test. The pass is on by default when the
+native backend targets riscv64 (ranges.xo, G.rv) and `XO_PASSES=-acc_range`
+turns it off there. acc_step also looks through a join in the loop's
+body (`if c { s += 1 }` passes the join of s + 1 and s back), taking the
+widest of its ways in: with both, the cas loop is 11 instructions.
+Guard: internal/devgoldens TestRiscv64AccRangeDefault (the default
+.text is smaller than with -acc_range).
 
 ## Alternatives
 

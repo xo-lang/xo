@@ -483,7 +483,10 @@ fn (var g: G) compute_ranges(blocks: List[Int], idom: List[Int]) {
   g.rblocks = blocks
   g.entry_conds()
   if g.ranges_fix(blocks, mids, ups, downs) {
-    if !g.m.passes_on.contains("acc_range") {
+    // on with XO_PASSES=+acc_range, and by default on riscv64 (no
+    // overflow flag there: a checked add's test is three instructions;
+    // owner 2026-12-14, xw decision #890), where -acc_range turns it off
+    if !g.m.passes_on.contains("acc_range") && !(g.rv && pass_on(g.m, "acc_range")) {
       return
     }
     // decision 0577: the induction bounds from the settled intervals,
@@ -1147,13 +1150,37 @@ fn (var g: G) acc_bounds(blocks: List[Int], idom: List[Int]) -> Map[Int, Interva
   caps
 }
 
-/// What v adds to s: v is s, or a chain of Int adds and subtractions of s
-/// with operands whose intervals are known; the interval of v - s.
+/// What v adds to s: v is s, a chain of Int adds and subtractions of s
+/// with operands whose intervals are known, or a join of such values; the
+/// interval of v - s.
 fn (g: G) acc_step(v: Int, s: Int, depth: Int) -> (Int, Int, Bool) {
   if v == s {
     return (0, 0, true)
   }
   let x = g.f.values[v]
+  if depth > 0 && x.op == ssa.Op.Param && g.plain_int(v) {
+    // a join in the body (`if c { s += 1 }` joins s + 1 and s): what
+    // each way in adds, the widest of them; a parameter of a block with
+    // no way in, or one whose ways in never reach s (an inner loop's
+    // own header within the depth), stays unknown (task #2216)
+    let b = ssa.block_of(x.tb)
+    let pi = g.f.blocks[b].params.index_of(v) ?? -1
+    let preds = g.f.blocks[b].preds
+    if pi < 0 || preds.is_empty() || preds.len() > 4 {
+      return (0, 0, false)
+    }
+    var lo = MAX_INT
+    var hi = MIN_INT
+    for e in preds {
+      let (l, h, ok) = g.acc_step(g.f.edges[e].args[pi], s, depth - 1)
+      if !ok {
+        return (0, 0, false)
+      }
+      lo = imin(lo, l)
+      hi = imax(hi, h)
+    }
+    return (lo, hi, true)
+  }
   if depth <= 0 || x.args.len() != 2 || !(x.op is ssa.Op.Add | ssa.Op.Sub) || !g.plain_int(v) {
     return (0, 0, false)
   }
