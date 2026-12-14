@@ -203,22 +203,34 @@ func TestSepcompLLVM(t *testing.T) {
 		if real := os.Getenv("XO_CLANG_CACHED"); real != "" {
 			env = append(env, "XO_CLANG="+real)
 		}
+		// the two builds at once (task #2207: 748 s serial on host 2), each
+		// with its own cache and build directory, so neither can take the
+		// other's result and the comparison is of two independent builds
 		var sums [2]map[string]string
-		for i := range sums {
-			cache := t.TempDir()
-			_, build := buildRunLeak(t, dir, xotool.Options{Backend: xotool.BackendLLVM, Flags: []string{"--phase-times"}, Env: append(append([]string{}, env...), "XO_BACKEND_CACHE_DIR="+cache)})
-			objs, _ := filepath.Glob(filepath.Join(cache, "std", "*.llvm-*", "std.*.o"))
-			if len(objs) == 0 {
-				t.Fatalf("no std objects under %s:\n%s", cache, build.Output)
+		t.Run("builds", func(t *testing.T) {
+			for i := range sums {
+				t.Run(fmt.Sprint(i), func(t *testing.T) {
+					t.Parallel()
+					cache := t.TempDir()
+					_, build := buildRunLeak(t, dir, xotool.Options{Backend: xotool.BackendLLVM, Flags: []string{"--phase-times"}, Env: append(append([]string{}, env...), "XO_BACKEND_CACHE_DIR="+cache, "XO_BUILD_DIR="+t.TempDir())})
+					objs, _ := filepath.Glob(filepath.Join(cache, "std", "*.llvm-*", "std.*.o"))
+					if len(objs) == 0 {
+						t.Fatalf("no std objects under %s:\n%s", cache, build.Output)
+					}
+					m := map[string]string{}
+					for _, o := range objs {
+						rel, _ := filepath.Rel(filepath.Join(cache, "std"), o)
+						m[rel] = elfCodeSum(t, o)
+						if i == 0 {
+							checkStdObjBindings(t, rel, o)
+						}
+					}
+					sums[i] = m
+				})
 			}
-			sums[i] = map[string]string{}
-			for _, o := range objs {
-				rel, _ := filepath.Rel(filepath.Join(cache, "std"), o)
-				sums[i][rel] = elfCodeSum(t, o)
-				if i == 0 {
-					checkStdObjBindings(t, rel, o)
-				}
-			}
+		})
+		if sums[0] == nil || sums[1] == nil {
+			t.Fatal("a build failed (above)")
 		}
 		if len(sums[0]) != len(sums[1]) {
 			t.Fatalf("%d objects in the first build, %d in the second", len(sums[0]), len(sums[1]))

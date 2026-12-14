@@ -136,6 +136,16 @@ TestHTTPBenchServerLog 21 s. So the repo step comes first:
 The saving is measured from xw gates a day after it lands (repo's p50
 and its critical-path share).
 
+Addendum 2026-12-14 (xo-lang-2, task #2207, lead #1391): the llvm step's
+critical path, TestSepcompLLVM, builds std's LLVM objects twice in
+std_objects_reproducible to compare them. The two builds now run
+concurrently, each with its own XO_BACKEND_CACHE_DIR and XO_BUILD_DIR,
+so they share no result and the check still compares two independent
+builds; opt_level stays serial. On host 2 (18 CPUs, alone): the test
+went from 1432 s to 631 s, and the job's peak memory from 3515 MB to
+6666 MB (1.9x), under the 7509 MB slot share offload.sh reports
+(OFFLOAD-MEMPEAK lines in ~/xo-lead/scratch/l2-sep/sep.log and sep2.log).
+
 ## Consequences
 
 - A compiler change no longer runs every arm64 golden: E's gate runs its
