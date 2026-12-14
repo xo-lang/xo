@@ -1863,3 +1863,4 @@ One file per gotcha: symptom, cause, fix or workaround. Mark each as
 - [offload-gate-step-host-pin.md](offload-gate-step-host-pin.md): a gate step needing one host's tools was rerouted and skipped to a pass; fail when missing and pin the hosts
 - [golden-diff-binary-output.md](golden-diff-binary-output.md): Observed 2026-12-14, fixed (#2178): a golden with NUL bytes in its output failed with an empty diff and read as a flake
 - [stdcov-header-regex-dropped-ran-scope.md](stdcov-header-regex-dropped-ran-scope.md): stdcov readHdr stopped at `ran-scope:` (hyphen), so 0807 scoping never applied to a real row; keys may hold - and space since #2190
+- [perf-ratio-depends-on-cpus.md](perf-ratio-depends-on-cpus.md): a perf row's Xo / Go moves with the lease's CPU count and neighbor; perf takes the whole host (task #2251)

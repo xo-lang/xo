@@ -269,6 +269,12 @@ before. The Mac keeps `short`, `arm64`, `llvm`, `cmd` and `corpora-all`
   for the whole host as before (a timing that reports absolute times
   rather than B/A, or one that uses more than half of the CPUs); on a
   lane not in HEAVYD_HALF_LANES `-half` is a whole-lane exclusive.
+  stdproven perf and serverperf rows always ask for the whole host
+  (stdproven-offload.sh sets OFF_TIMING_WHOLE=1; task #2251, 2026-12-14):
+  Xo / Go times two programs, and a half lease moved brotli chunkall
+  from 0.933 to 0.935 (all 28 CPUs) to 1.007 to 1.033 alone on 14 CPUs
+  and 1.032 to 1.068 beside a timing on the other half
+  (gotchas/perf-ratio-depends-on-cpus.md). Last verified: 2026-12-14.
   Evidence: two pinned null --ab runs, one per half, changed each other
   by at most 0.99% with three cache-resident workloads (null7: chacha
   seal and open, netip) and 1.29% with brotli enc11 and a 576 MB triad
