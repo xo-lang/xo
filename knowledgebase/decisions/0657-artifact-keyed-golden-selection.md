@@ -104,6 +104,38 @@ driver. ctier's rotating llvm shards still run every one (each golden in
 exactly one of shards 1 to 4; a rotation is 5 runs, about 60 hours at
 ctier's two runs a day since 2026-12-02).
 
+Addendum 2026-12-14 (xo-lang-2, task #2199, lead #1346 and #1350):
+selective reruns for the repo step. Over 7 days of agent gates (440
+with step times, ctier left out;
+~/xo-lead/notes/xo-lang-2/0657-pick-2026-12-14.md) the golden steps
+were the critical path of 16 gates (llvm 10, every one a GATE-EXTRA
+full suite, its wall llvmpre's tests outside the selection; arm64 6),
+and internal/repotest of 220: 423 minutes that a week, 80 s at the p50
+over the next package. Its slowest tests: TestEvidenceStdModulesResolve
+p50 152 s, TestSeedPlace 86 s, TestHTTPBenchTargets 30 s,
+TestHTTPBenchServerLog 21 s. So the repo step comes first:
+
+- TestSeedPlace, TestHTTPBenchTargets and TestHTTPBenchServerLog join
+  pushq.sh's pq_fast_slow table (#1540), which gate.sh's repo_skip
+  reads: each runs only when the change touches a file it reads
+  (seed-place.sh and its test, which builds its own fixture repository;
+  bench/perf/http/, its script and go.mod/go.sum, Go's version through
+  them; neither uses a built xo: a stub stands for it). Its own _test.go
+  and every shared repotest file run it, as for every table entry;
+  scripts/lead/pushq_fast_skip_test.sh checks that each input runs it
+  and a std, compiler, other script or docs change skips it. The gate
+  prints the skipped tests and why; ctier sets XO_GATE_REPO_ALL=1, so
+  the main tier never skips.
+- TestEvidenceStdModulesResolve is not skipped (its input is the whole
+  std tree and xo's module resolution): it asks xo with `--since=HEAD`
+  instead of `--count=1`, so xo resolves the name while it reads its
+  options and, on a tree with no change, runs no test (152 s to 13 s on
+  the Mac); a canary (std/testing, ambiguous) fails it if that call stops
+  reporting an ambiguous name.
+
+The saving is measured from xw gates a day after it lands (repo's p50
+and its critical-path share).
+
 ## Consequences
 
 - A compiler change no longer runs every arm64 golden: E's gate runs its

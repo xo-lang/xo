@@ -59,8 +59,19 @@ func TestEvidenceStdModulesResolve(t *testing.T) {
 	}
 	sort.Strings(names)
 	var bad []string
+	// --since=HEAD: xo resolves --std-module while it reads its options
+	// (compiler/xo opts.xo resolve_std_module), before any build, and on
+	// a tree with no change since HEAD it then runs no test. With
+	// --count=1 each name ran its module's whole suite: 152 s of a gate's
+	// repo step at the p50 (task #2199). A change in the tree runs the
+	// tests it reaches, which still reports an ambiguous name first.
+	// the canary: a name both std/testing and native/testing claim must
+	// still read as ambiguous through this call, or the check sees nothing
+	if out, _ := exec.Command(xo, "test", "--std-module=testing", "--since=HEAD").CombinedOutput(); !strings.Contains(string(out), "is ambiguous") {
+		t.Fatalf("xo test --std-module=testing --since=HEAD no longer reports the ambiguous name, so this check cannot see one:\n%s", out)
+	}
 	for _, n := range names {
-		out, _ := exec.Command(xo, "test", "--std-module="+n, "--count=1").CombinedOutput()
+		out, _ := exec.Command(xo, "test", "--std-module="+n, "--since=HEAD").CombinedOutput()
 		if strings.Contains(string(out), "is ambiguous") {
 			bad = append(bad, n)
 		}
