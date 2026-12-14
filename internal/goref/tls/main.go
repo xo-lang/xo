@@ -33,6 +33,7 @@ import (
 	"net"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -243,6 +244,145 @@ func answer(hello []byte) string {
 	return summary(c.out.Bytes())
 }
 
+// certFor is cert() for one DNS name (the SNI case).
+func certFor(name string) tls.Certificate {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: name},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames:     []string{name},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		panic(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+}
+
+// splitList reads "-" as empty and a comma list otherwise.
+func splitList(s string) []string {
+	if s == "-" || s == "" {
+		return nil
+	}
+	return strings.Split(s, ",")
+}
+
+// curveIDs maps the test's curve ids (29 X25519, 23 P-256, 24 P-384, 25 P-521).
+func curveIDs(s string) []tls.CurveID {
+	if s == "-" || s == "" {
+		return nil
+	}
+	var out []tls.CurveID
+	for _, p := range strings.Split(s, ",") {
+		switch p {
+		case "29":
+			out = append(out, tls.X25519)
+		case "23":
+			out = append(out, tls.CurveP256)
+		case "24":
+			out = append(out, tls.CurveP384)
+		case "25":
+			out = append(out, tls.CurveP521)
+		}
+	}
+	return out
+}
+
+// negotiate answers the server/client negotiation cases the std/tls inline
+// tables state (task #2209): the same configs on both sides, a real
+// handshake over net.Pipe, Go's negotiated answer or its error text.
+//   alpn <serverprotos|- > <clientprotos|->   -> ok <protocol>
+//   suite <id> <version>                      -> ok <name> | err <text>
+//   curve <servercurves|-> <clientcurves|->   -> ok <CurveID> | err <text>
+//   sni <name>                                -> ok <server name seen>
+func negotiate(spec string) string {
+	f := strings.Fields(spec)
+	if len(f) == 0 {
+		return "err bad spec"
+	}
+	srv := &tls.Config{Certificates: []tls.Certificate{cert()}}
+	cli := &tls.Config{InsecureSkipVerify: true}
+	sni := ""
+	switch f[0] {
+	case "alpn":
+		if len(f) != 3 {
+			return "err bad alpn spec"
+		}
+		srv.NextProtos = splitList(f[1])
+		cli.NextProtos = splitList(f[2])
+	case "suite":
+		if len(f) != 3 {
+			return "err bad suite spec"
+		}
+		id, err := strconv.Atoi(f[1])
+		if err != nil {
+			return "err bad suite"
+		}
+		ver, err := strconv.Atoi(f[2])
+		if err != nil {
+			return "err bad version"
+		}
+		v := uint16(ver)
+		srv.MinVersion, srv.MaxVersion = v, v
+		srv.CipherSuites = []uint16{uint16(id)}
+		cli.MinVersion, cli.MaxVersion = v, v
+		cli.CipherSuites = []uint16{uint16(id)}
+	case "curve":
+		if len(f) != 3 {
+			return "err bad curve spec"
+		}
+		srv.CurvePreferences = curveIDs(f[1])
+		cli.CurvePreferences = curveIDs(f[2])
+	case "sni":
+		if len(f) != 2 {
+			return "err bad sni spec"
+		}
+		cli.ServerName = f[1]
+		srv.GetCertificate = func(h *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			sni = h.ServerName
+			c := certFor(h.ServerName)
+			return &c, nil
+		}
+	default:
+		return "err bad kind"
+	}
+	c1, c2 := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		s := tls.Server(c1, srv)
+		s.Handshake()
+		// close the raw end, not the tls.Conn: Close would write a
+		// close_notify and block on the pipe until the peer reads it
+		c1.Close()
+		close(done)
+	}()
+	c := tls.Client(c2, cli)
+	err := c.Handshake()
+	st := c.ConnectionState()
+	c2.Close()
+	<-done
+	if err != nil {
+		return "err " + err.Error()
+	}
+	switch f[0] {
+	case "alpn":
+		return "ok " + st.NegotiatedProtocol
+	case "suite":
+		return "ok " + tls.CipherSuiteName(st.CipherSuite)
+	case "curve":
+		return "ok " + st.CurveID.String()
+	default:
+		return "ok " + sni
+	}
+}
+
 func main() {
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(nil, 64<<20)
@@ -268,6 +408,8 @@ func main() {
 			ans = answer(b)
 		case "cclass":
 			ans = clientClass(b)
+		case "negotiate":
+			ans = negotiate(string(b))
 		}
 		fmt.Fprintf(w, "%s %s\n", f[0], hex.EncodeToString([]byte(ans)))
 	}
