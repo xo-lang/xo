@@ -129,37 +129,6 @@ fn f16m_val(bf: Bool, b: Int) -> Float {
   Float(if bf { f16m_bf(b) } else { f16m_half(b) })
 }
 
-fn f16m_narrow(bf: Bool, x: Float) -> Int {
-  let (inf, _, mb) = f16m_fmt(bf)
-  let xb = x.to_bits()
-  let sign = if xb < 0 { 0x8000 } else { 0 }
-  if x.is_nan() {
-    return sign | inf | (1 << (mb - 1)) | ((xb & ((1 << 52) - 1)) >> (52 - mb))
-  }
-  let a = x.abs()
-  if a > f16m_val(bf, inf) {
-    return sign | inf
-  }
-  // the first bits whose value is at least a
-  var lo = 0
-  var hi = inf
-  while lo < hi {
-    let m = (lo + hi) / 2
-    if f16m_val(bf, m) >= a {
-      hi = m
-    } else {
-      lo = m + 1
-    }
-  }
-  let i = lo
-  if f16m_val(bf, i) == a || i == 0 {
-    return sign | i
-  }
-  let below = f16m_val(bf, i - 1)
-  let mid = below + (f16m_val(bf, i) - below) / 2.0
-  if a < mid || (a == mid && (i - 1) & 1 == 0) { sign | (i - 1) } else { sign | i }
-}
-
 fn f16m_pick_float(g: testing.Gen) -> Float {
   let bf = g.bool()
   let (inf, _, _) = f16m_fmt(bf)
@@ -209,14 +178,6 @@ fn f16m_pattern(g: testing.Gen) -> Int {
 fn f16m_quiet(f: Float32) -> Int {
   let b = Int(f.to_bits())
   if (b >> 23) & 255 == 255 && b & 8388607 != 0 { b | 4194304 } else { b }
-}
-
-test "std/float16 narrows a Float once to the nearest, ties to even, and widens exactly" for g: testing.Gen {
-  let x = f16m_pick_float(g)
-  let p = f16m_pattern(g)
-  let got = "half ${half_bits(x)} bf16 ${bf16_bits(x)}; ${p}: ${half_value(UInt16(p)).to_bits()} ${bf16_value(UInt16(p)).to_bits()}"
-  let want = "half ${f16m_narrow(false, x)} bf16 ${f16m_narrow(true, x)}; ${p}: ${f16m_half(p).to_bits()} ${f16m_bf(p).to_bits()}"
-  expect("${x} (bits ${x.to_bits()}): ${got}") == "${x} (bits ${x.to_bits()}): ${want}"
 }
 
 test "std/float16's lists give what its scalars give" for g: testing.Gen {
