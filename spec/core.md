@@ -12,7 +12,7 @@ programs for any OS with fast, structured, unambiguous feedback.
 
 ## Changes in 0.62
 
-None yet.
+- 12.2: `--targets=linux/riscv64` with no `--backend` builds with the native riscv64 backend (decision 0645); it was an error naming `--backend=llvm`, which still builds the target.
 
 ## Changes in 0.61
 
@@ -5151,15 +5151,16 @@ directory; `-o NAME` for a windows target with no extension writes
 `NAME.exe`.
 
 `--targets=linux/riscv64`, not part of `all`, builds for 64-bit RISC-V
-Linux (RV64GC, the lp64d ABI) with `--backend=llvm` only (decision 0571);
-naming it with no `--backend` is an error that names `--backend=llvm`,
-reported after the other targets are built (exit status 1).
-It cross links against a riscv64 glibc sysroot (`XO_LINUXSYSROOT`). Fault
+Linux (RV64GC, the lp64d ABI) with the native riscv64 backend by default
+(decision 0645, owner 2026-12-14; decision 0571 had it `--backend=llvm`
+only), which links with Xo's ELF linker as linux/arm64 does;
+`--backend=llvm` builds it too and cross links against a riscv64 glibc
+sysroot (`XO_LINUXSYSROOT`). Fault
 traces, `XO_PROF` and asynchronous preemption work as on linux/arm64
 (decision 0571 stage 2).
 `XO_RISCV64` picks the level, Go's GORISCV64 names (decision 0779):
-`rva20u64`, the default, is RV64GC; `rva22u64` builds for the RVA22U64
-profile (Zba, Zbb and the rest), and such a program checks the CPU
+`rva20u64`, the default, is RV64GC; with `--backend=llvm`, `rva22u64`
+builds for the RVA22U64 profile (Zba, Zbb and the rest), and such a program checks the CPU
 before anything else runs: when the kernel's riscv_hwprobe reports no
 Zba or Zbb it prints `this program was built for XO_RISCV64=rva22u64;
 this CPU lacks Zba or Zbb` and exits with status 2 (a kernel before

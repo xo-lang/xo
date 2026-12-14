@@ -717,12 +717,14 @@ struct Native {
 
 /// The native backend that builds target tg ("" for none): arm64 for
 /// darwin/arm64 and linux/arm64, amd64 for linux, darwin and windows
-/// amd64 (decision 0254), wasm for wasip1/wasm, wasip2/wasm and wasip3/wasm.
+/// amd64 (decision 0254), wasm for wasip1/wasm, wasip2/wasm and wasip3/wasm,
+/// riscv64 for linux/riscv64 (decision 0645, owner 2026-12-14).
 fn target_backend(tg: Str) -> Str {
   match tg {
     "darwin/arm64" | "linux/arm64" | "freebsd/arm64" | "windows/arm64" => "arm64"
     "linux/amd64" | "darwin/amd64" | "windows/amd64" | "freebsd/amd64" => "amd64"
     "wasip1/wasm" | "wasip2/wasm" | "wasip3/wasm" => "wasm"
+    "linux/riscv64" => "riscv64"
     _ => ""
   }
 }
@@ -791,15 +793,7 @@ fn build_by_backend(os: Os, ctx: Ctx, o: Opts, groups: List[(Str, List[Str])]) {
     }
   }
   if !none.is_empty() {
-    // linux/riscv64 builds with the LLVM backend only (decision 0571)
-    let llvm_only = none.filter(fn(t) { t == "linux/riscv64" })
-    let other = none.filter(fn(t) { t != "linux/riscv64" })
-    if !other.is_empty() {
-      os.stdio.eprintln("xo build: no native backend builds ${other.join(", ")}: build it with --backend=llvm (the other targets are built)")
-    }
-    if !llvm_only.is_empty() {
-      os.stdio.eprintln("xo build: no native backend builds ${llvm_only.join(", ")}: build it with --backend=llvm (the other targets are built)")
-    }
+    os.stdio.eprintln("xo build: no native backend builds ${none.join(", ")}: build it with --backend=llvm (the other targets are built)")
     os.proc.exit(1)
   }
 }
@@ -1316,14 +1310,16 @@ fn native_backend(o: Opts) -> Str {
   if !o.targets.is_empty() && o.targets != "all" {
     for p in o.targets.split(",") {
       let parts = p.trim().split("/")
-      if parts.len() == 2 && (parts[1] is "arm64" | "amd64" | "wasm" | "wasm32") {
+      // riscv64: the native riscv64 backend, linux/riscv64 only (decision
+      // 0645, the default since 2026-12-14: xw decision #889)
+      if parts.len() == 2 && (parts[1] is "arm64" | "amd64" | "wasm" | "wasm32" | "riscv64") {
         arch = if parts[1] == "wasm32" { "wasm" } else { parts[1] }
       }
     }
   }
   // wasip1/wasm alone: the wasm backend (it took the host's, and
   // --targets=wasip1/wasm failed naming the arm64 backend)
-  if arch is "arm64" | "amd64" | "wasm" { arch } else { "llvm" }
+  if arch is "arm64" | "amd64" | "wasm" | "riscv64" { arch } else { "llvm" }
 }
 
 /// A native build (arm64, amd64 or llvm, or wasm): check, SSA, passes,

@@ -1,6 +1,9 @@
 # 0645: A native linux/riscv64 backend
 
-Status: Accepted (owner, 2026-12-02, xw #591: native riscv64, after 2
+Status: Accepted; the default backend for linux/riscv64 since 2026-12-14
+(owner, xw decision #889, after stage 3 and the native against LLVM
+numbers in bench/results/riscv64-native-vs-llvm-2026-12-14.md).
+Was: Accepted (owner, 2026-12-02, xw #591: native riscv64, after 2
 LLVM tasks, aligned rt.mem_load and the RVA22U64 ADR; recorded by Xo
 Lang 1 through the lead). Was: Proposed (Xo Lang 1, 2026-12-02, task #643: the evidence and a
 recommendation are under Evidence; the owner decides). Was: On hold
@@ -500,4 +503,12 @@ the stage 1 encoder and the branch stay for later.
   bbbd52746819e4f8 at 6426766007). It found two bugs, fixed in 35d9b65ca6
   (xo test ran no riscv64 binary) and 6426766007 (cmn before fcsel).
   bench/results/riscv64-native-stage3-2026-12-14.md. The default switch
-  (stage 4) waits for the owner (xw decision #883).
+  (Plan step 3's last item) waits for the owner (xw decision #883).
+- Default (owner, 2026-12-14, xw decision #889; task #2180): linux/riscv64
+  with no `--backend` builds with the native backend; `--backend=llvm`
+  stays. Before it: native/LLVM geometric means of build seconds 0.192,
+  .text bytes 1.390, qemu instruction counts 0.942 over 70 workloads
+  (bench/results/riscv64-native-vs-llvm-2026-12-14.md). Follow-ups: the
+  atomic cas (1.60), fault defer (1.42) and text float_fmt (1.38)
+  instruction gaps and the .text size. XO_RISCV64=rva22u64 still builds
+  RV64GC code with the native backend (Plan 2: Zba and Zbb not emitted).

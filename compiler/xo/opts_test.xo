@@ -180,3 +180,12 @@ test "xo test of the std directory itself names --std-module, not a fault" {
   expect(std_path_why(root, "/x/stdx", "stdx")) == ""
   expect(std_path_why(root, "/y/app", "app")) == ""
 }
+
+test "linux/riscv64 builds with the native riscv64 backend by default (decision 0645, owner 2026-12-14)" {
+  expect(target_backend("linux/riscv64")) == "riscv64"
+  expect(native_backend(Opts{cmd: "test", targets: "linux/riscv64"})) == "riscv64"
+  expect(backend_groups(["linux/arm64", "linux/riscv64"]).len()) == 2
+  // the other targets keep theirs
+  expect(target_backend("linux/arm64")) == "arm64"
+  expect(target_backend("windows/riscv64")) == ""
+}

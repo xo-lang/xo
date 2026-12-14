@@ -179,7 +179,8 @@ lists the rest.
 - Native targets (spec 12.1): darwin, linux and windows on arm64 and
   amd64, and freebsd arm64 and amd64 (0573), each with its native
   backend by default (windows/arm64 since 0569, 2026-11-09);
-  linux/riscv64 through `--backend=llvm` only (0571). Release archives:
+  linux/riscv64 with the native riscv64 backend by default since
+  2026-12-14 (0645; `--backend=llvm` builds it too). Release archives:
   darwin and linux (arm64, amd64) and windows/amd64; windows/arm64 joins in 0.52 (owner,
   2026-11-15). `xo build --lib=shared|static` builds a C library or a
   Windows DLL with its import library (0574); with `--targets=wasip1/wasm`
