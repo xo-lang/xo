@@ -86,6 +86,16 @@ func unicodeTable(name string) (*unicode.RangeTable, int) {
 			}
 		}
 	}
+	// Go 1.27's aliases.scripts: a script by its canonical name, so \p{Old_Italic}
+	// is Old_Italic. Go 1.25/1.26 refused the 45 scripts with an underscore
+	// (task #871), and std/uniclass follows 1.27, so without this the program
+	// answered "err" for names std/uniclass resolves: the same way the
+	// CategoryAliases branch above was needed for \p{Cntrl}.
+	for script := range unicode.Scripts {
+		if canonicalName(script) == name {
+			return unicode.Scripts[script], +1
+		}
+	}
 	return nil, 0
 }
 
