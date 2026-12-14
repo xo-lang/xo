@@ -24,3 +24,17 @@ The 45 Unicode scripts with an underscore in the name (`Old_Italic`,
 `Linear_B`, ...) were missed by the name lookup, which drops underscores
 before comparing, so regexp refused `\p{Old_Italic}` in every spelling.
 std/uniclass now finds a script by its canonical name, as Go 1.27 does.
+
+- Kind: fix
+- Commit: this push
+- Found by: #2203, from the #2181 oracle audit
+- Go reference: Go 1.27 regexp/syntax unicodeTable (aliases.scripts)
+- Test: std/uniclass "std/uniclass answers as Go's regexp class tables (reference internal/goref/uniclass)"
+- Timing: none
+
+Class names follow Go 1.27's regexp/syntax (aliases.scripts), which
+resolves the 45 scripts with an underscore by canonical name. Go 1.26
+rejects 46 of the names std/uniclass resolves (the 45 scripts plus
+SignWriting), so the reference program resolves a script by canonical
+name too: comparing against a 1.26 spelling would report Xo as inventing
+names Go accepts.
