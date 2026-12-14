@@ -160,6 +160,15 @@ lane's `-max`) says why in its report.
   owner's publish.sh), with the gate's xo copied in; a test that reads
   scripts/lead/ fails in the private gate instead of first in public CI
   (#1813). Last verified: 2026-12-08.
+- Mac step (task #2164, gate step `darwin`, gate-needs.txt for
+  std/native/llrt, std/native/rt*.xo, sys_darwin, compiler/macho and
+  compiler/xo/stdcache.xo or sepenv.xo; about 1 minute):
+  `HEAVY_CLASS=gate heavy.sh NAME bash WT/scripts/gatelib/darwin-step.sh WT`
+  on the Mac (a darwin xobuild of the tree, a near build smoke against the
+  merge base's std in private caches, cmd/xo's darwin memory tests from
+  scripts/lead/darwin-cmd-tests.txt), then `PUSHQ_RAN_HAND="darwin: NAME"`.
+  A gate on a linux host prints a note and does not name it (#2161 and
+  #2163 passed every linux gate). Last verified: 2026-12-14.
 - Platform-port class guard (task #362, gate step `targetbr`, gate-needs.txt
   for std/native and std/llrt changes; about 15 s). internal/repotest
   `TestTargetBranchesExercised`: each branch of a reached std/native

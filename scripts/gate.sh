@@ -2453,6 +2453,28 @@ prove_tracebacks() {
 # TestWasmNativeOnlyGuarded with the target branch sweep (every golden's
 # `xo dev edges --own` per lane target, XO_STDCOV_JOBS at once; about 15 s
 # with 8 jobs on the Mac, 2026-12-01)
+# darwin (task #2164): scripts/gatelib/darwin-step.sh on the Mac (xobuild,
+# the near build smoke against the base's std, cmd/xo's darwin memory
+# tests). On a linux host it is not run and not named in PUSHQ_RAN, so
+# pushq asks for it: run the script on the Mac under heavy.sh and name it
+# with PUSHQ_RAN_HAND="darwin: JOB" (#2161 and #2163 passed every linux
+# gate)
+prove_darwin() {
+  if [ "$(uname -s)" != Darwin ]; then
+    echo "darwin: not run on this $(uname -s) host: on the Mac, HEAVY_CLASS=gate heavy.sh NAME bash WORKTREE/scripts/gatelib/darwin-step.sh WORKTREE, then PUSHQ_RAN_HAND=\"darwin: NAME\""
+    return 0
+  fi
+  local f0=$failed
+  failed=0
+  if bash scripts/gatelib/darwin-step.sh "$PWD" "${XO_GATE_BASE:-$(git merge-base HEAD origin/main)}" > "$logs/darwin.txt" 2>&1; then
+    echo "darwin: pass ($(tail -1 "$logs/darwin.txt"))"
+    ran="$ran darwin"
+  else
+    failed=1
+    echo "darwin: FAIL ($logs/darwin.txt: $(tail -1 "$logs/darwin.txt"))"
+  fi
+  [ "$f0" = 1 ] && failed=1
+}
 prove_targetbr() {
   local f0=$failed
   failed=0
