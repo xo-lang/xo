@@ -1,9 +1,9 @@
 kind: gotests
 module: httpproxy
 result: pass
-commit: f36f47004
-source: b2a6d19f0707ff3b71bc2e40d1958873cac0946a9521e772c01a8cb4d40cb898
-date: 2026-12-12
+commit: 354242864
+source: efb1ebdf386ca8fa17d9f7ecc8d801ce08be72db5568a356157ec60a93de9845
+date: 2026-12-14
 host: darwin/arm64
 command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "darwin/arm64" httpproxy
 measure: 79 cases from 3 tables of Go's tests (go1.26.11, golang.org/x/net v0.62.0), 2 backends (arm64,llvm), 0 mismatches with Go, 1 element skipped (inputs not literals)
