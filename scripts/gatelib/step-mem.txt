@@ -1,0 +1,28 @@
+# scripts/gatelib/step-mem.txt: each concurrent gate job's expected resident
+# peak in MB ("KEY MB"), which gate.sh's job() admits against the lease's
+# memory share (LEASE_PEAK_MB, or XO_GATE_MEM_MB; task #2233). A job not
+# listed counts XO_GATE_MEM_DEFAULT_MB (2000). A job larger than the share
+# still runs, alone.
+#
+# Sources (2026-12-14, host 2, linux/arm64): the serial measurement gate
+# l2-2233b-5e5b9f70fb (XO_GATE_JOBS=1, each step's process tree sampled
+# every 5 s), rounded up by about 10%; the steps it did not run take the
+# 7 day maximum of `xw gates` step peaks. Remeasure with XO_GATE_JOBS=1
+# when a step's peak moves (its "(peak)" row in times.tsv).
+codegen 1600
+wasm 4700
+stdobj 3500
+cross 2500
+targetbr 1800
+pubtree 1100
+stdfast 1000
+clihelp 100
+after 100
+sepcomp 4200
+riscv64 2600
+short 10700
+corpora-all 13200
+cmd 14200
+arm64 14200
+devllvm 17300
+llvm 27500

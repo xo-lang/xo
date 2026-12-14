@@ -2731,22 +2731,81 @@ prove_stdfast() {
 # background once fewer than gjobs jobs run, with its output buffered in
 # $logs/.job-KEY.out and printed when it ends; its failed and ran go to
 # files that pool_wait folds in, in the order the jobs started.
-jobkeys="" jobpids=""
+jobkeys="" jobpids="" jobneeds=""
 job() {
-  local k=$1; shift
+  local k=$1 need; shift
+  need=$(job_mem "$k")
   ff_check
-  while [ "$ff" = 0 ] && [ "$(jobs -pr | wc -l)" -ge "$gjobs" ]; do sleep 2; ff_check; done
+  job_fits "$need"
+  if [ $? = 2 ] && [ "$ff" = 0 ]; then
+    echo "gate.sh: $k waits for memory: its $need MB beside the running jobs' would pass $gmem MB (task #2233)"
+  fi
+  while [ "$ff" = 0 ] && ! job_fits "$need"; do sleep 2; ff_check; done
   if [ "$ff" = 1 ]; then ff_skipped="$ff_skipped $k"; return 0; fi
   rm -f "$logs/.job-$k".*
   (
-    failed=0 ran="" t1=$(date +%s)
+    failed=0 ran="" t1=$(date +%s) pk=""
+    # the job's own peak (task #2233), but for a named step, which
+    # run_step samples itself
+    if [ "${XO_GATE_PEAK:-1}" != 0 ] && [ "$1" != run_step ]; then
+      rm -f "$logs/peak-$k.mb"
+      step_peak "$logs/peak-$k.mb" &
+      pk=$!
+    fi
     "$@" >"$logs/.job-$k.out" 2>&1
     echo "$failed" >"$logs/.job-$k.failed"
     echo "$ran" >"$logs/.job-$k.ran"
+    if [ -n "$pk" ]; then
+      kill "$pk" 2>/dev/null
+      wait "$pk" 2>/dev/null
+      mb=$(cat "$logs/peak-$k.mb" 2>/dev/null)
+      if [ -n "$mb" ]; then
+        printf '%s\t(peak)\t%s\tmem\n' "$k" "$mb" >>"$logs/times.tsv"
+        echo "gate.sh: $k peak $mb MB resident (its process tree, ${XO_GATE_PEAK_S:-5} s samples)" >>"$logs/.job-$k.out"
+      fi
+    fi
     cat "$logs/.job-$k.out"
     echo "gate.sh: $k done in $(($(date +%s) - t1)) s"
   ) &
-  jobkeys="$jobkeys $k" jobpids="$jobpids $k:$!"
+  jobkeys="$jobkeys $k" jobpids="$jobpids $k:$!" jobneeds="$jobneeds $k:$need"
+}
+# The memory the concurrent jobs may take together (task #2233: on
+# 2026-12-14 three ordinary gates went over host 2's 7509 MB lease share,
+# alerts 617889, 618617 and 618810, each from 3 steps at once): MB,
+# XO_GATE_MEM_MB, else the lease's share offload.sh gives the job
+# (LEASE_PEAK_MB), else none (0: only XO_GATE_JOBS counts, as before).
+gmem=${XO_GATE_MEM_MB:-${LEASE_PEAK_MB:-0}}
+case $gmem in '' | *[!0-9]*) gmem=0 ;; esac
+# job_mem KEY: the MB a job of KEY is expected to take at its peak:
+# scripts/gatelib/step-mem.txt's measured line for KEY ("KEY MB", the
+# largest peak seen, rounded up; XO_GATE_MEM_TABLE names another file),
+# else XO_GATE_MEM_DEFAULT_MB (2000)
+job_mem() {
+  local mb
+  mb=$(awk -v k="$1" '$1 == k { print $2; exit }' "${XO_GATE_MEM_TABLE:-$(dirname "$0")/gatelib/step-mem.txt}" 2>/dev/null)
+  case $mb in '' | *[!0-9]*) mb=${XO_GATE_MEM_DEFAULT_MB:-2000} ;; esac
+  echo "$mb"
+}
+# job_fits NEED: whether one more job may start (0): fewer than
+# XO_GATE_JOBS run (else 1), and with a memory budget (gmem) the running
+# jobs' expected MB plus NEED fit in it (else 2); a job always starts when
+# none runs, so a step larger than the budget still runs, alone
+job_fits() {
+  local n=0 used=0 kp k
+  for kp in $jobpids; do
+    kill -0 "${kp#*:}" 2>/dev/null || continue
+    k=${kp%%:*}
+    n=$((n + 1))
+    used=$((used + $(job_need "$k")))
+  done
+  [ "$n" -lt "$gjobs" ] || return 1
+  [ "$gmem" -gt 0 ] && [ "$n" -gt 0 ] && [ $((used + $1)) -gt "$gmem" ] && return 2
+  return 0
+}
+job_need() {
+  local kn
+  for kn in $jobneeds; do [ "${kn%%:*}" = "$1" ] && { echo "${kn#*:}"; return; }; done
+  echo 0
 }
 # ff_check: with fail fast on, once a job has ended failed (or a check of
 # this shell, such as repo, failed), every job still running is stopped
@@ -2849,7 +2908,7 @@ pool_wait() {
     ran="$ran $(cat "$logs/.job-$k.ran" 2>/dev/null)"
     rm -f "$logs/.job-$k".*
   done
-  jobkeys="" jobpids=""
+  jobkeys="" jobpids="" jobneeds=""
 }
 corpora_group() { # corpora then corpora-all, as named: one job (shared logs)
   local s
@@ -2859,7 +2918,7 @@ corpora_group() { # corpora then corpora-all, as named: one job (shared logs)
 }
 tsteps=$(date +%s)
 if [ "$conc" = 1 ]; then
-  echo "gate.sh: concurrent, at most $gjobs jobs:$steps"
+  echo "gate.sh: concurrent, at most $gjobs jobs$([ "$gmem" -gt 0 ] && echo " and $gmem MB of their measured peaks (scripts/gatelib/step-mem.txt)"):$steps"
   cg=0
   for step in $steps; do
     case $step in
