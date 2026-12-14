@@ -1307,8 +1307,14 @@ lane through stdproven-offload.sh. Its state
 and each module's next seed (`-from`), so runs resume and never repeat
 seeds; the evidence is not committed. A fuzz failure files a bug task
 for the lead with the test, seed, host and commit; a run that breaks
-another way keeps the module's seed. fuzzrot_test.sh checks the order,
-the host turn, the seeds and the task. Last verified: 2026-12-01.
+another way keeps the module's seed. Between runs (and before a failed
+seed's rerun) the worktree loses every file a run left under std,
+compiler, internal/stdtest and scripts/stdproven, the paths
+stdproven-offload.sh wants committed: a failing case's corpus file
+(std/testdata/fuzz) stopped the rerun and the later modules at "commit
+first" until task #2156. fuzzrot_test.sh checks the order, the host
+turn, the seeds, the task and (on a real git origin) that cleanup.
+Last verified: 2026-12-13.
 
 The scheduled race and long test rotation (ADR 0774 item 2, task #1108,
 xw schedule jobs `racelong` and `racelong-amd64`):
