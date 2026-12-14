@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+alloc of 256 MiB committed under 32 MiB: true
+after fill, at least 200 MiB more: true
+len 268435456, last byte 1
+--- stderr

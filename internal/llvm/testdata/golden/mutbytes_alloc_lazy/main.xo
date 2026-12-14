@@ -1,0 +1,18 @@
+// Decision 0821: MutBytes.alloc of a large window leaves its pages
+// uncommitted until they are touched (a block from a new mapping is zero
+// already, heapos.fresh): guest RAM a VM maps need not be resident up
+// front. The peak resident set barely moves at the alloc and grows by the
+// window once fill touches every page.
+
+fn mib(x: Int) -> Int { x / (1024 * 1024) }
+
+fn main(os: Os) {
+  let n = 256 * 1024 * 1024
+  let r0 = os.proc.usage().max_rss
+  let b = MutBytes.alloc(n)
+  let r1 = os.proc.usage().max_rss
+  os.stdio.println("alloc of ${mib(n)} MiB committed under 32 MiB: ${mib(r1 - r0) < 32}")
+  b.fill(1)
+  os.stdio.println("after fill, at least 200 MiB more: ${mib(os.proc.usage().max_rss - r0) >= 200}")
+  os.stdio.println("len ${b.len()}, last byte ${b.load_relaxed_u8(n - 1)}")
+}

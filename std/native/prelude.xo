@@ -5413,9 +5413,13 @@ fn mutbytes_slice(b: MutBytes, at: Int, n: Int) -> MutBytes {
   MutBytes{p: b.p + at, n: n, o: b.o}
 }
 
-/// Decision 0821: n zero bytes Xo owns, as a window; page aligned from
-/// 4096 bytes up (a block of n + 4095 bytes, the window at its first page
-/// boundary). Under 4 GiB, as the Bytes that holds it.
+/// Decision 0821: n zero bytes Xo owns, as a window; aligned to the
+/// host's page (heapos.host_page: 16 KiB on darwin/arm64, what hv_vm_map
+/// needs) from 4096 bytes up (a block of n + page - 1 bytes, the window at
+/// its first page boundary). Under 4 GiB, as the Bytes that holds it. A
+/// block from a new mapping is zero already and is not written (its pages
+/// stay uncommitted until touched: guest RAM, heapos.fresh); a reused one
+/// is zeroed.
 fn mutbytes_alloc(n: Int) -> MutBytes {
   if n < 0 {
     view_fault("MutBytes.alloc of the negative length ${n}")
@@ -5424,11 +5428,14 @@ fn mutbytes_alloc(n: Int) -> MutBytes {
     mutbytes_wasm("alloc")
     return MutBytes{p: 0, n: 0, o: raw.bytes_buf(0)}
   }
-  let pad = if n >= 4096 { 4095 } else { 0 }
+  let pg = heapos.host_page()
+  let pad = if n >= 4096 { pg - 1 } else { 0 }
+  heapos.fresh_reset()
   let b = raw.bytes_buf(n + pad)
+  let fresh = heapos.fresh(rt.obj_addr(b))
   let a = raw.bytes_addr(b)
-  let p = if pad > 0 { (a + 4095) & -4096 } else { a }
-  if n > 0 {
+  let p = if pad > 0 { (a + pg - 1) & (0 - pg) } else { a }
+  if n > 0 && !fresh {
     rt.mem_set(p, 0, n)
   }
   MutBytes{p: p, n: n, o: b}

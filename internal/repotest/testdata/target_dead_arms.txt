@@ -11,4 +11,4 @@ windows/amd64 18
 windows/arm64 30
 freebsd/amd64 18
 freebsd/arm64 17
-wasi/wasm32 127
+wasi/wasm32 128

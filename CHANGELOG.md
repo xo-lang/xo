@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Changed (prelude, decision 0821): `MutBytes.alloc` aligns a window of 4096 bytes or more to the host's page (16 KiB on darwin/arm64, as `hv_vm_map` needs; it was 4 KiB) and no longer writes zeros over memory fresh from the system, so a large window's pages are committed only when touched (256 MiB allocated: under 32 MiB resident until filled). Still under 4 GiB per window.
 - New (std/term, decision 0822 stage 2, task #2231): `Screen`, a cell buffer (`new_screen`, `put`, `fill`, `clear`, `resize`, `set_cursor`) whose `render(level)` returns the bytes that redraw only the cells that changed since the last render, wide clusters taking two cells.
 - New (std/term, decision 0822 stage 2, task #2231): screen sequences (`move_to`, `move`, `clear_screen`, `clear_line`, `clear_to_end`, `alt_screen`, `cursor_visible`, `scroll_region`), `Color`, `Style` and `Style.sgr(level)` with downgrade to what the terminal shows, `color_level(out, env)` (NO_COLOR keeps attributes, FORCE_COLOR levels, COLORTERM, -256color), and `Painter.fg`, `bg` and `style`.
 - New (std/prelude, decision 0822 stage 2, task #2231): `Stdio.screen_mode(alt, cursor)` enters or leaves the alternate screen and hides or shows the cursor, and the runtime puts back the main screen and the cursor on every way out (exit, fault, crash, SIGTERM), as it restores raw input; on Windows it turns on the console's VT output.

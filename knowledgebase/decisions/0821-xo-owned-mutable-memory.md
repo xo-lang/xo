@@ -103,9 +103,15 @@ runtime counts it, so `slice` and drop need no code of their own), a
 `NumBuf`'s storage moves in as it is, and the C binding gives a
 `MutBytes` result an empty one (compiler/ssa json.xo c_result_field).
 A block is the heap's like any `Bytes` (its big blocks are mapped and
-unmapped by the heap), page aligned from 4096 bytes (n + 4095 bytes,
-the window at the first page boundary), and under 4 GiB, a `Bytes`'s
-bound; guest RAM, larger, stays a C window.
+unmapped by the heap), aligned from 4096 bytes up to the host's page
+(16 KiB on darwin/arm64, what `hv_vm_map` takes; Linux's from the
+auxiliary vector; n + page - 1 bytes, the window at the first page
+boundary), and under 4 GiB, a `Bytes`'s bound. A block from a new
+mapping is zero already and is not written, so its pages are committed
+only when touched (heapos.fresh; a reused block is zeroed). Guest RAM
+is then `MutBytes.alloc` too, in regions under 4 GiB each mapped with
+`hv_vm_map`, so `with_bytes` reads it with no copy (owner, lead #1654
+and #1656, 2026-12-14; it was a C window, which no `Bytes` can view).
 There is no way back to a `NumBuf`: once other code may hold the
 window, Xo cannot assume it is the only writer.
 
@@ -293,6 +299,22 @@ arena and a range test on every drop and slice, C windows included.
 
 Outcome: the 3-word MutBytes stands, as decision #895 said for this
 case.
+
+## Condition 1: with_bytes over std hashing and compression (owner, xw decision #891)
+
+Survey: ds-2's notes/ds-2/2228-with-bytes-survey.md (task #2228). Every
+std hash and checksum (one-shot and streaming), one-shot and streaming
+compression, and file, stdio, socket, buffer, archive and gRPC writes
+take a concrete `Bytes` parameter the escape rule sees through, so a
+borrowed `Bytes` passes. Two uses the rule rejects: std/http's streamed
+body coding (`BodyWriter.write` calls the coder through a function
+value) and a stream cipher called through the `KeyStream` interface.
+The choice (decision #891 left it to the build, lead #1642): fix the
+API, keep the rule. Crypto needs no new API (`Ctr.xor` and
+`BlockCtr.xor` are concrete; a borrowed `Bytes` calls the concrete
+type); std/http gets a concrete coder path (gzip, deflate, brotli) that
+`BodyWriter.write` calls directly, the function form kept for custom
+coders, built with step 3 so its tests run against the rule.
 
 ## Build order (once the owner approves)
 

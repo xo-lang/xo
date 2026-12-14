@@ -5204,3 +5204,27 @@ test "go net: the host's interfaces include an up loopback with an address" uses
   }
   expect(lo) == true
 }
+
+// Decision 0821: MutBytes.alloc aligns a window of 4096 bytes or more to
+// the host's page (16 KiB on darwin/arm64, what hv_vm_map needs), and a
+// block it does not zero (heapos.fresh: from a new mapping) still reads
+// zero; a reused large block, dirty, is zeroed.
+test "MutBytes.alloc: host page aligned, zero when reused" {
+  let pg = heapos.host_page()
+  expect(pg >= 4096 && (pg & (pg - 1)) == 0) == true
+  for n in [4096, 5000, 70000, 1 << 20, (1 << 20) + 3] {
+    let b = mutbytes_alloc(n)
+    expect(b.p % pg) == 0
+    expect(mutbytes_is_zero(b)) == true
+    mutbytes_fill(b, 171)
+  }
+  for round in 0..4 {
+    let d = mutbytes_alloc(300000 + round)
+    mutbytes_fill(d, 255)
+    let z = mutbytes_alloc(300000 + round)
+    expect(mutbytes_is_zero(z)) == true
+    expect(z.p % pg) == 0
+  }
+  let s = mutbytes_alloc(100)
+  expect(mutbytes_is_zero(s) && s.n == 100) == true
+}

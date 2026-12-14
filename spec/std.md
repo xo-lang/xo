@@ -483,6 +483,10 @@ bytes that Xo owns behind a window, and `NumBuf[UInt8].into_mut_bytes()`
 a buffer's memory, without a copy (there is no way back to a `NumBuf`).
 The memory lives while any window over it does (a `slice` keeps it)
 and is freed with the last; a C window owns nothing, as before.
+`alloc` aligns a window of 4096 bytes or more to the host's page (16
+KiB on darwin/arm64), is under 4 GiB (a `Bytes`'s bound: larger memory
+is several windows), and leaves memory fresh from the system
+uncommitted until it is touched.
 `b.to_bytes()` copies the window out and `b.is_zero()` tests it, both
 with plain accesses like 0819's copies: memory another thread writes
 meanwhile gives some mix of old and new bytes, never a fault. On wasm

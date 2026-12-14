@@ -1,5 +1,22 @@
 # prelude changes
 
+## 2026-12-14: behavior: MutBytes.alloc aligns to the host page and commits pages when touched (decision 0821)
+
+- Kind: behavior
+- Commit: this commit
+- Found by: visor's guest RAM (lead #1654, xo-ai-1's audit): hv_vm_map
+  needs 16 KiB pages on Apple silicon, and alloc zeroed every byte, which
+  would commit all of a VM's RAM at once
+- Go reference: none (Go's mmap callers get lazily zeroed pages)
+- Change: a window of 4096 bytes or more is aligned to heapos.host_page
+  (16 KiB on darwin/arm64, Linux's AT_PAGESZ, else 4 KiB); a block from a
+  new mapping (heapos.fresh) is not written; a reused one is zeroed
+- Measured: 256 MiB alloc under 32 MiB resident until filled (golden
+  mutbytes_alloc_lazy; with the old alloc it committed the window)
+- Test: llvm golden mutbytes_alloc_lazy; prelude_test "MutBytes.alloc:
+  host page aligned, zero when reused"
+- Shipped in: not yet released
+
 ## 2026-12-14: feature: Stdio.screen_mode, the alternate screen and the cursor restored on every way out (decision 0822 stage 2, task #2231)
 
 - Kind: feature

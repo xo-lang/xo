@@ -3377,6 +3377,21 @@ fn fresh_mark(v: Int) {
   }
 }
 
+/// The host's page size: Linux's from the auxiliary vector (4, 16 or 64
+/// KiB on arm64), 16 KiB on darwin/arm64 (Apple silicon, what
+/// hv_vm_map and mmap round to), else 4 KiB (decision 0821: MutBytes.alloc
+/// aligns its window to it).
+pub fn host_page() -> Int {
+  match target.os {
+    TargetOs.Linux => {
+      let p = linux.auxval(linux.AT_PAGESZ)
+      if p > 0 { p } else { 4096 }
+    }
+    TargetOs.Darwin => if target.arch == TargetArch.Arm64 { 16384 } else { 4096 }
+    _ => 4096
+  }
+}
+
 /// Clears this thread's fresh mark: a caller that zeroes a block it is
 /// about to allocate calls it first, so the mark it reads after is the
 /// allocation's own (a block not from large_room leaves it 0).

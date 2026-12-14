@@ -2006,7 +2006,9 @@ fn (b: MutBytes) copy_from(src: Bytes) -> Int
 fn (b: MutBytes) fill(v: Int)
 /// n zero bytes that Xo owns, as a window (decision 0821): the memory
 /// lives while any window over it does (a slice keeps it) and is freed
-/// with the last. Page aligned from 4096 bytes up; under 4 GiB.
+/// with the last. From 4096 bytes up aligned to the host's page (16 KiB
+/// on darwin/arm64); under 4 GiB; memory fresh from the system is
+/// committed only when touched.
 fn (static: MutBytes) alloc(n: Int) -> MutBytes
 /// One copy of the window's bytes (decision 0821). Plain accesses, not
 /// atomic: memory another thread writes meanwhile gives some mix of old
