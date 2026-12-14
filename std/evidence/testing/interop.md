@@ -1,12 +1,12 @@
 kind: interop
 module: testing
 result: pass
-commit: 5357dd240
-source: f4b9a5ba4209cce2a1fbe88ad36d023cca67346f57150825268d82f57f6a2417
-date: 2026-12-13
+commit: 7cf1d245d
+source: 8d61a8f543b452a845a475faeeffce141a5f775e1ee7b10c70ae766df1314a08
+date: 2026-12-14
 host: linux/arm64 host 4
 command: go run ./scripts/stdproven interop -host "linux/arm64 host 4" testing
-measure: Go's net/http ServeMux go1.26.11 through internal/goref: 20,000 generated cases of each of 1 reference properties (FakeNet picks the pattern net/http's ServeMux picks, with its wildcards (task #1539)), every answer matched, 6s
+measure: Go's net/http ServeMux go1.26.11 through internal/goref: 20,000 generated cases of each of 1 reference properties (FakeNet picks the pattern net/http's ServeMux picks, with its wildcards (task #1539)), every answer matched, 11s
 
 Interop evidence (decision 0769): std/evidence/testing/interop/run.sh, the last 40 lines of its output.
 
