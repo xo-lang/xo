@@ -1664,6 +1664,29 @@ for the 24 h measure: `~/xo-lead/notes/xo-lang-2/l2-1979-baseline-jobs-20261211-
 (`xw jobs --since 24h`: pass2 46%, pass3 53%, pass4 70% of lease time
 waiting). Last verified: 2026-12-11.
 
+## A memory lease on a Mac lane counts the Docker VM's growth (task #2252, 2026-12-14)
+
+The 55% free a memory lease on a Mac lane (hosts 3 and 4, containers in
+Docker's VM) waited for (task #1159) was unreachable while the VM was
+grown: memory_pressure's free percentage is about 100 less wired and
+compressor pages, and the VM's guest never hands freed memory back, so its
+footprint (56 GB on 2026-12-14, limit 54.8 GB; host 4 capped at 24 GB,
+host 3 at 31 GB) stays counted as used. The Mac sat at 43 to 49% free
+and rvcmp-s4096 and prof2 waited 5h53m and 5h09m (7 days: pass4 leases
+waited 259h52m over 319 leases, pass3 216h45m over 743).
+
+A job in a container can add to the Mac only what the VM can still grow:
+its limit (docker info's MemTotal) less its footprint (top's MEM for the
+one com.apple.Virtualization.VirtualMachine process), read at most once a
+minute (probe.go VMGrowMB). With that known, a memory lease starts when
+the free percent less the growth (as a percent of the Mac) reaches 35
+(MacMemLeaseVMBar, HEAVY_MAC_MEM_LEASE_VM_BAR): a grown VM starts at 43%,
+a fresh VM that can still take 50 GB waits; unknown (no Docker, two VM
+processes) keeps the 55% rule. The swap and pressure refusals stay the
+backstop (admission_test.go TestMemLeaseVMGrowth). #1159's SIGKILLs were
+inside the guest, which the Mac's free percent does not measure. Last
+verified: 2026-12-14.
+
 ## An urgent lease keeps its lane at once (task #1763, 2026-12-08)
 
 On 2026-12-08 the 0.60.0 candidate ctier's llvm-0 memory lease waited
