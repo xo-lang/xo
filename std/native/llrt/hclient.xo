@@ -1557,6 +1557,138 @@ fn idle_ok(c: Int) -> Bool {
   quiet
 }
 
+/// Whether the idle HTTP/2 connection at c (a ccon) is closed, checked
+/// before a request takes it, as Go's background read loop marks a
+/// connection whose peer closed it unusable (errClientConnUnusable: the
+/// request goes on a new connection with its body not yet read). A plain
+/// connection's waiting bytes are read into its buffer first (idle_drain):
+/// the peer's frames while idle (the trailers of a stream the client
+/// already ended) may come before its end (tasks #2262, #2269). Frames
+/// kept are handled by the next request (ADR 0803).
+fn idle_closed(c: Int) -> Bool {
+  if rt.mem_load(c, C_EOF, 4) != 0 {
+    return true
+  }
+  if target.arch == TargetArch.Wasm32 {
+    // no non-consuming check there: the request finds out
+    return false
+  }
+  if ld(c, C_TLS) == 0 {
+    return idle_drain(c)
+  }
+  if ld(c, C_N) != ld(c, C_OFF) {
+    return false
+  }
+  // TLS: the record layer's bytes cannot be read into the plain buffer
+  // here; the end of the stream with nothing before it is a close
+  if fxrec.replaying() {
+    return fxrec.r_int(fxrec.next("hc.closed", "", "")) != 0
+  }
+  let t = rt.heap_large(8) - 8
+  let r = sock.recv(rt.mem_load(c, C_FD, 4), t, 1, MSG_PEEK)
+  rt.heap_release(t)
+  let closed = r == 0 || (r < 0 && !would_block(r))
+  if fxrec.keeping() {
+    fxrec.add("hc.closed", "", if closed { "1" } else { "0" }, "")
+  }
+  closed
+}
+
+/// The most idle_drain reads from an idle connection (a peer that keeps
+/// sending is not drained forever: the next request reads the rest).
+const IDLE_DRAIN_MAX = 1048576
+
+/// idle_closed of a plain connection: the bytes waiting on its socket
+/// read into its buffer without waiting, and whether the end of the
+/// stream (or a failure) came with them. Recorded as `hc.drain` (the
+/// bytes, and st 1 when closed).
+fn idle_drain(c: Int) -> Bool {
+  if fxrec.replaying() {
+    let r = fxrec.next("hc.drain", "", "")
+    let b = fxrec.r_read(r)
+    if b.len() > 0 {
+      buf_room(c, b.len())
+      let n = ld(c, C_N)
+      rt.mem_copy(ld(c, C_BUF) + n, raw.bytes_addr(b), b.len())
+      raw.alive(b)
+      st(c, C_N, n + b.len())
+    }
+    let closed = fxrec.r_read_st(r) != 0
+    if closed {
+      rt.mem_store(c, C_EOF, 1, 4)
+    }
+    return closed
+  }
+  let keep = fxrec.keeping()
+  var kept = ""
+  var closed = false
+  if (rt.mem_load(c, C_FD, 4) & 4294967295) == 4294967295 {
+    closed = true
+  } else {
+    let pd = ld(c, C_PD)
+    if !poll.pd_begin(pd) {
+      closed = true
+    } else {
+      let fd = rt.mem_load(c, C_FD, 4)
+      var got = 0
+      while got < IDLE_DRAIN_MAX {
+        buf_room(c, 4096)
+        let n = ld(c, C_N)
+        let p = ld(c, C_BUF) + n
+        let r = sock.read(fd, p, ld(c, C_CAP) - n)
+        if r > 0 {
+          st(c, C_N, n + r)
+          got += r
+          if keep {
+            kept = kept + raw.str_at(p, r)
+          }
+          continue
+        }
+        if r == -sock.EINTR {
+          continue
+        }
+        // 0: the end of the stream; would-block: nothing more waits
+        closed = r == 0 || !would_block(r)
+        break
+      }
+      poll.pd_end(pd)
+    }
+  }
+  if closed {
+    rt.mem_store(c, C_EOF, 1, 4)
+  }
+  if keep {
+    fxrec.add("hc.drain", "", fxrec.j_read(kept.bytes(), if closed { 1 } else { 0 }, ""), "")
+  }
+  closed
+}
+
+/// Room for need more bytes at the end of connection c's buffer: the
+/// read part moved to the front first, then the buffer grown.
+fn buf_room(c: Int, need: Int) {
+  var n = ld(c, C_N)
+  var cap = ld(c, C_CAP)
+  if cap - n >= need {
+    return
+  }
+  let off = ld(c, C_OFF)
+  if off > 0 {
+    rt.mem_move(ld(c, C_BUF), ld(c, C_BUF) + off, n - off)
+    n = n - off
+    st(c, C_N, n)
+    st(c, C_OFF, 0)
+  }
+  if cap - n >= need {
+    return
+  }
+  while cap - n < need {
+    cap = if cap == 0 { 8192 } else { cap * 2 }
+  }
+  // malloc'd: the C frees it (cl_close, h2cc_free)
+  st(c, C_BUF, raw.c_resize(ld(c, C_BUF), cap))
+  st(c, C_CAP, cap)
+}
+
 /// MSG_PEEK (Linux, Darwin, and Windows alike).
 const MSG_PEEK = 2
 
@@ -2105,7 +2237,10 @@ pub fn shared_take(roots: Int, kp: Int, kn: Int, strict: Bool = false, spread: I
   var pc = ld(shead(pl), SH_FIRST)
   while pc != 0 {
     let next = ld(pc, P_SNEXT)
-    if ld(pc, P_REFS) == 0 && (!shared_ok(pc) || now - ld(pc, P_IDLE) > IDLE_NS) {
+    if ld(pc, P_REFS) == 0 && (!shared_ok(pc) || now - ld(pc, P_IDLE) > IDLE_NS || idle_closed(pc + P_C)) {
+      // an idle connection whose peer already closed it (a MSG_PEEK finds
+      // the end: Transport's background read notices the same) closes
+      // here, before a request can take it (task #2262)
       shared_unlink(pl, pc)
       st(pc, P_SNEXT, stale)
       stale = pc
@@ -2932,8 +3067,16 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
     }
   }
   if !share && (https || h2c) && pool && (alpn.is_empty() || alpn.contains("h2")) {
-    let pc = pool_take(roots, raw.data(key), key.len())
-    if pc != 0 {
+    while true {
+      let pc = pool_take(roots, raw.data(key), key.len())
+      if pc == 0 {
+        break
+      }
+      if idle_closed(pc + P_C) {
+        // idle and already closed by the peer (task #2262)
+        conn_free(pc)
+        continue
+      }
       trace_reused(tr, pc)
       exchange_start(r, pc, 1, raw.bytes_addr(body), body.len(), dl)
       return

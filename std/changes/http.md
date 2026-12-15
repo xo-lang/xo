@@ -1,5 +1,16 @@
 # std/http changes
 
+## 2026-12-15: fix: an idle pooled HTTP/2 connection the server closed is closed, not reused, before a request reads its body source (tasks #2262, #2269)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the grpc client property of task #2262 (ds-1's fuzz depth round) under CPU load: 8 parallel runs at --cases=15 failed 8 of 8; ds-1's direct test, then task #2269
+- Tool: xo test --fuzz with --ref and --real (8 parallel), then a direct test
+- Go reference: net/http h2_bundle.go: the background read loop marks a connection whose peer closed it unusable, and http2shouldRetryRequest sends a request again on a new connection when its connection was unusable before its body was read (http2errClientConnUnusable; Go 1.26.11)
+- Change: the shared HTTP/2 pool (hclient.shared_take) and the non-shared HTTP/2 pool (hclient.start) check an idle connection before handing it out (idle_closed): a plain connection's waiting bytes are read into its buffer without waiting (idle_drain, at most 1 MiB), so a close behind frames the peer sent while it was idle (the trailers of a call that ended at its head) is seen, and the connection is closed; the frames of one still open stay for the next request (ADR 0803). A TLS connection is checked with a MSG_PEEK (its end with nothing before it). Before, a request with a body source (std/grpc's pipe) took the previous server's dead connection, the shared sender pulled the body source before its first write, and the request failed with `cannot retry err after Request.Body was written` (gRPC code 13) instead of dialing anew
+- Test: std/grpc_test.xo "a gRPC call on a dead idle shared connection dials a new one (task #2262)" (a clean close) and "a gRPC call dials anew when the idle shared connection has frames and then its close (task #2269)" (a PING before the close; code 13 before, passes after); the load repro: 8 of 8 failed before, 24 of 24 passed after
+- Shipped in: not yet released
+
 ## 2026-12-14: fix: an HTTP/2 SETTINGS frame with NO_RFC7540_PRIORITIES above 1 is a connection PROTOCOL_ERROR (task #2257)
 
 - Kind: fix

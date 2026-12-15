@@ -2167,7 +2167,7 @@ fn gq_read(c: ServerConn, n: Int) -> Bytes? ! NetErr uses net.listen {
 /// frames by the split, trailers), answering PINGs, then reads the
 /// client's frames to its END_STREAM so the close is clean. Returns the
 /// bytes it wrote, as peer_serve's script does.
-fn gq_serve(c: ServerConn, cs: GqCase) -> Bytes ! NetErr uses net.listen {
+fn gq_serve(c: ServerConn, cs: GqCase, idle: Chan[Bool]? = None) -> Bytes ! NetErr uses net.listen, sync {
   var sent = BytesBuilder.new()
   match gq_read(c, 24)? {
     None => return sent.freeze()
@@ -2256,6 +2256,17 @@ fn gq_serve(c: ServerConn, cs: GqCase) -> Bytes ! NetErr uses net.listen {
     let tf = gq_h2(1, 5, stream, gq_hpack(cs.t))
     c.write(tf)?
     sent.write(tf)
+  }
+  // idle: once the client has the response and left the connection idle,
+  // a PING it leaves unread before the FIN (task #2269)
+  match idle {
+    Some(ch) => {
+      let _ = ch.recv()
+      let pf = gq_h2(6, 0, 0, b"idleping")
+      c.write(pf)?
+      sent.write(pf)
+    }
+    None => {}
   }
   // The response's FIN, but not the read side: a close of the whole
   // connection with the client's later frames unread makes the kernel
@@ -3073,5 +3084,122 @@ test "64 concurrent unary calls over TLS share a connection to an Xo server, rou
       }
     }
     expect(got) == []
+  }
+}
+
+// A request with a body source (a gRPC call's pipe) on a pooled HTTP/2
+// connection that died unseen (the server closed it after the previous
+// response) is sent again on a new connection, as Go's Transport retries
+// an unusable connection when it has not read the body
+// (http2shouldRetryRequest, errClientConnUnusable; task #2262).
+// peer_listen binds the same port again in the same process (task
+// #2034), so the second client's address finds the first client's dead
+// connection idle in the shared connection pool.
+test "a gRPC call on a dead idle shared connection dials a new one (task #2262)" uses net.dial, net.listen, sync {
+  let ok = GqCase{only: true, h: [[":status", "200"], ["content-type", "application/grpc"], ["grpc-status", "0"]], body: "", split: [], t: []}
+  let l1 = testing.peer_listen(os.net).or_fault("listen")
+  let addr = l1.addr()
+  var msg1 = ""
+  scope s1 {
+    s1.spawn(fn() uses (net.listen, sync) {
+      testing.peer_serve(1, l1, fn(c, _i) { gq_serve(c, ok).or_fault("serve") }).ignore_err("serve 1")
+    })
+    let cl = client(http.client(os.net, timeout: 10s), "http://${addr}")
+    let got = cl.call("/f.S/M", {}, None, fn(cc) -> (List[Bytes], Int, Str) ! Status {
+      cc.close_send()
+      var ms: List[Bytes] = []
+      while true {
+        match cc.recv() {
+          Ok(Some(m)) => ms.push(m)
+          Ok(None) => return Ok((ms, 0, ""))
+          Err(e) => return Ok((ms, e.code.number(), e.message))
+        }
+      }
+      Ok((ms, 0, ""))
+    })
+    match got {
+      Ok((_, c, m)) => msg1 = "code ${c}: ${m}"
+      Err(e) => msg1 = "code ${e.code.number()}: ${e.message}"
+    }
+    expect(msg1) == "code 0: "
+    l1.close()
+  }
+  // the first server closed its connection; the port is bound again
+  let l2 = testing.peer_listen(os.net).or_fault("listen 2")
+  expect(l2.addr()) == addr
+  scope s2 {
+    s2.spawn(fn() uses (net.listen, sync) {
+      testing.peer_serve(1, l2, fn(c, _i) { gq_serve(c, ok).or_fault("serve") }).ignore_err("serve 2")
+    })
+    let cl = client(http.client(os.net, timeout: 10s), "http://${addr}")
+    let got = cl.call("/f.S/M", {}, None, fn(cc) -> (List[Bytes], Int, Str) ! Status {
+      cc.close_send()
+      var ms: List[Bytes] = []
+      while true {
+        match cc.recv() {
+          Ok(Some(m)) => ms.push(m)
+          Ok(None) => return Ok((ms, 0, ""))
+          Err(e) => return Ok((ms, e.code.number(), e.message))
+        }
+      }
+      Ok((ms, 0, ""))
+    })
+    match got {
+      Ok((_, c, msg)) => expect("code ${c}: ${msg}") == "code 0: "
+      Err(e) => expect("code ${e.code.number()}: ${e.message}") == "code 0: "
+    }
+    l2.close()
+  }
+}
+
+/// One unary call to addr over h with an empty request: "code N: message".
+fn gq_call_once(h: http.Client, addr: Str) -> Str uses net.dial, sync {
+  let cl = client(h, "http://${addr}")
+  let got = cl.call("/f.S/M", {}, None, fn(cc) -> (List[Bytes], Int, Str) ! Status {
+    cc.close_send()
+    var ms: List[Bytes] = []
+    while true {
+      match cc.recv() {
+        Ok(Some(m)) => ms.push(m)
+        Ok(None) => return Ok((ms, 0, ""))
+        Err(e) => return Ok((ms, e.code.number(), e.message))
+      }
+    }
+    Ok((ms, 0, ""))
+  })
+  match got {
+    Ok((_, c, m)) => "code ${c}: ${m}"
+    Err(e) => "code ${e.code.number()}: ${e.message}"
+  }
+}
+
+// Task #2269 (the fuzz case of task #2262): frames the server sends once
+// the client's stream is done (there the trailers of a call that ended at
+// a head that was not gRPC's; here a PING) stay unread on the idle shared
+// connection, with the server's close behind them. The next call must see
+// the close past those frames and dial anew before its body is read (Go:
+// the background reader marks the connection unusable), not fail with
+// "cannot retry err after Request.Body was written" (code 13).
+test "a gRPC call dials anew when the idle shared connection has frames and then its close (task #2269)" uses net.dial, net.listen, sync {
+  let done = Chan[Bool].new(1)
+  let ok = GqCase{only: true, h: [[":status", "200"], ["content-type", "application/grpc"], ["grpc-status", "0"]], body: "", split: [], t: []}
+  let l1 = testing.peer_listen(os.net).or_fault("listen")
+  let addr = l1.addr()
+  scope s1 {
+    s1.spawn(fn() uses (net.listen, sync) {
+      testing.peer_serve(1, l1, fn(c, _i) { gq_serve(c, ok, Some(done)).or_fault("serve") }).ignore_err("serve 1")
+    })
+    expect(gq_call_once(http.client(os.net, timeout: 10s), addr)) == "code 0: "
+    done.send(true)
+    l1.close()
+  }
+  let l2 = testing.peer_listen(os.net).or_fault("listen 2")
+  expect(l2.addr()) == addr
+  scope s2 {
+    s2.spawn(fn() uses (net.listen, sync) {
+      testing.peer_serve(1, l2, fn(c, _i) { gq_serve(c, ok).or_fault("serve") }).ignore_err("serve 2")
+    })
+    expect(gq_call_once(http.client(os.net, timeout: 10s), addr)) == "code 0: "
+    l2.close()
   }
 }
