@@ -1,7 +1,7 @@
 kind: fuzz
 module: archive
 result: pass
-commit: a10cc1986
+commit: 6ac456e95
 source: 9971d0fcca8596884185d42f81a1df8613cf3fddbed589fd4df100bb24dfddb6
 date: 2026-12-15
 host: linux/arm64 host 4
