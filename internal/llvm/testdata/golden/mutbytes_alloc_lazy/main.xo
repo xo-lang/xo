@@ -7,6 +7,18 @@
 fn mib(x: Int) -> Int { x / (1024 * 1024) }
 
 fn main(os: Os) {
+  // the measure runs in a child of this program: Linux's peak resident
+  // set (getrusage ru_maxrss) carries the exec'ing process's peak over
+  // execve, so under go test (a parent of hundreds of MB) the peak never
+  // moved and the fill line failed (2026-12-15, linux gates); this
+  // program's own peak is a few MB
+  if (os.env.args().get(0) ?? "") != "measure" {
+    match os.proc.run(os.env.program(), ["measure"]) {
+      Ok(out) => os.stdio.print(out.stdout.to_str() ?? "")
+      Err(e) => os.stdio.println("child ${e}")
+    }
+    return
+  }
   let n = 256 * 1024 * 1024
   let r0 = os.proc.usage().max_rss
   let b = MutBytes.alloc(n)

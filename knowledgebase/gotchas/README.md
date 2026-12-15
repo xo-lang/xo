@@ -3,6 +3,7 @@
 One file per gotcha: symptom, cause, fix or workaround. Mark each as
 `Observed` (it actually happened) or `Anticipated` (known in advance, not yet hit).
 
+- [linux-maxrss-inherited-over-exec.md](linux-maxrss-inherited-over-exec.md): Observed 2026-12-15: a golden measuring its peak RSS growth failed under go test on linux only; ru_maxrss keeps the exec'ing parent's peak, so measure in a self-started child
 - [oracle-count-grep-traps.md](oracle-count-grep-traps.md): Observed 2026-12-14: counting live test oracles gave 112, 95 and "1 file" from one tree; a qualified `testing\.reference\(` misses the bare `reference("big")` form, and Grep/Bash-recursive silently skip `testdata`, where the corpus-hosted properties live
 - [llrt-unlocked-flag-read-needs-acquire.md](llrt-unlocked-flag-read-needs-acquire.md): Observed 2026-12-13: tlssrv.handshake read its done word before the lock with a plain load; TSan race against save; acquire slot_load, release slot_store
 - [arm64-fault-raise-cur-extra-call.md](arm64-fault-raise-cur-extra-call.md): Observed 2026-12-13: one more call in cabi.xo fault_raise_cur made arm64 task faults SIGBUS in budget.resume; do raise-time work in fault.xo fire
