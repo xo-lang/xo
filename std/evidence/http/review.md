@@ -2,9 +2,9 @@ kind: review
 module: http
 part: the HTTP/1.1 server and client (std/native/llrt/http1.xo, http1w.xo, hclient.xo), the HTTP/2 server and client (h2srv.xo, h2w.xo, hpack.xo, http1.xo h2_*), std/native/http.xo (router, file server, serve_content, ReverseProxy, CrossOriginProtection), std/url.xo and neturl.xo, std/multipart.xo, std/textproto.xo, std/cookiejar.xo, std/httpproxy.xo, std/idna.xo, the prelude Fs, and the Go backend's std/rt/http_net.go and caps.go
 result: pass
-commit: 354242864
-source: 9eea6fa9a645a6dd5dab4aa3753cd5d99c761e4b9deb3d26b2922b9e7f027693
-date: 2026-12-14
+commit: b75257c614
+source: dbc38831f081a31d6249a525c4ee1953064679c8ad653bc52ad2ef838f8222c0
+date: 2026-12-15
 host: darwin/arm64 and linux/arm64 hosts 1 and 2 (probes and tests against go1.26.1, then go1.26.11 after the toolchain bump)
 command: read the changes 391c8c3f40..354242864 (the three commits of the 2026-12-13 pass, the behavioural one 2375e4b0b0 task #2104, an https request through an https proxy, new TLS inside TLS; since then 047ae1de41 task #2144, test only) against Go go1.26.11 net/http Transport (/usr/local/go/src/net/http/transport.go); the prior sweep of 56 Go advisories stands, since the files carrying them (http1.xo, http1w.xo, the HTTP/2 server) are untouched by the diff
 measure: #2104 checked on its verification surface: the proxy is verified against the proxy URL host with the client roots (client_with(.., proxy_tls, roots, .., VERIFY_FULL)), the target inside the tunnel against the target name (client_nested(.., tls_host, roots, ..) -> client_conf with VERIFY_FULL, tlsio.xo:641), roots are the caller's in both layers, the tunnel offers only http/1.1 to the proxy while the target negotiates h2, and a failed proxy handshake reports as Go's "proxyconnect tcp"; no secret crosses the proxy in the clear; no finding
@@ -302,3 +302,46 @@ idle pool, so the test world stays clean and xo test --fuzz no longer
 restarts its served binary every case. No product code, limit, header
 parser or default changes, so the findings and the advisory line above
 stand unchanged.
+
+## Retake 2026-12-15 at b75257c614 (task #2263)
+
+The row went stale on the executed-code window: `std/native/llrt/fsops.xo`
+67 lines (10c1ada48d, task #2225), `std/native/llrt/http1.xo` 9 lines
+(bf2c1c2715, task #2249), `std/native/llrt/h2w.xo` 3 lines (251cc1bc43, task
+#2257). The first is shared support code (see the fsops reading in
+std/evidence/tls/review.md's 2026-12-15 retake: `write_ranges`,
+`start_write_ranges`, `clone_file`; no http parser reads it). The two HTTP
+changes are protocol-correctness fixes with a security surface, so I read
+them against Go go1.26.11 (`net/http`, `golang.org/x/net/http2`) and
+report what each could expose.
+
+**http1.xo: Content-Length trimming (bf2c1c2715, task #2249).** Two
+changes, both to match Go's `fixLength`:
+1. `parse_response` now counts the `Content-Length` fields (`cl_fields`)
+   and trims only when there are more than one
+   (`headers.push(if cl_fields > 1 { trim_ascii(vals[j]) } else { vals[j] })`).
+   A *single* Content-Length now keeps its value as received, trailing
+   space and all, exactly as Go's `TrimString(contentLens[0])` only runs
+   with several lenses.
+2. `head_of` trims the deduplicated first value when a second
+   Content-Length is dropped (`headers[e + 1] = trim_ws(headers[e + 1])`).
+   What it could expose: Content-Length disagreement is the classic
+   request-smuggling surface, so the question is whether the *value used
+   for framing* can differ from the value a second parse would see. The
+   change narrows that: the trimmed first value is what Go keeps, and the
+   single-field case no longer silently trims a value Go would not. No
+   new path, no length or bound is widened; the parser's cap (`MAX_HEAD`)
+   and its duplicate rejection are unchanged.
+
+**h2w.xo: SETTINGS NO_RFC7540_PRIORITIES (251cc1bc43, task #2257).** The
+new `S_NO_RFC` (id 9) joins `S_ENABLE_PUSH` and `S_CONNECT` in
+`settings_check`, so a value above 1 for id 9 is now PROTOCOL_ERROR
+(RFC 9113 6.5.2 / RFC 8441). What it could expose: one more peer-
+controlled setting is rejected rather than silently accepted; the check
+reads one 16-bit id and one 32-bit value at a validated offset, so no
+length or offset calculation changed. It strictly reduces what a peer
+can send unchallenged.
+
+Neither is a finding: the http1 fixes align framing with Go rather than
+widening it, and the h2w change rejects more hostile input. The row is
+retaken at b75257c614 with the module's source hash there.

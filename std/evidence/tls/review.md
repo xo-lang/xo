@@ -2,9 +2,9 @@ kind: review
 module: tls
 part: the native TLS client and server (std/tls.xo, std/native/tls.xo, std/native/llrt/tls12.xo, tls12srv.xo, tls13.xo, tls13srv.xo, tlsrec.xo, tlsneg.xo, tlsticket.xo, tlscache.xo, tlsech.xo, tlsio.xo); certificate parsing and chain checks are std/evidence/x509/review.md's
 result: pass
-commit: fa06e580c
-source: 24f386bf3269e878776142711c9e50172d6e642e03abd4d499e00558566adeb5
-date: 2026-12-14
+commit: b75257c614
+source: 00ea10dad4c9cb05bea75d71b98f8645016d2dedc835d366ced694e663351b8d
+date: 2026-12-15
 host: darwin/arm64 (module tests on arm64 and LLVM), linux/arm64 host 1 (dudect, exclusive), linux/arm64 host 2 (gates)
 command: read the changes af4020e93..fa06e580c (the six commits of the 2026-12-13 pass, 39ea5d52cb, 08c4a4ab29, 528997fcb8 task #2116, 8a6d4fd946 task #2123, 2375e4b0b0 task #2104, 2dd0753cde task #2136, and since then be14889582 task #2148, test only) against Go go1.26.11 crypto/tls (/usr/local/go/src/crypto/tls); the prior review of the 15 Go advisories stands, since none of the code they cover changed
 measure: 15 Go advisories re-checked by diffstat (the only change since the last pass is be14889582, a test file, so no advisory row moves): the files carrying the constant-time compares (tls12.xo, cbc), the record and handshake limits (feed: 18432/16640), ECH, ticket keys, RSA key size and ALPN do not appear in any of the five diffs, so their fixes and checks stand; the six commits change the server connection lock (528997fcb8 moves the copy and its drop inside hlock/hunlock, a futex lock taken with ACQUIRE and released with RELEASE), send the TLS 1.3 client Finished before handshake returns (08c4a4ab29, as Go Handshake does), and make the server connection's done word an acquire load with release stores (2dd0753cde, task #2136, the plain load ThreadSanitizer found racing tlssrv.save in the https proxy golden); none of the files the advisories cover appears in the diffs, so the prior fixes and checks stand; no finding
@@ -417,3 +417,55 @@ the module's at that commit.
 Not checked here: the same live items the 2026-12-13 pass named (#2112's
 server handshake wait and the write-deadline question), which belong to
 their own tasks.
+
+## Retake 2026-12-15 at b75257c614 (task #2263)
+
+The module's tls code did not change since the 2026-12-14 pass (fa06e580c);
+what went stale is the *executed-code* window: `std/native/llrt/fsops.xo`
+gained 67 lines (10c1ada48d, task #2225: `write_ranges`,
+`start_write_ranges`, `clone_file`), and tls's evidence calls fsops. So the
+advisory table and the checklist answers stand unchanged; the rows move
+because the code under them moved. I read the changed lines, as a security
+review should, and report what they could expose:
+
+**401 `write_ranges` (new request kind).** A ranges request is five words:
+fd, address, length, offset, flags. `R_WRITE` (2) now marks a write
+(`ranges_set_write` in fsops.xo); the worker takes the branch at
+`ranges_work`: it `pwrite`s from the window in at most 1 GiB pieces and
+continues a short write, with no bounce buffer. What it could expose:
+1. *Window/bounds.* The length `n` and address `a` are what the caller put in
+   the window; `write_ranges` (std/prelude.xo:1814-1832) takes only
+   `src.len()`, so an Xo caller cannot write a length past its own
+   `MutBytes`. A raw `ranges_set_write` caller (llrt-level) is unchecked by
+   design, as for read_ranges.
+2. *Offsets.* The public doc says the checks (open for writing, no negative
+   offset) are made before any byte is written, so a negative offset is
+   refused rather than passed as a huge unsigned to `pwrite`.
+3. *Flags.* `ranges_direct_read` (fsops.xo:147) is `w & R_DIRECT != 0 &&
+   w & R_WRITE == 0`, so a write request is never bounced through the
+   alignment buffer, and an unaligned write to a direct file is the
+   system's to take or refuse (the comment says so). No path where R_WRITE
+   inherits a read's bounce-buffer rule.
+4. *Failure.* On `pwrite <= 0` the worker sets the error word (EIO when
+   errno is 0) and the request's `done`, then returns; the other ranges are
+   untouched. That is the same contract as a failed read.
+
+**`clone_file` (new).** `clone(a, b, xa, xb)` on macOS uses
+`clonefile(2)`, on Linux `ioctl(fout, FICLONE, fin)`.
+1. *`b` must not exist*, and the code enforces it: `open(l, b, 5, ...)` is
+   `O_WRONLY | O_CREAT | O_EXCL` on darwin, freebsd and linux (fsops.xo:509,
+   521, 532), so a pre-existing path fails rather than being truncated.
+2. *A directory `a` is refused*: `fstat_mode` + `mode_dir` before the clone
+   (the comment notes `clonefile(2)` would clone a tree), so the call cannot
+   be used to duplicate a directory.
+3. *Mode*: Linux opens `b` with `a`'s low 9 bits (`m & 511`), so the new
+   file gets `a`'s permission bits and nothing wider.
+4. *Cleanup*: a failed Linux ioctl unlinks the empty `b` that was created,
+   so a refusal does not leave a zero-length file claiming the name.
+5. *No byte copy*, so no partial-content window; a refusal returns the
+   "could not clone" flag (1) for the documented errno set.
+
+Neither is a finding: the two new paths are bounds-checked at the public
+interface, the pre-existing-name check is enforced, and a directory is
+refused. The only intentionally unvalidated inputs are the raw
+`ranges_set_write` words, as with read_ranges.

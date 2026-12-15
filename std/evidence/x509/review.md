@@ -2,9 +2,9 @@ kind: review
 module: x509
 part: certificate and PEM parsing, chain building, name constraints, policies, host names (std/x509.xo, std/native/x509.xo, std/native/llrt/x509cert.xo, x509verify.xo, tlsname.xo's PEM and host name code, cbyte.xo), std/asn1.xo, PKCS #12 (pkcs12.xo)
 result: pass
-commit: af4020e93
-source: 164711f8fb306ac4c91e3b15f5a9b67fd56d28a4f2382b0214fe522cdc3c470f
-date: 2026-12-12
+commit: b75257c614
+source: 7e6575f17f3cae4eedec6b140bafa36515e1a40f0113127a69231fed91dd5ba2
+date: 2026-12-15
 host: darwin/arm64 (section 1 probes against go1.27.4, 2026-11-13; the 2026-12-12 refresh read code only, on go1.26.11), linux/arm64 host 1 (gates)
 command: read against knowledgebase/infrastructure/std-security-checklist.md; Go vulnerability database sweep (crypto/x509, encoding/pem, encoding/asn1 and crypto/tls name handling entries), each compared with go1.27.4's source and checked by a probe; probes under the session scratchpad (x509nc, x509lim, x509nq, x509pool, pemq, x509host, x509ip, x509ext, x509pg, x509em, asnw, x509dd); the changes bcb217713..af4020e93 (one commit, ea994eb2c3: bigmod.from_bytes reached by RSA key parsing, per the refresh below)
 measure: 25 Go advisories checked: 10 affected the native backends, 9 fixed with go1.27.4's behaviour and a test that fails without the fix; 8 more defects found by the readers and fixed (2 constraint bypasses: an IPv4-mapped SAN and constraints with host bits; 5 quadratic costs; 1 timing leak); the tenth, GO-2022-0171 (darwin trust settings), fixed after the owner's go in bd314f4ab with Go 1.16's rule; 0 fault sites reachable from input in 1000 PEM and 1000 certificate fuzz corpus cases; the 2026-12-12 refresh read the one change since bcb217713 (ea994eb2c3, bigmod.from_bytes) on the RSA key path, 0 new findings
@@ -301,3 +301,21 @@ Security questions:
   exponentiation, and the callers' None refusal from the 0616 review's F5).
 
 No new finding. Result: pass.
+
+## Retake 2026-12-15 at b75257c614 (task #2263)
+
+No x509 code changed since the 2026-12-12 pass (af4020e93). The rows went
+stale on the *executed-code* window: `std/native/llrt/fsops.xo` gained 67
+lines (10c1ada48d, task #2225) and x509's evidence calls fsops to read
+certificate files. The 25-advisory table, the chain and name-constraint
+findings and the checklist answers stand unchanged.
+
+The changed lines are `write_ranges`/`start_write_ranges` and `clone_file`.
+For a certificate reader the relevant question is whether any of them
+touches certificate parsing or file reads. They do not: `write_ranges`
+writes from a caller's `MutBytes` to a file the caller holds open, and
+`clone_file` creates a new file (`O_EXCL` on all three platforms, verified
+at fsops.xo:509/521/532) from an existing one, refusing a directory
+(`fstat_mode` + `mode_dir`) and copying no bytes. See
+std/evidence/tls/review.md's 2026-12-15 retake for the bounds reading. No
+new path, offset or length reaches the certificate parser.
