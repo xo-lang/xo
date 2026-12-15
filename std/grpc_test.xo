@@ -2184,17 +2184,17 @@ fn gq_serve(c: ServerConn, cs: GqCase, idle: Chan[Bool]? = None) -> Bytes ! NetE
 }
 
 /// gq_serve over TLS (config's certificate, ALPN h2; task #2270).
-fn gq_serve_tls(c: ServerConn, config: tls.ServerConfig, cs: GqCase, idle: Chan[Bool]? = None) -> Bytes ! NetErr uses net.listen, sync {
+fn gq_serve_tls(c: ServerConn, config: tls.ServerConfig, cs: GqCase, idle: Chan[Bool]? = None, ping: Bool = true) -> Bytes ! NetErr uses net.listen, sync {
   let t = tls.server(c, config)
   t.handshake()?
   gq_serve_io(GqIo{
     read: fn(n: Int) -> Bytes? ! NetErr uses net.listen { t.read(n) },
     write: fn(b: Bytes) -> () ! NetErr uses net.listen { t.write(b) },
     close_write: fn() -> () ! NetErr uses net.listen { t.close_write() },
-  }, cs, idle)
+  }, cs, idle, ping)
 }
 
-fn gq_serve_io(c: GqIo, cs: GqCase, idle: Chan[Bool]?) -> Bytes ! NetErr uses net.listen, sync {
+fn gq_serve_io(c: GqIo, cs: GqCase, idle: Chan[Bool]?, ping: Bool = true) -> Bytes ! NetErr uses net.listen, sync {
   var sent = BytesBuilder.new()
   match gq_read(c, 24)? {
     None => return sent.freeze()
@@ -2284,14 +2284,18 @@ fn gq_serve_io(c: GqIo, cs: GqCase, idle: Chan[Bool]?) -> Bytes ! NetErr uses ne
     (c.write)(tf)?
     sent.write(tf)
   }
-  // idle: once the client has the response and left the connection idle,
-  // a PING it leaves unread before the FIN (task #2269)
+  // idle: the FIN waits until the client has the response and left the
+  // connection idle, with a PING it leaves unread before it when ping
+  // (task #2269; over TLS the close_notify alone is such a record, task
+  // #2270)
   match idle {
     Some(ch) => {
       let _ = ch.recv()
-      let pf = gq_h2(6, 0, 0, b"idleping")
-      (c.write)(pf)?
-      sent.write(pf)
+      if ping {
+        let pf = gq_h2(6, 0, 0, b"idleping")
+        (c.write)(pf)?
+        sent.write(pf)
+      }
     }
     None => {}
   }
@@ -3253,12 +3257,12 @@ test "a gRPC call over TLS dials anew when the idle shared connection was closed
     let addr = l1.addr()
     scope s1 {
       s1.spawn(fn() uses (net.listen, sync) {
-        testing.peer_serve(1, l1, fn(c, _i) { gq_serve_tls(c, cfg, ok, if ping { Some(done) } else { None }).or_fault("serve") }).ignore_err("serve 1")
+        testing.peer_serve(1, l1, fn(c, _i) { gq_serve_tls(c, cfg, ok, Some(done), ping).or_fault("serve") }).ignore_err("serve 1")
       })
       expect((ping, gq_call_once(hc, "https", addr))) == (ping, "code 0: ")
-      if ping {
-        done.send(true)
-      }
+      // the server's close (and the PING) only once the connection is
+      // idle: neither case depends on when the client reads them
+      done.send(true)
       l1.close()
     }
     let l2 = testing.peer_listen(os.net).or_fault("listen 2")
