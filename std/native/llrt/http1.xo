@@ -1200,7 +1200,10 @@ fn head_of(method: Str, target: Str, major: Int, minor: Int, url: neturl.Url, qu
       y += 2
     }
     if kk == K_CL && e >= 0 {
-      continue // deduplicated; its value as written first
+      // deduplicated; fixLength keeps the first value, trimmed (task
+      // #2249: a folded line holds a trailing space)
+      headers[e + 1] = trim_ws(headers[e + 1])
+      continue
     }
     if e >= 0 {
       // the Map view joins a repeated name, but Set-Cookie keeps its
@@ -5030,6 +5033,16 @@ pub fn parse_response(s: Str, eof: Bool, method: Str, cap: Int = MAX_HEAD) -> Re
     }
   }
   var headers: List[Str] = []
+  // fixLength trims the kept first value only when there are several
+  // Content-Length fields (Go's TrimString of contentLens[0]); a single
+  // field keeps its value as received, trailing space and all (task
+  // #2249: a folded line holds a trailing space)
+  var cl_fields = 0
+  for key in keys {
+    if key == "Content-Length" {
+      cl_fields += 1
+    }
+  }
   var seen_cl = false
   for (j, key) in keys.indexed() {
     if drop.contains(key) {
@@ -5041,7 +5054,7 @@ pub fn parse_response(s: Str, eof: Bool, method: Str, cap: Int = MAX_HEAD) -> Re
       }
       seen_cl = true
       headers.push(key)
-      headers.push(trim_ascii(vals[j]))
+      headers.push(if cl_fields > 1 { trim_ascii(vals[j]) } else { vals[j] })
       continue
     }
     headers.push(key)

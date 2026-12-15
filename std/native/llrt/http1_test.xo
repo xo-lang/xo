@@ -618,6 +618,21 @@ test "http1's parsing of Go's net/http readrequest_test.go vectors (task #1489)"
   }
 }
 
+// A folded line that holds only spaces leaves a trailing space in the
+// value (Go's textproto trims the lines, not the value); Go's fixLength
+// trims the kept first Content-Length only when there are several
+// (task #2249, fuzz seeds 20096 and 30021).
+test "a folded Content-Length follows Go's fixLength: one field as received, duplicates trimmed (task #2249)" {
+  let r1 = h1_request_answer("GET / HTTP/1.1\r\nHost: h\r\nContent-Length: 1\r\n \n-Fold: v\r\n\r\na".bytes())
+  expect(r1 == "ok m=GET t=/ p=1.1 host=h clen=1 chunked=0 close=0 h=-Fold=76|Content-Length=3120 body=61 tr=")
+  let r2 = h1_request_answer("pATCH * HTTP/1.0\r\nContent-Length: 1\r\n \n-Fold: v\r\nContent-Length: 1\r\n\r\na".bytes())
+  expect(r2 == "ok m=pATCH t=* p=1.0 host= clen=1 chunked=0 close=1 h=-Fold=76|Content-Length=31 body=61 tr=")
+  let s1 = "HTTP/2.0 200 OK\r\nConnection: keep-alive\r\nAuthorization: Basic eA==\r\nX-A: 1\r\nContent-Length: 1\r\n \n-Fold: v\r\n\r\na".bytes()
+  expect(h1_response_answer("GET", s1) == "ok s=200 clen=1 chunked=0 close=0 h=-Fold=76|Authorization=42617369632065413d3d|Connection=6b6565702d616c697665|Content-Length=3120|X-A=31 body=61 tr=")
+  let s2 = "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n \n-Fold: v\r\nContent-Length: 1\r\n\r\na".bytes()
+  expect(h1_response_answer("GET", s2) == "ok s=200 clen=1 chunked=0 close=0 h=-Fold=76|Content-Length=31 body=61 tr=")
+}
+
 test "std/http's HTTP/1.1 request parsing agrees with Go's net/http on generated and mutated messages (task #1489)" for g: testing.Gen {
   testing.reference("http")
   let msg = h1_request_gen(g)

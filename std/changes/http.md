@@ -1,5 +1,23 @@
 # std/http changes
 
+## 2026-12-14: fix: a Content-Length header's folded trailing space and duplicate trimming match Go (task #2249)
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #2249 (55-minute property fuzz shards; request seed 20096
+  case 4803 and response seed 30021 case 4555)
+- Go reference: net/http readTransfer/fixLength (Go 1.26.11): a single
+  Content-Length keeps its value as textproto.ReadMIMEHeader read it, the
+  trailing space of an empty folded line included; two or more fields equal
+  after textproto.TrimString collapse to the first, trimmed
+- Change: a response's single Content-Length value is kept as received (it
+  was trimmed); a request's duplicate Content-Length fields collapse to the
+  first, trimmed (the first kept its trailing space)
+- Test: std/native/llrt/http1_test.xo "a folded Content-Length follows
+  Go's fixLength: one field as received, duplicates trimmed (task #2249)"
+  (fails before at the request duplicate case)
+- Shipped in: not yet released
+
 ## 2026-12-14: behavior: a body read's IoErr.Timeout reads as i/o timeout (task #2226)
 
 - Kind: behavior
