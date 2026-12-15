@@ -306,37 +306,7 @@ fn (var g: G) emit() {
     g.prologue(b)
     g.cfi_frame(b)
   }
-  // blocks reached once branches skip the blocks that only jump
-  var live: List[Bool] = []
-  for _ in 0..g.blocks.len() {
-    live.push(false)
-  }
-  var work = [g.order[0]]
-  while !work.is_empty() {
-    let mb = work.pop() ?? 0
-    if live[mb] {
-      continue
-    }
-    live[mb] = true
-    // the walk of the Go emitter is depth first; the set reached is the
-    // same in any order
-    for t in g.blocks[mb].succs {
-      let ft = g.fwd(t)
-      work.push(ft)
-      let ti = g.blocks[ft].insts
-      if ti.len() == 1 && ti[0].kind == K_CONDBR {
-        for t2 in ti[0].targets {
-          work.push(g.fwd(t2))
-        }
-      }
-    }
-  }
-  var emitted: List[Int] = []
-  for mb in g.order {
-    if live[mb] {
-      emitted.push(mb)
-    }
-  }
+  let emitted = g.reached_order()
   // the variables' location ranges (decision 0252): a label at the first
   // emitted instruction at or past each boundary
   let dvp = g.dv_plan()
@@ -2420,6 +2390,46 @@ fn (g: G) jump_targets(b: Int) -> List[Int] {
     }
   }
   out
+}
+
+/// The blocks in layout order that are reached once branches skip the
+/// blocks that only jump (fwd): the arm64 and riscv64 emitters write only
+/// these, so a forwarding block is not left behind as dead code that also
+/// stands between a branch and its fall-through (riscv64 kept them: a
+/// `j` over a dead `j` at 1204 places in bench/perf text float_fmt,
+/// task #2218).
+fn (g: G) reached_order() -> List[Int] {
+  var live: List[Bool] = []
+  for _ in 0..g.blocks.len() {
+    live.push(false)
+  }
+  var work = [g.order[0]]
+  while !work.is_empty() {
+    let mb = work.pop() ?? 0
+    if live[mb] {
+      continue
+    }
+    live[mb] = true
+    // the walk of the Go emitter is depth first; the set reached is the
+    // same in any order
+    for t in g.blocks[mb].succs {
+      let ft = g.fwd(t)
+      work.push(ft)
+      let ti = g.blocks[ft].insts
+      if ti.len() == 1 && ti[0].kind == K_CONDBR {
+        for t2 in ti[0].targets {
+          work.push(g.fwd(t2))
+        }
+      }
+    }
+  }
+  var emitted: List[Int] = []
+  for mb in g.order {
+    if live[mb] {
+      emitted.push(mb)
+    }
+  }
+  emitted
 }
 
 /// Follows blocks that do nothing but jump (their parallel moves are all

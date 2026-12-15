@@ -109,7 +109,7 @@ test "rv_inv_branch inverts each branch" {
 }
 
 test "rv_tpl joins a compare with a select" {
-  expect(rv_of("cmp $u0, $u1\ncsel $d0, $u2, $u3, lt")) == "slt t5, $u0, $u1; neg t5, t5; mv t6, $u3; xor $d0, $u2, t6; and $d0, $d0, t5; xor $d0, $d0, t6"
+  expect(rv_of("cmp $u0, $u1\ncsel $d0, $u2, $u3, lt")) == "slt t5, $u0, $u1; neg t5, t5; xor t6, $u2, $u3; and t6, t6, t5; xor $d0, $u3, t6"
   expect(rv_of("cmp $u0, #0\ncsinc $d0, $u1, $u2, eq")) == "sub t5, $u0, zero; seqz t5, t5; neg t5, t5; addi t6, $u2, 1; xor $d0, $u1, t6; and $d0, $d0, t5; xor $d0, $d0, t6"
   expect(rv_of("cmp $u0, $u1\ncsetm $d0, hi")) == "sltu t5, $u1, $u0; neg $d0, t5"
   expect(rv_of("cmp $u0, $u1\ncinc $d0, $u2, ge")) == "slt t5, $u0, $u1; xori t5, t5, 1; add $d0, $u2, t5"
@@ -342,7 +342,7 @@ test "rv_tpl translates a word product added to a register" {
 test "rv_tpl translates a Float compare read by csel and csinc, and a cset before a csel" {
   let a = rv_tpl("fcmp $u0, $u1\ncsel $d0, $u2, $u3, mi", ["d0", "u0", "u1", "u2", "u3"])
   expect(a.err) == ""
-  expect(a.lines.join("; ")) == "flt.d t5, $u0, $u1; neg t5, t5; mv t6, $u3; xor $d0, $u2, t6; and $d0, $d0, t5; xor $d0, $d0, t6"
+  expect(a.lines.join("; ")) == "flt.d t5, $u0, $u1; neg t5, t5; xor t6, $u2, $u3; and t6, t6, t5; xor $d0, $u3, t6"
   let b = rv_tpl("fcmp $u0, #0.0\ncsinc $d0, $u1, $u2, eq", ["d0", "u0", "u1", "u2"])
   expect(b.err) == ""
   expect(b.lines.join("; ")) == "fmv.d.x ft11, zero; feq.d t5, $u0, ft11; neg t5, t5; addi t6, $u2, 1; xor $d0, $u1, t6; and $d0, $d0, t5; xor $d0, $d0, t6"
@@ -390,7 +390,7 @@ test "rv_tpl and rv_branch translate float selects, tst selects and the Float or
     expect(got) == rv_of("cmp $u0, #-4\nfcsel $d0, $u1, $u2, ${cond}")
     expect(got.contains("fmv.d $d0, $u1")) == true
   }
-  expect(rv_of("tst $u0, #4503599627370496\ncsel $d0, $u1, $u2, eq")) == "li t6, 4503599627370496; and t5, $u0, t6; seqz t5, t5; neg t5, t5; mv t6, $u2; xor $d0, $u1, t6; and $d0, $d0, t5; xor $d0, $d0, t6"
+  expect(rv_of("tst $u0, #4503599627370496\ncsel $d0, $u1, $u2, eq")) == "li t6, 4503599627370496; and t5, $u0, t6; seqz t5, t5; neg t5, t5; xor t6, $u1, $u2; and t6, t6, t5; xor $d0, $u2, t6"
   let ord = "feq.d t5, $u1, $u1; xori t5, t5, 1; feq.d t6, $u0, $u0; and t5, t5, t6; flt.d t6, $u0, $u1; or t5, t5, t6"
   expect(rv_of("fcmp $u0, $u0\nfccmp $u0, $u1, #0, vc\ncset $d0, lt")) == "${ord}; mv $d0, t5"
   expect(rv_of("fcmp $u0, $u0\nfccmp $u0, $u1, #0, vc\ncset $d0, ge")) == "${ord}; xori t5, t5, 1; mv $d0, t5"
@@ -470,8 +470,8 @@ test "rv_expand loads a wide constant from one pool word, a narrow one in place"
 // is 1 minus the condition (task #2218: num.layout's selects were 6 or 7
 // instructions on riscv64)
 test "rv_select picks the shortest blend" {
-  expect(rv_select("csel", "a0", "a1", "a2").join("; ")) == "neg t5, t5; xor a0, a1, a2; and a0, a0, t5; xor a0, a0, a2"
-  expect(rv_select("csel", "a0", "a1", "a0").join("; ")) == "neg t5, t5; mv t6, a0; xor a0, a1, t6; and a0, a0, t5; xor a0, a0, t6"
+  expect(rv_select("csel", "a0", "a1", "a2").join("; ")) == "neg t5, t5; xor t6, a1, a2; and t6, t6, t5; xor a0, a2, t6"
+  expect(rv_select("csel", "a0", "a1", "a0").join("; ")) == "neg t5, t5; xor t6, a1, a0; and t6, t6, t5; xor a0, a0, t6"
   expect(rv_select("csel", "a0", "a1", "zero").join("; ")) == "neg t5, t5; and a0, a1, t5"
   expect(rv_select("csel", "a0", "zero", "a2").join("; ")) == "addi t5, t5, -1; and a0, a2, t5"
   expect(rv_select("csel", "a0", "a1", "a1").join("; ")) == "mv a0, a1"
@@ -480,16 +480,16 @@ test "rv_select picks the shortest blend" {
   expect(rv_of("cmp $u0, $u1\ncsel $d0, $u2, xzr, lt")) == "slt t5, $u0, $u1; neg t5, t5; and $d0, $u2, t5"
   // template operands may be allocated one register: never in place
   // (y ^ y = 0 looped heapos.cut_for on riscv64, task #2218)
-  expect(rv_select("csel", "$d0", "$u1", "$u2").join("; ")) == "neg t5, t5; mv t6, $u2; xor $d0, $u1, t6; and $d0, $d0, t5; xor $d0, $d0, t6"
-  expect(rv_select("csel", "a0", "$u1", "$u2").join("; ")) == "neg t5, t5; mv t6, $u2; xor a0, $u1, t6; and a0, a0, t5; xor a0, a0, t6"
-  expect(rv_select("csel", "$d0", "a1", "a2").join("; ")) == "neg t5, t5; mv t6, a2; xor $d0, a1, t6; and $d0, $d0, t5; xor $d0, $d0, t6"
+  expect(rv_select("csel", "$d0", "$u1", "$u2").join("; ")) == "neg t5, t5; xor t6, $u1, $u2; and t6, t6, t5; xor $d0, $u2, t6"
+  expect(rv_select("csel", "a0", "$u1", "$u2").join("; ")) == "neg t5, t5; xor t6, $u1, $u2; and t6, t6, t5; xor a0, $u2, t6"
+  expect(rv_select("csel", "$d0", "a1", "a2").join("; ")) == "neg t5, t5; xor t6, a1, a2; and t6, t6, t5; xor $d0, a2, t6"
 }
 
 test "a compare with a small immediate sets the condition without t6" {
   // task #2218: num.layout's `li t6, N; slt` pairs and its csinc blends
-  expect(rv_of("cmp $u0, #100\ncsel $d0, $u1, $u2, lt")) == "slti t5, $u0, 100; neg t5, t5; mv t6, $u2; xor $d0, $u1, t6; and $d0, $d0, t5; xor $d0, $d0, t6"
+  expect(rv_of("cmp $u0, #100\ncsel $d0, $u1, $u2, lt")) == "slti t5, $u0, 100; neg t5, t5; xor t6, $u1, $u2; and t6, t6, t5; xor $d0, $u2, t6"
   // gt reads !(a < n + 1): the csel swaps its operands
-  expect(rv_of("cmp $u0, #18\ncsel $d0, $u1, $u2, gt")) == "slti t5, $u0, 19; neg t5, t5; mv t6, $u1; xor $d0, $u2, t6; and $d0, $d0, t5; xor $d0, $d0, t6"
+  expect(rv_of("cmp $u0, #18\ncsel $d0, $u1, $u2, gt")) == "slti t5, $u0, 19; neg t5, t5; xor t6, $u2, $u1; and t6, t6, t5; xor $d0, $u1, t6"
   // csinc of one register is v + !cond: as it is for the inverse
   expect(rv_of("cmp $u0, #99\ncsinc $d0, $u1, $u1, gt")) == "slti t5, $u0, 100; add $d0, $u1, t5"
   expect(rv_of("cmp $u0, #100\ncsinc $d0, $u1, $u1, lt")) == "slti t5, $u0, 100; xori t5, t5, 1; add $d0, $u1, t5"

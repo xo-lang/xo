@@ -2325,8 +2325,8 @@ fn rv_fault_tpl(text: Str, fcond: Str) -> (RT, Bool) {
 /// is 1, else y (csel), y + 1 (csinc), ~y (csinv) or -y (csneg). The
 /// general form masks with -t5 and blends through t6 (5 lines, d may be
 /// v or y); the shorter ones: a select against zero ands with the mask
-/// (2), a csel whose d and y are distinct registers (not template
-/// operands, which may share one) blends in place (4), and csinc of zero
+/// (2), a csel blends v ^ y in t6 and writes d last (4, any aliasing),
+/// and csinc of zero
 /// and zero (cset's inverse) is 1 - t5 (task #2218: num.layout's selects
 /// were 6 or 7 instructions)
 fn rv_select(sm: Str, d: Str, v: Str, y: Str) -> List[Str] {
@@ -2340,13 +2340,11 @@ fn rv_select(sm: Str, d: Str, v: Str, y: Str) -> List[Str] {
     if v == "zero" {
       return ["addi ${RV_T5}, ${RV_T5}, -1", "and ${d}, ${y}, ${RV_T5}"]
     }
-    // in place only when d and y are registers already, and differ: a
-    // template's operands ($d0, $u2) are filled by the allocator, which
-    // may give d and y one register, and then the blend is y ^ y = 0
-    // (heapos.cut_for looped in bench/perf text float_fmt, task #2218)
-    if d != y && !d.starts_with("$") && !y.starts_with("$") {
-      return ["neg ${RV_T5}, ${RV_T5}", "xor ${d}, ${v}, ${y}", "and ${d}, ${d}, ${RV_T5}", "xor ${d}, ${d}, ${y}"]
-    }
+    // y ^ ((v ^ y) & mask) through t6, d written last: right when the
+    // allocator gives d the register of v or y (template operands may
+    // share one; an in-place blend of d == y gave y ^ y = 0 and looped
+    // heapos.cut_for, task #2218)
+    return ["neg ${RV_T5}, ${RV_T5}", "xor ${RV_T6}, ${v}, ${y}", "and ${RV_T6}, ${RV_T6}, ${RV_T5}", "xor ${d}, ${y}, ${RV_T6}"]
   }
   if sm == "csinc" && v == "zero" && y == "zero" {
     return ["xori ${d}, ${RV_T5}, 1"]
@@ -2357,7 +2355,6 @@ fn rv_select(sm: Str, d: Str, v: Str, y: Str) -> List[Str] {
     return ["xori ${RV_T5}, ${RV_T5}, 1", "add ${d}, ${v}, ${RV_T5}"]
   }
   let t6 = match sm {
-    "csel" => "mv ${RV_T6}, ${y}"
     "csinc" => "addi ${RV_T6}, ${y}, 1"
     "csinv" => "not ${RV_T6}, ${y}"
     _ => "neg ${RV_T6}, ${y}"

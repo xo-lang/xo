@@ -234,8 +234,10 @@ fn (var g: G) rv_emit() {
   g.func_header(b, g.fname(g.f.name), false)
   g.cfi_start(b, pads)
   g.rv_prologue(b)
-  for (bi, mb) in g.order.indexed() {
-    let next = if bi + 1 < g.order.len() { g.order[bi + 1] } else { -1 }
+  // only the blocks reached past the forwarding ones, as arm64's emit
+  let emitted = g.reached_order()
+  for (bi, mb) in emitted.indexed() {
+    let next = if bi + 1 < emitted.len() { emitted[bi + 1] } else { -1 }
     b.push("${g.label(mb)}:\n")
     g.cur = mb
     g.ended = false
