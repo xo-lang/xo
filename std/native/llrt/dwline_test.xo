@@ -3,6 +3,8 @@
 // replaced the generic Map (decision 0371). A producer we do not control
 // may skip abbreviation codes or order entries any way.
 
+use native/llrt/raw
+
 test "IntIdx finds keys put in increasing order" {
   var t = IntIdx{}
   for i in 0..100 {
@@ -91,4 +93,17 @@ test "intern gives one index to one name, in any order" {
   expect(out.names.len() == 4)
   expect(got == [0, 1, 2, 1, 0, 3, 2])
   expect(out.names[0] == "b.xo" && out.names[3] == "d/e.xo")
+}
+
+test "build_id is a copy, not a view that keeps the executable's bytes alive" {
+  // task #2272's audit: data[off..off + size] is a view of data (decision
+  // 0330); the id must own its 20 bytes
+  let data = Bytes.zeroed(4096)
+  let id = build_id(data, 100, 20)
+  expect(id.len()) == 20
+  let lo = raw.bytes_addr(data)
+  let a = raw.bytes_addr(id)
+  expect(a >= lo && a < lo + data.len()) == false
+  raw.alive(data)
+  raw.alive(id)
 }

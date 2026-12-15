@@ -306,6 +306,11 @@ fn elf_sects() -> (Sects, Int, Bool) {
 /// The .debug_ sections of the ELF file data, its .gnu_debuglink's file
 /// name and its GNU build id note ("" without them), and whether its
 /// section headers could be read.
+/// The build id at data[off..off + size], a copy: a slice is a view
+/// (decision 0330), and a view of data would keep the whole executable's
+/// bytes alive for the id's 20 (task #2272's audit).
+fn build_id(data: Bytes, off: Int, size: Int) -> Bytes { data[off..off + size].clone() }
+
 fn elf_debug(data: Bytes) -> (Sects, Str, Bytes, Bool) {
   if data.len() < 64 {
     return (Sects{}, "", b"", false)
@@ -336,7 +341,7 @@ fn elf_debug(data: Bytes) -> (Sects, Str, Bytes, Bool) {
     } else if name == ".gnu_debuglink" && size > 4 {
       link = cstr(f + off, size - 4)
     } else if name == ".note.gnu.build-id" {
-      id = data[off..off + size]
+      id = build_id(data, off, size)
     }
   }
   (s, link, id, true)
