@@ -1,7 +1,7 @@
 kind: race
 module: tls
 result: pass
-commit: 68b060c134
+commit: 4f8d33d577
 source: 4edf73de16a20d2f4a8fb2ea258a81c893c066c145922772698b573ce996930c
 date: 2026-12-15
 host: linux/arm64 host 4
