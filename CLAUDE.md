@@ -37,7 +37,7 @@ differs from this file, this file is current.
 
 1. Start: read this file, your resume note (the path the lead gave you),
    and agent-tools.md; `XW_AS=NAME ~/xo-lead/xw/bin/xw queue NAME` for
-   your queue (NAME: xo-lang-1, xo-lang-2, ds-1, ds-2; ADR
+   your queue (NAME: xo-1, xo-2, ds-1, ds-3; ADR
    0658). Ack each assigned task and each decision sent to you in the
    same tool round (`xw task ack ID`, `xw ack ID`; `xw decisions --open
    --agent NAME`). Your top task is the next item; a task marked
@@ -170,19 +170,29 @@ only in a note, a chat or a message:
 - Commands written for the owner (OWNER-*.md kits, notes) are one line
   each, with no `\` continuations (`grep -c '\\$' FILE` gives 0).
 
-## Agents (as of 2026-12-04)
+## Agents (as of 2026-12-15)
 
 A closed agent is gone for good (owner, 2026-11-20, xw decision #225):
 never assign it work or wait on it; the lead moves its area and open
-tasks to a current agent. Retired: the first Xo Lang 2, Xo Lang 3, Azure 1, xw-1 and xo-4c (2026-12-04,
-xw decisions #645 and #647: xo-lang-2 took their areas and tasks).
+tasks to a current agent. Retired 2026-12-15 (owner, xw decision #906):
+Xo Lang 1, xo-lang-2, ds-2 and gemini, after the first Xo Lang 2, Xo
+Lang 3, Azure 1, xw-1 and xo-4c.
 
-| Session | Area |
+Work is patch releases only until the owner calls 0.63 (#906): bug
+fixes with a failing-first test, test and tooling fixes, and measured
+perf wins that change no behavior; no features and no default changes.
+The four agents are a harness trial: a task titled TRIAL goes blind to
+both agents of one model, each in its own worktree; the agent reports
+READY (branch, commit, gate) to the lead and pushes only when the lead
+names it. CI, fuzz and race failures go to the lead, who assigns them.
+
+| Session | Harness, model |
 |---|---|
-| Xo Lang 1 | compiler, backends (arm64, x86-64, LLVM), new targets (FreeBSD, riscv64), the language, toolchain, Windows |
-| xo-lang-2 | process and gates, lead tools, workstream (xw, decisions 0658, 0785; private repo xo-lang/workstream), std/ui, std (ports, std/changes logs), the cloud SDKs, website articles |
-| ds-1, ds-2 | std test gaps (DeepSeek trial, owner 2026-12-03) |
-| Xo Lead | merges, tiers, hosts, owner decisions |
+| xo-1 | Claude Code, Opus 5.5 |
+| xo-2 | Hxo, Opus 5.5 |
+| ds-1 | Claude Code, DeepSeek |
+| ds-3 | Hxo, DeepSeek |
+| Xo Lead | merges, tiers, hosts, owner decisions, triage and trial assignments |
 
 ## Where things run
 
