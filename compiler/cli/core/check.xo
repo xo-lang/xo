@@ -75,6 +75,12 @@ fn run_parse(os: Os, ctx: Ctx, args: List[Str]) -> Int {
 /// and for a directory named as DIR/... (in ctx.walk, decision 0345) its
 /// .xo files at any depth (check.walk_skips directories skipped), all
 /// sorted (cmd/xo collect, collectFmt).
+/// Whether a .xo file under dirs (as collect finds them) contains word.
+fn roots_name(os: Os, ctx: Ctx, dirs: List[Str], word: Str) -> Bool uses fs.read {
+  let files = collect(os, ctx, dirs).ok() ?? []
+  files.any(fn(f) { (os.fs.read_text(f).ok() ?? "").contains(word) })
+}
+
 pub fn collect(os: Os, ctx: Ctx, paths: List[Str]) -> List[Str] ! Str uses fs.read {
   var out: List[Str] = []
   for p in paths {
@@ -226,12 +232,17 @@ fn load_walked(os: Os, ctx: Ctx, dirs: List[Str], exact: Bool, overlay: Map[Str,
   if chk {
     c.mod_cache_dir = ctx.chk_dir
     c.mod_flags = "xo check\n${ctx.chk_id}\nstd=${ctx.std}"
-    c.mod_skip_on = true
+    // decision 0821 (c): XO0210 judges a with_bytes body by its callees'
+    // bodies, which a skipped module leaves as one block stubs (borrowing
+    // by inference: BodyWriter.write passed, task #2224); a program that
+    // names with_bytes is checked in full, std's bodies too (not lazy)
+    let wb = roots_name(os, ctx, dirs, "with_bytes")
+    c.mod_skip_on = !wb
     // the runtime's bodies as a build checks them (decision 0247): when
     // the SSA builder needs them, so never in a plain check; not when a
     // named directory is in std (checking std itself checks them all)
     let std_abs = abs_path(ctx, ctx.std)
-    c.lazy = (os.env.get("XO_CHECK_EAGER") ?? "") != "1" && !dirs.any(fn(d) { let a = abs_path(ctx, d); a == std_abs || a.starts_with("${std_abs}/") })
+    c.lazy = !wb && (os.env.get("XO_CHECK_EAGER") ?? "") != "1" && !dirs.any(fn(d) { let a = abs_path(ctx, d); a == std_abs || a.starts_with("${std_abs}/") })
     // std's declarations from their record, as a build that compiles
     // separately reads them (decision 0388 stage 1a-ii): a check of a
     // small program parsed and declared all of std every run, 235 of its
@@ -767,6 +778,11 @@ fn load_check(os: Os, ctx: Ctx, dirs: List[Str], support: Bool, support_fn: fn(c
 /// the XO1201 diagnostics of the SSA builder (none for a library, which
 /// has no program to lower).
 pub fn plain_support(c: check.Checker) -> List[Diag] uses fs.read {
-  let b = ssa.build_program(c, ".", false)
-  if b.why.is_empty() { ssa.nogc_diags(b) } else { [] }
+  var b = ssa.build_program(c, ".", false)
+  if !b.why.is_empty() {
+    return []
+  }
+  let nd = ssa.nogc_diags(b)
+  // decision 0821 (c): XO0210 needs the counted module
+  if nd.is_empty() { b.withbytes_check() } else { nd }
 }

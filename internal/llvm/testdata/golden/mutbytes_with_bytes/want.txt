@@ -1,0 +1,9 @@
+exit 0
+--- stdout
+first five read: 5
+crc32 same as the copy's: true
+slice at 30 reads efghij: true
+a later store is seen: 90
+NumBuf window: 7 of 4
+empty: 0
+--- stderr

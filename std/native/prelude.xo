@@ -5455,6 +5455,26 @@ fn mutbytes_to_bytes(b: MutBytes) -> Bytes {
   out
 }
 
+/// Decision 0821 (c): f over the window's memory as Bytes, no copy: an
+/// Xo-owned window's owner o is the Bytes block that holds it (alloc,
+/// into_mut_bytes), so the view is o sliced at the window (a counted view
+/// that keeps o). A C window's o is empty (no header a view can point
+/// into): it faults rather than copy behind the caller's back. The rule
+/// that f does not keep its Bytes is the compiler's (XO0210).
+fn mutbytes_with_bytes[T, E, fx: Effects](b: MutBytes, f: fn(Bytes) -> T ! E uses fx) -> T ! E uses fx {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("with_bytes")
+  }
+  if b.n == 0 {
+    return f(b.o[0..0])
+  }
+  if b.o.len() == 0 {
+    view_fault("MutBytes.with_bytes of a C window (memory the program did not allocate), which no Bytes can view: copy it with to_bytes")
+  }
+  let at = b.p - raw.bytes_addr(b.o)
+  f(b.o[at..at + b.n])
+}
+
 /// Decision 0821: whether every byte of the window is 0: bytes up to an
 /// 8 byte boundary, then a word at a time, then the tail (plain loads).
 fn mutbytes_is_zero(b: MutBytes) -> Bool {

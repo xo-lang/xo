@@ -1,0 +1,5 @@
+exit 70
+--- stdout
+copy: 16
+--- stderr
+fault: MutBytes.with_bytes of a C window (memory the program did not allocate), which no Bytes can view: copy it with to_bytes at 

@@ -143,7 +143,12 @@ fn main(os0: Os) ! {
     // as plain_support builds it (no target, the profiler kept)
     os.proc.exit(core.run_cached(os, args, [], cd, cid, fn(c: check.Checker) -> List[check.Diag] uses clock, env, fs, proc, rand, stdio {
       let bb = fe_cached_build(os, c, ".", false, false, false, "", "", false, false, true, false, false, false, false, [], "")
-      if bb.why.is_empty() { ssa.nogc_diags(bb) } else { [] }
+      if !bb.why.is_empty() {
+        return []
+      }
+      let nd = ssa.nogc_diags(bb)
+      // decision 0821 (c): XO0210 needs the counted module
+      if nd.is_empty() { withbytes_support(bb, c) } else { nd }
     }))
   }
   if !args.is_empty() && args[0] == "cover" {
@@ -3870,6 +3875,17 @@ fn lower(os: Os, o: Opts, var c: check.Checker, strip: Bool, root: Str, tests: B
     t = lap(os, o.phases, "devirt_once", t)
     let rk = rc_cached(os, b, release, rc_jobs(os, b.m.funcs.len()), o.phases, lazy)
     t = lap(os, o.phases, "insert_rc", t)
+    // decision 0821 (c): a MutBytes.with_bytes body that may keep its
+    // Bytes (XO0210), which only the counted module shows
+    let wbd = ssa.withbytes_diags(b.m)
+    if !wbd.is_empty() {
+      if o.json && o.cmd == "build" {
+        os.stdio.print(build_json(false, [], wbd))
+      } else {
+        print_diags(os, wbd)
+      }
+      os.proc.exit(1)
+    }
     Lowered{b: b, tu: tu, t: t, rc_keys: rk, near_redo: b.near_redo}
   }
   lo
@@ -5029,4 +5045,20 @@ fn rv_c_objects(os: Os, o: Opts, c: check.Checker, dir: Str, host: Str, rvlevel:
     }
   }
   ins
+}
+
+/// withbytes_check for the driver's cached support build bb: a program
+/// that calls with_bytes is built again without the front end cache, so
+/// every callee's body (a std module's from the cache had none for the
+/// counting pass to judge: BodyWriter.write passed as borrowing, task
+/// #2224) is counted as `xo build` counts it.
+fn withbytes_support(bb: ssa.Builder, c: check.Checker) -> List[check.Diag] uses fs.read {
+  if !bb.m.funcs.any(fn(f) { f.name.starts_with(ssa.WITH_BYTES_CALL) }) {
+    return []
+  }
+  var b = ssa.build_program(c, ".", false)
+  if !b.why.is_empty() {
+    return []
+  }
+  b.withbytes_check()
 }

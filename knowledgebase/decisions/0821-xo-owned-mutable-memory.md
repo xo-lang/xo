@@ -169,8 +169,10 @@ it safe:
   channel, or passed to a function that may keep it. "May keep" is the
   compiler's escape result for that parameter; a call it cannot see
   through (an interface method, a function value) counts as keeping. A
-  copy (`x.to_str()`, `List(x)`, a clone) is not the parameter and may
-  go anywhere.
+  copy (`x.clone()`) is not the parameter and may go anywhere; `x.to_str()`
+  and slices are views of the same memory (decision 0330), so they are
+  the parameter (corrected in step 3: this text first listed `to_str`
+  as a copy).
 - **Concurrent writers.** Memory a device or another thread writes
   while `f` runs is read with plain loads: each byte read is a byte that
   was stored, but two reads of the same byte may differ, and nothing
@@ -299,6 +301,29 @@ arena and a range test on every drop and slice, C windows included.
 
 Outcome: the 3-word MutBytes stands, as decision #895 said for this
 case.
+
+## As built (step 3, task #2224)
+
+- `with_bytes[T, E, fx: Effects](f: fn(Bytes) -> T ! E uses fx)`, effects
+  and errors as `List.map`. std/native/prelude.xo mutbytes_with_bytes
+  slices the owner block (`o`) at the window: an O(1) counted view, no
+  runtime change. A C window (owner empty) faults naming `to_bytes`
+  rather than copy behind the caller (owner's guest RAM is
+  `MutBytes.alloc` since 5d59c66134, so it is never a C window).
+- The rule (`XO0210`, compiler/ssa withbytes.xo) reads the program after
+  `run_passes`, since only reference counting knows whether a call keeps
+  its argument; the closure's own borrow flags are its type's (0337), so
+  the body is walked: from the `Bytes` parameter through views
+  (`rt.str_borrow`, `rt.str_view`, a callee's `ret_view`), values built
+  of it (struct, tuple, variant, a field or payload that can hold a
+  view) and block parameters; a use that consumes one, or returns one,
+  keeps it. A function value the compiler cannot see into is refused.
+- `xo build` runs it after `insert_rc`. `xo check` runs the passes only
+  for a program with a `with_bytes` instance, and a root that names
+  `with_bytes` is checked with std's bodies (no lazy std, no module
+  skip): a plain check lowers no std body, and a stub borrows by
+  inference (BodyWriter.write passed in check, refused in build). Cost
+  about 1.3 s for such a check, none for others.
 
 ## Condition 1: with_bytes over std hashing and compression (owner, xw decision #891)
 

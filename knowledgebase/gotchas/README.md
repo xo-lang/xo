@@ -1865,3 +1865,4 @@ One file per gotcha: symptom, cause, fix or workaround. Mark each as
 - [stdcov-header-regex-dropped-ran-scope.md](stdcov-header-regex-dropped-ran-scope.md): stdcov readHdr stopped at `ran-scope:` (hyphen), so 0807 scoping never applied to a real row; keys may hold - and space since #2190
 - [perf-ratio-depends-on-cpus.md](perf-ratio-depends-on-cpus.md): a perf row's Xo / Go moves with the lease's CPU count and neighbor; perf takes the whole host (task #2251)
 - [wasm-golden-faults-want-wasm.md](wasm-golden-faults-want-wasm.md): a golden that builds for wasm and faults there needs want_wasm.txt, not a wasm_unsupported.txt line; then targetbr's stale allow lines
+- [check-sees-std-stubs.md](check-sees-std-stubs.md): a rule on the counted SSA sees one-block std stubs (borrowing by inference) in `xo check`; builds have the real bodies or std facts

@@ -1,0 +1,196 @@
+// XO0210: a MutBytes.with_bytes body that may keep its Bytes past the
+// call (decision 0821 (c)). The Bytes is a view of the window's memory,
+// which other code writes; a kept one would see a Bytes change under it.
+//
+// Only the reference counting pass knows whether a use keeps a value (a
+// callee that stores its argument takes it owned; one that reads it
+// borrows it), so the rule reads the module after run_passes: from the
+// closure's Bytes parameter, through the borrowed views made of it
+// (rt.str_borrow: its slices) and the block parameters it flows into,
+// every `retain` of one and every use that consumes one is a keep. The
+// closure's own `borrow` flags say nothing here: an indirect function's
+// come from its type (decision 0337), not its body.
+
+use github.com/xo-lang/xo/compiler/check
+
+/// The name prefix of with_bytes' native lowering, as each instance is
+/// named (prelude.mutbytes_with_bytes[T, E]).
+pub const WITH_BYTES_CALL = "prelude.mutbytes_with_bytes["
+
+/// The XO0210 diagnostics of the module after run_passes: one per
+/// with_bytes call whose function may keep its Bytes, at the first use
+/// that may (else at the call).
+pub fn withbytes_diags(m: Module) -> List[check.Diag] {
+  var out: List[check.Diag] = []
+  if !m.funcs.any(fn(f) { f.name.starts_with(WITH_BYTES_CALL) }) {
+    // no instance of with_bytes: nothing calls it (one function list
+    // scan, not a value scan, for every program that does not use it)
+    return out
+  }
+  var seen: Map[Str, Bool] = {}
+  for f in m.funcs {
+    if f.name.starts_with(WITH_BYTES_CALL) {
+      continue
+    }
+    for (v, x) in f.values.indexed() {
+      if x.op != Op.Call || !f.name_starts(x, WITH_BYTES_CALL) {
+        continue
+      }
+      let args = f.args_copy(x.args)
+      if args.len() < 2 {
+        continue
+      }
+      let fv = f.values[args[1]]
+      let callee = if fv.op == Op.Closure { f.name_of(fv) } else { "" }
+      let gi = if callee.is_empty() { -1 } else { m.func_index(callee) }
+      if gi < 0 {
+        let d = wb_diag(f, v, "the function given to MutBytes.with_bytes is a function value the compiler cannot see into, so it may keep the Bytes past the call; pass a closure literal (fn(b) { ... })")
+        let key = "${d.file}:${d.line}:${d.col}"
+        if !seen.contains(key) {
+          seen[key] = true
+          out.push(d)
+        }
+        continue
+      }
+      if let Some(d) = wb_keep(m, m.funcs[gi], f, v) {
+        let key = "${d.file}:${d.line}:${d.col}"
+        if !seen.contains(key) {
+          seen[key] = true
+          out.push(d)
+        }
+      }
+    }
+  }
+  out
+}
+
+/// The first use in g (a with_bytes closure: the closure, then the Bytes)
+/// that may keep the Bytes, as an XO0210, or None.
+fn wb_keep(m: Module, g: Func, cf: Func, cv: Int) -> check.Diag? {
+  if g.blocks.is_empty() || g.blocks[0].params.len() < 2 {
+    return None
+  }
+  var tracked: Map[Int, Bool] = {}
+  var work = [g.blocks[0].params[1]]
+  while !work.is_empty() {
+    let a = work.pop() ?? -1
+    if tracked.contains(a) {
+      continue
+    }
+    tracked[a] = true
+    // the block parameters it flows into (a jump's or branch's edge
+    // arguments, not the terminator's own)
+    for e in g.edges {
+      for (k, x) in e.args.indexed() {
+        if x == a && k < g.blocks[e.to].params.len() {
+          work.push(g.blocks[e.to].params[k])
+        }
+      }
+    }
+    for (u, y) in g.values.indexed() {
+      let uargs = g.args_copy(y.args)
+      if !uargs.contains(a) {
+        continue
+      }
+      match y.op {
+        Op.Release | Op.Drop => continue
+        // counting bookkeeping: a retain only says some use below takes
+        // the value, which the walk judges by that use
+        Op.Retain => continue
+        _ => {}
+      }
+      if y.op is Op.Struct | Op.Tuple | Op.Variant | Op.Field | Op.Payload | Op.Unbox {
+        // a value built from the Bytes (Some(b.to_str()?), a struct
+        // holding it) or read back out of one: kept only if it escapes
+        // itself; a part that cannot hold a view (an Int field) is not
+        // followed
+        if wb_holds_view(m, y) {
+          work.push(u)
+        }
+        continue
+      }
+      if y.op == Op.Return {
+        // the result outlives the call, whether or not the counting
+        // pass counts it (a returned view is uncounted, decision 0465)
+        return Some(wb_at(g, u, cf, cv, WB_KEPT))
+      }
+      if wb_view_of(m, g, y, a) {
+        // a slice, a trim and the like: a view of the same memory,
+        // followed as the Bytes
+        work.push(u)
+        continue
+      }
+      let cons = m.consumed_operands(g, u)
+      for (i, x) in uargs.indexed() {
+        if x == a && i < cons.len() && cons[i] {
+          return Some(wb_at(g, u, cf, cv, wb_what_use(g, y)))
+        }
+      }
+    }
+  }
+  None
+}
+
+/// Whether a value of y's type can hold a view: a Str or Bytes, or a
+/// struct, tuple or enum (which may have one as a part).
+fn wb_holds_view(m: Module, y: Value) -> Bool {
+  let t = ty_of(y.tb)
+  t >= 0 && t < m.types.len() && (m.types[t].kind is Kind.Str | Kind.Struct | Kind.Tuple | Kind.Enum | Kind.List | Kind.Box)
+}
+
+/// Whether call y makes a view of a's memory: rt.str_borrow and
+/// rt.str_view (a slice, counted or not), or a callee that returns a
+/// view of that argument (Func.ret_view), as the counting pass's
+/// projections are (rc.xo root kinds).
+fn wb_view_of(m: Module, g: Func, y: Value, a: Int) -> Bool {
+  if y.op != Op.Call {
+    return false
+  }
+  let uargs = g.args_copy(y.args)
+  let n = g.name_of(y)
+  if n is "rt.str_borrow" | "rt.str_view" {
+    return !uargs.is_empty() && uargs[0] == a
+  }
+  let fi = m.func_index(n)
+  if fi < 0 {
+    return false
+  }
+  let k = m.funcs[fi].ret_view
+  k >= 0 && k < uargs.len() && uargs[k] == a
+}
+
+const WB_KEPT = "the Bytes given to the MutBytes.with_bytes function, or a slice or to_str of it, is kept past the call (returned, stored, captured or sent); the Bytes is the window's memory, which may change: copy it with b.clone() first"
+
+fn wb_what_use(g: Func, y: Value) -> Str {
+  if y.op == Op.Call {
+    "the Bytes given to the MutBytes.with_bytes function, or a slice or to_str of it, is passed to ${g.name_of(y)}, which may keep it past the call; the Bytes is the window's memory, which may change: copy it with b.clone() first"
+  } else {
+    WB_KEPT
+  }
+}
+
+/// The diagnostic at g's use u, or at the with_bytes call (cf's cv) when
+/// u has no line (a retain the counting pass added).
+fn wb_at(g: Func, u: Int, cf: Func, cv: Int, msg: Str) -> check.Diag {
+  if line_of(g.values[u].lp) / 4096 > 0 {
+    wb_diag(g, u, msg)
+  } else {
+    wb_diag(cf, cv, msg)
+  }
+}
+
+fn wb_diag(g: Func, u: Int, msg: Str) -> check.Diag {
+  let lc = line_of(g.values[u].lp)
+  check.Diag{code: "XO0210", file: g.file, line: lc / 4096, col: lc % 4096, end_line: lc / 4096, end_col: lc % 4096, message: msg}
+}
+
+/// `xo check`'s XO0210 diagnostics: b is the support check's build, which
+/// stops before the passes; a program that calls with_bytes runs them
+/// (only then, so no other program's check costs more).
+pub fn (var b: Builder) withbytes_check() -> List[check.Diag] {
+  if !b.m.funcs.any(fn(f) { f.name.starts_with(WITH_BYTES_CALL) }) {
+    return []
+  }
+  b.run_passes()
+  withbytes_diags(b.m)
+}

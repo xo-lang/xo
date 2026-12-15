@@ -1,0 +1,43 @@
+// Decision 0821 (c), XO0210: a MutBytes.with_bytes function may read its
+// Bytes but not keep it past the call: the Bytes is the window's memory,
+// which other code writes. Each way out is refused at the use that keeps
+// it (or at the call, for a keep the counting pass adds); reads, borrowed
+// calls, values built and dropped inside, and copies pass.
+use std/crc32
+
+struct Holder {
+  b: Bytes
+  n: Int
+}
+
+fn keeps(b: Bytes) -> List[Bytes] { [b] }
+
+fn reads(b: Bytes) -> Int { crc32.checksum(b) }
+
+// a function value the compiler cannot see into may keep it
+fn through(m: MutBytes, f: fn(Bytes) -> Int) -> Int {
+  m.with_bytes(f) // ERROR XO0210 "cannot see into"
+}
+
+fn main(os: Os) {
+  let m = MutBytes.alloc(16)
+  m.fill(65)
+  // reads: pass
+  let n1 = m.with_bytes(fn(b) { b.len() + b[2..5].len() })
+  let n2 = m.with_bytes(fn(b) { crc32.checksum(b) + reads(b[1..4]) })
+  let n3 = m.with_bytes(fn(b) { (b.to_str() ?? "").len() })
+  let n4 = m.with_bytes(fn(b) { Holder{b: b, n: 4}.n })
+  let c = m.with_bytes(fn(b) { b.clone() })
+  // keeps: refused
+  let r1 = m.with_bytes(fn(b) { b }) // ERROR XO0210 "kept past the call"
+  let r2 = m.with_bytes(fn(b) { b[0..2] }) // ERROR XO0210 "kept past the call"
+  let r3 = m.with_bytes(fn(b) { b.to_str() ?? "" }) // ERROR XO0210 "kept past the call"
+  let r4 = m.with_bytes(fn(b) { Holder{b: b, n: 1} }) // ERROR XO0210 "kept past the call"
+  let r5 = m.with_bytes(fn(b) { keeps(b).len() }) // ERROR XO0210 "passed to keeps"
+  let r6 = m.with_bytes(fn(b) { fn() -> Int { b.len() } }) // ERROR XO0210
+  let named = fn(b: Bytes) -> Int { b.len() }
+  let n5 = m.with_bytes(named) + through(MutBytes.alloc(4), fn(b: Bytes) -> Int { b.len() })
+  let ch = Chan[Bytes].new(1)
+  let r7 = m.with_bytes(fn(b) { ch.send(b); 0 }) // ERROR XO0210
+  os.stdio.println("${n1} ${n2} ${n3} ${n4} ${c.len()} ${r1.len()} ${r2.len()} ${r3.len()} ${r4.n} ${r5} ${r6()} ${n5} ${r7}")
+}

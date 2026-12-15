@@ -1,5 +1,22 @@
 # prelude changes
 
+## 2026-12-14: feature: MutBytes.with_bytes, a no-copy Bytes view of a window, and XO0210 (decision 0821 (c))
+
+- Kind: feature
+- Commit: this commit
+- Found by: visor's guest RAM reads (vhv_gpa_read) and ADR 0821 step 3
+  (task #2224)
+- Go reference: none (Go passes a []byte over the memory; nothing stops it
+  being kept)
+- Change: with_bytes[T, E, fx](f) calls f with the window's owner block
+  sliced at the window (an O(1) counted view); a C window faults naming
+  to_bytes. compiler/ssa withbytes.xo refuses (XO0210) a body that may
+  keep its Bytes, judged after reference counting.
+- Test: test/errorcheck/with_bytes_keep (eight ways to keep it refused,
+  reads and copies pass); llvm goldens mutbytes_with_bytes,
+  use_c_mutbytes_with_bytes
+- Shipped in: not yet released
+
 ## 2026-12-14: behavior: MutBytes.alloc aligns to the host page and commits pages when touched (decision 0821)
 
 - Kind: behavior

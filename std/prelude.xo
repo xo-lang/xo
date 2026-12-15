@@ -2017,6 +2017,16 @@ fn (b: MutBytes) to_bytes() -> Bytes
 /// Whether every byte of b is 0 (decision 0821). Plain accesses, a word
 /// at a time.
 fn (b: MutBytes) is_zero() -> Bool
+/// f's result, f reading b's memory as Bytes with no copy (decision
+/// 0821 (c)). The Bytes must not outlive the call: the compiler rejects
+/// a body that returns it or a slice of it, stores it, captures it in a
+/// closure that outlives the call, sends it, or passes it where it may be
+/// kept (XO0210); a copy (b.clone()) may go anywhere, but
+/// b.to_str() and slices are views of the same memory and may not. Memory
+/// another thread writes while f runs is read with plain loads. A C
+/// window (memory the program did not allocate) faults: copy it with
+/// to_bytes.
+fn (b: MutBytes) with_bytes[T, E, fx: Effects](f: fn(Bytes) -> T ! E uses fx) -> T ! E uses fx
 /// b[i] = b[i] + a * x[i] for every i, each product and sum rounded to
 /// Float32 and never fused. A fault when the lengths differ. SIMD where
 /// the target has it.

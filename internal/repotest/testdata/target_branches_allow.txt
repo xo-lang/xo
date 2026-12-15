@@ -16,7 +16,6 @@ std/native/prelude.xo mutbytes_store_release_u8 wasi/wasm32 # no MutBytes exists
 std/native/prelude.xo mutbytes_store_release_u16 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
 std/native/prelude.xo mutbytes_store_release_u32 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
 std/native/prelude.xo mutbytes_store_release_u64 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
-std/native/prelude.xo mutbytes_store_relaxed_u8 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
 std/native/prelude.xo mutbytes_store_relaxed_u16 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
 std/native/prelude.xo mutbytes_copy_from_mut wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2121)
 std/native/prelude.xo mutbytes_copy_from wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2121)
@@ -24,6 +23,4 @@ std/native/prelude.xo mutbytes_copy_from wasi/wasm32 # no MutBytes exists on was
 
 # windows lane gaps
 std/native/llrt/stdio.xo errno_text windows/amd64,windows/arm64 # a failed write to standard output (read-only stdout); no golden can make one, internal/arm64 TestStdioWriteError runs it on the Windows host (#1916)
-std/native/prelude.xo mutbytes_to_bytes wasi/wasm32 # no MutBytes exists on wasm (decision 0821 keeps it so: alloc and into_mut_bytes fault there as every MutBytes call does): the fault only stops a build that names it (#2224)
 std/native/prelude.xo mutbytes_is_zero wasi/wasm32 # no MutBytes exists on wasm (decision 0821 keeps it so: alloc and into_mut_bytes fault there as every MutBytes call does): the fault only stops a build that names it (#2224)
-std/native/prelude.xo numbuf_into_mut_bytes wasi/wasm32 # no MutBytes exists on wasm (decision 0821 keeps it so: alloc and into_mut_bytes fault there as every MutBytes call does): the fault only stops a build that names it (#2224)

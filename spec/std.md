@@ -417,6 +417,7 @@ fn (b: MutBytes) fill(v: Int)                        // every byte v's low 8 bit
 fn (static: MutBytes) alloc(n: Int) -> MutBytes      // n zero bytes Xo owns (decision 0821); page aligned from 4096 up, under 4 GiB
 fn (b: MutBytes) to_bytes() -> Bytes                 // one copy of the window
 fn (b: MutBytes) is_zero() -> Bool                   // every byte 0, a word at a time
+fn (b: MutBytes) with_bytes[T, E, fx: Effects](f: fn(Bytes) -> T ! E uses fx) -> T ! E uses fx  // f reads the window as Bytes, no copy (decision 0821 (c))
 fn (b: NumBuf[UInt8]) into_mut_bytes() -> MutBytes   // b's memory as a window, no copy; moves b
 fn open_direct(fs: Fs, path: Str) -> File ! FsErr uses fs.read   // fs.open; reads bypass the OS file cache (macOS, Linux; decision 0771)
 struct ReadReq { file: File, offset: Int, dst: MutBytes }
@@ -487,6 +488,17 @@ and is freed with the last; a C window owns nothing, as before.
 KiB on darwin/arm64), is under 4 GiB (a `Bytes`'s bound: larger memory
 is several windows), and leaves memory fresh from the system
 uncommitted until it is touched.
+`b.with_bytes(f)` gives `f` the window's own memory as a `Bytes`, with
+no copy, and returns `f`'s result. The `Bytes` must not outlive the
+call: a function that returns, stores, captures or sends it (or a slice
+or `to_str` of it, which are views of the same memory), or passes it to
+a function that takes it owned, an interface method or a function value,
+is error `XO0210`, in `xo check` and in a build (the rule reads the
+program after reference counting). `b.clone()` is a copy that may go
+anywhere. Memory another thread writes while `f` runs is read with plain
+loads. A C window faults (its memory has no object a `Bytes` can view):
+copy it with `to_bytes`. An HTTP body write keeps its bytes until the
+connection sends them, so `w.write(b.clone())`.
 `b.to_bytes()` copies the window out and `b.is_zero()` tests it, both
 with plain accesses like 0819's copies: memory another thread writes
 meanwhile gives some mix of old and new bytes, never a fault. On wasm
@@ -8617,7 +8629,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-733 declarations.
+734 declarations.
 
 ### Range
 
@@ -9416,6 +9428,7 @@ fn (b: MutBytes) fill(v: Int)
 fn (static: MutBytes) alloc(n: Int) -> MutBytes
 fn (b: MutBytes) to_bytes() -> Bytes
 fn (b: MutBytes) is_zero() -> Bool
+fn (b: MutBytes) with_bytes[T, E, fx: Effects](f: fn(Bytes) -> T ! E uses fx) -> T ! E uses fx
 ```
 
 ### File

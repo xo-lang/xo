@@ -1,0 +1,27 @@
+// Decision 0821 (c): MutBytes.with_bytes reads the window's own memory
+// as Bytes, no copy: what a store just wrote, at a slice's offset within
+// its window, over a NumBuf's memory and an empty window; a crc32 over it
+// matches one over a copy.
+use std/crc32
+
+fn main(os: Os) {
+  let m = MutBytes.alloc(64)
+  for i in 0..64 {
+    m.store_relaxed_u8(i, 97 + i % 26)
+  }
+  let s = m.with_bytes(fn(b) { (b[0..5].to_str() ?? "?").len() })
+  os.stdio.println("first five read: ${s}")
+  let same = m.with_bytes(fn(b) { crc32.checksum(b) }) == crc32.checksum(m.to_bytes())
+  os.stdio.println("crc32 same as the copy's: ${same}")
+  let w = m.slice(30, 6)
+  let t = w.with_bytes(fn(b) { (b.to_str() ?? "?") == "efghij" })
+  os.stdio.println("slice at 30 reads efghij: ${t}")
+  m.store_relaxed_u8(31, 90)
+  let u = w.with_bytes(fn(b) { b[1] })
+  os.stdio.println("a later store is seen: ${u}")
+  var nb = NumBuf[UInt8].zeroed(4)
+  nb.set(2, UInt8(7))
+  let nm = nb.into_mut_bytes()
+  os.stdio.println("NumBuf window: ${nm.with_bytes(fn(b) { b[2] })} of ${nm.with_bytes(fn(b) { b.len() })}")
+  os.stdio.println("empty: ${MutBytes.alloc(0).with_bytes(fn(b) { b.len() })}")
+}

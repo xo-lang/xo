@@ -1,0 +1,11 @@
+// Decision 0821 (c): a C window (memory the program did not allocate)
+// has no object a Bytes view can point into, so with_bytes faults there
+// and names the copy (to_bytes) rather than copy behind the caller's back.
+use c "mutc.h" link "mutc.c"
+
+fn main(os: Os) {
+  let w = mutc.mutc_get(0)
+  os.stdio.println("copy: ${w.to_bytes().len()}")
+  let n = w.with_bytes(fn(b) { b.len() })
+  os.stdio.println("unreachable ${n}")
+}

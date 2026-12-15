@@ -1,0 +1,4 @@
+exit 70
+--- stdout
+--- stderr
+fault: MutBytes.alloc on wasm, where no MutBytes exists at 

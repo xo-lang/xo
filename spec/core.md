@@ -4399,6 +4399,7 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO0207` | warning | vet | method chain on the right of `??` starts at a literal, so it applies only to the default (core 15 precedence) |
 | `XO0208` | note | vet | `.ignore_err("reason")` discards an error; listed with its reason for review (core 2.6) |
 | `XO0209` | error | checker | an expression statement discards the result of a call that only computes it, such as `xs.reverse()` (core 2.6) |
+| `XO0210` | error | SSA (after reference counting; `xo check` and builds) | a `MutBytes.with_bytes` function may keep its `Bytes` past the call: returns, stores, captures or sends it, a slice or `to_str` of it, or passes it to a function that takes it owned, an interface method or a function value (decision 0821 (c)); copy with `b.clone()` |
 | `XO0301` | error | checker | match does not cover every case (core 2.3) |
 | `XO0302` | error | checker | pattern does not fit the type of the matched value (core 3.5) |
 | `XO0303` | error | checker | refutable pattern where an irrefutable one is required (core 3.5), and an assignment's list target other than `[..]` (core 5.2, decision 0538) |
