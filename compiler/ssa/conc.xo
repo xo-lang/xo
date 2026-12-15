@@ -424,7 +424,7 @@ fn (var b: Builder) is_spawn(fo: Int) -> Bool {
     return n is "spawn" | "spawn_background" | "spawn_pinned"
   }
   if b.c.mods[m].path == "std/task" && b.obj_name(r) == "Group" {
-    return n is "spawn" | "spawn_background"
+    return n is "spawn" | "spawn_background" | "spawn_pinned"
   }
   false
 }
@@ -911,9 +911,10 @@ fn (var b: Builder) conc_call(x: Expr, ci: check.CallInfo) -> Int {
       let bg = key.ends_with("background")
       return b.spawn(x, h, bg, key != "Group.spawn_background", false)
     }
-    "Scope.spawn_pinned" => {
-      // an OS thread of its own (decision 0816): spawn's call with flag
-      // bit 3; wasm's one thread ignores it
+    "Scope.spawn_pinned" | "Group.spawn_pinned" => {
+      // an OS thread of its own (decision 0816 and its addendum: a
+      // group's too, foreground only): spawn's call with flag bit 3;
+      // wasm's one thread ignores it
       let h = b.expr(ci.recv[0])
       return b.spawn(x, h, false, true, !b.wasm)
     }

@@ -3469,7 +3469,10 @@ let page = scope s {
   runs on that thread, from its first line to its last, and the thread runs
   no other task's code (a wait of `f` parks the thread). For thread bound
   platform APIs (a hypervisor's vCPUs, GL contexts). On wasm it is `spawn`
-  (decision 0816).
+  (decision 0816). `g.spawn_pinned(f)` on a `task.Group` (`s.group()`,
+  `os.tasks`) is `g.spawn` pinned the same way: a foreground task of the
+  group's creating scope, its thread ending when `f` does, its defers run
+  on that thread; there is no background form (decision 0816's addendum).
 - Main's code may resume on any thread after a wait. `task.pin_main()`,
   called in `main`, returns once main runs on the process's main thread,
   and from then main's code runs only there (AppKit and other main thread

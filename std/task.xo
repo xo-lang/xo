@@ -174,6 +174,14 @@ pub fn map_concurrent_until[T, R, E, fx: Effects](clock: Clock, d: Duration, ite
 pub struct Group {}
 pub fn (g: Group) spawn[T, E, fx: Effects](f: fn() -> T ! E uses fx) -> Task[T, E] uses fx
 pub fn (g: Group) spawn_background[E, fx: Effects](f: fn() -> () ! E uses fx) uses fx
+/// Group.spawn on an OS thread of its own (decision 0816 and its
+/// addendum): f runs on that thread from its first line to its last, the
+/// thread runs nothing else, waits park it, and it is not counted in the
+/// worker limit. A foreground task of the group's creating scope as any
+/// (no background form: a pinned thread in a C call would hold the scope's
+/// close); its defers run on its thread. Send it requests on channels. On
+/// wasm, spawn.
+pub fn (g: Group) spawn_pinned[T, E, fx: Effects](f: fn() -> T ! E uses fx) -> Task[T, E] uses fx
 
 // A free permit is in free (taken with one compare and swap, no lock) or
 // in handoff (a buffered channel the size of the semaphore, where waiters

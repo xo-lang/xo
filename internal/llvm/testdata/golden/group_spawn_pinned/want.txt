@@ -1,0 +1,9 @@
+exit 0
+--- stdout
+requests served 100
+pinned moved 0
+other tasks on its thread 0
+defer on its thread true
+main returns (main's thread true)
+after main: pinned task ran on one thread true
+--- stderr

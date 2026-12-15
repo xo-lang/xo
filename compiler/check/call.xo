@@ -1418,7 +1418,7 @@ fn (var c: Checker) call_method(bt: Int, sspan: Span, x: Expr, sel: Ident, targs
   if c.is_prelude(r, "Scope") && (name == b"spawn" || name == b"spawn_background" || name == b"spawn_pinned") {
     c.record_spawn(x, call, t)
   }
-  if c.is_task_group(r) && (name == b"spawn" || name == b"spawn_background") {
+  if c.is_task_group(r) && (name == b"spawn" || name == b"spawn_background" || name == b"spawn_pinned") {
     c.record_group_spawn(x, call)
   }
   t

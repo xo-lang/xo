@@ -3740,6 +3740,9 @@ pub fn map_concurrent[T, R, E, fx: Effects](items: List[T], limit: Int, f: fn(T)
 struct Group {}                              // handle; see core 7.1
 fn (g: Group) spawn[T, E, fx: Effects](f: fn() -> T ! E uses fx) -> Task[T, E] uses fx
 fn (g: Group) spawn_background[E, fx: Effects](f: fn() -> () ! E uses fx) uses fx
+fn (g: Group) spawn_pinned[T, E, fx: Effects](f: fn() -> T ! E uses fx) -> Task[T, E] uses fx
+    // g.spawn on an OS thread of its own (core 7.1, decision 0816's addendum);
+    // foreground only; send it requests on channels
 
 pub fn map_concurrent_until[T, R, E, fx: Effects](clock: Clock, d: Duration, items: List[T], limit: Int,
     f: fn(T) -> R ! E uses fx) -> List[Result[R, Timed[E]]] uses (clock, fx)

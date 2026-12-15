@@ -102,6 +102,7 @@ http_stream_body_h2 # wasip1 # network: the network (`rt.net_listen`): WASI prev
 http_tls # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 native_sqlite # wasip1 wasip2 # c: std/sqlite is use c: no C calls on wasm
 pin_main # wasip1 wasip2 # c: its thread check (mt.c) is use c: no C calls on wasm
+group_spawn_pinned # wasip1 wasip2 # c: its thread ids (tid.c) are use c: no C calls on wasm
 spawn_pinned # wasip1 wasip2 # c: its thread ids (tid.c) are use c: no C calls on wasm
 native_sqlite_file # wasip1 wasip2 # c: std/sqlite is use c: no C calls on wasm
 native_sqlite_math # wasip1 wasip2 # c: std/sqlite is use c: no C calls on wasm

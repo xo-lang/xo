@@ -1,0 +1,76 @@
+// Group.spawn_pinned (decision 0816's addendum): a pinned task on a
+// Group (s.group(), os.tasks) keeps one OS thread from its first line to
+// its last, serves requests sent on a plain channel with a reply channel
+// in each, runs its defers on that thread, and a pinned task on os.tasks
+// keeps the program running after main returns until it ends. The thread
+// ids come from C (wasm: one thread, spawn_pinned is spawn).
+use c "tid.h" link "tid.c"
+
+enum Req {
+  Add(n: Int, out: Chan[Int])
+  Stop
+}
+
+fn main(os: Os) {
+  let reqs = Chan[Req].new(4)
+  let moved = Atomic[Int].new(0)
+  let pinned_id = Atomic[Int].new(0)
+  let intruders = Atomic[Int].new(0)
+  let defer_moved = Atomic[Int].new(-1)
+  let total = scope s {
+    let g = s.group()
+    let p = g.spawn_pinned(fn() {
+      let me = tid.tid_self()
+      pinned_id.set(me)
+      defer { defer_moved.set(if tid.tid_self() == me { 0 } else { 1 }) }
+      var sum = 0
+      while true {
+        match reqs.recv() {
+          Some(Add(n, out)) => {
+            sum += n
+            out.send(sum)
+          }
+          Some(Stop) | None => break
+        }
+        if tid.tid_self() != me {
+          moved.add(1)
+        }
+      }
+      sum
+    })
+    let done = Chan[Int].new(4)
+    for k in 0..4 {
+      g.spawn(fn() {
+        let out = Chan[Int].new(1)
+        for j in 0..25 {
+          if tid.tid_self() == pinned_id.get() {
+            intruders.add(1)
+          }
+          reqs.send(Req.Add(n: 1, out: out))
+          let _ = out.recv()
+          if j % 5 == k {
+            os.clock.sleep(1ms)
+          }
+        }
+        done.send(k)
+      })
+    }
+    for _ in 0..4 {
+      let _ = done.recv()
+    }
+    reqs.send(Req.Stop)
+    p.await
+  }
+  os.stdio.println("requests served ${total}")
+  os.stdio.println("pinned moved ${moved.get()}")
+  os.stdio.println("other tasks on its thread ${intruders.get()}")
+  os.stdio.println("defer on its thread ${defer_moved.get() == 0}")
+  let main_tid = tid.tid_self()
+  os.tasks.spawn_pinned(fn() {
+    let me = tid.tid_self()
+    os.clock.sleep(20ms)
+    let same = tid.tid_self() == me
+    os.stdio.println("after main: pinned task ran on one thread ${same}")
+  })
+  os.stdio.println("main returns (main's thread ${main_tid != 0})")
+}

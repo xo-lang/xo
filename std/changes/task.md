@@ -1,5 +1,17 @@
 # std/task changes
 
+## 2026-12-14: feature: Group.spawn_pinned (decision 0816's addendum)
+
+- Kind: feature
+- Commit: this commit
+- Found by: task #2253 (xo-ai-1's visor audit: full VMs start vCPUs on a
+  task.Group, so their pinned threads and condvar RPC stayed in C)
+- Change: `g.spawn_pinned(f)` starts a foreground task of the group on an
+  OS thread of its own, as `Scope.spawn_pinned`; no background form;
+  requests go to it on plain channels
+- Test: golden group_spawn_pinned (arm64, llvm; not wasm: its thread ids
+  come from C)
+
 ## 2026-12-13: feature: task.pin_main keeps main on the process's main thread (decision 0816)
 
 - Kind: feature
