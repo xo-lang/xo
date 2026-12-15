@@ -1,5 +1,20 @@
 # std/amqp changes
 
+## 2026-12-15: fix: a header ttl outside the uint range is refused
+
+- Kind: fix (behavior change)
+- Commit: this push
+- Found by: task #2262 amqp fuzz (corpus 83b0483665517570; lead #1953)
+- Go reference: AMQP 1.0 amqp-core-messaging 3.2.1 (the header's ttl is a milliseconds field) and amqp-core-transport 2.8.6 (`<type name="milliseconds" class="restricted" source="uint"/>`: 0 to 4294967295); go-amqp v1.7.0 MessageHeader.Unmarshal reads it with encoding.Milliseconds.Unmarshal, whose readUint accepts any unsigned width with no range check, stores it in a time.Duration and Marshal writes uint32(m / time.Millisecond), truncating above 2^32-1 ms and wrapping above 9223372036854 ms
+- Test: std/amqp_test.xo "a header ttl outside the uint range is a decode error (task #2276)" (failed before); the go-amqp property skips a ulong ttl above the uint range (am_bad_ttl)
+
+decode_message read a header ttl as any unsigned integer below 2^63 and encode_message wrote the low 32 bits of
+Header.ttl_ms, silently changing a value above 4294967295 ms. The ttl is a milliseconds value, a restricted uint:
+a larger wire value is now a Decode error ("header ttl out of range: milliseconds is a uint", also for a ulong at
+or above 2^63), and encode_message returns an Encode error ("header ttl is out of range") for a Header.ttl_ms
+below 0 or above 4294967295. A narrower integer encoding (ubyte, ushort) or a ulong in range is still accepted
+and written as a uint, as go-amqp's readUint reads it.
+
 ## 2026-12-06: test: go-amqp's message cases as a corpus, its other tests cited with reasons (task #1681)
 
 - Kind: test (task #1681)

@@ -121,18 +121,24 @@ test "an array timestamp outside Go's time range round-trips exactly (task #2262
   expect(encode_message(m).or_fault("encode").to_hex()) == "005376d00000002100000002e01a0383ffffff80ffffff8000000080d1000000040000000000537645"
 }
 
-test "a header ttl outside Go's time.Duration range keeps std/amqp's milliseconds (task #2262)" {
-  // the fuzz input's header ttl is a ulong (0x80, a mutation of the uint
-  // 0x70) whose eight bytes take in the four appended bytes: 2148 << 32 ms.
-  // go-amqp v1.7.0's encoding.Milliseconds.Unmarshal multiplies by
-  // time.Millisecond in an int64 (internal/encoding/types.go:251) and
-  // Marshal writes uint32(m / time.Millisecond) (types.go:246), so Go wraps
-  // to 0x085f4a13; std/amqp keeps the milliseconds and writes their low 32
-  // bits (the header ttl field is a uint)
-  let b = hb("005370d00000000c00000003425000800000086400000000")
-  let m = decode_message(b).or_fault("decode")
-  expect((m.header ?? Header{}).ttl_ms) == 9225589751808
-  expect(encode_message(m).or_fault("encode").to_hex()) == "005370d0000000080000000342500043"
+test "a header ttl outside the uint range is a decode error (task #2276)" {
+  // the header ttl field is milliseconds, a restricted uint (AMQP 1.0
+  // transport 2.8.6), so 0 to 4294967295. go-amqp v1.7.0's
+  // encoding.Milliseconds.Unmarshal reads any unsigned width into a
+  // time.Duration (internal/encoding/types.go:251) and Marshal writes
+  // uint32(m / time.Millisecond) (types.go:246), truncating above 2^32-1 ms
+  // and wrapping above 9223372036854 ms; std/amqp refuses it
+  expect(decode_message(hb("005370d00000000c00000003425000800000086400000000")).is_err()) == true // the #2262 fuzz case: 2148 << 32
+  expect(decode_message(hb("005370d00000000f000000034040800000000100000000")).is_err()) == true // 4294967296 as a ulong
+  // the range ends at a uint's largest value; a ulong in range is accepted
+  // and written as a uint, as go-amqp's readUint reads it
+  let m = decode_message(hb("005370d00000000f0000000340408000000000ffffffff")).or_fault("decode")
+  expect((m.header ?? Header{}).ttl_ms) == 4294967295
+  expect(encode_message(m).or_fault("encode").to_hex()) == "005370d00000000b00000003424070ffffffff"
+  // encode_message refuses a Header ttl it cannot write as a uint
+  expect(encode_message(Message{header: Some(Header{ttl_ms: 4294967296})}).is_err()) == true
+  expect(encode_message(Message{header: Some(Header{ttl_ms: -1})}).is_err()) == true
+  expect(encode_message(Message{header: Some(Header{ttl_ms: 4294967295})}).is_ok()) == true
 }
 
 test "a header's priority is a ubyte and its delivery-count a uint, as go-amqp (task #1366)" {
@@ -1331,6 +1337,9 @@ test "a str key in delivery-annotations, message-annotations or a footer is writ
 // Array timestamps outside Go's time range are skipped too (am_go_ts_wrap):
 // go-amqp v1.7.0's arrayTimestamp.Marshal writes UnixNano()/1e6, which
 // overflows outside 1678 to 2262, while std/amqp keeps the milliseconds.
+// A header ttl a ulong above the uint range is skipped (am_bad_ttl): go-amqp
+// reads it into a time.Duration and truncates or wraps it, while std/amqp
+// refuses it (task #2276).
 
 fn am_int(g: testing.Gen, lo: Int, hi: Int) -> Int {
   if g.bool() { g.int_in(lo, hi) } else { g.pick([lo, hi, 0, 1, -1, 127, 128, 255, 256, 65535, 65536, -128, -129]).max(lo).min(hi) }
@@ -1576,13 +1585,13 @@ fn am_msg_badkey(m: Message) -> Bool {
   }
 }
 
-/// Whether b has a header section whose ttl (field 3) is a ulong above
-/// go-amqp v1.7.0's time.Duration range: encoding.Milliseconds.Unmarshal
-/// multiplies the milliseconds by time.Millisecond in an int64
-/// (internal/encoding/types.go:251) and Marshal writes uint32(m /
-/// time.Millisecond) (types.go:246), so Go wraps above 9223372036854 ms;
-/// std/amqp keeps the milliseconds and writes their low 32 bits as the
-/// header ttl field is a uint (and refuses a ulong past 2^63-1).
+/// Whether b has a header section whose ttl (field 3) is a ulong above the
+/// header ttl's uint range (milliseconds is a restricted uint, 0 to
+/// 4294967295): go-amqp v1.7.0's encoding.Milliseconds.Unmarshal reads any
+/// unsigned width into a time.Duration (internal/encoding/types.go:251) and
+/// Marshal writes uint32(m / time.Millisecond) (types.go:246), truncating
+/// above 2^32-1 ms and wrapping above 9223372036854 ms; std/amqp refuses it
+/// (task #2276).
 fn am_bad_ttl(b: Bytes) -> Bool {
   var pos = 0
   while pos + 1 < b.len() && b[pos] == UInt8(0) {
@@ -1598,7 +1607,7 @@ fn am_bad_ttl(b: Bytes) -> Bool {
                 List(items) => {
                   if items.len() > 2 {
                     match items[2] {
-                      ULong(x) => { if x > UInt64(9223372036854) { return true } }
+                      ULong(x) => { if x > UInt64(4294967295) { return true } }
                       _ => {}
                     }
                   }
