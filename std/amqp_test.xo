@@ -110,6 +110,17 @@ test "bad input is an error, never a fault" {
   }
 }
 
+test "an array timestamp outside Go's time range round-trips exactly (task #2262)" {
+  // a fuzz mutation turned an array of ints into an array of timestamps whose
+  // third value (ms 288230376151733110: 0x0400000000005376); go-amqp v1.7.0's
+  // arrayTimestamp.Marshal writes element.UnixNano() / time.Millisecond
+  // (internal/encoding/types.go:1402), which wraps outside 1678 to 2262,
+  // while std/amqp keeps the milliseconds (AMQP 1.0 timestamp is an integer)
+  let b = hb("005376d00000001d00000002e00e0383ffffff80ffffff8000000080d1000000040000000000537645")
+  let m = decode_message(b).or_fault("decode")
+  expect(encode_message(m).or_fault("encode").to_hex()) == "005376d00000002100000002e01a0383ffffff80ffffff8000000080d1000000040000000000537645"
+}
+
 test "a header's priority is a ubyte and its delivery-count a uint, as go-amqp (task #1366)" {
   // go-amqp v1.7.0's ReadUbyte and readUint32: "invalid type for uint32
   // 80" for a ulong delivery-count (the Go property's case 14105)
@@ -1303,6 +1314,9 @@ test "a str key in delivery-annotations, message-annotations or a footer is writ
 // one byte form when no element is above 127, so -300 is written as -44.
 // Map keys are scalars (decode_message's departures: go-amqp cannot keep a
 // binary, list or map key in a Go map).
+// Array timestamps outside Go's time range are skipped too (am_go_ts_wrap):
+// go-amqp v1.7.0's arrayTimestamp.Marshal writes UnixNano()/1e6, which
+// overflows outside 1678 to 2262, while std/amqp keeps the milliseconds.
 
 fn am_int(g: testing.Gen, lo: Int, hi: Int) -> Int {
   if g.bool() { g.int_in(lo, hi) } else { g.pick([lo, hi, 0, 1, -1, 127, 128, 255, 256, 65535, 65536, -128, -129]).max(lo).min(hi) }
@@ -1446,7 +1460,7 @@ fn am_departs(b: Bytes) -> Bool {
 fn am_badkey(v: Value) -> Bool {
   match v {
     List(items) => items.any(fn(x: Value) -> Bool { am_badkey(x) })
-    Array(items) => items.any(fn(x: Value) -> Bool { am_badkey(x) || am_go_narrow(x) })
+    Array(items) => items.any(fn(x: Value) -> Bool { am_badkey(x) || am_go_narrow(x) || am_go_ts_wrap(x) })
     // a map read by ReadAny (a body or a value inside one): go-amqp reads
     // each key with ReadAny too (readAnyMap, internal/encoding/decode.go:639),
     // so a sym key comes back a str, and a binary, list, map, array or
@@ -1485,6 +1499,19 @@ fn am_go_unread(d: Value) -> Bool {
       let c = v.to_bits()
       (c >= 0x10 && c <= 0x18) || c == 0x28 || c == 0x29 || (c >= 0x70 && c <= 0x78) || (c >= 0x40 && c <= 0x44)
     }
+    _ => false
+  }
+}
+
+/// Whether x is an array timestamp go-amqp v1.7.0 does not write back: its
+/// arrayTimestamp.Marshal writes element.UnixNano() / time.Millisecond
+/// (internal/encoding/types.go:1402) and Unmarshal reads the milliseconds
+/// into a time.Time (types.go:1439), so outside 1678 to 2262 UnixNano
+/// overflows and the value changes (std/amqp keeps the milliseconds; the
+/// scalar timestamp path uses time.Time.UnixMilli, encode.go:275, and is exact)
+fn am_go_ts_wrap(x: Value) -> Bool {
+  match x {
+    Timestamp(ms) => ms < -9223372036854 || ms > 9223372036854
     _ => false
   }
 }
