@@ -6,6 +6,7 @@
 // license), a sample of the ones internal/stdtest/testdata/corpus/term
 // runs in full.
 
+use std/debug
 use std/testing
 
 test "every style wraps with its SGR code and resets (fatih/color's layout)" {
@@ -839,4 +840,27 @@ test "mouse writes its modes on a fake terminal, only what changes (task #2232)"
   expect(mouse(os.stdio, MouseMode.Motion, focus: true)) == true
   expect(mouse(os.stdio, MouseMode.Off)) == true
   expect(os.stdio.output()) == "\u{1b}[?1002h\u{1b}[?1006h\u{1b}[?1004h\u{1b}[?1006l\u{1b}[?1002l\u{1b}[?1003h\u{1b}[?1006h\u{1b}[?1006l\u{1b}[?1003l\u{1b}[?1004l"
+}
+
+// task #2254: typing a long line must not allocate a block per key (the
+// line buffer, Go's []rune with copy-based insert); heap-count guard.
+test "typing a long line allocates far fewer blocks than keys (task #2254)" {
+  // turns counting on (it returns whether it counted already); wasm
+  // keeps no heap counts, and runtime_stat then reads None below
+  debug.heap_count_on()
+  let n = 200
+  var hex = ""
+  for _ in 0..n {
+    hex = hex + "61"
+  }
+  let a0 = debug.runtime_stat("heap_allocs") ?? -1
+  let got = run("80 24 0 3e20 false ${hex} R")
+  let a1 = debug.runtime_stat("heap_allocs") ?? -1
+  if got.len() == 0 || a0 < 0 || a1 < 0 {
+    fault("run or heap_allocs gave nothing (a0=${a0} a1=${a1})")
+  }
+  let grown = a1 - a0
+  if grown > n / 2 {
+    fault("typing ${n} keys took ${grown} allocations (over ${n / 2}): one per key is the regression")
+  }
 }
