@@ -220,7 +220,7 @@ var harnesses = map[string][]harness{
 	"embed":        {{"std/embed_test.xo", ""}},
 	"htmlparse":    {{"std/htmlparse_test.xo", ""}},
 	"htmltok":      {{"std/htmltok_test.xo", ""}},
-	"http":         {{"std/http_test.xo", ""}},
+	"http":         {{"std/http_test.xo", ""}, {"std/native/llrt/hpack_test.xo", ""}},
 	"metrics":      {{"std/metrics_test.xo", ""}},
 	"migrate":      {{"std/migrate_test.xo", ""}},
 	"protodesc":    {{"std/protodesc_test.xo", ""}},
