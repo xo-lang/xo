@@ -318,6 +318,19 @@ fn (var g: Gen) call(v: Int) {
       let lp = g.def("getelementptr %xo.rlist, ptr ${l}, i32 0, i32 1")
       g.emit("store i64 ${n1}, ptr ${lp}${TBAA_HDR}${md}")
     }
+    "list.trunc" => {
+      // decision 0823: the smaller of n (0 or more, checked by the
+      // native prelude's list_trunc_n) and the length; elements holding
+      // counted memory never reach here (they are popped)
+      let l = g.op(args[0])
+      let n = g.list_len(l, md)
+      let a = g.op(args[1])
+      let below = g.def("icmp ult i64 ${a}, ${n}")
+      let nn = g.def("select i1 ${below}, i64 ${a}, i64 ${n}")
+      let lp = g.def("getelementptr %xo.rlist, ptr ${l}, i32 0, i32 1")
+      g.emit("store i64 ${nn}, ptr ${lp}${TBAA_HDR}${md}")
+      g.alias(v, l)
+    }
     "list.pop" => {
       let lt = g.vty(args[0])
       let et = g.m.types[lt].elems[0]

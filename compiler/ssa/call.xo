@@ -191,7 +191,10 @@ fn (var b: Builder) call_expr(x: Expr) -> Int {
     }
     // Float.fma on arm64 is one instruction (decision 0385 stage 2): the
     // native body (gomath.fma) is the other targets'
-    let impl = if b.goarch == "arm64" && b.c.display_name(fo) == "Float.fma" { -1 } else { b.impl_of(fo) }
+    // List.truncate and List.clear of elements holding no counted memory
+    // set the length in place on the native backends (decision 0823, in
+    // std_call); the native prelude's list_truncate and list_clear pop
+    let impl = if b.goarch == "arm64" && b.c.display_name(fo) == "Float.fma" { -1 } else if b.list_trunc_inline(fo, ci) { -1 } else { b.impl_of(fo) }
     if impl >= 0 {
       // a dependency's log record carries the dependency (decision
       // 0173): set just before the call, after its arguments (call_as)
@@ -2185,6 +2188,20 @@ fn (var b: Builder) recv_value(ci: check.CallInfo) -> Int {
 
 /// A prelude function or method: a runtime call, inline code, or a
 /// terminator (stdCall).
+/// Whether the call fo (List.truncate or List.clear) is std_call's
+/// list.trunc: a native backend and an element type holding no counted
+/// memory (decision 0823).
+fn (var b: Builder) list_trunc_inline(fo: Int, ci: check.CallInfo) -> Bool {
+  if b.wasm || ci.recv.is_empty() || !(b.c.display_name(fo) is "List.truncate" | "List.clear") {
+    return false
+  }
+  if b.c.display_name(fo) == "List.truncate" && b.prelude_impl("list_trunc_n") < 0 {
+    return false
+  }
+  let lt = b.nat_of(ci.recv[0])
+  lt >= 0 && b.tkind(lt) == Kind.List && !b.m.heap(b.m.types[lt].elems[0])
+}
+
 fn (var b: Builder) std_call(x: Expr, ci: check.CallInfo) -> Int {
   let (span, _, args) = call_parts(x)
   let fo = ci.fn_obj
@@ -2411,6 +2428,28 @@ fn (var b: Builder) std_call(x: Expr, ci: check.CallInfo) -> Int {
               let rv = b.call("list.pop", rt, "", [l])
               b.place_set(p, b.add(Op.Field, lt, Aux.I(n: 0), [rv]))
               return b.add(Op.Field, nt, Aux.I(n: 1), [rv])
+            }
+            "truncate" | "clear" => {
+              // decision 0823: elements holding no counted memory need
+              // no release, so the native backends set the length in
+              // place (list.trunc, an update: copy on write before it);
+              // wasm and counted elements take the native prelude's
+              // list_truncate and list_clear, which pop
+              let chk = if fname == "truncate" { b.prelude_impl("list_trunc_n") } else { -1 }
+              if b.list_trunc_inline(fo, ci) && args.len() == (if fname == "clear" { 0 } else { 1 }) {
+                var n = b.cint(0)
+                if fname == "truncate" {
+                  // the argument, then the receiver (decision 0326)
+                  let a = b.value_as(args[0].value, it)
+                  let cf = b.declare(chk, [])
+                  let cname = b.m.funcs[cf].name
+                  n = b.call(cname, it, "", [a, b.const_str(b.pos_line(span))])
+                  b.check(cname)
+                }
+                let l = b.place_get(p)
+                b.place_set(p, b.call("list.trunc", lt, "", [l, n]))
+                return b.unit()
+              }
             }
             _ => {}
           }

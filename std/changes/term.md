@@ -27,6 +27,21 @@ and the scalar-range check on every key. A rune below 0x80 is now pushed
 directly; a negative or out-of-range one still writes U+FFFD as the three bytes
 it did, and the non-ASCII path is unchanged.
 
+## 2026-12-14: perf: take_out keeps the output buffer's array (List.clear, decision 0823)
+
+- Kind: perf
+- Commit: this commit
+- Found by: ds-3's linux/amd64 row (task #2254): `s.out = []` dropped the
+  buffer each flush, which then grew again (8.5% inclusive in its profile)
+- Go reference: golang.org/x/term Terminal's outBuf, reset with
+  `t.outBuf = t.outBuf[:0]`
+- Change: take_out copies the bytes out, then `s.out.clear()`
+- Test: the term module's tests (38 passed); llvm goldens list_truncate
+- Timing: bench/perf/termline type 10 on the linux/amd64 host whole (ab-host,
+  4 rounds): 321.8 to 324.7 ms, 1.009 (0.98 to 1.013), within noise; the
+  regrowth is not a wall-time cost on this row
+- Shipped in: not yet released
+
 ## 2026-12-14: perf: move_to reuses the prompt's width instead of walking it
 
 - Kind: perf

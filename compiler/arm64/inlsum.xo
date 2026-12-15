@@ -108,7 +108,7 @@ pub fn fn_sum(f: ssa.Func) -> FnSum {
     }
   }
   for x in f.values {
-    if x.op == ssa.Op.Call && (f.name_of(x) is "list.set" | "list.push" | "list.pop" | "list.take") && (x.args.is_empty() || !var_list(f, f.arg(x.args, 0))) {
+    if x.op == ssa.Op.Call && (f.name_of(x) is "list.set" | "list.push" | "list.pop" | "list.take" | "list.trunc") && (x.args.is_empty() || !var_list(f, f.arg(x.args, 0))) {
       s.upd_local = true
     }
   }
@@ -149,7 +149,7 @@ fn var_list(f: ssa.Func, v0: Int) -> Bool {
       let i = f.blocks[0].params.index_of(v) ?? -1
       return ssa.block_of(x.tb) == 0 && i >= 0 && f.var_params.contains(i)
     }
-    let upd = x.op == ssa.Op.Call && (f.name_of(x) is "list.set" | "list.push")
+    let upd = x.op == ssa.Op.Call && (f.name_of(x) is "list.set" | "list.push" | "list.trunc")
     if (x.op != ssa.Op.Reuse && !upd) || x.args.is_empty() {
       return false
     }

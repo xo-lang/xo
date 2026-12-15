@@ -287,6 +287,8 @@ fn runtime_modes(name: Str) -> List[Mode]? {
     "str.concat_int" => Some([c, n])
     "str.concat_float" => Some([c, n])
     "list.set" => Some([c, n, c])
+    // decision 0823: the list moves through, shortened in place
+    "list.trunc" => Some([c, n])
     "list.push" => Some([c, c])
     // a Map log's shared chunk (decision 0291): the list is borrowed
     // (several Map values hold it; each appends past every other's
@@ -328,7 +330,7 @@ fn is_proj_call(name: Str) -> Bool {
 }
 
 fn is_update_call(name: Str) -> Bool {
-  name is "list.set" | "list.push" | "list.pop" | "list.take" || name.starts_with("list.setf ")
+  name is "list.set" | "list.push" | "list.pop" | "list.take" | "list.trunc" || name.starts_with("list.setf ")
 }
 
 fn (r: Rc) decomposable(t: Int) -> Bool {
@@ -3292,7 +3294,7 @@ fn (var r: Rc) uniq(f: Func, u: Uniq, l: Leaf) -> Bool {
   match x.op {
     Call => {
       let name = f.name_of(x)
-      if name is "list.new" | "list.set" | "list.push" || name.starts_with("list.setf ") {
+      if name is "list.new" | "list.set" | "list.push" | "list.trunc" || name.starts_with("list.setf ") {
         return l.path.is_empty()
       }
       if name is "list.pop" | "list.take" {

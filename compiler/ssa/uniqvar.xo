@@ -272,7 +272,7 @@ fn (r: Rc) origin1(funcs: List[Func], fi: Int, s: UFn, uf: UniqFacts, v: Int, va
       // as insert_rc's uniq, unique enough, since every update of an
       // empty list allocates (push) or faults (set, pop, take) before
       // it writes
-      if name is "list.new" | "list.set" | "list.push" {
+      if name is "list.new" | "list.set" | "list.push" | "list.trunc" {
         return true
       }
       let ci = r.fidx.get(name) ?? -1

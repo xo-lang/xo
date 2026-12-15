@@ -1301,7 +1301,7 @@ fn len_value_root(f: ssa.Func, v: Int) -> Int {
 /// list call that is not a read (a push, a pop, a resize).
 fn shrinks(f: ssa.Func, x: ssa.Value) -> Bool {
   let name = f.name_of(x)
-  if !(name is "list.push" | "list.pop" | "list.insert" | "list.remove" | "list.clear" | "list.reserve" | "list.resize" | "list.shrink" | "list.append" | "list.extend" | "list.truncate") {
+  if !(name is "list.push" | "list.pop" | "list.trunc" | "list.insert" | "list.remove" | "list.clear" | "list.reserve" | "list.resize" | "list.shrink" | "list.append" | "list.extend" | "list.truncate") {
     return false
   }
   true

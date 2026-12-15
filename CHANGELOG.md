@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- New (prelude, decision 0823, task #2259): `xs.truncate(n)` and `xs.clear()` shorten a var `List` in place and keep its capacity, so the pushes that follow reuse the array (Go's `s = s[:n]`, `s = s[:0]`; `xs = []` drops the array).
 - Fixed (std/archive, task #2257): an untar error for a PAX path whose name has a byte outside UTF-8 quotes the bytes as Go does (`\xa9`) again; task #1899 made it quote U+FFFD, and unzip and raw header names quote the bytes.
 - Faster (prelude, task #2258): an uncontended `Mutex.with` takes and releases the lock with one atomic operation each, where it took six (darwin/arm64 12 to 8 ns a call).
 - New (prelude, decision 0821 (c)): `MutBytes.with_bytes(f)` gives `f` the window's memory as a `Bytes` with no copy (hash, checksum, compress, parse it in place); a body that keeps the `Bytes` past the call (returns, stores, captures, sends it or a slice or `to_str` of it, or passes it where it may be kept) is the new error `XO0210`, in `xo check` and builds. Copy with `b.clone()`. A C window faults: use `to_bytes`. `xo check` of a program that names `with_bytes` checks std's bodies too (about 1.3 s, not 0.1 s).

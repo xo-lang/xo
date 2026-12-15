@@ -1,0 +1,4 @@
+exit 70
+--- stdout
+--- stderr
+fault: truncate(-1) of a List: the length must be 0 or more at main.xo:6

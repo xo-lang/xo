@@ -1686,6 +1686,20 @@ fn (var g: G) call_op(v: Int) {
       g.cm.lens[l] = n1
       let _r = g.cm.len_at.remove(l)
     }
+    "list.trunc" => {
+      // decision 0823: the smaller of n (0 or more, checked by the
+      // native prelude's list_trunc_n) and the length, stored; a new
+      // register for the list, as list.pop's, so what is known about l's
+      // length does not reach past here
+      let l = g.word(g.f.arg(x.args, 0))
+      let a = g.word(g.f.arg(x.args, 1))
+      let n = g.list_len(l)
+      let nl = g.def1(false, "cmp $u0, $u1\ncsel $d0, $u0, $u1, lo", [a, n])
+      g.store("str $u0, [$u1, #8]", [nl, l])
+      let l2 = g.def1(false, "mov $d0, $u0", [l])
+      g.cm.lens[l2] = nl
+      g.set(v, [l2])
+    }
     "list.pop" => {
       let l = g.word(g.f.arg(x.args, 0))
       let et = g.m.types[g.vty(g.f.arg(x.args, 0))].elems[0]

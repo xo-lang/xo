@@ -618,6 +618,8 @@ xs + ys                                      // concatenation
 
 fn ([var] xs: List[T]) push(x: T)
 fn ([var] xs: List[T]) pop() -> T?           // removes the last element
+fn (var xs: List[T]) truncate(n: Int)        // keeps the first n elements and the capacity (Go s[:n]); a fault for n < 0 (decision 0823)
+fn (var xs: List[T]) clear()                 // truncate(0): empty, the capacity kept (decision 0823)
 fn ([var] xs: List[T]) insert(i: Int, x: T)
 fn ([var] xs: List[T]) remove_at(i: Int) -> T
 fn (var xs: List[T]) heap_push(x: T)           // T: Ord; a binary min heap in the list (decision 0410)
@@ -676,6 +678,12 @@ first, so results never change, only allocation.
 Higher order methods (`map`, `filter`, ...) pass through the callback's effects
 and errors through effect variables (core 6.2); `map` with a failing callback
 returns `List[U] ! E`.
+
+`truncate(n)` and `clear()` (decision 0823) shorten a list in place and keep
+its array, so the pushes that follow fill it again without growing it (Go's
+`s = s[:0]`; `xs = []` drops the array). n at or above `len()` changes
+nothing; n below 0 faults. A list another binding holds is copied first,
+as `push` copies one, so the other holder keeps its elements.
 
 `List[T].with_capacity(n)` (also `List.with_capacity(n)` where the type is
 known) is an empty list, equal to `[]`, whose first `n` pushes append
@@ -8632,7 +8640,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-734 declarations.
+736 declarations.
 
 ### Range
 
@@ -9055,6 +9063,8 @@ fn (xs: List[T]) to_set() -> Set[T]
 fn (xs: List[Str]) join(sep: Str) -> Str
 fn (var xs: List[T]) push(x: T)
 fn (var xs: List[T]) pop() -> T?
+fn (var xs: List[T]) truncate(n: Int)
+fn (var xs: List[T]) clear()
 fn (var xs: List[T]) insert(i: Int, x: T)
 fn (var xs: List[T]) remove_at(i: Int) -> T
 fn (var xs: List[T]) set(i: Int, x: T)

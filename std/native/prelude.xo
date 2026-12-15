@@ -2015,6 +2015,37 @@ fn list_remove_at[T](var xs: List[T], i: Int, at: rt.Loc) -> T {
   x
 }
 
+/// n for `xs.truncate(n)`, or a fault for n below 0 (decision 0823): the
+/// native backends' list.trunc (compiler/ssa call.xo) and list_truncate
+/// both check here, so the message is one.
+fn list_trunc_n(n: Int, at: rt.Loc) -> Int {
+  if n < 0 {
+    rt.fault_at("truncate(${n}) of a List: the length must be 0 or more", at)
+  }
+  n
+}
+
+/// `xs.truncate(n)` where the native backends do not set the length in
+/// place (wasm, and elements holding counted memory, each released by its
+/// pop): the elements past n popped, the array kept (decision 0823).
+fn list_truncate[T](var xs: List[T], n: Int, at: rt.Loc) {
+  let k = list_trunc_n(n, at)
+  while xs.len() > k {
+    match xs.pop() {
+      _ => {}
+    }
+  }
+}
+
+/// `xs.clear()`, as list_truncate with n 0.
+fn list_clear[T](var xs: List[T]) {
+  while xs.len() > 0 {
+    match xs.pop() {
+      _ => {}
+    }
+  }
+}
+
 /// The Ints from lo up to hi, hi excluded (`Range.to_list`).
 fn int_range_list(lo: Int, hi: Int) -> List[Int] {
   var out: List[Int] = []

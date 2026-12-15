@@ -1692,7 +1692,8 @@ fn (var s: TermState) queue_bytes(b: Bytes) {
 
 fn (var s: TermState) take_out() -> Bytes {
   let b = Bytes.from_list(s.out)
-  s.out = []
+  // the buffer keeps its array for the next frame (decision 0823)
+  s.out.clear()
   b
 }
 

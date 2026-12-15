@@ -160,7 +160,7 @@ fn (var g: Gen) is_update(f: ssa.Func, v: Int) -> Bool {
     return false
   }
   let n = f.name_of(x)
-  n == "list.set" || n == "list.push"
+  n == "list.set" || n == "list.push" || n == "list.trunc"
 }
 
 /// Whether v is list.new or rt.rl_empty (the zero list of an unwind
@@ -372,7 +372,7 @@ fn scope_read(name: Str) -> Bool {
 }
 
 fn scope_write(name: Str) -> Bool {
-  name is "list.set" | "list.push" | "list.pop" | "list.take"
+  name is "list.set" | "list.push" | "list.pop" | "list.take" | "list.trunc"
 }
 
 /// Gives the accesses of function fi their scopes (scopesOf): sc_tag per

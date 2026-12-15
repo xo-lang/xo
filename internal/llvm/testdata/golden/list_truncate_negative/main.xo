@@ -1,0 +1,8 @@
+// Decision 0823: truncate below 0 is a fault, as Go's s[:n] panics.
+
+fn main(os: Os) {
+  var xs = [1, 2, 3]
+  let n = os.env.args().len() - 1
+  xs.truncate(n)
+  os.stdio.println("unreachable ${xs.len()}")
+}

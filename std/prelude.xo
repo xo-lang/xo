@@ -1123,6 +1123,14 @@ fn (xs: List[Str]) join(sep: Str) -> Str
 fn (var xs: List[T]) push(x: T)
 /// Removes and returns the last element, or None for an empty list.
 fn (var xs: List[T]) pop() -> T?
+/// Shortens the list to its first n elements, keeping its capacity, so
+/// the pushes that follow fill the same array (Go's `s = s[:n]`, Rust's
+/// Vec::truncate; decision 0823). n at or above len() changes nothing; a
+/// fault for n below 0.
+fn (var xs: List[T]) truncate(n: Int)
+/// Removes every element, keeping the capacity: `truncate(0)` (Go's
+/// `s = s[:0]`, Rust's Vec::clear; decision 0823).
+fn (var xs: List[T]) clear()
 /// Inserts x before index i, 0 to len() (Go's slices.Insert); a fault
 /// outside that.
 fn (var xs: List[T]) insert(i: Int, x: T)

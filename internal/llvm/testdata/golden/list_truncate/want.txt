@@ -1,0 +1,14 @@
+exit 0
+--- stdout
+1 2 len 2
+1 2 9
+1 2 9 len 3
+cleared len 0 empty true
+0 1 4 9
+xs 0 keep 0 1 4 9
+other 0 1 keep 0 1 4 9
+bytes 5910 left 0
+ann,eve / ann,bob,cy,dee
+zed
+ys len 0
+--- stderr

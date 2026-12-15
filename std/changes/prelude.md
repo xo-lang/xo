@@ -1,5 +1,23 @@
 # prelude changes
 
+## 2026-12-14: feature: List.truncate(n) and List.clear() keep the list's capacity (decision 0823)
+
+- Kind: feature
+- Commit: this commit
+- Found by: ds-3's std/term row on linux/amd64 (task #2254): the line
+  editor's output buffer was emptied with `s.out = []` each flush, so its
+  array was dropped and grown again (8.5% of the row inclusive)
+- Go reference: `s = s[:n]` and `s = s[:0]` (Rust's Vec::truncate and
+  Vec::clear)
+- Change: two methods on a var List. On the native backends, for elements
+  holding no counted memory, one compare and a store of the length
+  (list.trunc); elsewhere the native prelude pops past n, releasing each
+  element. A shared list is copied first; n below 0 faults.
+- Test: llvm goldens list_truncate (scalars, packed bytes, Strs, a shared
+  list, pushes after) and list_truncate_negative (the fault), on arm64 and
+  llvm
+- Shipped in: not yet released
+
 ## 2026-12-14: perf: an uncontended Mutex.with takes and releases the lock with one atomic each (task #2258)
 
 - Kind: perf

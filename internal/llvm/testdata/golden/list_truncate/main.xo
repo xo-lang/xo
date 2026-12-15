@@ -1,0 +1,69 @@
+// Decision 0823: List.truncate(n) and List.clear() shorten a var List in
+// place, keeping its array; a list another binding shares is copied first.
+
+fn show(xs: List[Int]) -> Str {
+  xs.map(fn(x) { "${x}" }).join(" ")
+}
+
+fn cut(xs: List[Int], n: Int) -> List[Int] {
+  var ys = xs
+  ys.truncate(n)
+  ys
+}
+
+fn main(os: Os) {
+  // scalars: shorten, push after, beyond the length, clear
+  var xs = [1, 2, 3, 4, 5]
+  xs.truncate(2)
+  os.stdio.println("${show(xs)} len ${xs.len()}")
+  xs.push(9)
+  os.stdio.println(show(xs))
+  xs.truncate(10)
+  os.stdio.println("${show(xs)} len ${xs.len()}")
+  xs.truncate(3)
+  xs.clear()
+  os.stdio.println("cleared len ${xs.len()} empty ${xs.is_empty()}")
+  for i in 0..4 {
+    xs.push(i * i)
+  }
+  os.stdio.println(show(xs))
+
+  // a shared list keeps its elements
+  let keep = xs
+  xs.truncate(1)
+  os.stdio.println("xs ${show(xs)} keep ${show(keep)}")
+  let other = cut(keep, 2)
+  os.stdio.println("other ${show(other)} keep ${show(keep)}")
+
+  // packed bytes, as std/term's output buffer: refilled after each clear
+  var out: List[UInt8] = []
+  var total = 0
+  for round in 0..50 {
+    for k in 0..(round % 7 + 1) * 30 {
+      out.push(UInt8((k + round) % 256))
+    }
+    let b = Bytes.from_list(out)
+    total += b.len()
+    out.clear()
+  }
+  os.stdio.println("bytes ${total} left ${out.len()}")
+
+  // counted elements: each dropped one released (the pop path)
+  var names = ["ann", "bob", "cy", "dee"]
+  let first = names
+  names.truncate(1)
+  names.push("eve")
+  os.stdio.println("${names.join(",")} / ${first.join(",")}")
+  names.clear()
+  names.push("zed")
+  os.stdio.println(names.join(","))
+
+  // in a loop with a computed length
+  var ys = (0..20).to_list()
+  var n = ys.len()
+  while n > 0 {
+    n = n / 2
+    ys.truncate(n)
+  }
+  os.stdio.println("ys len ${ys.len()}")
+}
