@@ -121,6 +121,20 @@ test "an array timestamp outside Go's time range round-trips exactly (task #2262
   expect(encode_message(m).or_fault("encode").to_hex()) == "005376d00000002100000002e01a0383ffffff80ffffff8000000080d1000000040000000000537645"
 }
 
+test "a header ttl outside Go's time.Duration range keeps std/amqp's milliseconds (task #2262)" {
+  // the fuzz input's header ttl is a ulong (0x80, a mutation of the uint
+  // 0x70) whose eight bytes take in the four appended bytes: 2148 << 32 ms.
+  // go-amqp v1.7.0's encoding.Milliseconds.Unmarshal multiplies by
+  // time.Millisecond in an int64 (internal/encoding/types.go:251) and
+  // Marshal writes uint32(m / time.Millisecond) (types.go:246), so Go wraps
+  // to 0x085f4a13; std/amqp keeps the milliseconds and writes their low 32
+  // bits (the header ttl field is a uint)
+  let b = hb("005370d00000000c00000003425000800000086400000000")
+  let m = decode_message(b).or_fault("decode")
+  expect((m.header ?? Header{}).ttl_ms) == 9225589751808
+  expect(encode_message(m).or_fault("encode").to_hex()) == "005370d0000000080000000342500043"
+}
+
 test "a header's priority is a ubyte and its delivery-count a uint, as go-amqp (task #1366)" {
   // go-amqp v1.7.0's ReadUbyte and readUint32: "invalid type for uint32
   // 80" for a ulong delivery-count (the Go property's case 14105)
@@ -1562,10 +1576,51 @@ fn am_msg_badkey(m: Message) -> Bool {
   }
 }
 
+/// Whether b has a header section whose ttl (field 3) is a ulong above
+/// go-amqp v1.7.0's time.Duration range: encoding.Milliseconds.Unmarshal
+/// multiplies the milliseconds by time.Millisecond in an int64
+/// (internal/encoding/types.go:251) and Marshal writes uint32(m /
+/// time.Millisecond) (types.go:246), so Go wraps above 9223372036854 ms;
+/// std/amqp keeps the milliseconds and writes their low 32 bits as the
+/// header ttl field is a uint (and refuses a ulong past 2^63-1).
+fn am_bad_ttl(b: Bytes) -> Bool {
+  var pos = 0
+  while pos + 1 < b.len() && b[pos] == UInt8(0) {
+    if b[pos + 1] != UInt8(0x53) { return false }
+    if pos + 2 >= b.len() { return false }
+    let c = Int(b[pos + 2])
+    match decode(b[pos..]) {
+      Ok((v, n)) => {
+        if c == 0x70 {
+          match v {
+            Described(_, f) => {
+              match f {
+                List(items) => {
+                  if items.len() > 2 {
+                    match items[2] {
+                      ULong(x) => { if x > UInt64(9223372036854) { return true } }
+                      _ => {}
+                    }
+                  }
+                }
+                _ => {}
+              }
+            }
+            _ => {}
+          }
+        }
+        pos = pos + n
+      }
+      Err(_) => return false
+    }
+  }
+  false
+}
+
 test "decode_message then encode_message give what go-amqp's UnmarshalBinary and MarshalBinary give (task #1366)" for g: testing.Gen {
   testing.reference("amqp")
   let b = am_wire(g)
-  if am_departs(b) { return }
+  if am_departs(b) || am_bad_ttl(b) { return }
   let a = match decode_message(b) {
     Ok(m) => if am_msg_badkey(m) { return } else { match encode_message(m) {
       Ok(o) => "ok " + o.to_hex()
