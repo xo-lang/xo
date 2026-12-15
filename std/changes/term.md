@@ -1,6 +1,30 @@
 # std/term changes
 
 
+## 2026-12-14: perf: move_to reuses the prompt's width instead of walking it
+
+- Kind: perf
+- Commit: this commit
+- Found by: std/evidence/term/perf.md (bench/perf/termline 1.017 of Go's wall) and
+  an XO_PROF=cpu profile of the termline `type` case on the linux/arm64 host (task
+  #2254): move_to was 28.6 percent of flat samples
+- Tool: XO_PROF=cpu
+- Go reference: golang.org/x/term Terminal.moveTo, whose visualLength(t.prompt)
+  also walks the prompt each call; Xo now does less than Go there
+- Test: std/term_test.xo "a prompt changed mid-line moves the cursor by the new
+  prompt's width" (fails when the cache is not updated), and the term module's
+  tests: 37 passed
+- Timing: bench/perf/termline type 189.5 to 182.3 ms (0.962, 0.949 to 0.972; xo
+  bench --ab, 4 rounds at reps 6, linux/arm64 host), wrap 198.1 to 192.7 ms
+  (0.973, 0.964 to 0.988); the twincheck row at reps 6 reads type 0.999, wrap 1.039
+- Shipped in: not yet released
+
+TermState keeps the prompt's display width in prompt_vis, set with the prompt
+through set_prompt_runes (new_terminal, set_prompt and read_password's set and
+restore are its only writers), and move_to reads it instead of walking
+visual_len over the whole prompt on every call. move_to runs once per key from
+add_key and twice from set_line.
+
 ## 2026-12-14: feature: mouse, MouseMode and suspend (decision 0822 stage 3, task #2232)
 
 - Kind: feature
