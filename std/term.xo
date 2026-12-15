@@ -1440,9 +1440,9 @@ const MAX_LINE: Int = 4096
 
 /// Go's bytesToKey: the key at the start of b and where the rest starts,
 /// as the editor's key code. Outside a paste it decodes with decode_key
-/// (task #2230; decision 0822), so SS3 keys, ESC [1~ and ESC [4~ move as
-/// Home and End do, and an unknown sequence ends at its final byte; in a
-/// paste every byte is text, as x/term's.
+/// (task #2230; decision 0822) and keeps only the sequences x/term knows,
+/// so an unknown one ends at its first letter or ~; in a paste every byte
+/// is text, as x/term's.
 fn bytes_to_key(b: Bytes, at: Int, paste: Bool) -> (Int, Int) {
   if at >= b.len() {
     return (KEY_NONE, at)
@@ -1457,8 +1457,11 @@ fn bytes_to_key(b: Bytes, at: Int, paste: Bool) -> (Int, Int) {
       // x/term knows ESC [A to D, H and F, ESC [3~, ESC [1;3C and D and
       // the paste start; any other sequence ends at its first letter or ~
       // as x/term's does (ESC O A is unknown, then the text A), which the
-      // MockTerminal rows test
-      if b[at] == 27 && !(code != KEY_UNKNOWN && (next - at == 3 && b[at + 1] == 91 || next - at == 4 && code == KEY_DELETE || next - at == 6)) {
+      // MockTerminal rows test; of the six byte forms only those exact
+      // bytes, since ESC [1;0~ and ESC [1;1C decode as Home and Right
+      // (task #2266)
+      let six = next - at == 6 && (code == KEY_PASTE_START || b[at + 2] == 49 && b[at + 3] == 59 && b[at + 4] == 51 && (code == KEY_ALT_LEFT || code == KEY_ALT_RIGHT))
+      if b[at] == 27 && !(code != KEY_UNKNOWN && (next - at == 3 && b[at + 1] == 91 || next - at == 4 && code == KEY_DELETE || six)) {
         return escape_scan(b, at)
       }
       (code, next)

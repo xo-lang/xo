@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (std/term, task #2266): the line editor skips `ESC [1;0~`, `ESC [1;1D` and other six byte sequences that x/term does not know, as x/term does; since task #2230 it took them as Home or an arrow key (a known issue in 0.62.0).
 - New (prelude, decision 0823, task #2259): `xs.truncate(n)` and `xs.clear()` shorten a var `List` in place and keep its capacity, so the pushes that follow reuse the array (Go's `s = s[:n]`, `s = s[:0]`; `xs = []` drops the array).
 - Fixed (std/archive, task #2257): an untar error for a PAX path whose name has a byte outside UTF-8 quotes the bytes as Go does (`\xa9`) again; task #1899 made it quote U+FFFD, and unzip and raw header names quote the bytes.
 - Faster (prelude, task #2258): an uncontended `Mutex.with` takes and releases the lock with one atomic operation each, where it took six (darwin/arm64 12 to 8 ns a call).

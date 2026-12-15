@@ -1,6 +1,27 @@
 # std/term changes
 
 
+## 2026-12-15: fix: the line editor skips six byte sequences x/term does not know
+
+- Kind: fix
+- Commit: this commit
+- Found by: the term corpus fuzz on linux/arm64 host 2 (task #2264, seed 414,
+  case 41); ds-2 bisected it to a173484f7e (task #2230)
+- Tool: go run ./scripts/stdproven fuzz, then a bisect with xo test
+  --std-module=std/term
+- Go reference: golang.org/x/term bytesToKey, whose only six byte keys are
+  ESC [1;3C, ESC [1;3D and the paste start
+- Test: std/term_test.xo: two MockTerminal rows (ESC [1;0~ and ESC [1;1D
+  between typed runes) and the fuzz corpus file 3fe4e12e285321ed; 36 passed,
+  2 failed before, 38 passed, 0 failed after (1 skipped, the clock one)
+- Shipped in: not yet released (a known issue in 0.62.0, xw decision #903)
+
+Since the editor decodes with decode_key (task #2230), it kept any six byte
+sequence decode_key knew, so ESC [1;0~ moved the cursor as Home and ESC [1;1D
+as Left, where x/term skips both as unknown: a line typed across them came out
+in another order, and the editor wrote a stray ESC [D ESC [C before the final
+CRLF. Six byte sequences now count only when they are those three exact forms.
+
 ## 2026-12-14: perf: queue_of writes an ASCII rune's byte without Rune.try
 
 - Kind: perf

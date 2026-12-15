@@ -225,6 +225,10 @@ test "the line editor reads, echoes and edits as x/term's MockTerminal rows do" 
     ("80 24 0 3e20 false  R,R", "eof|eof;3e20"),
     ("80 24 0 3e20 false 666f6f0d R,R", "ok:666f6f:0|eof;3e20666f6f0d0a3e20"),
     ("80 24 0 3e20 false 611b5b43620d R,R", "ok:6162:0|eof;3e2061620d0a3e20"),
+    // ESC [1;0~ and ESC [1;1D decode as Home and Left, but x/term knows
+    // no six byte form but ESC [1;3C and D: it skips them (task #2266)
+    ("80 24 0 3e20 false 611b5b313b307e620d R,R", "ok:6162:0|eof;3e2061620d0a3e20"),
+    ("80 24 0 3e20 false 611b5b313b3144620d R,R", "ok:6162:0|eof;3e2061620d0a3e20"),
     ("80 24 0 3e20 false 6162631b5b3230307e64657f661b5b3230317e7f0d R,R", "ok:61626364657f:0|eof;3e2061626364657f661b5b44201b5b440d0a3e20"),
     ("15 4 3 61206c6f6e672070726f6d707420686572653a20 false 1b4f41201b5b437f051b5b357e630130c2a30d R,W6e6f206e65776c696e65,R,R,R,R", "ok:30c2a34163:0|w|eof|eof|eof|eof;61206c6f6e672070726f6d707420680d0a6572653a2041201b5b44201b5b44631b5b32443041631b5b3244c2a341631b5b32441b5b32430d0a6e6f206e65776c696e6561206c6f6e672070726f6d707420680d0a6572653a20"),
   ] {
