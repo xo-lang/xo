@@ -656,11 +656,13 @@ fn conn_name(k: Int) -> Str {
 // ---------------------------------------------------------------------------
 // SETTINGS
 
-// The settings the checks know (RFC 9113 6.5.2, RFC 8441).
+// The settings the checks know (RFC 9113 6.5.2, RFC 8441, and
+// NO_RFC7540_PRIORITIES in server processSetting).
 const S_ENABLE_PUSH: Int = 2
 const S_INITIAL_WINDOW: Int = 4
 const S_MAX_FRAME: Int = 5
 const S_CONNECT: Int = 8
+const S_NO_RFC: Int = 9
 const E_FLOW: Int = 3
 
 /// The checks of the n bytes of a SETTINGS frame's payload at p (not an
@@ -693,7 +695,7 @@ pub fn settings_check(p: Int, n: Int) -> Int {
   while i < k {
     let id = rt.mem_load(p, 6 * i, 1) << 8 | rt.mem_load(p, 6 * i + 1, 1)
     let v = get32(p + 6 * i + 2)
-    if (id == S_ENABLE_PUSH || id == S_CONNECT) && v > 1 {
+    if (id == S_ENABLE_PUSH || id == S_CONNECT || id == S_NO_RFC) && v > 1 {
       return 16 * i + E_PROTOCOL
     }
     if id == S_INITIAL_WINDOW && v > 0x7FFFFFFF {

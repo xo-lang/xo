@@ -260,24 +260,15 @@ func frameOK(f http2.Frame) string {
 }
 
 // settingsValueBad: the checks net/http2's server makes of a SETTINGS
-// frame's values (processSetting): ENABLE_PUSH is 0 or 1, INITIAL_WINDOW_SIZE
-// is at most 2^31-1, MAX_FRAME_SIZE is in 16384..16777215.
+// frame's values (processSettings: Setting.Valid, then processSetting):
+// ENABLE_PUSH is 0 or 1, INITIAL_WINDOW_SIZE is at most 2^31-1,
+// MAX_FRAME_SIZE is in 16384..16777215, ENABLE_CONNECT_PROTOCOL is 0 or 1,
+// and NO_RFC7540_PRIORITIES is at most 1.
 func settingsValueBad(sf *http2.SettingsFrame) bool {
 	bad := false
 	sf.ForeachSetting(func(s http2.Setting) error {
-		switch s.ID {
-		case http2.SettingEnablePush:
-			if s.Val != 0 && s.Val != 1 {
-				bad = true
-			}
-		case http2.SettingInitialWindowSize:
-			if s.Val > 1<<31-1 {
-				bad = true
-			}
-		case http2.SettingMaxFrameSize:
-			if s.Val < 16384 || s.Val > 1<<24-1 {
-				bad = true
-			}
+		if s.Valid() != nil || (s.ID == http2.SettingNoRFC7540Priorities && s.Val > 1) {
+			bad = true
 		}
 		return nil
 	})

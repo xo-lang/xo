@@ -1,5 +1,15 @@
 # std/http changes
 
+## 2026-12-14: fix: an HTTP/2 SETTINGS frame with NO_RFC7540_PRIORITIES above 1 is a connection PROTOCOL_ERROR (task #2257)
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #2257 (the http fuzz harness now runs std/native/llrt/hpack_test.xo too; the frame property's seed 1072 case 3177 showed the reference missing ENABLE_CONNECT_PROTOCOL, and reviewing x/net/http2 v0.58.0's Setting.Valid and serverConn.processSetting for that fix found NO_RFC7540_PRIORITIES too)
+- Go reference: golang.org/x/net/http2 v0.58.0: Setting.Valid rejects ENABLE_CONNECT_PROTOCOL other than 0 or 1 with ConnectionError(ErrCodeProtocol), and serverConn.processSetting rejects NO_RFC7540_PRIORITIES above 1 with ConnectionError(ErrCodeProtocol)
+- Change: h2w.settings_check rejects a NO_RFC7540_PRIORITIES (0x9) value above 1 with E_PROTOCOL, as Go's server does; before it ignored the setting. The fuzz reference's settingsValueBad now calls Setting.Valid and checks NO_RFC7540_PRIORITIES, so the frame property covers both settings
+- Test: std/native/llrt/hpack_test.xo "SETTINGS ENABLE_CONNECT_PROTOCOL and NO_RFC7540_PRIORITIES above 1 are PROTOCOL_ERROR (task #2257)" (fails before at the NO_RFC7540_PRIORITIES case); fuzz corpus testdata/fuzz/h2_frames_read_as_x_net_http2_s_framer_reads_them_task_1494_/2c164f4cb77e6743
+- Shipped in: not yet released
+
 ## 2026-12-14: fix: a Content-Length header's folded trailing space and duplicate trimming match Go (task #2249)
 
 - Kind: fix

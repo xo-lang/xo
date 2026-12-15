@@ -553,6 +553,20 @@ test "H2 frame checks give net/http2's errors (task #1494)" {
   expect(h2w.settings_check(raw.data(ok), 6) & 15) == 0
 }
 
+test "SETTINGS ENABLE_CONNECT_PROTOCOL and NO_RFC7540_PRIORITIES above 1 are PROTOCOL_ERROR (task #2257)" {
+  // Go's x/net/http2 v0.58.0: Setting.Valid checks ENABLE_CONNECT_PROTOCOL
+  // (0 or 1), and serverConn.processSetting checks NO_RFC7540_PRIORITIES
+  // (at most 1); both fail the connection with ErrCodeProtocol
+  let ec = raw.str_at(raw.bytes_addr(b"\x00\x08\x00\x00\x00\x02"), 6)
+  expect(h2w.settings_check(raw.data(ec), 6)) == 1
+  let ec1 = raw.str_at(raw.bytes_addr(b"\x00\x08\x00\x00\x00\x01"), 6)
+  expect(h2w.settings_check(raw.data(ec1), 6)) == 16
+  let nr = raw.str_at(raw.bytes_addr(b"\x00\x09\x00\x00\x00\x02"), 6)
+  expect(h2w.settings_check(raw.data(nr), 6)) == 1
+  let nr1 = raw.str_at(raw.bytes_addr(b"\x00\x09\x00\x00\x00\x01"), 6)
+  expect(h2w.settings_check(raw.data(nr1), 6)) == 16
+}
+
 // BEGIN scripts/httpgotests hpack rows
 // golang.org/x/net/http2/hpack's table tests (x/net v0.58.0; Go's x/net tests are
 // Copyright 2014 The Go Authors, BSD-style license) through this coder
