@@ -253,6 +253,27 @@ const TM_EXTRA: List[Str] = [
   "00", "04", "1b1b", "1b5b3230317e1b5b3230307e",
 ]
 
+// A prompt changed mid-line must move the cursor by the NEW prompt's width:
+// TermState keeps visual_len(prompt) cached (task #2254), so set_prompt and
+// read_password's save/restore have to keep that cache in step.
+test "a prompt changed mid-line moves the cursor by the new prompt's width" {
+  let m = Mock{st: Mutex.new((b"ab", [])), per: 0}
+  let t = new_terminal(port_of(m), "> ")
+  let first = t.st.with(fn(var s: TermState) -> Int {
+    var seen: List[Int] = []
+    seen.push(s.prompt_vis)
+    s.set_prompt_runes(runes_of("long> "))
+    seen.push(s.prompt_vis)
+    s.set_prompt_runes(runes_of("> "))
+    seen.push(s.prompt_vis)
+    seen[0] * 100 + seen[1] * 10 + seen[2]
+  })
+  expect(first) == 2 * 100 + 6 * 10 + 2
+  // the public setter keeps it in step too
+  t.set_prompt("ab> ")
+  expect(t.st.with(fn(s: TermState) -> Int { s.prompt_vis })) == 4
+}
+
 fn tm_spec(g: testing.Gen) -> Str {
   let per = g.pick([0, 1, 2, 3, 7])
   let prompt = g.pick(TM_PROMPTS)
