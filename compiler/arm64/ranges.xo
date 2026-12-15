@@ -746,6 +746,11 @@ fn (var g: G) range_of(v: Int) -> (Interval, Bool) {
       if !ok1 || !ok2 {
         return none
       }
+      // a wrapping op (Aux "wrap", opt.xo derived) wraps where a checked
+      // one faults: no saturated bounds for it
+      if g.f.name_is(x, "wrap") && !wrap_fits(x.op, a, b) {
+        return (full_interval(), true)
+      }
       if x.op == ssa.Op.Add {
         return (Interval{lo: sat_add(a.lo, b.lo), hi: sat_add(a.hi, b.hi)}, true)
       }
@@ -1181,7 +1186,7 @@ fn (g: G) acc_step(v: Int, s: Int, depth: Int) -> (Int, Int, Bool) {
     }
     return (lo, hi, true)
   }
-  if depth <= 0 || x.args.len() != 2 || !(x.op is ssa.Op.Add | ssa.Op.Sub) || !g.plain_int(v) {
+  if depth <= 0 || x.args.len() != 2 || !(x.op is ssa.Op.Add | ssa.Op.Sub) || !g.plain_int(v) || g.f.name_is(x, "wrap") {
     return (0, 0, false)
   }
   for j in 0..2 {
@@ -1236,6 +1241,17 @@ fn (g: G) loop_body(h: Int, back: List[Int]) -> List[Bool] {
 }
 
 /// Whether v is an Int (not a sized integer, whose arithmetic wraps).
+/// Whether a wrapping op (Add, Sub or Mul, Aux "wrap") of operands in a
+/// and b cannot overflow, so its bounds are those of the checked op.
+fn wrap_fits(op: ssa.Op, a: Interval, b: Interval) -> Bool {
+  match op {
+    Add => a.lo.checked_add(b.lo) != None && a.hi.checked_add(b.hi) != None
+    Sub => a.lo.checked_sub(b.hi) != None && a.hi.checked_sub(b.lo) != None
+    Mul => a.lo.checked_mul(b.lo) != None && a.lo.checked_mul(b.hi) != None && a.hi.checked_mul(b.lo) != None && a.hi.checked_mul(b.hi) != None
+    _ => false
+  }
+}
+
 fn (g: G) plain_int(v: Int) -> Bool {
   let t = ssa.ty_of(g.f.values[v].tb)
   t >= 0 && g.kind(t) == ssa.Kind.Int && g.m.types[t].bits == 0

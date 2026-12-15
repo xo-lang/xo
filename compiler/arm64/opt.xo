@@ -545,10 +545,20 @@ fn (var g: G) derived(v: Int, d: Int) -> (Interval, Bool) {
   if ssa.ty_of(x.tb) < 0 || g.kind(ssa.ty_of(x.tb)) != ssa.Kind.Int {
     return none
   }
+  // a checked +, - or * faults where it overflows, so its bounds
+  // saturate; a wrapping one (Aux "wrap": a UInt64's or UInt32's word
+  // operation, ssa sized_op) wraps there, so it has bounds only when it
+  // cannot overflow (2026-12-15: a UInt64 `(h % 2^41) * 2^23` saturated
+  // to [0, MAX], append_u64's `v >= 0` folded once it was inlined, and
+  // 2^64 - 2^23 printed as -8388608)
+  let wraps = g.f.name_is(x, "wrap")
   match x.op {
     Add => {
       let a = g.bounds_iv(g.f.arg(x.args, 0), d)
       let b = g.bounds_iv(g.f.arg(x.args, 1), d)
+      if wraps && (a.lo.checked_add(b.lo) == None || a.hi.checked_add(b.hi) == None) {
+        return none
+      }
       (Interval{lo: sat_add(a.lo, b.lo), hi: sat_add(a.hi, b.hi)}, true)
     }
     Sub => {
@@ -557,11 +567,23 @@ fn (var g: G) derived(v: Int, d: Int) -> (Interval, Bool) {
       if b.lo == MIN_INT {
         return none
       }
+      if wraps && (a.lo.checked_sub(b.hi) == None || a.hi.checked_sub(b.lo) == None) {
+        return none
+      }
       (Interval{lo: sat_add(a.lo, -b.hi), hi: sat_add(a.hi, -b.lo)}, true)
     }
     Mul => {
       let a = g.bounds_iv(g.f.arg(x.args, 0), d)
       let b = g.bounds_iv(g.f.arg(x.args, 1), d)
+      if wraps {
+        let (_, k0) = mul_ok(a.lo, b.lo)
+        let (_, k1) = mul_ok(a.lo, b.hi)
+        let (_, k2) = mul_ok(a.hi, b.lo)
+        let (_, k3) = mul_ok(a.hi, b.hi)
+        if !(k0 && k1 && k2 && k3) {
+          return none
+        }
+      }
       let c0 = sat_mul(a.lo, b.lo)
       let c1 = sat_mul(a.lo, b.hi)
       let c2 = sat_mul(a.hi, b.lo)
@@ -1112,7 +1134,8 @@ fn (var g: G) narrow(x: Int, o: ssa.Op, ylo: Int, yhi: Int) {
   g.cm.lo[w] = lo
   g.cm.hi[w] = hi
   // x = a + c (exact): a op y - c (decision 0184)
-  if g.op(x) == ssa.Op.Add || g.op(x) == ssa.Op.Sub {
+  // (not a wrapping op: a + c may have wrapped)
+  if (g.op(x) == ssa.Op.Add || g.op(x) == ssa.Op.Sub) && !g.f.name_is(g.f.values[x], "wrap") {
     let (c0, ok) = g.const_int(g.arg(x, 1))
     if ok && c0 != MIN_INT {
       let c = if g.op(x) == ssa.Op.Sub { -c0 } else { c0 }

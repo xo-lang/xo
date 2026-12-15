@@ -4540,9 +4540,13 @@ fn (var g: G) ext_of(v: Int) -> (Int, Str) {
       return (g.f.arg(y.args, 0), "sxt${sfx}")
     }
   }
-  // unsigned: r >> b, r not negative (a product or sum of narrow values)
+  // unsigned: r >> b, r not negative (a product or sum of narrow values).
+  // r >> b == 0 (arithmetic shift) holds just when 0 <= r < 2^b, that is
+  // r == r's low b bits zero extended, whatever r's sign, so a UInt32
+  // product (a wrapping multiply, with no bounds since 2026-12-15: its
+  // range may pass 2^63) takes the compare too
   let (lo, _) = g.bounds(a)
-  if lo >= 0 {
+  if lo >= 0 || y.op == ssa.Op.Mul && g.f.name_is(y, "wrap") {
     return (a, "uxt${sfx}")
   }
   (-1, "")

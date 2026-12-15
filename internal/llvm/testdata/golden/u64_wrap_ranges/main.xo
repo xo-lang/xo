@@ -1,0 +1,31 @@
+// UInt64 arithmetic is Int word operations that wrap (Aux "wrap"); the
+// arm64 range analysis gave them saturated bounds, as if they faulted
+// where they overflow, so a word at or above 2^63 was taken as not
+// negative and printed as a negative Int (2026-12-15)
+fn sq(h: UInt64) -> UInt64 {
+  let a = h % 4294967296
+  a * a
+}
+
+fn near(h: UInt64) -> UInt64 { (h % 2199023255552) * 8388608 }
+
+fn up(h: UInt64) -> UInt64 { (h % 4611686018427387904) + 13835058055282163712 }
+
+fn down(h: UInt64) -> UInt64 { 18446744073709551615 - (h % 1024) }
+
+fn acc(n: Int) -> UInt64 {
+  var s: UInt64 = 9223372036854775000
+  for i in 0..n {
+    s = s + UInt64(i)
+  }
+  s
+}
+
+fn main(os: Os) {
+  os.stdio.println("sq ${sq(4294967295)} ${sq(18446744073709551615)}")
+  os.stdio.println("near ${near(18446744073709551615)} ${near(2199023255551)}")
+  os.stdio.println("up ${up(4611686018427387903)} ${up(5)}")
+  os.stdio.println("down ${down(1023)} ${down(0)}")
+  os.stdio.println("acc ${acc(100)}")
+  os.stdio.println("cmp ${sq(4294967295) > 9223372036854775807} ${near(2199023255551) >= 9223372036854775808}")
+}
