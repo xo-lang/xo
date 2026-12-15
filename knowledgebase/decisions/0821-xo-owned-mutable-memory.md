@@ -341,6 +341,19 @@ type); std/http gets a concrete coder path (gzip, deflate, brotli) that
 `BodyWriter.write` calls directly, the function form kept for custom
 coders, built with step 3 so its tests run against the rule.
 
+Outcome (owner, xw decision #896, 2026-12-14): the std/http concrete
+coder piece is dropped. Measured with step 3's rule (a program writing
+a `with_bytes` view to an http body, built and checked): `Ctr.xor`
+passes, `KeyStream.xor` and `BodyWriter.write` are refused, and
+`BodyWriter.write` keeps its `Bytes` with no coder too: its `put` hands
+the bytes to `hserve.sink_write`, queued until the connection sends
+them (in a wasm component, `list.push` into the response buffer), and
+both consume it (put's argument is owned after reference counting). A
+concrete coder path would not make `write` borrow, so with_bytes data
+into an http body costs one copy either way: write `w.write(b.clone())`
+inside the function, the copy a sink that copied would make itself. The
+escape rule stays.
+
 ## Build order (once the owner approves)
 
 1. (a): the owner word, `alloc`, `into_mut_bytes`, `to_bytes`,
