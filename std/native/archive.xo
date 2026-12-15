@@ -809,7 +809,8 @@ fn parse_pax(text: Bytes) -> Map[Str, Str]? {
       None => return None
     }
     let k = scan.text_of(sub(rec, 0, eq))
-    let v = scan.text_of(sub(rec, eq + 1, rec.len()))
+    let raw_v = sub(rec, eq + 1, rec.len())
+    let v = scan.text_of(raw_v)
     // validPAXRecord: a NUL is refused in the value of path, linkpath,
     // uname, and gname, and in any other record's key
     if k == "" {
@@ -831,10 +832,12 @@ fn parse_pax(text: Bytes) -> Map[Str, Str]? {
       // keys and values from the archive: outside bytes (decision 0259);
       // the records are parsed on the raw bytes (their lengths count bytes)
       m.put(scan.text(k), scan.text(v))
-      // the raw value under a key no archive can hold (a NUL in a key is
-      // refused above), for error messages
+      // the raw value's bytes under a key no archive can hold (a NUL in a
+      // key is refused above), for error messages, which quote them as Go
+      // does (\xNN for a byte outside UTF-8; task #2257: before, the text
+      // conversion was stored and a PAX path quoted U+FFFD)
       if k == "path" || k == "GNU.sparse.name" {
-        m.put("\u{0}" + scan.text(k), v)
+        m.put("\u{0}" + scan.text(k), raw.str_at(raw.bytes_addr(raw_v), raw_v.len()))
       }
     }
     s = sub(s, sp + 1 + rest_n, s.len())

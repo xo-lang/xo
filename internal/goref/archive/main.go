@@ -93,12 +93,14 @@ func untar(data []byte) ([]entry, error) {
 		if err != nil {
 			return nil, errors.New("untar: " + err.Error())
 		}
-		// errors quote the name as text, as Xo's Str holds it (U+FFFD for a
-		// byte that is not UTF-8): strconv.Quote of the raw name wrote \xa9
-		// at archive fuzz seed 463 (task #2156)
+		// errors quote the name's bytes as Go does (\xNN for a byte outside
+		// UTF-8), as std/archive's go_q does (decision 0259): the entry path
+		// is text, the message quotes the archive's bytes. Task #2156 quoted
+		// text() because parse_pax stored the text conversion; task #2257
+		// fixed parse_pax and the zip name case (fuzz seed 402)
 		p, ok := cleanPath(text(h.Name))
 		if !ok {
-			return nil, errors.New("untar: entry path " + strconv.Quote(text(h.Name)) + pathWhy(h.Name))
+			return nil, errors.New("untar: entry path " + strconv.Quote(h.Name) + pathWhy(h.Name))
 		}
 		e := entry{path: p, mode: h.Mode & 0o7777, modified: h.ModTime.UnixNano()}
 		switch h.Typeflag {
@@ -114,7 +116,7 @@ func untar(data []byte) ([]entry, error) {
 			}
 			e.data = b
 		default:
-			return nil, errors.New("untar: entry " + strconv.Quote(text(h.Name)) + " is not a file or a directory")
+			return nil, errors.New("untar: entry " + strconv.Quote(h.Name) + " is not a file or a directory")
 		}
 		out = append(out, e)
 	}
@@ -138,7 +140,7 @@ func unzip(data []byte, max int64) ([]entry, error) {
 	for _, f := range r.File {
 		p, ok := cleanPath(text(f.Name))
 		if !ok {
-			return nil, errors.New("unzip: entry path " + strconv.Quote(text(f.Name)) + pathWhy(f.Name))
+			return nil, errors.New("unzip: entry path " + strconv.Quote(f.Name) + pathWhy(f.Name))
 		}
 		m := f.Mode()
 		e := entry{path: p, mode: int64(m.Perm()), modified: f.Modified.UnixNano()}
@@ -157,7 +159,7 @@ func unzip(data []byte, max int64) ([]entry, error) {
 			}
 			e.data = b
 		default:
-			return nil, errors.New("unzip: entry " + strconv.Quote(text(f.Name)) + " is not a file or a directory")
+			return nil, errors.New("unzip: entry " + strconv.Quote(f.Name) + " is not a file or a directory")
 		}
 		out = append(out, e)
 	}

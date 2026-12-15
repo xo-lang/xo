@@ -1,5 +1,15 @@
 # std/archive changes
 
+## 2026-12-14: fix: a PAX path that is not UTF-8 is quoted with its bytes again (task #2257)
+
+- Kind: fix
+- Commit: this commit
+- Found by: stdproven fuzz archive (task #2257, seed 402, case 3700, corpus bc23d6582b6255e0); the task #2156 reference change had switched to quoting text() after this regression, which then disagreed with zip and raw header names
+- Go reference: Go's strconv.Quote of the archive's name bytes, \xNN for a byte outside UTF-8, as std/archive's go_q does and as task a491b157a8 set for every name
+- Change: parse_pax keeps the raw value bytes for path and GNU.sparse.name (task #1899's Bytes rewrite stored the scan.text_of conversion there, so a PAX path with a byte outside UTF-8 quoted U+FFFD); internal/goref/archive quotes the raw name bytes again for untar and unzip
+- Test: std/testdata/fuzz/std_archive_untar_and_unzip_read_archives_as_go_s_archive_tar_and_archive_zip/6a1313c763021ce7 (a PAX path, fails before at the U+FFFD quote) and bc23d6582b6255e0 (a zip central directory name, fails before against the reference)
+- Shipped in: not yet released
+
 ## 2026-12-09: fix: a PAX record whose length splits a UTF-8 sequence is an error, not a fault
 
 - Kind: fix
