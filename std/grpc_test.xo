@@ -2307,41 +2307,75 @@ fn gq_serve_io(c: GqIo, cs: GqCase, idle: Chan[Bool]?, ping: Bool = true) -> Byt
   sent.freeze()
 }
 
-test "std/grpc's client reads a raw HTTP/2 response as grpc-go's does (task #1519)" for g: testing.Gen uses net.dial, net.listen, sync {
+// A run of many cases (a fuzz shard: about 25,000 in 37 s) can use up
+// the host's ephemeral ports, and the listen or the call's dial then
+// fails with EADDRNOTAVAIL or EADDRINUSE: the client's UNAVAILABLE (14)
+// for a dial that failed is right, but it is the host's state, not the
+// case's answer, so the case runs again after a pause, up to 30 s, past
+// a closed port's TIME_WAIT (task #2273: host 3
+// reported 14 where grpc-go answered the trailers' 4).
+fn gq_ports_out(m: Str) -> Bool { m.contains("assign requested address") || m.contains("address already in use") }
+
+test "std/grpc's client reads a raw HTTP/2 response as grpc-go's does (task #1519)" for g: testing.Gen uses clock, net.dial, net.listen, sync {
   testing.reference("grpc")
   let cs = gq_case(g)
-  let l = testing.peer_listen(os.net).or_fault("listen")
-  scope s {
-    s.spawn(fn() uses (net.listen, sync) {
-      testing.peer_serve(1, l, fn(cn, _i) { gq_serve(cn, cs).or_fault("serve") }).ignore_err("the test's server")
-    })
-    let cl = client(http.client(os.net, timeout: 10s), "http://${l.addr()}")
-    let got = cl.call("/f.S/M", {}, None, fn(cc) -> (List[Bytes], Int, Str) ! Status {
-      cc.close_send()
-      var ms: List[Bytes] = []
-      while true {
-        match cc.recv() {
-          Ok(Some(m)) => ms.push(m)
-          Ok(None) => return Ok((ms, 0, ""))
-          Err(e) => return Ok((ms, e.code.number(), e.message))
+  var attempt = 0
+  while true {
+    let l = match testing.peer_listen(os.net) {
+      Ok(x) => x
+      Err(e) => {
+        if attempt < 30 && gq_ports_out(e.display()) {
+          attempt += 1
+          os.clock.sleep(1s)
+          continue
         }
+        fault("listen: ${e.display()}")
       }
-      Ok((ms, 0, ""))
-    })
-    let (ms, code, msg) = got.or_fault("the call")
-    var parts: List[Str] = []
-    for m in ms {
-      parts.push("m ${m.to_hex()}")
     }
-    parts.push("s ${code}")
-    let st = gq_status(cs)
-    if st >= 0 && code == st {
-      parts.push("x ${msg.bytes().to_hex()}")
-    } else {
-      parts.push("x -")
+    var again = false
+    scope s {
+      s.spawn(fn() uses (net.listen, sync) {
+        testing.peer_serve(1, l, fn(cn, _i) { gq_serve(cn, cs).or_fault("serve") }).ignore_err("the test's server")
+      })
+      let cl = client(http.client(os.net, timeout: 10s), "http://${l.addr()}")
+      let got = cl.call("/f.S/M", {}, None, fn(cc) -> (List[Bytes], Int, Str) ! Status {
+        cc.close_send()
+        var ms: List[Bytes] = []
+        while true {
+          match cc.recv() {
+            Ok(Some(m)) => ms.push(m)
+            Ok(None) => return Ok((ms, 0, ""))
+            Err(e) => return Ok((ms, e.code.number(), e.message))
+          }
+        }
+        Ok((ms, 0, ""))
+      })
+      let (ms, code, msg) = got.or_fault("the call")
+      if code == 14 && attempt < 30 && gq_ports_out(msg) {
+        again = true
+      } else {
+        var parts: List[Str] = []
+        for m in ms {
+          parts.push("m ${m.to_hex()}")
+        }
+        parts.push("s ${code}")
+        let st = gq_status(cs)
+        if st >= 0 && code == st {
+          parts.push("x ${msg.bytes().to_hex()}")
+        } else {
+          parts.push("x -")
+        }
+        g.expect("call", json.encode(cs), parts.join(";").bytes().to_hex())
+      }
+      // the server's accept ends with the listener (a dial that failed
+      // left it waiting)
+      l.close()
     }
-    g.expect("call", json.encode(cs), parts.join(";").bytes().to_hex())
-    l.close()
+    if !again {
+      break
+    }
+    attempt += 1
+    os.clock.sleep(1s)
   }
 }
 
