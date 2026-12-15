@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"sync"
 
 	"golang.org/x/term"
 )
@@ -19,13 +20,20 @@ func input() []byte {
 	return b
 }
 
+// mem is the port. Its state sits behind a sync.Mutex taken on every
+// Read and Write, as the Xo program's Mutex[Io] is taken on every port
+// read and write (task #2258: the twin took no lock, so the row
+// measured the Xo side's lock against nothing; like for like now).
 type mem struct {
+	mu     sync.Mutex
 	data   []byte
 	at     int
 	n, sum int
 }
 
 func (m *mem) Read(p []byte) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.at >= len(m.data) {
 		return 0, fmt.Errorf("EOF")
 	}
@@ -35,6 +43,8 @@ func (m *mem) Read(p []byte) (int, error) {
 }
 
 func (m *mem) Write(p []byte) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	sum := m.sum
 	for _, x := range p {
 		sum = (sum*31 + int(x)) % 1000000007
@@ -67,7 +77,9 @@ func main() {
 	for r := 0; r < reps; r++ {
 		// only the read position resets: n and sum run on across reps, as the
 		// Xo side's Io does (task #2254)
+		m.mu.Lock()
 		m.at = 0
+		m.mu.Unlock()
 		t := term.NewTerminal(m, "> ")
 		if w == "wrap" {
 			t.SetSize(20, 24)
