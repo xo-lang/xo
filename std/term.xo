@@ -1658,13 +1658,25 @@ fn (var s: TermState) queue(rs: List[Int]) { s.queue_of(rs, 0, rs.len()) }
 
 /// queue of rs[from..to], without copying it.
 fn (var s: TermState) queue_of(rs: List[Int], from: Int, to: Int) {
+  // Go's queue is one append of the runes' UTF-8 (Terminal.queue:
+  // outBuf = append(outBuf, []byte(string(data))...)). The shape here is
+  // the same where it costs: an ASCII scalar (most input) pushes the
+  // byte directly, skipping Rune.try's Option and the Str a non-ASCII
+  // rune would build; a rune that is not a scalar becomes U+FFFD, as
+  // before (Rune.try(r) ?? '\u{FFFD}').
   for i in from..to {
     let r = rs[i]
-    let c = Rune.try(r) ?? '\u{FFFD}'
-    let n = Int(c)
-    if n < 0x80 {
-      s.out.push(UInt8(n))
+    if r < 0x80 {
+      // ASCII is a scalar below 0x80; a negative r is not one
+      if r >= 0 {
+        s.out.push(UInt8(r))
+      } else {
+        s.out.push(0xEF)
+        s.out.push(0xBF)
+        s.out.push(0xBD)
+      }
     } else {
+      let c = Rune.try(r) ?? '\u{FFFD}'
       for x in "${c}".bytes() {
         s.out.push(x)
       }

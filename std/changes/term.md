@@ -1,6 +1,32 @@
 # std/term changes
 
 
+## 2026-12-14: perf: queue_of writes an ASCII rune's byte without Rune.try
+
+- Kind: perf
+- Commit: this commit
+- Found by: the XO_PROF=cpu profile of the termline wrap case (task #2254):
+  queue_of was 13.3 percent of self instructions, 40.7M of them in the inlined
+  rune_try call
+- Tool: XO_PROF=cpu
+- Go reference: golang.org/x/term Terminal.queue, which appends the rune's
+  bytes to outBuf directly; Rune.try is only needed where a rune may not be a
+  scalar
+- Test: std/term_test.xo: the term module's tests, 38 passed, 0 failed, 1
+  skipped (the clock one); bench/perf/termline output and checksum match its Go
+  twin
+- Timing: bench/perf/termline wrap 6 on the linux/amd64 host whole (xo bench
+  --ab, 5 rounds: 6 rounds, 0 loaded): wall 214.3 to 210.5 ms (0.982, 0.979 to
+  0.993), cpu 214.0 to 210.3 ms (0.983, 0.979 to 0.994), max RSS 33068 to
+  33068 (1.0)
+- Shipped in: not yet released
+
+queue_of wrote every rune through `Rune.try(r) ?? '\u{FFFD}'` and Int(c)
+before checking the ASCII case, so an ASCII byte paid the Option construction
+and the scalar-range check on every key. A rune below 0x80 is now pushed
+directly; a negative or out-of-range one still writes U+FFFD as the three bytes
+it did, and the non-ASCII path is unchanged.
+
 ## 2026-12-14: perf: move_to reuses the prompt's width instead of walking it
 
 - Kind: perf
