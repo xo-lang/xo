@@ -1886,8 +1886,11 @@ fn (var g: G) instr1(v: Int) {
           }
         }
       }
-      if qc && (if g.x86 { imm32(n) } else { ones_run(n) }) {
-        // a logical immediate (decision 0184)
+      if qc && (if g.x86 { imm32(n) } else if g.rv { rv_imm12(n) } else { ones_run(n) }) {
+        // a logical immediate (decision 0184); riscv64's andi, ori and
+        // xori take 12 bits signed, so a wider constant goes in a register
+        // the allocator keeps (it was built in t6 at each use: num.layout's
+        // digit masks, task #2218's float_fmt residual)
         let w = g.word(p)
         g.set(v, [g.def1(false, "${ins} $d0, $u0, #${n}", [w])])
         return
@@ -4486,7 +4489,7 @@ fn (g: G) and_imm(v: Int) -> (Int, Int) {
   for i in [1, 0] {
     let (n, c) = g.logic_const(g.f.arg(x.args, i))
     // x86: a 32 bit one only (the and's rule)
-    if c && ones_run(n) && (!g.x86 || imm32(n)) {
+    if c && ones_run(n) && (!g.x86 || imm32(n)) && (!g.rv || rv_imm12(n)) {
       return (g.f.arg(x.args, 1 - i), n)
     }
   }
