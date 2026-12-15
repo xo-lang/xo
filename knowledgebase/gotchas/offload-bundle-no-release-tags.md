@@ -18,3 +18,6 @@ a missing base tag fails the gate (`deprecateBaseTag`,
 TestDeprecateBaseTagGate). Outside a gate (a shallow clone) it still skips.
 A check that depends on repository state should fail, not skip, where it
 is the gate.
+Public CI is the exception for the window after a version cut, when the
+mirror has main but not yet the tag (public-gate-version-cut-no-tag.md,
+task #2290): it compares with the previous release, never skips.

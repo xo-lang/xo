@@ -179,6 +179,9 @@ func stdDeprecateBeforeRemove(t *testing.T, root string) {
 		t.Logf("no tag %s (the release std/VERSION names) in this checkout: the deprecate-before-remove check is skipped", tag)
 		return
 	}
+	if ver, err := os.ReadFile(filepath.Join(root, "std", "VERSION")); err == nil && tag != "v"+strings.TrimSpace(string(ver)) {
+		t.Logf("no tag v%s yet (std/VERSION's release: the mirror's sync pushes main, the owner the tag): the deprecate-before-remove check compares with %s, the newest release tag HEAD descends from (XO_GATE_NEED_RELEASE_TAG=prev)", strings.TrimSpace(string(ver)), tag)
+	}
 	cli, err := xoCommand()
 	if err != nil {
 		t.Fatal(err)
@@ -230,6 +233,14 @@ func stdUseCFiles(t *testing.T, std string) map[string]bool {
 // compares with (v + std/VERSION) and whether the checkout has it. A missing
 // tag is an error under XO_GATE_NEED_RELEASE_TAG=1, which scripts/gate.sh
 // sets: in a gate the check must run (task #1114).
+//
+// XO_GATE_NEED_RELEASE_TAG=prev (the public gate, gate.yml; task #2290):
+// the mirror's 12-hourly sync pushes main only and the owner pushes the
+// tag later, so after a version cut std/VERSION names a tag the mirror
+// does not have yet. Then the newest v* tag HEAD descends from is the
+// base (the release before the cut, which the private gate compared with
+// until the cut), and stdDeprecateBeforeRemove logs it; no release tag at all is
+// still an error, never a skip.
 func deprecateBaseTag(root string) (string, bool, error) {
 	ver, err := os.ReadFile(filepath.Join(root, "std", "VERSION"))
 	if err != nil {
@@ -241,8 +252,18 @@ func deprecateBaseTag(root string) (string, bool, error) {
 	if c.Run() == nil {
 		return tag, true, nil
 	}
-	if os.Getenv("XO_GATE_NEED_RELEASE_TAG") == "1" {
+	switch os.Getenv("XO_GATE_NEED_RELEASE_TAG") {
+	case "1":
 		return tag, false, fmt.Errorf("no tag %s (the release std/VERSION names) in this checkout, and a gate needs it for the deprecate-before-remove check (XO_GATE_NEED_RELEASE_TAG=1): fetch the release tags (git fetch origin 'refs/tags/v*:refs/tags/v*')", tag)
+	case "prev":
+		d := exec.Command("git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "HEAD")
+		d.Dir = root
+		out, err := d.Output()
+		prev := strings.TrimSpace(string(out))
+		if err != nil || prev == "" {
+			return tag, false, fmt.Errorf("no tag %s (the release std/VERSION names) and no earlier v* release tag HEAD descends from, and the public gate needs one for the deprecate-before-remove check (XO_GATE_NEED_RELEASE_TAG=prev): fetch with tags (fetch-depth: 0)", tag)
+		}
+		return prev, true, nil
 	}
 	return tag, false, nil
 }
@@ -285,5 +306,64 @@ func TestDeprecateBaseTagGate(t *testing.T) {
 	git("tag", "v9.9.9")
 	if _, ok, err := deprecateBaseTag(dir); !ok || err != nil {
 		t.Errorf("tag present, in a gate: got %v %v, want true nil", ok, err)
+	}
+}
+
+// TestDeprecateBaseTagPublicLag: the public gate (gate.yml,
+// XO_GATE_NEED_RELEASE_TAG=prev) in the window after a version cut, when
+// std/VERSION names a release whose tag the mirror's sync has not pushed
+// (it pushes main only; tags are the owner's push): the check compares
+// with the newest release tag HEAD descends from, the release the private
+// gate compared with before the cut, and says so; with no such tag it
+// fails, never skips (stdDeprecateBeforeRemove logs which tag it used).
+// The private gate's XO_GATE_NEED_RELEASE_TAG=1 still
+// fails without the exact tag (task #2290: public run 49525531539 failed
+// stdchecks on "no tag v0.62.0" after the 0.62.0 cut).
+func TestDeprecateBaseTagPublicLag(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "std"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) {
+		t.Helper()
+		c := exec.Command("git", append([]string{"-c", "user.email=t@t", "-c", "user.name=t"}, args...)...)
+		c.Dir = dir
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	version := func(v string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "std", "VERSION"), []byte(v+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "std/VERSION")
+		git("commit", "-q", "-m", "Version "+v)
+	}
+	git("init", "-q")
+	version("9.9.7")
+	t.Setenv("XO_GATE_NEED_RELEASE_TAG", "prev")
+	if _, ok, err := deprecateBaseTag(dir); ok || err == nil || !strings.Contains(err.Error(), "no tag v9.9.7") {
+		t.Errorf("no release tag at all, public gate: got %v %v, want an error naming v9.9.7 (never a skip)", ok, err)
+	}
+	git("tag", "v9.9.7")
+	version("9.9.8")
+	git("tag", "v9.9.8")
+	version("9.9.9")
+	// the cut's window: v9.9.9 not on the mirror yet
+	if tag, ok, err := deprecateBaseTag(dir); tag != "v9.9.8" || !ok || err != nil {
+		t.Errorf("public gate, v9.9.9 not pushed: got %q %v %v, want v9.9.8 true nil", tag, ok, err)
+	}
+	t.Setenv("XO_GATE_NEED_RELEASE_TAG", "1")
+	if _, ok, err := deprecateBaseTag(dir); ok || err == nil || !strings.Contains(err.Error(), "no tag v9.9.9") {
+		t.Errorf("private gate, v9.9.9 missing: got %v %v, want an error naming v9.9.9", ok, err)
+	}
+	t.Setenv("XO_GATE_NEED_RELEASE_TAG", "prev")
+	git("tag", "v9.9.9")
+	if tag, ok, err := deprecateBaseTag(dir); tag != "v9.9.9" || !ok || err != nil {
+		t.Errorf("public gate, tag pushed: got %q %v %v, want v9.9.9 true nil", tag, ok, err)
 	}
 }

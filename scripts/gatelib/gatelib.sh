@@ -166,6 +166,23 @@ gate_required_steps() {
 	gate_order $out
 }
 
+# gate_release_tag_mode: the XO_GATE_NEED_RELEASE_TAG value gate.sh runs
+# TestStdChecks with. 1 (the release tag std/VERSION names must be in the
+# checkout, task #1114) everywhere but public CI; there (GITHUB_ACTIONS
+# true) gate.yml's XO_GATE_NEED_RELEASE_TAG=prev is kept: the mirror's sync
+# pushes main without the new version's tag, which the owner pushes
+# later, so the deprecate-before-remove check compares with the newest
+# release tag HEAD descends from until it comes (task #2290; public run
+# 49525531539 failed on "no tag v0.62.0"). Any other value is 1, so a
+# private gate cannot be loosened by an exported variable.
+gate_release_tag_mode() {
+	if [ "${XO_GATE_NEED_RELEASE_TAG:-}" = prev ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
+		echo prev
+	else
+		echo 1
+	fi
+}
+
 # GATE_PROVE_ORDER: every proving check (gate.sh prove_NAME), in the order
 # gate.sh runs them serially and PUSHQ_RAN names them. A gate-needs.txt
 # STEP must be one of these (gatesteps_test.sh checks).

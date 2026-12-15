@@ -62,6 +62,13 @@ decides whether host 4's run retires. publish.sh and its test
 (publish_auto_test.sh) live in the untracked xo-publish-tools directory.
 Last verified: 2026-12-05.
 
+Since the sync pushes main and never a tag, a version cut reaches the
+mirror before its tag: gate.yml sets `XO_GATE_NEED_RELEASE_TAG=prev`, so
+TestStdChecks' deprecate-before-remove check compares with the newest
+release tag HEAD descends from until the owner pushes the new one (task
+#2290, gotchas/public-gate-version-cut-no-tag.md); private gates keep
+`1` (gatelib `gate_release_tag_mode`). Last verified: 2026-12-15.
+
 ## How it works without our hosts
 
 - **Seed, no bucket, no secret.** Seeds live in a private S3 bucket
