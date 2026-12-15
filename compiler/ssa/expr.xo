@@ -2066,7 +2066,14 @@ fn (var b: Builder) arith(op: lexer.Kind, l: Int, r: Int, sp: Span) -> Int {
     }
   }
   if b.tkind(lt) == Kind.Int {
-    if oo is Op.Add | Op.Sub | Op.Mul | Op.Div | Op.Rem | Op.Shl | Op.Shr {
+    // a division by a constant other than 0 and -1 cannot fault (no
+    // division by zero, no MIN / -1): no position, so the function does
+    // not count as one that may fault (value_self_faults) and its callers
+    // need no landing pad for it (task #2218: num.digits8's `x / 10000`
+    // gave num.layout 6 of its 62 landings, which kept it from inlining)
+    let (y, yc) = b.int_const_of(r)
+    let safe_div = oo is Op.Div | Op.Rem && yc && y != 0 && y != -1
+    if oo is Op.Add | Op.Sub | Op.Mul | Op.Div | Op.Rem | Op.Shl | Op.Shr && !safe_div {
       b.set_pos(v, b.pos(sp))
     }
   }
