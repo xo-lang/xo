@@ -1613,6 +1613,9 @@ fn str_of(rs: List[Int]) -> Str {
 
 struct TermState {
   prompt: List[Int]
+  // visual_len(prompt), kept in step by set_prompt_runes: move_to needs it on
+  // every key and every set_line, and the prompt rarely changes (task #2254).
+  prompt_vis: Int = 0
   line: List[Int] = []
   pos: Int = 0
   echo: Bool = true
@@ -1642,7 +1645,13 @@ pub struct Terminal[fx: Effects] {
 /// Go's NewTerminal: 80 by 24, the VT100 escape codes, a ring history of
 /// 100 lines.
 pub fn new_terminal[fx: Effects](port: Port[fx], prompt: Str) -> Terminal[fx] {
-  Terminal{port: port, st: Mutex.new(TermState{prompt: runes_of(prompt), hist: ring_history()})}
+  Terminal{port: port, st: Mutex.new(TermState{prompt: runes_of(prompt), prompt_vis: visual_len(runes_of(prompt)), hist: ring_history()})}
+}
+
+/// Sets the prompt and its cached visual width (the only writer of s.prompt).
+fn (var s: TermState) set_prompt_runes(rs: List[Int]) {
+  s.prompt = rs
+  s.prompt_vis = visual_len(rs)
 }
 
 fn (var s: TermState) queue(rs: List[Int]) { s.queue_of(rs, 0, rs.len()) }
@@ -1711,7 +1720,7 @@ fn (var s: TermState) move_to(pos: Int) {
   if !s.echo {
     return
   }
-  var x = visual_len(s.prompt) + pos
+  var x = s.prompt_vis + pos
   let y = x / s.width
   x = x % s.width
   let up = if y < s.cy { s.cy - y } else { 0 }
@@ -2095,7 +2104,7 @@ pub fn (t: Terminal[fx]) read_line() -> Line ! TermErr uses fx {
 pub fn (t: Terminal[fx]) read_password(prompt: Str) -> Line ! TermErr uses fx {
   let saved = t.st.with(fn(var s: TermState) -> (List[Int], (fn(Str, Int, Int) -> (Str, Int)?)?) {
     let old = (s.prompt, s.complete)
-    s.prompt = runes_of(prompt)
+    s.set_prompt_runes(runes_of(prompt))
     s.echo = false
     s.complete = None
     old
@@ -2103,7 +2112,7 @@ pub fn (t: Terminal[fx]) read_password(prompt: Str) -> Line ! TermErr uses fx {
   let r = t.read_line()
   t.st.with(fn(var s: TermState) -> () {
     // xo:allow XO0804 Go's ReadPassword restores the prompt it saved whatever happened meanwhile
-    s.prompt = saved.0
+    s.set_prompt_runes(saved.0)
     s.echo = true
     s.complete = saved.1
   })
@@ -2157,7 +2166,7 @@ pub fn (t: Terminal[fx]) write(data: Bytes) -> () ! TermErr uses fx {
 
 /// Go's SetPrompt: used from the next read_line.
 pub fn (t: Terminal[fx]) set_prompt(prompt: Str) {
-  t.st.with(fn(var s: TermState) -> () { s.prompt = runes_of(prompt) })
+  t.st.with(fn(var s: TermState) -> () { s.set_prompt_runes(runes_of(prompt)) })
 }
 
 fn (var s: TermState) repaint(prev: Int) {
