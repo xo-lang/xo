@@ -2968,7 +2968,9 @@ lead's exception). Last verified: 2026-12-12
     the log is bisected over GOOD..BAD's first-parent line on host 2
     (mainbisect-remote.sh: xo built and that one test run at each point,
     at most MB_MAX points, default 9, in one lease of at most MB_MAX_MIN
-    minutes, default 120). A blamed commit is confirmed first (#203):
+    minutes, default 120). ctier's bisect replays the gate's XO_GATE_*
+    settings (MB_GATE_ENV, all but the golden pass ones; task #2268,
+    gotchas/gate-env-leaks-into-shell-tests.md). A blamed commit is confirmed first (#203):
     the test runs MB_CONFIRM more times (default 3) alone at it and at
     its parent; one that passes every run there, or fails at the parent
     too, goes to the lead as a load flake (`MAINBISECT-FLAKE`, an
