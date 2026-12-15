@@ -51,3 +51,14 @@ client's later frames (grpc-go's RST_STREAM) unread; on host 3 grpc-go lost
 the response and answered Unavailable where the case's answer is Unknown
 (std/grpc seed 419, fuzzrot run 28; the Mac passed). serveConn now reads to
 the client's close (5 s bound) before closing; TestServeConnDrainsBeforeClose.
+
+Seen again in std/grpc's raw-response property (`gq_serve_io`, task
+#2274, 2026-12-15): the test server half closed after the trailers, but
+peer_serve's full close still found frames the client sent later (its
+WINDOW_UPDATE, the RST_STREAM of a call that failed on a message), and
+on host 3 under load about 1 run in 30 reset: Xo answered 14 "client
+connection lost", or 13 with the last message missing, where grpc-go
+answered the case. A bounded drain cannot run there (peer_serve's script
+has no clock) and an idle Xo client never reads the FIN, so the server
+now holds the connection until the test's call returned (`hold`): 320 of
+320 on host 3, 4 to 13 failures in 320 before.

@@ -2175,12 +2175,12 @@ fn gq_read(c: GqIo, n: Int) -> Bytes? ! NetErr uses net.listen {
 /// frames by the split, trailers), answering PINGs, then reads the
 /// client's frames to its END_STREAM so the close is clean. Returns the
 /// bytes it wrote, as peer_serve's script does.
-fn gq_serve(c: ServerConn, cs: GqCase, idle: Chan[Bool]? = None) -> Bytes ! NetErr uses net.listen, sync {
+fn gq_serve(c: ServerConn, cs: GqCase, idle: Chan[Bool]? = None, hold: Chan[Bool]? = None) -> Bytes ! NetErr uses net.listen, sync {
   gq_serve_io(GqIo{
     read: fn(n: Int) -> Bytes? ! NetErr uses net.listen { c.read(n) },
     write: fn(b: Bytes) -> () ! NetErr uses net.listen { c.write(b) },
     close_write: fn() -> () ! NetErr uses net.listen { c.close_write() },
-  }, cs, idle)
+  }, cs, idle, hold: hold)
 }
 
 /// gq_serve over TLS (config's certificate, ALPN h2; task #2270).
@@ -2194,7 +2194,7 @@ fn gq_serve_tls(c: ServerConn, config: tls.ServerConfig, cs: GqCase, idle: Chan[
   }, cs, idle, ping)
 }
 
-fn gq_serve_io(c: GqIo, cs: GqCase, idle: Chan[Bool]?, ping: Bool = true) -> Bytes ! NetErr uses net.listen, sync {
+fn gq_serve_io(c: GqIo, cs: GqCase, idle: Chan[Bool]?, ping: Bool = true, hold: Chan[Bool]? = None) -> Bytes ! NetErr uses net.listen, sync {
   var sent = BytesBuilder.new()
   match gq_read(c, 24)? {
     None => return sent.freeze()
@@ -2304,6 +2304,19 @@ fn gq_serve_io(c: GqIo, cs: GqCase, idle: Chan[Bool]?, ping: Bool = true) -> Byt
   // reset it, and the client loses the response it had not read (it
   // reported Post: EOF, task #1519).
   (c.close_write)().or_fault("close_write")
+  // Then the connection stays open until the test's call is done (hold):
+  // frames the client sends after the last one read above (a
+  // WINDOW_UPDATE, the RST_STREAM of a call that failed on a message, a
+  // PING) make the full close a reset, and Linux drops the reply bytes it
+  // had not sent yet (host 3, task #2274: 14 "client connection lost", or
+  // a message short and 13, where grpc-go answered the case). An idle
+  // client reads nothing more, so it never sees this FIN to close first.
+  match hold {
+    Some(h) => {
+      let _ = h.recv()
+    }
+    None => {}
+  }
   sent.freeze()
 }
 
@@ -2333,9 +2346,10 @@ test "std/grpc's client reads a raw HTTP/2 response as grpc-go's does (task #151
       }
     }
     var again = false
+    let hold = Chan[Bool].new(1)
     scope s {
       s.spawn(fn() uses (net.listen, sync) {
-        testing.peer_serve(1, l, fn(cn, _i) { gq_serve(cn, cs).or_fault("serve") }).ignore_err("the test's server")
+        testing.peer_serve(1, l, fn(cn, _i) { gq_serve(cn, cs, hold: Some(hold)).or_fault("serve") }).ignore_err("the test's server")
       })
       let cl = client(http.client(os.net, timeout: 10s), "http://${l.addr()}")
       let got = cl.call("/f.S/M", {}, None, fn(cc) -> (List[Bytes], Int, Str) ! Status {
@@ -2350,6 +2364,7 @@ test "std/grpc's client reads a raw HTTP/2 response as grpc-go's does (task #151
         }
         Ok((ms, 0, ""))
       })
+      hold.send(true)
       let (ms, code, msg) = got.or_fault("the call")
       if code == 14 && attempt < 30 && gq_ports_out(msg) {
         again = true
