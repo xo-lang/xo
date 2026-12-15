@@ -1001,6 +1001,75 @@ func TestHarnessModulesQualified(t *testing.T) {
 	}
 }
 
+// TestEveryPropertyTestInHarness (task #2260): every property test in a std
+// test file (a test with a testing.Gen parameter) is reached by some fuzz
+// harness, so a fuzz run actually exercises it. Go-reference properties had
+// lived in std/native/llrt/http1_test.xo, std/native/llrt/neturl_test.xo and
+// std/uniclass_test.xo with no harness naming those files, so their fuzz
+// rows never ran them. A test in std/testing_test.xo is reached by the
+// harness whose sharedRun text its name holds (or the testing harness, whole
+// file); a noHarness module's file is run by the tool noHarness names.
+func TestEveryPropertyTestInHarness(t *testing.T) {
+	re := regexp.MustCompile(`^test "([^"]+)".*for\s+\w+:\s*(?:testing\.)?Gen\b`)
+	type prop struct{ file, name string }
+	var props []prop
+	err := filepath.WalkDir("std", func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == "evidence" || d.Name() == "testdata" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, "_test.xo") {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		for _, ln := range strings.Split(string(b), "\n") {
+			if m := re.FindStringSubmatch(ln); m != nil {
+				props = append(props, prop{filepath.ToSlash(p), m[1]})
+			}
+		}
+		return nil
+	})
+	if err != nil || len(props) == 0 {
+		t.Fatalf("walk std for property tests: %v (%d found)", err, len(props))
+	}
+	noHarnessFile := map[string]bool{}
+	for m := range noHarness {
+		noHarnessFile["std/"+m+"_test.xo"] = true
+	}
+	reached := func(file, name string) bool {
+		if noHarnessFile[file] {
+			return true
+		}
+		for mod, hs := range harnesses {
+			for _, h := range hs {
+				if h.test != file || h.env != "" {
+					continue
+				}
+				if file != sharedHarness || mod == "testing" {
+					return true
+				}
+				if r := sharedRun(mod); r != "" && strings.Contains(name, r) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, p := range props {
+		if !reached(p.file, p.name) {
+			t.Errorf("%s: property test %q is reached by no fuzz harness in scripts/stdproven/main.go", p.file, p.name)
+		}
+	}
+}
+
 // Every module with fuzz evidence has a harness here, or a noHarness line
 // naming the tool that writes it (task #1670: 22 modules whose Go harness
 // was retired had neither, so stdproven fuzz refused them with "no fuzz
