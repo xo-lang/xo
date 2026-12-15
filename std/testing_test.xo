@@ -489,12 +489,19 @@ test "std/task's tasks, Once and Mutex answer Go's context and sync (reference i
     }
     g.expect("deadline", "${d}".bytes(), "some ${tk_b01(ok)}".bytes().to_hex())
   } else {
-    let outer = g.int_in(20, 60)
-    let inner = g.int_in(5, outer - 5)
+    // Deadlines in seconds (at least 1 s apart) and compared as values:
+    // neither side reads a live clock, so scheduling cannot flip "nearest"
+    // (task #2264).
+    let outer = g.int_in(2000, 6000)
+    let inner = g.int_in(1000, outer - 1000)
     let near = task.with_timeout(os.clock, Duration.from_millis(outer), fn() -> Bool ! task.Timed[Str] {
+      let od = task.deadline(os.clock)
       task.with_timeout(os.clock, Duration.from_millis(inner), fn() -> Bool ! Str {
         match task.deadline(os.clock) {
-          Some(_) => true
+          Some(d) => match od {
+            Some(o) => d < o
+            None => false
+          }
           None => false
         }
       })

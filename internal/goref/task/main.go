@@ -84,7 +84,10 @@ func want(kind string, in []byte) string {
 		ctx, cancel := context.WithTimeout(context.Background(), d)
 		defer cancel()
 		at, ok := ctx.Deadline()
-		within := ok && time.Until(at) > 0 && time.Until(at) <= d
+		// Deadline is within d of creation by construction (monotonic
+		// clock); a "remaining > 0" live-clock test would flip under a
+		// scheduling stall (task #2264), so do not read one here.
+		within := ok && time.Until(at) <= d
 		return "some " + b01(within)
 	case "layers":
 		outer, inner := ms(num(0)), ms(num(1))
@@ -92,8 +95,13 @@ func want(kind string, in []byte) string {
 		defer ocancel()
 		ictx, icancel := context.WithTimeout(octx, inner)
 		defer icancel()
+		oat, ook := octx.Deadline()
 		at, ok := ictx.Deadline()
-		within := ok && time.Until(at) > 0 && time.Until(at) <= inner
+		// Decide nearest from the deadline values themselves: the child
+		// deadline is never after the parent's, and INNER < OUTER (the
+		// generated offsets, at least 1 s apart) makes it strictly nearer.
+		// No live clock is read, so scheduling cannot flip the answer.
+		within := ok && ook && inner < outer && at.Before(oat)
 		return "nearest " + b01(within)
 	case "once":
 		n := num(0)
