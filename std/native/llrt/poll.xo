@@ -1093,6 +1093,23 @@ pub fn pd_close(pd: Int) { pd_close_how(pd, 2) }
 pub fn pd_close_abort(pd: Int) { pd_close_how(pd, 0) }
 
 fn pd_close_how(pd: Int, how: Int) {
+  let cont = pd_close_keep(pd, how)
+  if cont != 0 {
+    cont_fire(pd, cont)
+  }
+}
+
+/// pd_close without the hand-off: closes pd and returns the continuation
+/// of the connection parked on it (0 none), now the caller's alone (no
+/// poller or pd_unpark can take it), for it to hand to its server later.
+/// hserve.xo's stop_at and srv_close close under the server's lock, and
+/// the hand-off may free the connection, whose free takes that lock
+/// (task #2292).
+pub fn pd_close_cont(pd: Int) -> Int { pd_close_keep(pd, 2) }
+
+/// Closes pd (shutdown how, as pd_close_how) and returns its continuation,
+/// taken off it, without firing it.
+fn pd_close_keep(pd: Int, how: Int) -> Int {
   var cont = 0
   lk(addw(pd, D_MU))
   if rt.mem_load(pd, D_CLOSED, 4) == 0 {
@@ -1115,9 +1132,7 @@ fn pd_close_how(pd: Int, how: Int) {
   if fd >= 0 {
     fd_close(fd)
   }
-  if cont != 0 {
-    cont_fire(pd, cont)
-  }
+  cont
 }
 
 /// Closes pd and hands its record to the poller thread to free.

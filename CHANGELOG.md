@@ -10,6 +10,7 @@ the text of every entry is unchanged).
 ## Unreleased
 
 - Fixed (xo def, refs, doc, symbols, task #2296): the note naming the modules left out at a root because another module there has their module path names the first three and a count ("... (N modules; --json lists every one)") instead of every one on a single line; at the xo checkout's root it was one 21,213-byte line. `--json`'s `same_path` still lists them all.
+- Fixed (std/http, task #2292): a server stopped (Stopper, stop request) while its scope is canceled, as a program does on exit, no longer hangs when a kept-alive connection is idle: the stop closed the connection under the server's lock, and the connection's free waited for that same lock. Present in 0.56.0 to 0.62.1.
 - Fixed (std/amqp, task #2276): a header ttl outside its uint range (milliseconds is a restricted uint, 0 to 4294967295) is a Decode error instead of being truncated to its low 32 bits, and encode_message refuses a Header.ttl_ms outside the range; a narrower integer encoding or a ulong in range still decodes.
 - Fix (compiler, --backend=arm64, amd64 and riscv64): a UInt64 comparison against a value at or above 2^63 that came from a wrapping multiply or add could be folded to the wrong constant, because range analysis (range_of, loop accumulation and narrowing) assumed the wrapped result stayed in range; wrapping add, subtract and multiply that can overflow get no bounds now. LLVM was not affected. Present in 0.61.0; shipped in 0.62.1, whose own section above was cut before this line (golden u64_wrap_ranges).
 

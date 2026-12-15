@@ -1,5 +1,17 @@
 # std/http changes
 
+## 2026-12-15: fix: a server's stop or close no longer hangs on an idle parked connection while serve's scope is canceled (task #2292)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner, as a user: hxo (built with 0.62.1, darwin/arm64) hung on exit after stopping its embedded server's Stopper and canceling its scope with idle kept-alive connections open; a stack sample showed the stop waiting on the server's own lock
+- Tool: the stack sample (`sample`), then a direct test, failing first, and a scratch delay in the drain to replay hxo's order
+- Go reference: none (Xo's idle parking, decision 0449)
+- Change: the stop (hserve.xo stop_at) and srv_close close connections under the server's lock; a parked connection's close handed its continuation to the server right there, and once the resumer had started to drain (the scope's cancel) that hand-off freed the resume function, which held the connection's last reference, and the connection's free unregistered it under the same lock, which is not reentrant: the stop waited on itself and every connection task that ended waited behind it. The close now takes the continuation off the descriptor (poll.pd_close_cont) and hands it off after the unlock
+- Test: std/native/http_test.xo "a stop returns with an idle parked connection while the resumer drains (task #2292)" and "a close returns with a parked connection the stop left open while the resumer drains (task #2292)" (--real): both hung before (ended by the test timeout) and pass after; with a 100 ms scratch delay in the drain, a program that stops then cancels a server with two idle connections hung on its first of 5 rounds before and ran all 5 in 1 s after
+- Present in: v0.56.0 to v0.62.1, since f3f7481ff3 (task #710, 2026-11-22; scripts/bisect.sh with the two tests: 06f977b16 good, f3f7481ff3 bad)
+- Shipped in: not yet released
+
 ## 2026-12-15: fix: an idle HTTP/2 connection over TLS the server closed is closed, not reused (task #2270)
 
 - Kind: fix

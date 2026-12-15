@@ -62,3 +62,34 @@ of the runtime; the fiber parks (channels, select, mutex, await, scope
 join, timers, descriptor waits, HTTP/2 streams) latch a signal and
 publish under the condition's lock, and none had the gap
 (~/xo-lead/notes/xo-lang-1/p710/inventory.md at the time).
+
+## A third window: a stop that waited on itself (task #2292, 2026-12-15)
+
+Observed in hxo (0.62.1, darwin/arm64), which stops its server's
+Stopper and then cancels the server's scope on exit: with idle
+kept-alive connections open it sometimes never exited. A stack sample
+showed the stopper in hserve.xo stop_at, inside poll.pd_close, inside
+hc_free, waiting for hconn.lock; the connection tasks waited for the
+same lock.
+
+The drain's mark from task #710 made cont_fire free a record it is
+handed after the drain: freeing the resume function can drop the
+connection's last reference, and hc_free unregisters the connection
+under the server's lock (SR_MU). stop_at and srv_close close
+connections under that lock, and a parked connection's close fires its
+continuation synchronously (pd_close calls cont_fire). When the stop
+ran while the drain had marked the server but not yet taken that
+connection back, the stop freed the connection under its own lock and
+waited for ever. Shown with a 100 ms scratch delay after the drain's
+mark: hung on the first of 5 rounds before the fix, 5 rounds in 1 s
+after.
+
+Fix: under the lock the close takes the continuation off the
+descriptor without firing it (poll.pd_close_cont, hserve.xo
+close_conn_held), and the caller hands it off after the unlock.
+
+How to avoid: never drop a reference, or call anything that may
+(a hand-off, a close that fires a callback), under a lock that the
+object's free function takes. Taking a reference under the lock is no
+way out either: a record whose count already reached 0 may sit in the
+list while its free waits for the lock.

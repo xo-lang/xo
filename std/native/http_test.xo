@@ -7,6 +7,10 @@ use std/netip
 use std/task
 use std/url
 use std/x509
+use native/llrt/hconn
+use native/llrt/hserve
+use native/rt
+use native/rthttp
 
 // Request.form and query_all (decision 0279), with the cases of Go's
 // net/http request_test.go (go1.26.1) that apply: TestParseFormQuery's
@@ -7678,5 +7682,96 @@ test "an HTTP/2 stream's trailers after a stop reach a client that is still send
 test "a listen that is the process's first network call resolves its address (task #1945)" uses net {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   expect(l.addr().starts_with("127.0.0.1:")) == true
+  l.close()
+}
+
+// task #2292 (hxo hung on exit, v0.62.1): a server stop closed its idle
+// connections under the server's lock (hconn.lock), and a parked one's
+// close handed its continuation off right there (poll.pd_close's
+// cont_fire). Once the resumer has started to drain (serve's scope
+// canceled: hxo stops its server's Stopper, then cancels the scope), the
+// hand-off frees the resume function, which held the connection's last
+// reference, so the connection's free (hserve.hc_free) unregistered it
+// under the same lock: the stop waited on itself, and every connection
+// task that ended waited behind it. The state is set up by hand: one
+// kept-alive connection parked idle, and the drain's mark (SR_NORESUME)
+// set before the drain takes the connection back.
+
+/// Server s's accepted connection from l, parked idle as serve_h1 parks
+/// one (its task about to end): the resume function then holds the
+/// connection's only reference. The connection's record, or 0 when it did
+/// not park.
+fn park_accepted(s: rthttp.Srv, l: Listener) -> Int {
+  let c = l.accept().or_fault("accept")
+  let h = hserve.hc_new(s, c)
+  if !hserve.hc_park(h, fn() { hserve.hc_close(h) }, 0) {
+    return 0
+  }
+  hconn.rec(h)
+}
+
+/// The drain's first step on server s (hserve.xo claim_parked): its mark,
+/// under the ready list's lock, before it takes any connection back.
+fn drain_mark(s: rthttp.Srv) {
+  let a = rt.obj_addr(s)
+  hconn.rlock(a)
+  rt.mem_store(a, hconn.SR_NORESUME, 1, 8)
+  hconn.runlock(a)
+}
+
+/// Whether c's peer closed it (a read finds the end, or fails).
+fn peer_closed(c: Conn) -> Bool uses net {
+  match c.read(64) {
+    Ok(None) => true
+    Err(_) => true
+    Ok(Some(_)) => false
+  }
+}
+
+test "a stop returns with an idle parked connection while the resumer drains (task #2292)" uses (net, clock) {
+  if target.arch == TargetArch.Wasm32 {
+    // no idle parking on wasm (decision 0449)
+    return
+  }
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let c = os.net.dial(l.addr()).or_fault("dial")
+  let s = hserve.srv_new()
+  expect(park_accepted(s, l) != 0) == true
+  drain_mark(s)
+  let start = os.clock.now()
+  // hung for ever before the fix (the test's timeout ends it)
+  hserve.srv_stop(s)
+  // wall budget: a stop or close that waits on itself never returns
+  expect(os.clock.now() - start < 5s) == true
+  c.set_read_deadline(os.clock, Some(os.clock.now() + 5s))
+  expect(peer_closed(c)) == true
+  // the connection was freed and unregistered: none left
+  expect(rt.mem_load(rt.obj_addr(s), hconn.SR_N, 8)) == 0
+  hserve.srv_close(s)
+  c.close()
+  l.close()
+}
+
+test "a close returns with a parked connection the stop left open while the resumer drains (task #2292)" uses (net, clock) {
+  if target.arch == TargetArch.Wasm32 {
+    return
+  }
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let c = os.net.dial(l.addr()).or_fault("dial")
+  let s = hserve.srv_new()
+  let hc = park_accepted(s, l)
+  expect(hc != 0) == true
+  // a parked connection the stop leaves open, as it leaves an HTTP/2 one
+  // (GOAWAY, no close): srv_close's own loop closes it, under the lock too
+  hconn.set_idle(hc, false)
+  drain_mark(s)
+  let start = os.clock.now()
+  hserve.srv_close(s)
+  // wall budget: a stop or close that waits on itself never returns
+  expect(os.clock.now() - start < 5s) == true
+  c.set_read_deadline(os.clock, Some(os.clock.now() + 5s))
+  expect(peer_closed(c)) == true
+  expect(rt.mem_load(rt.obj_addr(s), hconn.SR_N, 8)) == 0
+  c.close()
   l.close()
 }

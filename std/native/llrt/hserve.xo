@@ -487,6 +487,9 @@ fn drain(a: Int) {
 pub fn srv_stop(s: rthttp.Srv) { stop_at(srec(s)) }
 
 fn stop_at(a: Int) {
+  // the continuations of the parked connections closed here, handed off
+  // after the unlock (close_conn_held)
+  var fired: List[Int] = []
   hconn.lock(a)
   // stopping first, then each connection's mark (hconn.stopping_at)
   hconn.set_stopping(a)
@@ -497,11 +500,17 @@ fn stop_at(a: Int) {
       // GOAWAY, then the streams in flight finish
       let _s = rt.call_c2(hconn.tls_op(hconn.TO_H2_STOP), h2, 0)
     } else if hconn.idle_at(hc) {
-      close_conn(hc)
+      let pc = close_conn_held(hc)
+      if pc != 0 {
+        fired.push(pc)
+      }
     }
     hc = ld(hc, hconn.HC_NEXT)
   }
   hconn.unlock(a)
+  for pc in fired {
+    cont_fire(pc)
+  }
   if target.arch == TargetArch.Wasm32 {
     // no resumer (no idle parking on wasm)
     return
@@ -573,6 +582,24 @@ fn close_conn(hc: Int) {
   }
 }
 
+/// close_conn for a caller holding the server's lock (stop_at,
+/// srv_close): a parked connection's continuation, which the close takes
+/// off its descriptor, is returned (0 none) instead of handed off, and the
+/// caller hands it to cont_fire after it unlocks. The hand-off may drop
+/// the connection's last reference (cont_fire frees the resume function
+/// once the resumer has drained), and the connection's free
+/// (hc_free) unregisters it under the same lock, which is not reentrant:
+/// v0.62.1's stop waited on itself for ever when a drain ran beside it
+/// (task #2292).
+fn close_conn_held(hc: Int) -> Int {
+  if target.arch == TargetArch.Wasm32 || hconn.conn_me(hc) != 0 {
+    // no parking on either (decision 0449, park_ready)
+    close_conn(hc)
+    return 0
+  }
+  poll.pd_close_cont(hconn.conn_pd(hc))
+}
+
 /// The host of a host:port address ("[::1]:80" is "::1").
 fn addr_ip(a: Str) -> Str {
   let i = a.rfind(":") ?? return a
@@ -587,13 +614,21 @@ pub fn srv_close(s: rthttp.Srv) {
   }
   st(a, hconn.SR_CLOSED, 1)
   stop_at(a)
+  var fired: List[Int] = []
   hconn.lock(a)
   var hc = ld(a, hconn.SR_CONNS)
   while hc != 0 {
-    close_conn(hc)
+    // an HTTP/2 connection the stop left open may be parked
+    let pc = close_conn_held(hc)
+    if pc != 0 {
+      fired.push(pc)
+    }
     hc = ld(hc, hconn.HC_NEXT)
   }
   hconn.unlock(a)
+  for pc in fired {
+    cont_fire(pc)
+  }
   if target.arch == TargetArch.Wasm32 {
     // serve's own scope ended its connections; the detached scope's
     // tasks (a duplex sender) are canceled and waited for (R2c)
@@ -754,6 +789,8 @@ pub fn hc_new(s: rthttp.Srv, c: ServerConn) -> rthttp.HConn {
     st(hc, hconn.HC_TLS, rt.call_c2(hconn.tls_op(hconn.TO_CONN), tls, if wasm { cn } else { pd }))
   }
   if hconn.stopping_at(a) {
+    // under the lock: a connection not handed out yet has parked nothing,
+    // so the close hands off no continuation (close_conn_held)
     if wasm {
       rt.wasi_sock_close(rt.obj_at[Conn](cn))
     } else if me != 0 {

@@ -54,7 +54,8 @@ pub const SR_H2C = 88
 pub const SR_H2CFG = 96
 /// Parked idle connections (decision 0449, hserve.xo hc_park): the lock
 /// word of the ready list (not SR_MU: srv_stop closes descriptors under
-/// SR_MU, and a close fires a continuation), the list of the continuation
+/// SR_MU, and a close takes a continuation, handed off after the unlock:
+/// hserve.xo close_conn_held), the list of the continuation
 /// records the poller fired (cont_fire; each: server, resume id, next),
 /// the park of the resumer task waiting for one (0 when none), and the
 /// number of connections parked and not yet fired.
