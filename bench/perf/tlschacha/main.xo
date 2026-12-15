@@ -1,0 +1,85 @@
+// tlschacha: a TLS 1.2 connection over ChaCha20-Poly1305 and its peer in one
+// process, one client and one server task, N records of SIZE bytes each way,
+// so the record path's chacha open (std/native/llrt/chacha.xo open64, called
+// from tls12.xo's open) is the measured work. Its matter is task #2267: Xo's
+// chacha.open allocates a fresh plaintext, a fresh 16 byte tag and then a
+// further copy per record where Go's AEAD.Open takes a dst buffer, so this
+// measures whether a TLS record pays the same cost.
+//
+// TLS 1.2 with TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256 (0xcca9) is asked
+// on both sides: tlsloop, the row std/evidence/tls/perf.md times, is TLS 1.3
+// with AES-GCM, whose open already reads in place (gcm.open_from) and so never
+// reaches chacha.open.
+//
+// The certificate chain (cert.pem: a P-256 leaf for 127.0.0.1 and its CA,
+// ca.pem) and key.pem are the test keys made for bench/perf/tlsloop, valid to
+// 2120, not secrets. Prints `<bytes received>`.
+use std/tls
+
+const CERT: Bytes = embed("cert.pem")
+const KEY: Bytes = embed("key.pem")
+const CA: Bytes = embed("ca.pem")
+
+const SUITE: Int = tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256
+
+fn echo(c: tls.TlsServerConn, n: Int) uses net {
+  c.handshake().ignore_err("server handshake")
+  var got = 0
+  while got < n {
+    match c.read(65536) {
+      Ok(Some(d)) => {
+        got += 1
+        c.write(d).ignore_err("write")
+      }
+      _ => break
+    }
+  }
+  c.close()
+}
+
+fn main(os: Os) ! uses (net, stdio, env) {
+  let n = Int.parse(os.env.get("N") ?? "2000") ?? 2000
+  let size = Int.parse(os.env.get("SIZE") ?? "16384") ?? 16384
+  let body = "x".repeat(size)
+  let tc = tls.cert(CERT, KEY)?
+  let l = tls.listen(os.net, "127.0.0.1:0", tls.ServerConfig{
+    certificates: [tc],
+    min_version: tls.VERSION_TLS12,
+    max_version: tls.VERSION_TLS12,
+    cipher_suites: [SUITE],
+  })?
+  let addr = l.addr()
+  var total = 0
+  scope s {
+    s.spawn_background(fn() {
+      let sc = l.accept()
+      match sc {
+        Ok(c) => echo(c, n)
+        Err(_) => ()
+      }
+      l.close()
+    })
+    let c = tls.dial_config(os.net, addr, tls.ClientConfig{
+      server_name: "127.0.0.1",
+      roots: Some(tls.roots(CA)?),
+      min_version: tls.VERSION_TLS12,
+      max_version: tls.VERSION_TLS12,
+      cipher_suites: [SUITE],
+    })?
+    if (os.env.get("SHOW") ?? "") == "1" {
+      let st = c.state()
+      os.stdio.println("suite ${st.cipher_suite} version ${st.version}")
+    }
+    let bb = body.bytes()
+    for _ in 0..n {
+      c.write(bb)?
+      match c.read(65536)? {
+        Some(d) => total += d.len()
+        None => break
+      }
+    }
+    c.close()
+    s.cancel()
+  }
+  os.stdio.println("${total}")
+}

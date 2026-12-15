@@ -1,0 +1,123 @@
+// Go twin of tlschacha/main.xo: a TLS 1.2 connection over
+// TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256 and its peer in one process,
+// one goroutine server and one client loop, N records of SIZE bytes each way.
+// Reads cert.pem, key.pem and ca.pem from the working directory (the same
+// files tlschacha/main.xo embeds). Prints `<bytes received>`.
+package main
+
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+)
+
+func main() {
+	n := 2000
+	if s := os.Getenv("N"); s != "" {
+		if v, err := strconv.Atoi(s); err == nil {
+			n = v
+		}
+	}
+	size := 16384
+	if s := os.Getenv("SIZE"); s != "" {
+		if v, err := strconv.Atoi(s); err == nil {
+			size = v
+		}
+	}
+	body := make([]byte, size)
+	for i := range body {
+		body[i] = 'x'
+	}
+	certPEM, err := os.ReadFile("cert.pem")
+	if err != nil {
+		panic(err)
+	}
+	keyPEM, err := os.ReadFile("key.pem")
+	if err != nil {
+		panic(err)
+	}
+	caPEM, err := os.ReadFile("ca.pem")
+	if err != nil {
+		panic(err)
+	}
+	cert, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		panic(err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		panic("ca.pem")
+	}
+	suite := []uint16{tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256}
+	cfg := &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		MinVersion:   tls.VersionTLS12,
+		MaxVersion:   tls.VersionTLS12,
+		CipherSuites: suite,
+	}
+	l, err := tls.Listen("tcp", "127.0.0.1:0", cfg)
+	if err != nil {
+		panic(err)
+	}
+	defer l.Close()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		got := 0
+		buf := make([]byte, 65536)
+		for got < n {
+			k, err := c.Read(buf)
+			if err != nil {
+				return
+			}
+			if k == 0 {
+				return
+			}
+			got++
+			if _, err := c.Write(buf[:k]); err != nil {
+				return
+			}
+		}
+	}()
+	ccfg := &tls.Config{
+		ServerName:   "127.0.0.1",
+		RootCAs:      pool,
+		MinVersion:   tls.VersionTLS12,
+		MaxVersion:   tls.VersionTLS12,
+		CipherSuites: suite,
+	}
+	c, err := tls.Dial("tcp", l.Addr().String(), ccfg)
+	if err != nil {
+		panic(err)
+	}
+	if os.Getenv("SHOW") == "1" {
+		st := c.ConnectionState()
+		fmt.Printf("suite %d version %d\n", st.CipherSuite, st.Version)
+	}
+	total := 0
+	buf := make([]byte, 65536)
+	for i := 0; i < n; i++ {
+		if _, err := c.Write(body); err != nil {
+			panic(err)
+		}
+		k, err := c.Read(buf)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			panic(err)
+		}
+		total += k
+	}
+	c.Close()
+	<-done
+	fmt.Printf("%d\n", total)
+}
