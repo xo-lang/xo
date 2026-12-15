@@ -460,6 +460,48 @@ fn rv_cond_set(d: Str, c: Str, a: Str, b: Str) -> List[Str]? {
   }
 }
 
+/// The lines that set d for a compare of the 64 bit register a with the
+/// immediate n in one or two instructions with no constant in t6 (slti,
+/// sltiu, addi with seqz or snez), and whether d is then the inverse of
+/// c: gt, le, hi and ls compare with n + 1 (a > n is !(a < n + 1)), and ge
+/// and hs read lt and lo, so a select swaps its operands for the inverse
+/// instead of an xori (task #2218: num.layout's `li t6, 100; slt` pairs).
+/// None when n (or n + 1, or -n) does not fit 12 bits signed.
+fn rv_cond_imm(d: Str, c: Str, a: Str, n: Int) -> (List[Str], Bool)? {
+  match c {
+    "lt" | "ge" => {
+      if rv_imm12(n) {
+        return Some((["slti ${d}, ${a}, ${n}"], c == "ge"))
+      }
+    }
+    "gt" | "le" => {
+      if n < 2047 && rv_imm12(n + 1) {
+        return Some((["slti ${d}, ${a}, ${n + 1}"], c == "gt"))
+      }
+    }
+    // sltiu compares with the immediate sign extended: 0 to 2047 is that
+    // number unsigned
+    "lo" | "cc" | "hs" | "cs" => {
+      if n >= 0 && n <= 2047 {
+        return Some((["sltiu ${d}, ${a}, ${n}"], c is "hs" | "cs"))
+      }
+    }
+    "hi" | "ls" => {
+      if n >= 0 && n < 2047 {
+        return Some((["sltiu ${d}, ${a}, ${n + 1}"], c == "hi"))
+      }
+    }
+    "eq" | "ne" => {
+      if n > -2048 && rv_imm12(-n) {
+        let z = if c == "eq" { "seqz" } else { "snez" }
+        return Some((["addi ${d}, ${a}, ${-n}", "${z} ${d}, ${d}"], false))
+      }
+    }
+    _ => {}
+  }
+  None
+}
+
 /// The compare operands of a `cmp a, b` (b a register or an immediate,
 /// into t6), sign extended from 32 bits into t5 and t6 when the compare
 /// is of `w` registers.
@@ -1629,22 +1671,47 @@ fn rv_cmp_select(var x: RT, ops: List[Str], next: Str) -> Bool {
   if d.is_empty() {
     return false
   }
-  let (a, b) = match rv_cmp_ops(x, ops) {
-    Some(ab) => ab
-    None => return false
-  }
   let c = nops[nops.len() - 1]
-  if sm == "cset" && nops.len() == 2 {
-    match rv_cond_set(d, c, a, b) {
+  let cset = sm == "cset" && nops.len() == 2
+  let tgt = if cset { d } else { RV_T5 }
+  // a 64 bit compare with a small immediate sets the condition with no
+  // constant in t6, maybe inverted (rv_cond_imm)
+  var inv = false
+  var done = false
+  if ops.len() == 2 && !is_w(ops[0]) {
+    if let Some(n) = imm_of(ops[1]) {
+      let a0 = rvop(ops[0])
+      if n != 0 && !a0.is_empty() {
+        if let Some((ls, iv)) = rv_cond_imm(tgt, c, a0, n) {
+          x.lines = x.lines + ls
+          inv = iv
+          done = true
+        }
+      }
+    }
+  }
+  if !done {
+    let (a, b) = match rv_cmp_ops(x, ops) {
+      Some(ab) => ab
+      None => return false
+    }
+    match rv_cond_set(tgt, c, a, b) {
       Some(ls) => x.lines = x.lines + ls
       None => return false
+    }
+  }
+  if cset {
+    if inv {
+      x.lines.push("xori ${d}, ${d}, 1")
     }
     x.skip = 1
     return true
   }
-  match rv_cond_set(RV_T5, c, a, b) {
-    Some(ls) => x.lines = x.lines + ls
-    None => return false
+  // the inverse in t5: a csel swaps its operands, csinc of one register
+  // adds t5 as it is (v + !cond), the rest flip t5 first
+  if inv && !(sm is "csel" | "csinc") {
+    x.lines.push("xori ${RV_T5}, ${RV_T5}, 1")
+    inv = false
   }
   match sm {
     "csetm" => {
@@ -1677,7 +1744,17 @@ fn rv_cmp_select(var x: RT, ops: List[Str], next: Str) -> Bool {
       if v.is_empty() || y.is_empty() {
         return false
       }
-      x.lines = x.lines + rv_select(sm, d, v, y)
+      if inv && sm == "csel" {
+        x.lines = x.lines + rv_select(sm, d, y, v)
+      } else if inv && v == y {
+        // csinc d, v, v with t5 = !cond: v + t5
+        x.lines.push("add ${d}, ${v}, ${RV_T5}")
+      } else {
+        if inv {
+          x.lines.push("xori ${RV_T5}, ${RV_T5}, 1")
+        }
+        x.lines = x.lines + rv_select(sm, d, v, y)
+      }
     }
     _ => return false
   }
@@ -2273,6 +2350,11 @@ fn rv_select(sm: Str, d: Str, v: Str, y: Str) -> List[Str] {
   }
   if sm == "csinc" && v == "zero" && y == "zero" {
     return ["xori ${d}, ${RV_T5}, 1"]
+  }
+  if sm == "csinc" && v == y {
+    // d = cond ? v : v + 1, v + !cond (one register: the same slot or
+    // register, so aliasing d is fine)
+    return ["xori ${RV_T5}, ${RV_T5}, 1", "add ${d}, ${v}, ${RV_T5}"]
   }
   let t6 = match sm {
     "csel" => "mv ${RV_T6}, ${y}"

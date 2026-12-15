@@ -64,7 +64,7 @@ test "rv_tpl joins a compare with its cset" {
   expect(rv_of("cmp $u0, $u1\ncset $d0, eq")) == "sub $d0, $u0, $u1; seqz $d0, $d0"
   expect(rv_of("cmp $u0, #0\ncset $d0, ne")) == "sub $d0, $u0, zero; snez $d0, $d0"
   expect(rv_of("cmp $u0, $u1\ncset $d0, hi")) == "sltu $d0, $u1, $u0"
-  expect(rv_of("cmp $u0, #5\ncset $d0, ge")) == "li t6, 5; slt $d0, $u0, t6; xori $d0, $d0, 1"
+  expect(rv_of("cmp $u0, #5\ncset $d0, ge")) == "slti $d0, $u0, 5; xori $d0, $d0, 1"
   expect(rv_of("cmp $wu0, $wu1\ncset $wd0, lo")) == "sext.w t5, $u0; sext.w t6, $u1; sltu $d0, t5, t6"
 }
 
@@ -483,4 +483,24 @@ test "rv_select picks the shortest blend" {
   expect(rv_select("csel", "$d0", "$u1", "$u2").join("; ")) == "neg t5, t5; mv t6, $u2; xor $d0, $u1, t6; and $d0, $d0, t5; xor $d0, $d0, t6"
   expect(rv_select("csel", "a0", "$u1", "$u2").join("; ")) == "neg t5, t5; mv t6, $u2; xor a0, $u1, t6; and a0, a0, t5; xor a0, a0, t6"
   expect(rv_select("csel", "$d0", "a1", "a2").join("; ")) == "neg t5, t5; mv t6, a2; xor $d0, a1, t6; and $d0, $d0, t5; xor $d0, $d0, t6"
+}
+
+test "a compare with a small immediate sets the condition without t6" {
+  // task #2218: num.layout's `li t6, N; slt` pairs and its csinc blends
+  expect(rv_of("cmp $u0, #100\ncsel $d0, $u1, $u2, lt")) == "slti t5, $u0, 100; neg t5, t5; mv t6, $u2; xor $d0, $u1, t6; and $d0, $d0, t5; xor $d0, $d0, t6"
+  // gt reads !(a < n + 1): the csel swaps its operands
+  expect(rv_of("cmp $u0, #18\ncsel $d0, $u1, $u2, gt")) == "slti t5, $u0, 19; neg t5, t5; mv t6, $u1; xor $d0, $u2, t6; and $d0, $d0, t5; xor $d0, $d0, t6"
+  // csinc of one register is v + !cond: as it is for the inverse
+  expect(rv_of("cmp $u0, #99\ncsinc $d0, $u1, $u1, gt")) == "slti t5, $u0, 100; add $d0, $u1, t5"
+  expect(rv_of("cmp $u0, #100\ncsinc $d0, $u1, $u1, lt")) == "slti t5, $u0, 100; xori t5, t5, 1; add $d0, $u1, t5"
+  expect(rv_of("cmp $u0, #7\ncset $d0, eq")) == "addi $d0, $u0, -7; seqz $d0, $d0"
+  expect(rv_of("cmp $u0, #9\ncset $d0, hi")) == "sltiu $d0, $u0, 10; xori $d0, $d0, 1"
+  expect(rv_of("cmp $u0, #9\ncset $d0, ls")) == "sltiu $d0, $u0, 10"
+  // too wide for 12 bits: the constant in t6 as before
+  expect(rv_of("cmp $u0, #4095\ncset $d0, lt")) == "li t6, 4095; slt $d0, $u0, t6"
+  expect(rv_cond_imm("t5", "gt", "a0", 2047).is_none()) == true
+  expect(rv_cond_imm("t5", "hi", "a0", -1).is_none()) == true
+  // a 32 bit compare keeps its sign extension
+  expect(rv_of("cmp $wu0, #5\ncset $wd0, lt")) == "li t6, 5; sext.w t5, $u0; sext.w t6, t6; slt $d0, t5, t6"
+  expect(rv_select("csinc", "a0", "a1", "a1").join("; ")) == "xori t5, t5, 1; add a0, a1, t5"
 }
