@@ -49,24 +49,37 @@ func main() {
 	if len(os.Args) > 1 {
 		w = os.Args[1]
 	}
+	// reps repeats the whole session (task #2254): one run is ~35 ms, under the
+	// 100 ms a wall verdict needs (decision 162). Default 1, as before.
+	reps := 1
+	if len(os.Args) > 2 {
+		if v, err := strconv.Atoi(os.Args[2]); err == nil {
+			reps = v
+		}
+	}
 	data := input()
 	if w == "none" {
 		fmt.Printf("none 0 0 %d 0\n", len(data))
 		return
 	}
 	m := &mem{data: data}
-	t := term.NewTerminal(m, "> ")
-	if w == "wrap" {
-		t.SetSize(20, 24)
-	}
 	n, text := 0, 0
-	for {
-		l, err := t.ReadLine()
-		if err != nil {
-			break
+	for r := 0; r < reps; r++ {
+		// only the read position resets: n and sum run on across reps, as the
+		// Xo side's Io does (task #2254)
+		m.at = 0
+		t := term.NewTerminal(m, "> ")
+		if w == "wrap" {
+			t.SetSize(20, 24)
 		}
-		n++
-		text += len(l)
+		for {
+			l, err := t.ReadLine()
+			if err != nil {
+				break
+			}
+			n++
+			text += len(l)
+		}
 	}
 	fmt.Printf("%s %d %d %d %d\n", w, n, text, m.n, m.sum)
 }

@@ -27,6 +27,10 @@ struct Io {
 
 fn main(os: Os) uses stdio, env, sync {
   let w = os.env.args().get(0) ?? "none"
+  // reps repeats the whole session (task #2254): one run of a case is ~35 ms,
+  // under the 100 ms a wall verdict needs (decision 162), so the ab and the
+  // twincheck row pass more. Default 1, so the printed line is as before.
+  let reps = if os.env.args().len() > 1 { Int.parse(os.env.args().get(1) ?? "1") ?? 1 } else { 1 }
   let data = input()
   if w == "none" {
     os.stdio.println("none 0 0 ${data.len()} 0")
@@ -57,19 +61,22 @@ fn main(os: Os) uses stdio, env, sync {
       Ok(())
     },
   )
-  let t = term.new_terminal(port, "> ")
-  if w == "wrap" {
-    t.set_size(20, 24).or_fault("size")
-  }
   var lines = 0
   var text = 0
-  while true {
-    match t.read_line() {
-      Ok(l) => {
-        lines += 1
-        text += l.text.len()
+  for _ in 0..reps {
+    st.with(fn(var s: Io) -> () { s.at = 0 })
+    let t = term.new_terminal(port, "> ")
+    if w == "wrap" {
+      t.set_size(20, 24).or_fault("size")
+    }
+    while true {
+      match t.read_line() {
+        Ok(l) => {
+          lines += 1
+          text += l.text.len()
+        }
+        Err(_) => break
       }
-      Err(_) => break
     }
   }
   let s = st.with_read(fn(s: Io) -> Io { s })
