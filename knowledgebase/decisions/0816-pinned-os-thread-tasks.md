@@ -1,6 +1,6 @@
 # 0816: a task pinned to an OS thread, and main on the main thread
 
-Status: Accepted (the lead and xo-ai-2, 2026-12-12; xw decision #860,
+Status: Accepted (the lead and xo-ai-2, 2026-12-12; addendum Group.spawn_pinned accepted by the owner 2026-12-14, xw decision #897; xw decision #860,
 lead messages #712, #720, #724, #736). Proposed 2026-12-12 by xo-lang-1
 (task #2094, from xo-ai-2's visor list), revised for the lead's review
 (a pinned thread runs only its task) and for two facts found while
@@ -121,3 +121,144 @@ main stays on the main thread). Rust's is a plain `std::thread::spawn`.
 - **Do nothing; C threads stay the workaround**: every user of a thread
   bound API writes a mailbox in C, and its Xo side cannot use tasks or
   channels on that thread. Rejected: the request.
+
+## Addendum (Accepted, 2026-12-14): pinned tasks on a Group
+
+Owner 2026-12-14 (xw decision #897, task #2236, from xo-ai-1's visor
+audit): `Group.spawn_pinned`, foreground only, with no background form
+(a pinned thread stuck in a C call would hold its scope open); requests
+to a pinned task use plain channels, no new mailbox type. The draft
+with its sources is notes/xo-lang-1/0816-addendum-group-spawn-pinned.md.
+
+### Context
+
+0816 put `spawn_pinned` on `Scope` only. visor's full VM does not use
+it: `vmm/machine.xo` creates each vCPU with `hv.vcpu_create_pinned()`
+(a C pthread per vCPU, visor_hv.c `pinned_vcpu_thread`), sets its
+registers from the creating task, then starts the vCPU loop with
+`os.tasks.spawn` beside the device tasks (block, net, audio), also on
+`os.tasks`. So the loop runs on a worker, and every `step` and
+`set_reg` is a call into C that hands the operation to the vCPU's
+pthread through a mutex and two condition variables and waits for the
+reply (`pinned_call2`): two cross-thread wakeups per VM exit, and about
+260 lines of C (1017 to 1360) that exist only to move calls to the
+right thread.
+
+Two things keep visor on that path rather than `Scope.spawn_pinned`:
+
+1. The VM's tasks are started from code that holds a `task.Group`
+   (`os.tasks`), not the `Scope` (the same reason its device tasks are
+   group tasks); a `Scope` cannot be stored or passed.
+2. The vCPUs are created, and their first registers set
+   (`MPIDR_EL1`, `ID_AA64DFR0_EL1`, cpu 0's `CPSR`), by the creating
+   task before any vCPU task starts. With the vCPU owned by a pinned
+   task, that setup moves into the task, and any access from another
+   task needs a way to ask it. (A secondary's PSCI CPU_ON start already
+   travels on a channel, `start_chs`, machine.xo 2108 and 2302.)
+
+### Decision
+
+1. **`fn (g: Group) spawn_pinned[T, E, fx: Effects](f: fn() -> T ! E
+   uses fx) -> Task[T, E] uses fx`**: `Group.spawn` with 0816's pinning.
+   Every rule of a group task holds (the task belongs to the group's
+   creating scope, XO0801 for its error, XO0802 for the handle), and
+   every rule of a pinned task (its own OS thread from f's first line to
+   its last, the thread runs nothing else, waits park it, not counted in
+   the worker limit, `spawn` on wasm). No `spawn_pinned_background`:
+   see 3.
+
+2. **Lifetime when the Group outlives its creator.** A pinned thread
+   lives exactly as long as its task: it starts when `spawn_pinned`
+   runs and ends when f returns or unwinds, never with the function
+   that called `spawn_pinned`. On `os.tasks` that can be the whole
+   program. When the group's scope closes (for `os.tasks`, after main
+   returns, decision 0109), foreground tasks are awaited as today: a
+   pinned task that never returns keeps the program running, as an
+   unpinned one does. The runtime joins the OS thread after f is done
+   (its stack and thread record freed then), so no thread outlives the
+   scope that owns its task.
+
+3. **Shutdown.** Cancellation reaches a pinned task at its next
+   cancellation point, as any task's (core 7.2). A pinned task is the
+   one most likely to sit in a long C call (`hv_vcpu_run`, a GL swap),
+   which no cancellation interrupts; the program kicks it with the
+   platform's own call (`hv_vcpus_exit`) from the task that wants it
+   stopped, usually one waiting on `task.stopping()`. Xo adds no
+   cancellation hook into C. A background form is left out on purpose:
+   a background task is cancelled at the scope's end without its
+   program being told, and a pinned task in a C call would hold the
+   scope's close until something kicks it; a foreground task with an
+   explicit stop (a flag or channel plus the platform kick) makes that
+   visible in the code.
+
+4. **Faults.** A fault or an error in a pinned group task is a group
+   task's failure: the creating scope cancels its other tasks and the
+   failure propagates from that scope (for `os.tasks`, the program's
+   error after main, decision 0109). The fault's report names the
+   pinned thread (`xo-pinned-N`) and the task's frames, as a crash on
+   a worker does. Before the failure propagates, the runtime has
+   finished f's unwinding on the pinned thread (its defers run there,
+   where its thread bound state lives: a `defer { vcpu.destroy() }`
+   runs on the vCPU's own thread).
+
+5. **Requests to a pinned task: a channel, no new type.** The thread
+   bound object stays inside its task; other tasks send it requests on
+   a `Chan[Req]` whose requests carry a reply channel:
+
+   ```
+   enum VcpuReq { SetPc(pc: UInt64, done: Chan[()]), GetReg(r: Int, out: Chan[UInt64]), Stop }
+   let reqs: Chan[VcpuReq] = Chan.new(4)
+   g.spawn_pinned(fn() uses (ffi, sync) {
+     let cpu = hv.vcpu_create()?            // on its own thread
+     defer { cpu.destroy() }
+     while true {
+       while let Some(r) = reqs.try_recv() { serve(cpu, r) }
+       match cpu.run() { ... }              // VM exits handled here, no hop
+     }
+   })
+   ```
+
+   A send to a parked pinned task wakes its thread directly (0816: a
+   wake of f from another thread unparks it there). The VM-exit path,
+   the hot one, no longer crosses threads at all: the loop and the
+   vCPU are on one thread. Only foreign requests (a debugger,
+   snapshot, if any) pay one wake each way, as the condvar loop does
+   for every call today. A vCPU in `hv_vcpu_run` serves a request after
+   its next exit; a requester that must not wait kicks it with
+   `hv_vcpus_exit` first (visor_hv.c already calls it in
+   `vhv_vcpu_exit_one` and destroy).
+
+   Not chosen: a std `task.Mailbox[Req, Resp]`. It would be a channel
+   pair under another name; channels already carry the reply channel,
+   and Go and Rust programs write the same pattern.
+
+### Consequences
+
+- visor: `vhv_vcpu_create_pinned`, `pinned_vcpu_thread`, `pinned_call2`,
+  the step, run and destroy RPC branches and the slot's mutex and
+  condvars go (visor_hv.c 1017 to 1360); `vmm/machine.xo` creates each
+  vCPU inside its task (its setup registers there too); CPU_ON keeps
+  its start channel. xo-ai-1 owns that port.
+- Build (small): compiler/ssa conc.xo adds `Group.spawn_pinned` to the
+  spawn names (is_spawn's std/task list) and lowers it as
+  `Scope.spawn_pinned` does (`b.spawn(x, h, false, true, !b.wasm)`:
+  flag bit 3 on the group's handle); the runtime's pinned start
+  (tasks.xo pinned_start) takes a group's scope as it takes a scope's.
+  spec/std.md's Group gains the method, core 7.1's spawn_pinned line
+  names both receivers.
+- Tests: a golden `group_spawn_pinned` (a pinned task on `os.tasks` and
+  on `s.group()` records its thread id before and after waits and
+  request round trips from 4 other tasks; a fault in it propagates with
+  its defers run on its thread; the program exits after main once the
+  pinned task returns), on darwin and linux, arm64 and x86-64; wasm
+  equal to `spawn`.
+
+### Alternatives
+
+- **`spawn_pinned_background`.** Rejected (decision 3 above): a
+  background task is cancelled at its scope's end without the program
+  being told, and a pinned task in a C call would hold that close until
+  something kicks it.
+- **A std `task.Mailbox[Req, Resp]`.** Rejected (decision 5 above): a
+  channel pair under another name.
+
