@@ -1677,16 +1677,7 @@ fn rv_cmp_select(var x: RT, ops: List[Str], next: Str) -> Bool {
       if v.is_empty() || y.is_empty() {
         return false
       }
-      x.lines.push("neg ${RV_T5}, ${RV_T5}")
-      x.lines.push(match sm {
-        "csel" => "mv ${RV_T6}, ${y}"
-        "csinc" => "addi ${RV_T6}, ${y}, 1"
-        "csinv" => "not ${RV_T6}, ${y}"
-        _ => "neg ${RV_T6}, ${y}"
-      })
-      x.lines.push("xor ${d}, ${v}, ${RV_T6}")
-      x.lines.push("and ${d}, ${d}, ${RV_T5}")
-      x.lines.push("xor ${d}, ${d}, ${RV_T6}")
+      x.lines = x.lines + rv_select(sm, d, v, y)
     }
     _ => return false
   }
@@ -1917,16 +1908,7 @@ fn rv_cond_tpl(lines: List[Str]) -> RT? {
       if v.is_empty() || y.is_empty() {
         return None
       }
-      x.lines.push("neg ${RV_T5}, ${RV_T5}")
-      x.lines.push(match sm {
-        "csel" => "mv ${RV_T6}, ${y}"
-        "csinc" => "addi ${RV_T6}, ${y}, 1"
-        "csinv" => "not ${RV_T6}, ${y}"
-        _ => "neg ${RV_T6}, ${y}"
-      })
-      x.lines.push("xor ${d}, ${v}, ${RV_T6}")
-      x.lines.push("and ${d}, ${d}, ${RV_T5}")
-      x.lines.push("xor ${d}, ${d}, ${RV_T6}")
+      x.lines = x.lines + rv_select(sm, d, v, y)
     }
   }
   if is_w(nops[0]) && sm != "cset" {
@@ -2260,4 +2242,43 @@ fn rv_fault_tpl(text: Str, fcond: Str) -> (RT, Bool) {
   }
   x.err = "`${l}`"
   (x, false)
+}
+
+/// A select's lines once t5 holds its condition, 0 or 1: d = v when it
+/// is 1, else y (csel), y + 1 (csinc), ~y (csinv) or -y (csneg). The
+/// general form masks with -t5 and blends through t6 (5 lines, d may be
+/// v or y); the shorter ones: a select against zero ands with the mask
+/// (2), a csel whose d and y are distinct registers (not template
+/// operands, which may share one) blends in place (4), and csinc of zero
+/// and zero (cset's inverse) is 1 - t5 (task #2218: num.layout's selects
+/// were 6 or 7 instructions)
+fn rv_select(sm: Str, d: Str, v: Str, y: Str) -> List[Str] {
+  if sm == "csel" {
+    if v == y {
+      return ["mv ${d}, ${v}"]
+    }
+    if y == "zero" {
+      return ["neg ${RV_T5}, ${RV_T5}", "and ${d}, ${v}, ${RV_T5}"]
+    }
+    if v == "zero" {
+      return ["addi ${RV_T5}, ${RV_T5}, -1", "and ${d}, ${y}, ${RV_T5}"]
+    }
+    // in place only when d and y are registers already, and differ: a
+    // template's operands ($d0, $u2) are filled by the allocator, which
+    // may give d and y one register, and then the blend is y ^ y = 0
+    // (heapos.cut_for looped in bench/perf text float_fmt, task #2218)
+    if d != y && !d.starts_with("$") && !y.starts_with("$") {
+      return ["neg ${RV_T5}, ${RV_T5}", "xor ${d}, ${v}, ${y}", "and ${d}, ${d}, ${RV_T5}", "xor ${d}, ${d}, ${y}"]
+    }
+  }
+  if sm == "csinc" && v == "zero" && y == "zero" {
+    return ["xori ${d}, ${RV_T5}, 1"]
+  }
+  let t6 = match sm {
+    "csel" => "mv ${RV_T6}, ${y}"
+    "csinc" => "addi ${RV_T6}, ${y}, 1"
+    "csinv" => "not ${RV_T6}, ${y}"
+    _ => "neg ${RV_T6}, ${y}"
+  }
+  ["neg ${RV_T5}, ${RV_T5}", t6, "xor ${d}, ${v}, ${RV_T6}", "and ${d}, ${d}, ${RV_T5}", "xor ${d}, ${d}, ${RV_T6}"]
 }

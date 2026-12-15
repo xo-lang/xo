@@ -464,3 +464,23 @@ test "rv_expand loads a wide constant from one pool word, a narrow one in place"
   let x = rv_expand("\tli t6, 6148914691236517205\n\tli t5, 6148914691236517205\n\tli a0, 4294967296\n")
   expect(x) == ".Lxo_rvpc1:\n\tauipc t6, %pcrel_hi(.Lxo_rvk0)\n\tld t6, %pcrel_lo(.Lxo_rvpc1)(t6)\n.Lxo_rvpc2:\n\tauipc t5, %pcrel_hi(.Lxo_rvk0)\n\tld t5, %pcrel_lo(.Lxo_rvpc2)(t5)\n\taddi a0, zero, 1\n\tslli a0, a0, 32\n\n\t.section .rodata\n\t.p2align 3\n.Lxo_rvk0:\n\t.quad 6148914691236517205\n"
 }
+
+// A select needs t6 only when its destination is its second operand;
+// against zero it is an and with the mask, and csinc of zero and zero
+// is 1 minus the condition (task #2218: num.layout's selects were 6 or 7
+// instructions on riscv64)
+test "rv_select picks the shortest blend" {
+  expect(rv_select("csel", "a0", "a1", "a2").join("; ")) == "neg t5, t5; xor a0, a1, a2; and a0, a0, t5; xor a0, a0, a2"
+  expect(rv_select("csel", "a0", "a1", "a0").join("; ")) == "neg t5, t5; mv t6, a0; xor a0, a1, t6; and a0, a0, t5; xor a0, a0, t6"
+  expect(rv_select("csel", "a0", "a1", "zero").join("; ")) == "neg t5, t5; and a0, a1, t5"
+  expect(rv_select("csel", "a0", "zero", "a2").join("; ")) == "addi t5, t5, -1; and a0, a2, t5"
+  expect(rv_select("csel", "a0", "a1", "a1").join("; ")) == "mv a0, a1"
+  expect(rv_select("csinc", "a0", "zero", "zero").join("; ")) == "xori a0, t5, 1"
+  expect(rv_select("csinc", "a0", "a1", "a2").join("; ")) == "neg t5, t5; addi t6, a2, 1; xor a0, a1, t6; and a0, a0, t5; xor a0, a0, t6"
+  expect(rv_of("cmp $u0, $u1\ncsel $d0, $u2, xzr, lt")) == "slt t5, $u0, $u1; neg t5, t5; and $d0, $u2, t5"
+  // template operands may be allocated one register: never in place
+  // (y ^ y = 0 looped heapos.cut_for on riscv64, task #2218)
+  expect(rv_select("csel", "$d0", "$u1", "$u2").join("; ")) == "neg t5, t5; mv t6, $u2; xor $d0, $u1, t6; and $d0, $d0, t5; xor $d0, $d0, t6"
+  expect(rv_select("csel", "a0", "$u1", "$u2").join("; ")) == "neg t5, t5; mv t6, $u2; xor a0, $u1, t6; and a0, a0, t5; xor a0, a0, t6"
+  expect(rv_select("csel", "$d0", "a1", "a2").join("; ")) == "neg t5, t5; mv t6, a2; xor $d0, a1, t6; and $d0, $d0, t5; xor $d0, $d0, t6"
+}
