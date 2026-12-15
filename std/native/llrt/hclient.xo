@@ -1560,11 +1560,12 @@ fn idle_ok(c: Int) -> Bool {
 /// Whether the idle HTTP/2 connection at c (a ccon) is closed, checked
 /// before a request takes it, as Go's background read loop marks a
 /// connection whose peer closed it unusable (errClientConnUnusable: the
-/// request goes on a new connection with its body not yet read). A plain
-/// connection's waiting bytes are read into its buffer first (idle_drain):
-/// the peer's frames while idle (the trailers of a stream the client
-/// already ended) may come before its end (tasks #2262, #2269). Frames
-/// kept are handled by the next request (ADR 0803).
+/// request goes on a new connection with its body not yet read). The
+/// connection's waiting bytes are read into its buffer first (idle_drain,
+/// idle_drain_tls): the peer's frames while idle (the trailers of a stream
+/// the client already ended) and, over TLS, its close_notify come before
+/// its end (tasks #2262, #2269, #2270). Frames kept are handled by the
+/// next request (ADR 0803).
 fn idle_closed(c: Int) -> Bool {
   if rt.mem_load(c, C_EOF, 4) != 0 {
     return true
@@ -1576,20 +1577,33 @@ fn idle_closed(c: Int) -> Bool {
   if ld(c, C_TLS) == 0 {
     return idle_drain(c)
   }
-  if ld(c, C_N) != ld(c, C_OFF) {
-    return false
+  idle_drain_tls(c)
+}
+
+/// idle_drain of a TLS connection (task #2270): the records waiting on
+/// its socket decrypted into its buffer without waiting
+/// (tlsio.read_ready), and whether the end came with them: the server's
+/// close is a close_notify record before the FIN, so a peek of the socket
+/// found bytes and took the connection for open. tlsio records its reads.
+fn idle_drain_tls(c: Int) -> Bool {
+  let tls = ld(c, C_TLS)
+  var got = 0
+  var closed = false
+  while got < IDLE_DRAIN_MAX {
+    buf_room(c, 4096)
+    let n = ld(c, C_N)
+    let r = tlsio.read_ready(tls, ld(c, C_BUF) + n, ld(c, C_CAP) - n)
+    if r > 0 {
+      st(c, C_N, n + r)
+      got += r
+      continue
+    }
+    // 0: close_notify or the socket's end; below 0: a failure
+    closed = r != tlsio.READ_NONE
+    break
   }
-  // TLS: the record layer's bytes cannot be read into the plain buffer
-  // here; the end of the stream with nothing before it is a close
-  if fxrec.replaying() {
-    return fxrec.r_int(fxrec.next("hc.closed", "", "")) != 0
-  }
-  let t = rt.heap_large(8) - 8
-  let r = sock.recv(rt.mem_load(c, C_FD, 4), t, 1, MSG_PEEK)
-  rt.heap_release(t)
-  let closed = r == 0 || (r < 0 && !would_block(r))
-  if fxrec.keeping() {
-    fxrec.add("hc.closed", "", if closed { "1" } else { "0" }, "")
+  if closed {
+    rt.mem_store(c, C_EOF, 1, 4)
   }
   closed
 }
@@ -2238,9 +2252,10 @@ pub fn shared_take(roots: Int, kp: Int, kn: Int, strict: Bool = false, spread: I
   while pc != 0 {
     let next = ld(pc, P_SNEXT)
     if ld(pc, P_REFS) == 0 && (!shared_ok(pc) || now - ld(pc, P_IDLE) > IDLE_NS || idle_closed(pc + P_C)) {
-      // an idle connection whose peer already closed it (a MSG_PEEK finds
-      // the end: Transport's background read notices the same) closes
-      // here, before a request can take it (task #2262)
+      // an idle connection whose peer already closed it (idle_closed reads
+      // what waits and finds the end: Transport's background read notices
+      // the same) closes here, before a request can take it (tasks #2262,
+      // #2269, #2270)
       shared_unlink(pl, pc)
       st(pc, P_SNEXT, stale)
       stale = pc

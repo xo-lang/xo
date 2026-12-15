@@ -1,5 +1,16 @@
 # std/http changes
 
+## 2026-12-15: fix: an idle HTTP/2 connection over TLS the server closed is closed, not reused (task #2270)
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #2269's review (lead msg #1866): its drain read plain connections only, and a TLS one kept the MSG_PEEK check
+- Tool: a direct test, failing first
+- Go reference: net/http h2_bundle.go: the background read loop reads (and decrypts) a connection's input and marks it unusable at its end, close_notify or EOF (http2errClientConnUnusable; Go 1.26.11)
+- Change: an idle TLS connection is drained before a request takes it as a plain one is (hclient.idle_drain_tls): tlsio.read_ready decrypts the records already on the socket into the connection's buffer without waiting (recorded as tls.in, st 2 for a read that would block), and close_notify or the socket's end closes the connection. Before, the server's close_notify (and any frame it sent while the connection was idle) were bytes before the FIN, so the peek took the connection for open, and a request with a body source on it failed with `cannot retry err after Request.Body was written` (gRPC code 13)
+- Test: std/grpc_test.xo "a gRPC call over TLS dials anew when the idle shared connection was closed, with or without frames first (task #2270)": with a PING sent while idle it failed 3 of 3 before at code 13, and passes after; the grpc, native/http, std/http and std/tls tests (--real) and cmd/xo's TestRecordReplayNative network tests pass
+- Shipped in: not yet released
+
 ## 2026-12-15: fix: an idle pooled HTTP/2 connection the server closed is closed, not reused, before a request reads its body source (tasks #2262, #2269)
 
 - Kind: fix

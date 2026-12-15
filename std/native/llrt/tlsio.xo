@@ -1179,6 +1179,125 @@ fn fill_locked(h: Int, var c: Conn) -> Bool {
   ok
 }
 
+/// read_ready's answer when nothing more has come: the socket would block.
+pub const READ_NONE: Int = -1000
+
+/// read without waiting (task #2270: an idle HTTP/2 connection drained
+/// before a request takes it): decrypted bytes into the n bytes at p
+/// from what the socket already holds, the count, 0 at the end of the
+/// stream (close_notify or the socket's end), READ_NONE when nothing more
+/// waits (a record cut short waits too), or -CC_*. TLS inside TLS and
+/// wasm answer READ_NONE (not drained).
+pub fn read_ready(h: Int, p: Int, n: Int) -> Int {
+  hlock(h)
+  var c = match load(h) {
+    Some(x) => x
+    None => {
+      hunlock(h)
+      return -CC_ERR
+    }
+  }
+  var out = READ_NONE
+  while true {
+    if c.pending.is_empty() {
+      c.pending = take_app(c)
+    }
+    if c.pending.len() > 0 {
+      let k = if c.pending.len() < n { c.pending.len() } else { n }
+      rt.mem_copy(p, raw.bytes_addr(c.pending), k)
+      c.pending = c.pending[k..c.pending.len()]
+      out = k
+      break
+    }
+    if closed(c) || c.eof {
+      out = 0
+      break
+    }
+    if broken(c) {
+      c.status = CC_ERR
+      out = -CC_ERR
+      break
+    }
+    if !send_locked(h, c) {
+      out = -(if c.status == 0 { CC_ERR } else { c.status })
+      break
+    }
+    let f = fill_nowait(c)
+    if f == 0 {
+      break
+    }
+    if f < 0 {
+      out = if c.eof { 0 } else { -(if c.status == 0 { CC_ERR } else { c.status }) }
+      break
+    }
+  }
+  let _sent = send_locked(h, c)
+  save(h, c)
+  hunlock(h)
+  out
+}
+
+/// One raw read that does not wait, for read_ready (its lock held): 1
+/// when bytes came (fed to the engine), 0 when the socket would block,
+/// -1 at its end (c.eof) or a failure (c.status). Recorded as fill's
+/// `tls.in`, st 2 for a read that would block.
+fn fill_nowait(var c: Conn) -> Int {
+  if target.arch == TargetArch.Wasm32 || c.inner != 0 {
+    return 0
+  }
+  if fxrec.replaying() {
+    let r = fxrec.next("tls.in", "", "")
+    let st = fxrec.r_read_st(r)
+    if st == 0 {
+      let got = fxrec.r_read(r)
+      note_first(c, got)
+      take_in(c, got)
+      return 1
+    }
+    if st == 2 {
+      return 0
+    }
+    if st == 1 {
+      c.eof = true
+    } else {
+      c.status = st - 100
+    }
+    return -1
+  }
+  let fd = rt.mem_load(c.pd, 8, 4)
+  let buf = raw.bytes_buf(16352)
+  while true {
+    let r = sock.read(fd, raw.bytes_addr(buf), 16352)
+    if r > 0 {
+      let got = raw.bytes_len(buf, r)
+      note_first(c, got)
+      if fxrec.keeping() {
+        fxrec.add("tls.in", "", fxrec.j_read(got, 0, ""), "")
+      }
+      take_in(c, got)
+      return 1
+    }
+    if r == -sock.EINTR {
+      continue
+    }
+    if r == 0 {
+      c.eof = true
+    } else if would_block(r) {
+      if fxrec.keeping() {
+        fxrec.add("tls.in", "", fxrec.j_read(b"", 2, ""), "")
+      }
+      return 0
+    } else {
+      c.status = CC_ERR
+    }
+    if fxrec.keeping() {
+      fxrec.add("tls.in", "", fxrec.j_read(b"", if c.eof { 1 } else { 100 + c.status }, ""), "")
+    }
+    return -1
+  }
+  -1
+}
+
 /// Reads decrypted bytes into the n bytes at p: the count, 0 at the end
 /// of the stream (close_notify or the socket's end), or -CC_*.
 pub fn read(h: Int, p: Int, n: Int) -> Int {
