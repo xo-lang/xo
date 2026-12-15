@@ -147,7 +147,6 @@ func answer(kind string, in []byte) (string, bool) {
 		return "", false
 	}
 	return jsonOut(in), true
-	return "", false
 }
 
 func main() {
