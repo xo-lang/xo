@@ -1995,6 +1995,57 @@ func TestAgentRefsSamePath(t *testing.T) {
 	}
 }
 
+// TestAgentSamePathNoteCapped: the text note on modules left out for a
+// shared module path names the first three and a count, and --json
+// still lists every one (task #2296: at the xo checkout's root, xo def
+// ended with one 21,213-byte note line naming each duplicate module
+// under bench/ and runs/, which head and line caps cannot cut).
+func TestAgentSamePathNoteCapped(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	src := filepath.Join(repoRoot, "internal", "check", "testdata", "golden", "imports_deny")
+	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
+		if err := os.CopyFS(filepath.Join(root, name), os.DirFS(src)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out, errOut bytes.Buffer
+	if code := runEnv(t, []string{"XO_REFS_SPELL=off"}, []string{"refs", "--dir=" + root, "--json", "prelude.Str.to_lower"}, &out, &errOut); code != 0 {
+		t.Fatalf("refs --json: exit %d: %s%s", code, out.String(), errOut.String())
+	}
+	var v struct {
+		SamePath []struct {
+			Dir string `json:"dir"`
+		} `json:"same_path"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &v); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if len(v.SamePath) != 5 {
+		t.Errorf("--json same_path has %d entries, want all 5: %+v", len(v.SamePath), v.SamePath)
+	}
+	out.Reset()
+	errOut.Reset()
+	if code := runEnv(t, []string{"XO_REFS_SPELL=off"}, []string{"refs", "--dir=" + root, "--text", "prelude.Str.to_lower"}, &out, &errOut); code != 0 {
+		t.Fatalf("refs --text: exit %d: %s%s", code, out.String(), errOut.String())
+	}
+	var note string
+	for _, l := range strings.Split(out.String(), "\n") {
+		if strings.HasPrefix(l, "note: not checked, another module under the root has its module path") {
+			note = l
+		}
+	}
+	if note == "" {
+		t.Fatalf("no same-path note:\n%s", out.String())
+	}
+	if n := strings.Count(note, "example.com/notes, the path of"); n != 3 {
+		t.Errorf("note names %d modules, want the first 3:\n%s", n, note)
+	}
+	if !strings.Contains(note, "(5 modules; --json lists every one)") {
+		t.Errorf("note has no count of 5:\n%s", note)
+	}
+}
+
 // TestAgentRootSkipsBrokenModule: at a root whose modules include one
 // whose `use c` binding is missing (the xo checkout's
 // examples/realtime-control), the lookups answer for the other modules

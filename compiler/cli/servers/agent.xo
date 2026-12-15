@@ -431,7 +431,10 @@ pub fn run_agent(os: Os, cmd: Str, args: List[Str]) -> Int uses (stdio, fs, env)
           os.stdio.println("note: not checked: ${td[0..td.len().min(3)].join(", ")}${more}; --testdata checks them too")
         }
         if !same_text.is_empty() {
-          os.stdio.println("note: not checked, another module under the root has its module path (check it with --dir=DIR): ${same_text.join("; ")}")
+          // the first three and a count (task #2296: at the xo checkout's
+          // root the whole list was one 21 KB line); --json lists them all
+          let more = if same_text.len() > 3 { "; ... (${same_text.len()} modules; --json lists every one)" } else { "" }
+          os.stdio.println("note: not checked, another module under the root has its module path (check it with --dir=DIR): ${same_text[0..same_text.len().min(3)].join("; ")}${more}")
         }
       }
       if batch_failed { 1 } else { 0 }
