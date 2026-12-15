@@ -9,6 +9,10 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (compiler, --backend=arm64, amd64 and riscv64): a UInt64 comparison against a value at or above 2^63 that came from a wrapping multiply or add could be folded to the wrong constant, because range analysis (range_of, loop accumulation and narrowing) assumed the wrapped result stayed in range; wrapping add, subtract and multiply that can overflow get no bounds now. LLVM was not affected. Present in 0.61.0; shipped in 0.62.1, whose own section above was cut before this line (golden u64_wrap_ranges).
+
+## v0.62.1 (2026-12-15)
+
 - Fixed (std/http, task #2270): an idle HTTP/2 connection over TLS (HTTPS, gRPC over TLS) that the server closed is closed instead of reused, as a plain one is since task #2269: its close_notify and any frames before it are read first; a request with a body source on it failed with Internal `cannot retry err after Request.Body was written`.
 - Fixed (std/http, tasks #2262, #2269): an idle pooled HTTP/2 connection the server closed is closed instead of reused, also when frames the server sent while it was idle come before its close; a request with a body source (a gRPC call) on such a connection failed with Internal `cannot retry err after Request.Body was written` instead of dialing a new connection.
 - Fixed (std/term, task #2266): the line editor skips `ESC [1;0~`, `ESC [1;1D` and other six byte sequences that x/term does not know, as x/term does; since task #2230 it took them as Home or an arrow key (a known issue in 0.62.0).
