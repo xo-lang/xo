@@ -87,6 +87,34 @@ fn main(os: Os) {
 }
 `
 
+// tpWalkTwoPassProg is the two-pass walk tpWalkCostProg's guard compares
+// against: keys() then values(k) per key, what entries() did before its
+// one-pass form (task #2215: 71.2G instructions against 65.3G, 3.10 s of
+// user CPU time against 2.72 s on the Mac). The ratio of the two programs
+// on one machine cancels the machine's speed (task #2256: the fixed 3.1 s
+// CPU-time budget failed on a slower shared CI runner at 4.2 s).
+const tpWalkTwoPassProg = `use std/textproto
+
+fn main(os: Os) {
+  let head = "Host: example.com\r\nuser-agent: xo-bench/1.0\r\nAccept: text/html,application/xhtml+xml\r\naccept-encoding: gzip, deflate\r\nAccept-Language: en-US,en;q=0.9\r\nCache-Control: no-cache\r\nX-Request-Id: 7f3a9c2e-1b4d-4e8f-a6b0-3c5d7e9f1a2b\r\nX-Forwarded-For: 10.0.0.1\r\nx-forwarded-for: 10.0.0.2\r\nCookie: session=abc123; theme=dark\r\nX-Long: first part\r\n second part\r\nConnection: keep-alive\r\n\r\n".bytes()
+  var sum = 0
+  for _ in 0..2000000 {
+    var r = textproto.reader(head)
+    let h = match r.read_header() {
+      Ok(h) => h
+      Err(_) => return
+    }
+    for k in h.keys() {
+      sum += k.len()
+      for v in h.values(k) {
+        sum += v.len()
+      }
+    }
+  }
+  os.stdio.println("${sum}")
+}
+`
+
 // TestTextCost guards the cost of Int.parse and Str.trim_chars (task
 // #302). On the Mac (2026-11-17) the atoi program ran 540M instructions
 // with the overflow checked loop alone and 370M with strconv.Atoi's fast
@@ -98,7 +126,9 @@ fn main(os: Os) {
 // host 1 --ab 0.938, with more instructions) the one pass form runs 801M
 // and the two call form 901M (the Mac, 2026-11-21, task #581), so the
 // trim ceiling is 850M. Each ceiling sits between the two. On darwin the ceiling is /usr/bin/time's
-// instruction count, elsewhere user CPU time.
+// instruction count, elsewhere user CPU time; a case with baseProg compares the two forms' costs
+// on the same machine (task #2256: the textproto case's fixed user CPU budget failed on a slower
+// shared CI runner, while the one-pass to two-pass ratio is about 0.91 on every CPU).
 func TestTextCost(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs programs")
@@ -108,58 +138,94 @@ func TestTextCost(t *testing.T) {
 		maxInsn          int64
 		maxUser          time.Duration
 		what             string
+		// baseProg, when set, is the slower form of the same program:
+		// prog must cost at most maxRatio of it on the same machine
+		// (darwin: instructions, elsewhere user CPU time).
+		baseProg string
+		maxRatio float64
 	}{
-		{"atoi", atoiCostProg, "-948823852", 450_000_000, 120 * time.Millisecond, "Int.parse lost strconv.Atoi's fast path"},
-		{"match", matchCostProg, "400000", 1_600_000_000, 400 * time.Millisecond, "path.is_match decodes an ASCII byte of a class or `?` with a call (Go inlines utf8.DecodeRuneInString's ASCII test)"},
-		{"trim", trimCostProg, "58800000", 850_000_000, 250 * time.Millisecond, "Str.trim_chars no longer trims both ends of an ASCII cutset in one pass"},
-		{"textproto", tpWalkCostProg, "622000000", 68_000_000_000, 3_100 * time.Millisecond, "Header.entries() lost its one pass (keys() then values(key) per key canonicalizes and scans twice)"},
+		{"atoi", atoiCostProg, "-948823852", 450_000_000, 120 * time.Millisecond, "Int.parse lost strconv.Atoi's fast path", "", 0},
+		{"match", matchCostProg, "400000", 1_600_000_000, 400 * time.Millisecond, "path.is_match decodes an ASCII byte of a class or `?` with a call (Go inlines utf8.DecodeRuneInString's ASCII test)", "", 0},
+		{"trim", trimCostProg, "58800000", 850_000_000, 250 * time.Millisecond, "Str.trim_chars no longer trims both ends of an ASCII cutset in one pass", "", 0},
+		{"textproto", tpWalkCostProg, "622000000", 68_000_000_000, 0, "Header.entries() lost its one pass (keys() then values(key) per key canonicalizes and scans twice)", tpWalkTwoPassProg, 0.96},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "xo.mod"), []byte("module "+c.name+"cost\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(dir, "main.xo"), []byte(c.prog), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			res, err := sharedBuild(dir, xotool.Options{Backend: xotool.BackendArm64})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if res.Failed {
-				t.Fatalf("build failed:\n%s", res.Output)
-			}
-			bin := res.Binaries[xotool.Host()]
-			var cmd *exec.Cmd
-			if runtime.GOOS == "darwin" {
-				cmd = exec.Command("/usr/bin/time", "-l", bin)
-			} else {
-				cmd = exec.Command(bin)
-			}
-			cmd = testtmp.Guard(cmd)
-			var stdout, stderr bytes.Buffer
-			cmd.Stdout, cmd.Stderr = &stdout, &stderr
-			if err := cmd.Run(); err != nil {
-				t.Fatalf("%v\n%s", err, stderr.String())
-			}
-			if got := strings.TrimSpace(stdout.String()); got != c.want {
-				t.Fatalf("stdout %q, want %q", got, c.want)
-			}
-			if runtime.GOOS == "darwin" {
-				m := instrRE.FindStringSubmatch(stderr.String())
-				if m == nil {
-					t.Skipf("no instruction count from /usr/bin/time -l:\n%s", stderr.String())
+			// run builds prog and returns its instruction count (darwin)
+			// or user CPU time (elsewhere), checking its stdout.
+			run := func(prog string) (insn int64, user time.Duration) {
+				dir := t.TempDir()
+				if err := os.WriteFile(filepath.Join(dir, "xo.mod"), []byte("module "+c.name+"cost\n"), 0o644); err != nil {
+					t.Fatal(err)
 				}
-				n, _ := strconv.ParseInt(m[1], 10, 64)
-				t.Logf("%d instructions (ceiling %d)", n, c.maxInsn)
-				if n > c.maxInsn {
-					t.Errorf("%d instructions, over the %d ceiling: %s", n, c.maxInsn, c.what)
+				if err := os.WriteFile(filepath.Join(dir, "main.xo"), []byte(prog), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				res, err := sharedBuild(dir, xotool.Options{Backend: xotool.BackendArm64})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if res.Failed {
+					t.Fatalf("build failed:\n%s", res.Output)
+				}
+				bin := res.Binaries[xotool.Host()]
+				var cmd *exec.Cmd
+				if runtime.GOOS == "darwin" {
+					cmd = exec.Command("/usr/bin/time", "-l", bin)
+				} else {
+					cmd = exec.Command(bin)
+				}
+				cmd = testtmp.Guard(cmd)
+				var stdout, stderr bytes.Buffer
+				cmd.Stdout, cmd.Stderr = &stdout, &stderr
+				if err := cmd.Run(); err != nil {
+					t.Fatalf("%v\n%s", err, stderr.String())
+				}
+				if got := strings.TrimSpace(stdout.String()); got != c.want {
+					t.Fatalf("stdout %q, want %q", got, c.want)
+				}
+				if runtime.GOOS == "darwin" {
+					m := instrRE.FindStringSubmatch(stderr.String())
+					if m == nil {
+						t.Skipf("no instruction count from /usr/bin/time -l:\n%s", stderr.String())
+					}
+					n, _ := strconv.ParseInt(m[1], 10, 64)
+					return n, 0
+				}
+				return 0, cmd.ProcessState.UserTime()
+			}
+			insn, user := run(c.prog)
+			if runtime.GOOS == "darwin" {
+				t.Logf("%d instructions (ceiling %d)", insn, c.maxInsn)
+				if insn > c.maxInsn {
+					t.Errorf("%d instructions, over the %d ceiling: %s", insn, c.maxInsn, c.what)
+				}
+			}
+			if c.baseProg != "" {
+				bInsn, bUser := run(c.baseProg)
+				if runtime.GOOS == "darwin" {
+					ratio := float64(insn) / float64(bInsn)
+					t.Logf("%.3f of the two-pass form's instructions (ceiling %.2f)", ratio, c.maxRatio)
+					if ratio > c.maxRatio {
+						t.Errorf("%.3f of the two-pass form's instructions, over the %.2f ceiling: %s", ratio, c.maxRatio, c.what)
+					}
+					return
+				}
+				if bUser <= 0 {
+					t.Fatalf("two-pass form reported no user CPU time")
+				}
+				ratio := float64(user) / float64(bUser)
+				t.Logf("%v of user CPU time (two-pass %v, ratio %.3f, ceiling %.2f)", user, bUser, ratio, c.maxRatio)
+				if ratio > c.maxRatio {
+					t.Errorf("%.3f of the two-pass form's user CPU time, over the %.2f ceiling: %s", ratio, c.maxRatio, c.what)
 				}
 				return
 			}
-			if u := cmd.ProcessState.UserTime(); u > c.maxUser {
-				t.Errorf("%v of user CPU time, over %v: %s", u, c.maxUser, c.what)
+			if runtime.GOOS == "darwin" {
+				return
+			}
+			if user > c.maxUser {
+				t.Errorf("%v of user CPU time, over %v: %s", user, c.maxUser, c.what)
 			}
 		})
 	}
