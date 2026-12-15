@@ -63,6 +63,7 @@ func main() {
 		panic(err)
 	}
 	defer l.Close()
+	want := n * size
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -73,7 +74,7 @@ func main() {
 		defer c.Close()
 		got := 0
 		buf := make([]byte, 65536)
-		for got < n {
+		for got < want {
 			k, err := c.Read(buf)
 			if err != nil {
 				return
@@ -81,7 +82,7 @@ func main() {
 			if k == 0 {
 				return
 			}
-			got++
+			got += k
 			if _, err := c.Write(buf[:k]); err != nil {
 				return
 			}
@@ -108,14 +109,17 @@ func main() {
 		if _, err := c.Write(body); err != nil {
 			panic(err)
 		}
-		k, err := c.Read(buf)
-		if err == io.EOF {
-			break
+		for total < (i+1)*size {
+			k, err := c.Read(buf)
+			if err == io.EOF {
+				i = n
+				break
+			}
+			if err != nil {
+				panic(err)
+			}
+			total += k
 		}
-		if err != nil {
-			panic(err)
-		}
-		total += k
 	}
 	c.Close()
 	<-done
