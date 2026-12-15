@@ -201,8 +201,10 @@ func TestRecordNativeAtOfWaitingCall(t *testing.T) {
 // trace, and so does the stop. The signal that begins the shutdown was
 // not recorded, so a replay served the recorded requests and then waited
 // for a stop that never came ("the recording picked task 1, which is
-// not ready"); it is the effect proc.signal 7 now, handed over between
-// two tasks where the recording got it.
+// not ready"); it is the effect proc.signal 15 now (llrt stop.xo
+// STOP_SIG, past Signal's nine since d6d91bca5b gave 7 to
+// Signal.Continue), handed over between two tasks where the recording
+// got it.
 func TestRecordReplayNativeServerStop(t *testing.T) {
 	xotool.NeedPorts(t)
 	t.Parallel()
@@ -292,8 +294,8 @@ fn main(os: Os) ! {
 		t.Fatalf("the recording: %v, echo %q\n%s%s", werr, echo, recOut.String(), recErr.String())
 	}
 	data, _ := os.ReadFile(trace)
-	if !strings.Contains(string(data), `"op":"proc.signal","a":[7,`) {
-		t.Errorf("the trace has no stop (proc.signal 7):\n%s", data)
+	if !strings.Contains(string(data), `"op":"proc.signal","a":[15,`) {
+		t.Errorf("the trace has no stop (proc.signal 15, llrt stop.xo STOP_SIG):\n%s", data)
 	}
 	// offline: no listener, no request, no signal
 	r := testtmp.Guard(exec.Command(bin))
