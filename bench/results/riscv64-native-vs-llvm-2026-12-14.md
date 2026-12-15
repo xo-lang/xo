@@ -35,9 +35,11 @@ switch to the native riscv64 backend). Xo Lang 1.
 Summary (native over LLVM, geometric means): build seconds 0.192, .text
 bytes 1.390, executed instructions 0.942 over 70 workloads (below 1 is
 fewer for native). Every workload prints the same checksum on both.
-rsa's sign4096 was still being counted when this file was written (the
-heaviest workload under qemu's per-instruction log); its row follows in
-a later commit.
+rsa's sign4096 (the heaviest workload under qemu's per-instruction log)
+was counted after this file was written, at N=5 signatures (the program
+runs 50), on host 4 at the same commit: native 1,056,274,827, LLVM
+935,004,032, 1.130 (its row below; the other rows and the summary leave
+it out).
 
 ### Build seconds
 
@@ -127,6 +129,7 @@ a later commit.
 | rsa | verify2048 | 62,484,214 | 56,768,954 | 1.101 |
 | rsa | verify4096 | 231,957,824 | 207,251,774 | 1.119 |
 | rsa | sign2048 | 1,635,783,660 | 1,454,942,336 | 1.124 |
+| rsa | sign4096 (N=5) | 1,056,274,827 | 935,004,032 | 1.130 |
 | text | parse_int | 20,909,680 | 19,921,061 | 1.050 |
 | text | dur_parse | 100,315,252 | 90,792,888 | 1.105 |
 | text | dur_fmt | 164,217,780 | 129,697,901 | 1.266 |
