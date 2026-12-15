@@ -356,7 +356,12 @@ pub fn srv_free(h: Int) {
 /// it gets one record per read, as Mbed TLS's reads do (h2srv.xo's
 /// scheduling between frames, and its rapid reset limit, depend on it).
 struct Conn {
-  s: tls13srv.Server
+  // The TLS 1.3 server, in a list of one for the reason s12 is (task
+  // #2271): inline, every move of the Conn in and out of its block (each
+  // read and write) copied the whole 34-field Server, and for a TLS 1.2
+  // connection too, which never uses it. ss[0] is mutated in place by the
+  // var parameters tls13srv.* take.
+  ss: List[tls13srv.Server]
   s12: List[tls12srv.Server]
   pd: Int
   when: Int
@@ -549,7 +554,7 @@ fn conn_block(var cf: tls13srv.Conf, pd: Int, http: Bool) -> Int {
   rt.mem_store(t, H_MU, 0, 8)
   rt.mem_store(t, H_SENDING, 0, 8)
   cf.handoff = true
-  save(t, Conn{s: tls13srv.server(cf), s12: [], pd: pd, when: 0, status: 0, first: b"", eof: false, done: 0, pend: b""})
+  save(t, Conn{ss: [tls13srv.server(cf)], s12: [], pd: pd, when: 0, status: 0, first: b"", eof: false, done: 0, pend: b""})
   t
 }
 
@@ -617,7 +622,7 @@ pub fn err_text(t: Int) -> Str {
   hlock(t)
   let r = match load(t) {
     Some(c) => {
-      let e = if c.s12.is_empty() { c.s.err } else { c.s12[0].err }
+      let e = if c.s12.is_empty() { c.ss[0].err } else { c.s12[0].err }
       // the client closed during the handshake: Go's io.EOF
       if e.is_empty() && c.eof && c.done != 1 { "EOF" } else { e.clone() }
     }
@@ -631,7 +636,7 @@ pub fn err_text(t: Int) -> Str {
 pub fn why_of(t: Int) -> tlsneg.Failure {
   hlock(t)
   let r = match load(t) {
-    Some(c) => failure_clone(if c.s12.is_empty() { c.s.why } else { c.s12[0].why })
+    Some(c) => failure_clone(if c.s12.is_empty() { c.ss[0].why } else { c.s12[0].why })
     None => tlsneg.Failure{}
   }
   hunlock(t)
@@ -676,7 +681,7 @@ pub fn handshake(t: Int) -> Bool {
   }
   // a TLS 1.3 handshake that finished stays finished when a record read
   // with the client's Finished failed the connection (tls13srv.completed)
-  let ok = (done(c) || (c.s12.is_empty() && c.s.completed)) && flush(c)
+  let ok = (done(c) || (c.s12.is_empty() && c.ss[0].completed)) && flush(c)
   if ok {
     c.done = 1
     // what was negotiated, kept apart from the Conn: a request's
@@ -736,7 +741,7 @@ fn conn_idle(c: Conn) -> Bool {
     return false
   }
   if c.s12.is_empty() {
-    return c.s.app.is_empty() && c.s.rin.is_empty()
+    return c.ss[0].app.is_empty() && c.ss[0].rin.is_empty()
   }
   c.s12[0].app.is_empty() && tls12srv.pending(c.s12[0]) == 0
 }
@@ -914,7 +919,7 @@ pub fn refuse_h1(t: Int) -> Bool {
   hlock(t)
   let keep = match load(t) {
     Some(c) => {
-      let offered = c.s.conf.alpn
+      let offered = c.ss[0].conf.alpn
       offered.is_empty() || offered.contains("http/1.1") || alpn(c) == "h2"
     }
     None => true
@@ -973,7 +978,7 @@ pub fn neg_any(t: Int) -> Int {
 /// What connection c's finished handshake negotiated.
 fn negotiated_of(c: Conn) -> tlsneg.Negotiated {
   if c.s12.is_empty() {
-    tlsneg.Negotiated{version: "TLS 1.3", cipher: tlsneg.suite_name(c.s.suite), server_name: c.s.sni, resumed: c.s.resumed, peer: c.s.peer, verified: c.s.verified, curve: tlsneg.group_name(c.s.group), alpn: c.s.alpn, hrr: c.s.hrr, vers: 0x0304, suite: c.s.suite, group: c.s.group, exp: c.s.exp, ech_accepted: c.s.ech_accepted}
+    tlsneg.Negotiated{version: "TLS 1.3", cipher: tlsneg.suite_name(c.ss[0].suite), server_name: c.ss[0].sni, resumed: c.ss[0].resumed, peer: c.ss[0].peer, verified: c.ss[0].verified, curve: tlsneg.group_name(c.ss[0].group), alpn: c.ss[0].alpn, hrr: c.ss[0].hrr, vers: 0x0304, suite: c.ss[0].suite, group: c.ss[0].group, exp: c.ss[0].exp, ech_accepted: c.ss[0].ech_accepted}
   } else {
     tlsneg.Negotiated{version: "TLS 1.2", cipher: tlsneg.suite_name(c.s12[0].suite), server_name: c.s12[0].host, resumed: c.s12[0].resumed, peer: c.s12[0].peer, verified: c.s12[0].verified, curve: tlsneg.group_name(c.s12[0].group), alpn: c.s12[0].alpn, vers: 0x0303, suite: c.s12[0].suite, group: c.s12[0].group, master: tls12srv.ekm_parts(c.s12[0]).0, cr: tls12srv.ekm_parts(c.s12[0]).1, sr: tls12srv.ekm_parts(c.s12[0]).2, ems: tls12srv.ekm_parts(c.s12[0]).3, unique: c.s12[0].unique}
   }
@@ -1012,14 +1017,14 @@ pub fn free(h: Int) {
 // 2026-10-21). A match on an Option s12 had also duplicated and dropped
 // it even when None (about 4,000, 2026-10-18).
 
-fn done(c: Conn) -> Bool { if c.s12.is_empty() { c.s.state == tls13srv.DONE } else { c.s12[0].state == tls12srv.DONE } }
+fn done(c: Conn) -> Bool { if c.s12.is_empty() { c.ss[0].state == tls13srv.DONE } else { c.s12[0].state == tls12srv.DONE } }
 
-fn failed(c: Conn) -> Bool { if c.s12.is_empty() { c.s.state == tls13srv.FAILED } else { c.s12[0].state == tls12srv.FAILED } }
+fn failed(c: Conn) -> Bool { if c.s12.is_empty() { c.ss[0].state == tls13srv.FAILED } else { c.s12[0].state == tls12srv.FAILED } }
 
 /// The bytes feed kept of a record that was not complete, taken.
 fn take_rin(var c: Conn) -> Bytes {
   if c.s12.is_empty() {
-    return tls13srv.take_rin(c.s)
+    return tls13srv.take_rin(c.ss[0])
   }
   var y = c.s12[0]
   let r = tls12srv.take_rin(y)
@@ -1027,13 +1032,13 @@ fn take_rin(var c: Conn) -> Bytes {
   r
 }
 
-fn closed(c: Conn) -> Bool { if c.s12.is_empty() { c.s.closed } else { c.s12[0].closed } }
+fn closed(c: Conn) -> Bool { if c.s12.is_empty() { c.ss[0].closed } else { c.s12[0].closed } }
 
 fn take(var c: Conn) -> Bytes {
   if c.s12.is_empty() {
-    // tls13srv.take's body on c.s in place (see Server.out)
-    let o = c.s.out
-    c.s.out = b""
+    // tls13srv.take's body on c.ss[0] in place (see Server.out)
+    let o = c.ss[0].out
+    c.ss[0].out = b""
     return o
   }
   var y = c.s12[0]
@@ -1044,14 +1049,14 @@ fn take(var c: Conn) -> Bytes {
 
 fn recv_some(var c: Conn, n: Int) -> Bytes {
   if c.s12.is_empty() {
-    // tls13srv.recv_some's body on c.s in place (see Server.app)
-    if c.s.app.len() <= n {
-      let a = c.s.app
-      c.s.app = b""
+    // tls13srv.recv_some's body on c.ss[0] in place (see Server.app)
+    if c.ss[0].app.len() <= n {
+      let a = c.ss[0].app
+      c.ss[0].app = b""
       return a
     }
-    let a = c.s.app[0..n]
-    c.s.app = c.s.app[n..c.s.app.len()]
+    let a = c.ss[0].app[0..n]
+    c.ss[0].app = c.ss[0].app[n..c.ss[0].app.len()]
     return a
   }
   var y = c.s12[0]
@@ -1062,7 +1067,7 @@ fn recv_some(var c: Conn, n: Int) -> Bytes {
 
 fn send(var c: Conn, data: Bytes) {
   if c.s12.is_empty() {
-    tls13srv.send(c.s, data)
+    tls13srv.send(c.ss[0], data)
     return
   }
   var y = c.s12[0]
@@ -1071,11 +1076,11 @@ fn send(var c: Conn, data: Bytes) {
 }
 
 /// send of the n bytes at p: both versions seal them in place (no copy
-/// first). c is a var parameter: passing a local's c.s as var copied
+/// first). c is a var parameter: passing a local's c.ss[0] as var copied
 /// the whole Server in and out (253 instructions a write, 2026-10-20).
 fn send_at(var c: Conn, p: Int, n: Int) {
   if c.s12.is_empty() {
-    tls13srv.send_at(c.s, p, n)
+    tls13srv.send_at(c.ss[0], p, n)
     return
   }
   var y = c.s12[0]
@@ -1085,7 +1090,7 @@ fn send_at(var c: Conn, p: Int, n: Int) {
 
 fn close(var c: Conn) {
   if c.s12.is_empty() {
-    tls13srv.close(c.s)
+    tls13srv.close(c.ss[0])
     return
   }
   var y = c.s12[0]
@@ -1100,36 +1105,36 @@ fn feed(var c: Conn, data: Bytes) {
     c.s12[0] = y
     return
   }
-  tls13srv.feed(c.s, data)
-  if c.s.state == tls13srv.HANDOFF {
+  tls13srv.feed(c.ss[0], data)
+  if c.ss[0].state == tls13srv.HANDOFF {
     // a TLS 1.2 client: xo-fa's server, with the certificate Go's
     // getCertificate picked
     // tls13srv.pick chose among the chains before HANDOFF (b99)
-    let certs = c.s.conf.certs
-    let key = c.s.conf.key
-    let ocsp = c.s.conf.ocsp
-    let scts = c.s.conf.scts
+    let certs = c.ss[0].conf.certs
+    let key = c.ss[0].conf.key
+    let ocsp = c.ss[0].conf.ocsp
+    let scts = c.ss[0].conf.scts
     var cf = tls12srv.conf(certs, key)
     cf.ocsp = ocsp
     cf.scts = scts
-    cf.alpn = c.s.conf.alpn
-    cf.max13 = !c.s.conf.no13
-    cf.suites = tlsneg.only(cf.suites, c.s.conf.suites12)
-    cf.groups = tlsneg.only(cf.groups, c.s.conf.groups)
+    cf.alpn = c.ss[0].conf.alpn
+    cf.max13 = !c.ss[0].conf.no13
+    cf.suites = tlsneg.only(cf.suites, c.ss[0].conf.suites12)
+    cf.groups = tlsneg.only(cf.groups, c.ss[0].conf.groups)
     // RFC 5077 tickets under the server's keys (tlsticket.xo)
-    cf.ticket_keys = c.s.conf.ticket_keys
-    cf.now = c.s.conf.now
-    cf.client_auth = c.s.conf.client_auth
-    cf.client_cas = c.s.conf.client_cas
-    cf.vpeer = c.s.conf.vpeer
-    cf.vconn = c.s.conf.vconn
-    cf.key_log = c.s.conf.key_log
-    cf.client_roots = c.s.conf.client_roots
-    c.s12 = [tls12srv.resume(cf, c.s.hello, c.s.rest)]
+    cf.ticket_keys = c.ss[0].conf.ticket_keys
+    cf.now = c.ss[0].conf.now
+    cf.client_auth = c.ss[0].conf.client_auth
+    cf.client_cas = c.ss[0].conf.client_cas
+    cf.vpeer = c.ss[0].conf.vpeer
+    cf.vconn = c.ss[0].conf.vconn
+    cf.key_log = c.ss[0].conf.key_log
+    cf.client_roots = c.ss[0].conf.client_roots
+    c.s12 = [tls12srv.resume(cf, c.ss[0].hello, c.ss[0].rest)]
   }
 }
 
-fn alpn(c: Conn) -> Str { if c.s12.is_empty() { c.s.alpn } else { c.s12[0].alpn } }
+fn alpn(c: Conn) -> Str { if c.s12.is_empty() { c.ss[0].alpn } else { c.s12[0].alpn } }
 
 /// Sends what the server has to send: whether it all went.
 fn flush(var c: Conn) -> Bool {
