@@ -10,8 +10,8 @@ test "an effect's line is replay.go's: keys in fxEntry's order, a and r left out
 }
 
 test "the header's line has replay.go's keys in the order of their names" {
-  expect(header_line(["a", "b"], "{\"id\":\"5596d3f29ef3c8d02be0a103\"}", 672609001, "darwin/arm64") == "{\"args\":[\"a\",\"b\"],\"build\":{\"id\":\"5596d3f29ef3c8d02be0a103\"},\"complete\":true,\"foreign\":1,\"mode\":\"full\",\"redacted\":false,\"seed\":672609001,\"target\":\"darwin/arm64\",\"xotrace\":1}")
-  expect(header_line([], "", 1, "linux/arm64") == "{\"args\":[],\"complete\":true,\"foreign\":1,\"mode\":\"full\",\"redacted\":false,\"seed\":1,\"target\":\"linux/arm64\",\"xotrace\":1}")
+  expect(header_line(["a", "b"], "{\"id\":\"5596d3f29ef3c8d02be0a103\"}", 672609001, "darwin/arm64") == "{\"args\":[\"a\",\"b\"],\"build\":{\"id\":\"5596d3f29ef3c8d02be0a103\"},\"complete\":true,\"foreign\":1,\"mode\":\"full\",\"redacted\":false,\"seed\":672609001,\"target\":\"darwin/arm64\",\"xotrace\":2}")
+  expect(header_line([], "", 1, "linux/arm64") == "{\"args\":[],\"complete\":true,\"foreign\":1,\"mode\":\"full\",\"redacted\":false,\"seed\":1,\"target\":\"linux/arm64\",\"xotrace\":2}")
 }
 
 test "the picks and the end are replay.go's lines; picks split at 512 tokens" {
@@ -79,7 +79,8 @@ test "read gives back what the writers wrote, and reads the Go backend's trace o
 
 test "read says what is wrong with a text that is not a trace" {
   expect(read("").err() == Some("no header"))
-  expect(read("{\"n\":1}\n").err() == Some("line 1: not a trace's header (no \"xotrace\": 1)"))
+  expect(read("{\"n\":1}\n").err() == Some("line 1: not a trace's header (no \"xotrace\" version)"))
+  expect(read("{\"xotrace\":3}\n").err() == Some("line 1: a trace of format version 3, which this xo does not read (it reads 1 to 2): replay it with the xo that recorded it"))
   expect(read("nope\n").err() == Some("line 1: not a JSON object"))
   let h = header_line([], "", 1, "linux/arm64")
   expect(read("${h}\n{\"n\":2,\"t\":1,\"op\":\"x\"}\n").err() == Some("line 2: effect 2 where effect 1 is expected"))
@@ -105,4 +106,25 @@ test "a pick's line says where it fell, and read gives each pick its task, the e
   let tr = read(text).or_fault("a trace")
   expect(tr.picks == [1, 0, 2, 2, 1, 0, 3, 1, 0, 3, 1, 0])
   expect(tr.toks == ["1", "2", "3*2", "t9"])
+}
+
+/// A proc.signal effect handing over Signal index k after p picks.
+fn sig_eff(n: Int, k: Int, p: Int) -> Effect { Effect{n: n, t: 1, op: "proc.signal", a: "[${k},${p}]", r: "0", at: "main.xo:4"} }
+
+test "a version 1 trace whose signal 7 may be an old stop or Continue is refused, others replay (task #2285)" {
+  // 0.61.0's stop request, as its seed recorded it (cmd/xo
+  // testdata/replay061): 7 then meant the stop; 0.62.0 and 0.62.1 wrote
+  // version 1 with 7 meaning Signal.Continue and the stop at 15
+  let old_stop = [sig_eff(1, 7, 0)]
+  expect(replay_refusal("1", old_stop).contains("effect 1 hands over signal 7")) == true
+  expect(replay_refusal("2", old_stop)) == ""
+  // 0.62's numbering shows itself by a TerminalStop or a stop
+  expect(replay_refusal("1", [sig_eff(1, 7, 0), sig_eff(2, 15, 3)])) == ""
+  expect(replay_refusal("1", [sig_eff(1, 8, 0), sig_eff(2, 7, 1)])) == ""
+  // signals 0 to 6 are numbered alike in every version
+  expect(replay_refusal("1", [sig_eff(1, 1, 0), sig_eff(2, 3, 2)])) == ""
+  expect(replay_refusal("1", [])) == ""
+  // the effect named is the first signal 7
+  let e = Effect{n: 1, t: 1, op: "fs.read", a: "[\"7\"]", r: "0", at: ""}
+  expect(replay_refusal("1", [e, sig_eff(2, 2, 0), sig_eff(3, 7, 1)]).contains("effect 3 hands over")) == true
 }

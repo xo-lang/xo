@@ -7,7 +7,7 @@
 //
 //	the header   {"args":[...],"build":{...},"complete":true,
 //	              "foreign":1,"mode":"full","seed":N,"target":"os/arch",
-//	              "xotrace":1}
+//	              "xotrace":2}
 //	an effect    {"n":N,"t":T,"op":"fs.read","a":[...],"r":...,"at":"f.xo:L"}
 //	             (a ring's effect has "q":Q, its ring, after "t")
 //	the picks    {"s":"1*5 2 t3"}  (at most 512 tokens a line)
@@ -24,6 +24,14 @@
 // fxrec.xo's.
 use native/llrt/jsontext
 use native/llrt/text
+
+/// The trace format's version, the header's "xotrace" (task #2285): 2
+/// since 0.62.2. Version 1 traces number a recorded signal (the effect
+/// proc.signal) as their xo numbered them: up to 0.61 the stop request
+/// was 7 (after Signal's seven); 0.62.0 and 0.62.1 added
+/// Signal.Continue (7) and Signal.TerminalStop (8) and moved the stop to
+/// 15 (llrt stop.xo STOP_SIG), still writing version 1.
+pub const VERSION = 2
 
 /// The most pick tokens on one line (replay.go lines).
 const TOKS_A_LINE = 512
@@ -87,7 +95,7 @@ pub fn header_line(args: List[Str], build: Str, seed: Int, target: Str) -> Str {
   // says so
   out += ",\"complete\":true,\"foreign\":1,\"mode\":\"full\",${NOT_REDACTED},\"seed\":${seed},\"target\":"
   out = jsontext.append_str(out, target)
-  out + ",\"xotrace\":1}"
+  out + ",\"xotrace\":${VERSION}}"
 }
 
 /// A crash bundle's header in ring mode (fxrec.xo bundle_trace; std/rt
@@ -113,7 +121,7 @@ pub fn ring_header_line(args: List[Str], build: Str, n: Int, dropped: List[(Int,
   }
   out += "},\"foreign\":1,\"mode\":\"ring\",${REDACTED.trim()},\"ring\":${n},\"seed\":0,\"target\":"
   out = jsontext.append_str(out, target)
-  out + ",\"xotrace\":1}"
+  out + ",\"xotrace\":${VERSION}}"
 }
 
 /// An effect's line.
@@ -342,8 +350,12 @@ pub fn read(src: Str) -> Trace ! Str {
       None => return Err("line ${ln}: not a JSON object")
     }
     if header.is_empty() {
-      if member(ms, "xotrace") != "1" {
-        return Err("line ${ln}: not a trace's header (no \"xotrace\": 1)")
+      let v = member(ms, "xotrace")
+      if v != "1" && v != "${VERSION}" {
+        if v.is_empty() {
+          return Err("line ${ln}: not a trace's header (no \"xotrace\" version)")
+        }
+        return Err("line ${ln}: a trace of format version ${v}, which this xo does not read (it reads 1 to ${VERSION}): replay it with the xo that recorded it")
       }
       header = line
       ring = member(ms, "mode") == "\"ring\""
@@ -466,4 +478,35 @@ fn string_end(b: Bytes, i: Int) -> Int {
     j += 1
   }
   -1
+}
+
+/// Why a trace of format version `version` (the header's "xotrace") with
+/// these effects cannot be replayed by this xo, or "" when it can (task
+/// #2285). A version 1 trace that hands over signal 7 and none of 8 or 15
+/// is refused: 7 is the stop request in a trace of 0.61 or earlier and
+/// Signal.Continue in one of 0.62.0 or 0.62.1, and nothing in the trace
+/// says which (a replay took an old stop for Continue, silently). A
+/// signal 8 or 15 says 0.62's numbering; any other version 1 trace
+/// numbers its signals as this xo does.
+pub fn replay_refusal(version: Str, effects: List[Effect]) -> Str {
+  if version != "1" {
+    return ""
+  }
+  var seven = 0
+  var newer = false
+  for (i, e) in effects.indexed() {
+    if e.op != "proc.signal" {
+      continue
+    }
+    let k = e.a.trim_prefix("[").split(",")[0].trim()
+    if k == "7" && seven == 0 {
+      seven = i + 1
+    } else if k == "8" || k == "15" {
+      newer = true
+    }
+  }
+  if seven == 0 || newer {
+    return ""
+  }
+  "effect ${seven} hands over signal 7, which a trace of xo 0.61 or earlier records for a stop request and one of 0.62.0 or 0.62.1 for Signal.Continue, and this trace (format version 1) does not say which; replay it with the xo that recorded it"
 }

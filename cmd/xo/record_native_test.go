@@ -75,7 +75,7 @@ func TestRecordReplayNative(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if !strings.Contains(lines[0], `"backend":"native"`) || !strings.Contains(lines[0], `"xotrace":1`) || !strings.HasPrefix(lines[len(lines)-1], `{"end":{"code":1,"error":"missing-`) || !strings.HasSuffix(lines[len(lines)-1], `.txt: no such file or directory"}}`) {
+	if !strings.Contains(lines[0], `"backend":"native"`) || !strings.Contains(lines[0], `"xotrace":2`) || !strings.HasPrefix(lines[len(lines)-1], `{"end":{"code":1,"error":"missing-`) || !strings.HasSuffix(lines[len(lines)-1], `.txt: no such file or directory"}}`) {
 		t.Fatalf("the trace's header and end:\n%s\n%s", lines[0], lines[len(lines)-1])
 	}
 	// every effect says where the program made it

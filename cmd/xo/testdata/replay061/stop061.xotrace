@@ -1,0 +1,4 @@
+{"args":[],"complete":true,"foreign":1,"mode":"full","redacted":true ,"seed":1,"target":"darwin/arm64","xotrace":1}
+{"n":1,"t":1,"op":"proc.signal","a":[7,0],"r":0,"at":"main.xo:4"}
+{"s":"1"}
+{"end":{"code":0}}

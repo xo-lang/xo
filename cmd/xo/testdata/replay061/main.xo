@@ -1,0 +1,7 @@
+use std/task
+
+fn main(os: Os) {
+  os.stdio.println("ready")
+  let _ = task.stopping().recv()
+  os.stdio.println("stopped")
+}
