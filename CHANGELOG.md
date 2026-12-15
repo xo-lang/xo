@@ -10,6 +10,7 @@ the text of every entry is unchanged).
 ## Unreleased
 
 - Fixed (std/archive, task #2257): an untar error for a PAX path whose name has a byte outside UTF-8 quotes the bytes as Go does (`\xa9`) again; task #1899 made it quote U+FFFD, and unzip and raw header names quote the bytes.
+- Faster (prelude, task #2258): an uncontended `Mutex.with` takes and releases the lock with one atomic operation each, where it took six (darwin/arm64 12 to 8 ns a call).
 - New (prelude, decision 0821 (c)): `MutBytes.with_bytes(f)` gives `f` the window's memory as a `Bytes` with no copy (hash, checksum, compress, parse it in place); a body that keeps the `Bytes` past the call (returns, stores, captures, sends it or a slice or `to_str` of it, or passes it where it may be kept) is the new error `XO0210`, in `xo check` and builds. Copy with `b.clone()`. A C window faults: use `to_bytes`. `xo check` of a program that names `with_bytes` checks std's bodies too (about 1.3 s, not 0.1 s).
 - Added (std/task, decision 0816's addendum, task #2253): `Group.spawn_pinned(f)` starts a foreground task of a `task.Group` (`s.group()`, `os.tasks`) on an OS thread of its own, as `Scope.spawn_pinned` does; there is no background form, and requests go to the task on plain channels.
 - Fixed (std/http, task #2257): an HTTP/2 server connection treats a `NO_RFC7540_PRIORITIES` setting with a value above 1 as a protocol error (`PROTOCOL_ERROR`), as Go's `x/net/http2` server does; it ignored that setting before.

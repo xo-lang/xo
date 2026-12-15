@@ -28,6 +28,9 @@ fn wasm_module_skip(m0: Str) -> Str {
     // compiler/wasm rt.xo's ($alloc, $heap_large), which its own tests
     // cover (internal/selfhost wasm goldens)
     "native/llrt/heapos" | "native/llrt/obj" | "native/llrt/libcmem" => "wasm: tests the native runtimes' allocator, which a WASI module replaces with compiler/wasm's"
+    // Mutex's lock word and fast path (task #2258); a WASI module's Mutex
+    // is compiler/wasm's, tested by the wasm goldens
+    "native/llrt/mutex" => "wasm: tests the native runtimes' Mutex lock word, which a WASI module replaces with compiler/wasm's"
     _ => ""
   }
 }

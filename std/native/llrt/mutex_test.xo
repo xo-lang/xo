@@ -1,0 +1,51 @@
+// Tests of mutex.xo: `xo test --std-module=native/llrt/mutex`, run by
+// internal/stdtest.
+
+use native/rt
+
+test "an uncontended lock takes the fast path and unlock clears the word" {
+  // task #2258: the fast path is one compare and swap each way; the word
+  // holds R_WRITER | R_FAST while a fast writer holds m, 0 after
+  let m = new(7, 0)
+  let l = lock(m, 0, 0)
+  expect(l) == 7
+  expect(rt.slot_load(m, R_W, ACQUIRE)) == R_WRITER | R_FAST
+  expect(fast_held(m)) == true
+  unlock(m, l)
+  expect(rt.slot_load(m, R_W, ACQUIRE)) == 0
+  expect(fast_held(m)) == false
+  // and again: the release left m free for the next fast acquire
+  let l2 = lock(m, 0, 0)
+  expect(rt.slot_load(m, R_W, ACQUIRE)) == R_WRITER | R_FAST
+  unlock(m, l2)
+  expect(rt.slot_load(m, R_W, ACQUIRE)) == 0
+}
+
+test "a locked-path writer never takes a fast holder's writer bit as its own" {
+  // the race mutex_fast_mix found (task #2258): a fast holder's R_WRITER
+  // read as the locked-path writer's own, and both held m
+  let m = new(0, 0)
+  rt.slot_store(m, R_W, R_WRITER | R_FAST, RELEASE)
+  expect(writer_claim(m)) == false
+  // the claim asked the fast holder's release to wake the waiters
+  expect(rt.slot_load(m, R_W, ACQUIRE)) == R_WRITER | R_FAST | R_PEND
+  expect(writer_claim(m)) == false
+  // the locked path's own bit (no R_FAST) is this writer's claim
+  rt.slot_store(m, R_W, R_WRITER, RELEASE)
+  expect(writer_claim(m)) == true
+  // readers counted: the claim sets the bit and keeps the count
+  rt.slot_store(m, R_W, 2, RELEASE)
+  expect(writer_claim(m)) == true
+  expect(rt.slot_load(m, R_W, ACQUIRE)) == R_WRITER | 2
+  rt.slot_store(m, R_W, 0, RELEASE)
+}
+
+test "a locked-path reader shares m only when no fast writer holds it" {
+  let m = new(0, 0)
+  expect(locked_share(m)) == true
+  expect(readers(m)) == 1
+  rt.slot_store(m, R_W, R_WRITER | R_FAST, RELEASE)
+  expect(locked_share(m)) == false
+  expect(rt.slot_load(m, R_W, ACQUIRE)) == R_WRITER | R_FAST | R_PEND
+  rt.slot_store(m, R_W, 0, RELEASE)
+}

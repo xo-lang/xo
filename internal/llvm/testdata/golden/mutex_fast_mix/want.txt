@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+torn 0
+reads 20000
+a == b true
+writes counted true
+--- stderr

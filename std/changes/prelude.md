@@ -1,5 +1,26 @@
 # prelude changes
 
+## 2026-12-14: perf: an uncontended Mutex.with takes and releases the lock with one atomic each (task #2258)
+
+- Kind: perf
+- Commit: this commit
+- Found by: std/term's line editor row against Go (ds-3), where each port
+  call took Mutex.with: six atomic operations an uncontended with, 32 ns on
+  linux/amd64 against Go's sync.Mutex at 8 ns
+- Go reference: sync.Mutex's fast path (one compare and swap to lock, one
+  atomic add to unlock)
+- Change: a writer finding the readers word 0 sets it to R_WRITER | R_FAST
+  in one compare and swap and clears it in one on release, never taking
+  the fields lock; the locked paths claim the word by compare and swap
+  that rules out a fast holder (gotchas/mutex-fast-writer-bit-not-yours.md)
+  and set R_PEND so its release wakes them.
+- Measured: darwin/arm64 uncontended with 12 to 8 ns; callgrind
+  (linux/arm64) bench/perf/termline type 586.5M to 573.0M instructions,
+  wrap 597.5M to 584.1M (-2.3%)
+- Test: std/native/llrt/mutex_test.xo; llvm golden mutex_fast_mix (writers,
+  readers and try_with on one Mutex, 40 of 40 runs)
+- Shipped in: not yet released
+
 ## 2026-12-14: feature: MutBytes.with_bytes, a no-copy Bytes view of a window, and XO0210 (decision 0821 (c))
 
 - Kind: feature

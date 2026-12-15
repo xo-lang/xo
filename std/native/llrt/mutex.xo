@@ -82,7 +82,20 @@ const ACQ_REL = 3
 /// writers are preferred and waiting is a cancellation point as before.
 const R_W = 4
 const R_WRITER = 4611686018427387904
-const R_COUNT = 4611686018427387903
+/// A writer took m by the fast path and holds it (lock_body): one compare
+/// and swap of the readers word from 0, no lock of m's fields, M_WRITER
+/// left 0; its release is one compare and swap back to 0 unless R_PEND
+/// or a reader's add changed the word (task #2258: an uncontended `with`
+/// was 6 atomic read-modify-writes, 32 ns on linux/amd64 where Go's
+/// sync.Mutex is 2 and 8 ns). R_WRITER is set with it, so readers take
+/// the locked path; every locked path counts it as a writer holding m.
+const R_FAST = 2305843009213693952
+/// A task under m's lock waits for a fast holder (wait_fast): its
+/// release then takes m's lock and wakes the waiters (fast_release_slow).
+const R_PEND = 1152921504606846976
+const R_COUNT = 1152921504606846975
+/// The readers word but its writer bit.
+const R_KEEP = 4611686018427387903
 
 /// The readers holding m.
 fn readers(m: Int) -> Int { rt.slot_load(m, R_W, ACQUIRE) & R_COUNT }
@@ -91,10 +104,88 @@ fn readers(m: Int) -> Int { rt.slot_load(m, R_W, ACQUIRE) & R_COUNT }
 /// held); the bit's clearing releases the writer's stores (the value) to
 /// the readers that then take m without the lock.
 fn sync_writer(m: Int) {
-  let want = if ld4(m, M_WRITER) != 0 || ld(m, M_WWAIT) > 0 { R_WRITER } else { 0 }
+  let held = ld4(m, M_WRITER) != 0 || ld(m, M_WWAIT) > 0
   var old = rt.slot_load(m, R_W, ACQUIRE)
-  while (old & R_WRITER) != want && !rt.slot_cas(m, R_W, old, (old & R_COUNT) | want, ACQ_REL) {
+  while true {
+    let want = if held || (old & R_FAST) != 0 { R_WRITER } else { 0 }
+    if (old & R_WRITER) == want || rt.slot_cas(m, R_W, old, (old & R_KEEP) | want, ACQ_REL) {
+      return
+    }
     old = rt.slot_load(m, R_W, ACQUIRE)
+  }
+}
+
+/// A writer on the locked path (m's lock held) sets m's writer bit, in
+/// one atomic step with the word it sees (true), unless a fast writer
+/// holds m: then R_PEND is set, so its release takes m's lock and wakes
+/// this one, and false. A bit already set without R_FAST is the locked
+/// path's (a writer holding or waiting), which a fast writer cannot take
+/// (its compare and swap is from 0); testing the bit alone after a fast
+/// release let a new fast holder's bit pass for this writer's, and both
+/// held m (task #2258's stress golden mutex_fast_mix).
+fn writer_claim(m: Int) -> Bool {
+  var old = rt.slot_load(m, R_W, ACQUIRE)
+  while true {
+    if (old & R_FAST) != 0 {
+      if (old & R_PEND) != 0 || rt.slot_cas(m, R_W, old, old | R_PEND, ACQ_REL) {
+        return false
+      }
+    } else if (old & R_WRITER) != 0 || rt.slot_cas(m, R_W, old, old | R_WRITER, ACQ_REL) {
+      return true
+    }
+    old = rt.slot_load(m, R_W, ACQUIRE)
+  }
+  false
+}
+
+/// Whether a fast writer holds m (R_FAST).
+fn fast_held(m: Int) -> Bool { (rt.slot_load(m, R_W, ACQUIRE) & R_FAST) != 0 }
+
+/// Under m's lock with no writer holding or waiting by the locked path:
+/// a reader's share of m in one compare and swap (true), or false when a
+/// fast writer holds m, R_PEND then set so its release wakes the reader
+/// (a plain add after the test let a fast writer take m in between).
+fn locked_share(m: Int) -> Bool {
+  var old = rt.slot_load(m, R_W, ACQUIRE)
+  while true {
+    if (old & R_FAST) != 0 {
+      if (old & R_PEND) != 0 || rt.slot_cas(m, R_W, old, old | R_PEND, ACQ_REL) {
+        return false
+      }
+    } else if rt.slot_cas(m, R_W, old, old + 1, ACQ_REL) {
+      return true
+    }
+    old = rt.slot_load(m, R_W, ACQUIRE)
+  }
+  false
+}
+
+/// Ends a fast writer's hold of m: one compare and swap of the readers
+/// word back to 0, or, when a waiter set R_PEND or a reader's add is in
+/// the word, fast_release_slow. m's value and poison are stored first.
+fn fast_release(m: Int) {
+  if !rt.slot_cas(m, R_W, R_WRITER | R_FAST, 0, RELEASE) {
+    fast_release_slow(m)
+  }
+}
+
+/// fast_release under m's lock: R_FAST and R_PEND cleared, the writer
+/// bit set again for the writers still waiting (sync_writer), and the
+/// waiters that can take m now woken.
+fn fast_release_slow(m: Int) {
+  pool.lock_k(m + M_MU, pool.ST_LOCK_MUTEX)
+  var old = rt.slot_load(m, R_W, ACQUIRE)
+  while !rt.slot_cas(m, R_W, old, old & (R_COUNT | R_WRITER), ACQ_REL) {
+    old = rt.slot_load(m, R_W, ACQUIRE)
+  }
+  let y = wake(m, true)
+  // the writer bit after the wake: waiting readers granted
+  // first are counted in the word, so no fast writer takes m
+  // between (task #2258)
+  sync_writer(m)
+  pool.unlock(m + M_MU)
+  if y {
+    pool.yield_now()
   }
 }
 
@@ -218,7 +309,7 @@ fn grant_readers(m: Int) -> Bool {
 /// correction: the Mutex parks stay as many). The caller yields after it
 /// let go of m's lock.
 fn wake(m: Int, after_writer: Bool) -> Bool {
-  if ld4(m, M_WRITER) != 0 || ld(m, M_WAITERS + WL_FIRST) == 0 {
+  if ld4(m, M_WRITER) != 0 || ld(m, M_WAITERS + WL_FIRST) == 0 || fast_held(m) {
     return false
   }
   if ld(m, M_RWAIT) > 0 && (after_writer || ld(m, M_WWAIT) == 0) {
@@ -373,25 +464,36 @@ fn lock_body(m: Int, lp: Int, ln: Int, check: Bool) -> Int {
   let w = "with"
   st(c, ctx.C_LOCKS, ld(c, ctx.C_LOCKS) + 1)
   held_add(c, m, raw.data(w), 4, lp, ln)
+  // no reader and no writer holding or waiting: m by one compare and swap
+  // (R_FAST), its fields this task's alone until the release
+  if rt.slot_cas(m, R_W, 0, R_WRITER | R_FAST, ACQUIRE) {
+    if check && ld(m, M_POISON) != 0 {
+      fast_release(m)
+      held_del(c, m)
+      poisoned("with", lp, ln)
+    }
+    let l = ld(m, M_SLOT)
+    st(m, M_SLOT, 0)
+    return l
+  }
   pool.lock_k(m + M_MU, pool.ST_LOCK_MUTEX)
   // the writer bit first, in one atomic step with the readers it sees:
   // a reader adding itself after this goes to the locked path
-  var old = rt.slot_load(m, R_W, ACQUIRE)
-  while (old & R_WRITER) == 0 && !rt.slot_cas(m, R_W, old, old | R_WRITER, ACQ_REL) {
-    old = rt.slot_load(m, R_W, ACQUIRE)
-  }
-  if ld4(m, M_WRITER) != 0 || readers(m) > 0 {
+  if !writer_claim(m) || ld4(m, M_WRITER) != 0 || readers(m) > 0 {
     st(m, M_WWAIT, ld(m, M_WWAIT) + 1)
-    while ld4(m, M_WRITER) != 0 || readers(m) > 0 {
+    while !writer_claim(m) || ld4(m, M_WRITER) != 0 || readers(m) > 0 {
       if tracerec.built() {
         rt.mem_store(c, ctx.C_WHY, tracerec.WHY_MUTEX, 8)
       }
       if !tasks.wl_wait_as(c, m + M_MU, m + M_WAITERS, true, 1) {
         st(m, M_WWAIT, ld(m, M_WWAIT) - 1)
-        sync_writer(m)
         // readers held back by this writer, or the next writer (no
         // yield: this task unwinds with its own work to do)
         let _y = wake(m, false)
+        // the writer bit after the wake: waiting readers granted
+        // first are counted in the word, so no fast writer takes m
+        // between (task #2258)
+        sync_writer(m)
         pool.unlock(m + M_MU)
         held_del(c, m)
         st4(c, ctx.C_UNWINDING, 1)
@@ -402,8 +504,11 @@ fn lock_body(m: Int, lp: Int, ln: Int, check: Bool) -> Int {
     st(m, M_WWAIT, ld(m, M_WWAIT) - 1)
   }
   if check && ld(m, M_POISON) != 0 {
-    sync_writer(m)
     let _y = wake(m, false)
+    // the writer bit after the wake: waiting readers granted
+    // first are counted in the word, so no fast writer takes m
+    // between (task #2258)
+    sync_writer(m)
     pool.unlock(m + M_MU)
     held_del(c, m)
     poisoned("with", lp, ln)
@@ -434,8 +539,11 @@ pub fn try_lock(m: Int, lp: Int, ln: Int) -> Int {
     return tasks.empty_list()
   }
   if ld(m, M_POISON) != 0 {
-    sync_writer(m)
     let _y = wake(m, false)
+    // the writer bit after the wake: waiting readers granted
+    // first are counted in the word, so no fast writer takes m
+    // between (task #2258)
+    sync_writer(m)
     pool.unlock(m + M_MU)
     poisoned("try_with", lp, ln)
   }
@@ -492,6 +600,18 @@ pub fn reset(m: Int, l: Int, lp: Int, ln: Int) {
 /// unlock's body; poison 1 poisons m, 2 clears its poison, 0 leaves it.
 fn unlock_body(m: Int, l: Int, poison: Int) {
   pool.defer_check()
+  if fast_held(m) {
+    // this task's fast hold (no other writer holds m while R_FAST is set)
+    if poison == 1 {
+      st(m, M_POISON, 1)
+    } else if poison == 2 {
+      st(m, M_POISON, 0)
+    }
+    st(m, M_SLOT, l)
+    fast_release(m)
+    held_del(ctx.cur(), m)
+    return
+  }
   pool.lock_k(m + M_MU, pool.ST_LOCK_MUTEX)
   if poison == 1 {
     st(m, M_POISON, 1)
@@ -500,8 +620,11 @@ fn unlock_body(m: Int, l: Int, poison: Int) {
   }
   st(m, M_SLOT, l)
   st4(m, M_WRITER, 0)
-  sync_writer(m)
   let y = wake(m, true)
+  // the writer bit after the wake: waiting readers granted
+  // first are counted in the word, so no fast writer takes m
+  // between (task #2258)
+  sync_writer(m)
   pool.unlock(m + M_MU)
   held_del(ctx.cur(), m)
   if y {
@@ -544,7 +667,7 @@ fn rlock_body(m: Int, lp: Int, ln: Int) -> Int {
   // and take the locked path
   reader_out(m)
   pool.lock_k(m + M_MU, pool.ST_LOCK_MUTEX)
-  if ld4(m, M_WRITER) != 0 || ld(m, M_WWAIT) > 0 {
+  if ld4(m, M_WRITER) != 0 || ld(m, M_WWAIT) > 0 || !locked_share(m) {
     let e = c + ctx.C_WENT
     st(e, E_PARK, c + ctx.C_PARK)
     st4(e, E_WRITER, 0)
@@ -578,8 +701,6 @@ fn rlock_body(m: Int, lp: Int, ln: Int) -> Int {
       pool.park_reset(c + ctx.C_PARK)
       pool.unlock(m + M_MU)
     }
-  } else {
-    let _r = rt.slot_add(m, R_W, 1, ACQ_REL)
   }
   let l = ld(m, M_SLOT)
   pool.unlock(m + M_MU)
