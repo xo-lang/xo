@@ -393,8 +393,11 @@ fn (var g: G) inherit(from: Int) {
   var m = Memo{blk: g.cur, epoch: src.epoch, lo: capped(src.lo), hi: capped(src.hi), low_zero: capped(src.low_zero), less: capped(src.less), quo: capped(src.quo), lens: capped(src.lens), checked: capped(src.checked), bases: capped(src.bases), loaded: capped(src.loaded), cs: capped(src.cs), len_at: capped(src.len_at), nonzero: capped(src.nonzero)}
   for (k, v) in capped(src.ci) {
     // a constant one instruction makes is not worth a register across
-    // blocks (and a fresh one coalesces with a block parameter)
-    if k >= -65536 && k < 65536 {
+    // blocks (and a fresh one coalesces with a block parameter): arm64's
+    // movz or movn of 16 bits, riscv64's addi or lui (10000 is lui and
+    // addi there, made again in each block: num.layout's inlined digit
+    // splits, task #2218's float_fmt residual)
+    if (if g.rv { rv_li_lines("t6", k).len() <= 1 } else { k >= -65536 && k < 65536 }) {
       continue
     }
     m.ci[k] = v
