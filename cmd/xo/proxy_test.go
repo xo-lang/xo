@@ -53,8 +53,7 @@ func startHTTPServe(t *testing.T, args ...string) (string, func()) {
 		once.Do(func() {
 			// the serve and the git fetches it started (its process
 			// group), so none writes into the TempDir after this
-			stopGroup(cmd.Process)
-			cmd.Wait()
+			stopGroup(cmd)
 		})
 	}
 	t.Cleanup(stop)

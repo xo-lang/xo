@@ -16,11 +16,12 @@ import (
 // TestGitStalledRemote: a git remote that stops sending is abandoned
 // (http.lowSpeedLimit 1000 for http.lowSpeedTime 60 on every git xo
 // runs) instead of holding the fetch for good; a checksum log's lookup
-// and its --refresh loop run the same git (decision 0568). About a
-// minute, so not in -short.
+// and its --refresh loop run the same git (decision 0568). The test sets
+// XO_GIT_LOW_SPEED_TIME=1 so each git gives up in a second (it was a
+// minute each, 181 s, task #2319).
 func TestGitStalledRemote(t *testing.T) {
 	if testing.Short() {
-		t.Skip("waits out git's 60 s low speed time")
+		t.Skip("waits out git's low speed time")
 	}
 	xotool.NeedPorts(t)
 	t.Parallel()
@@ -46,12 +47,13 @@ func TestGitStalledRemote(t *testing.T) {
 	setenv(t, "XO_GIT_REWRITE", "stall.example="+srv.URL+"/r")
 	setenv(t, "XO_PROXY", "direct")
 	setenv(t, "XO_SUMDB", "off")
+	setenv(t, "XO_GIT_LOW_SPEED_TIME", "1")
 	emptyCache(t)
 	start := time.Now()
 	r := xo(t, "get", "--dir", app, "stall.example/m@v1.0.0").want(1)
-	// each git that reaches the remote gives up after its minute
+	// each git that reaches the remote gives up after XO_GIT_LOW_SPEED_TIME
 	took := time.Since(start)
-	if n := hits.Load(); n < 1 || took > time.Duration(n)*90*time.Second {
+	if n := hits.Load(); n < 1 || took > time.Duration(n)*15*time.Second {
 		t.Errorf("the stalled fetch took %v over %d git requests", took, n)
 	}
 	t.Logf("%v over %d git requests", took.Round(time.Second), hits.Load())

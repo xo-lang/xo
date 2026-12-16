@@ -69,6 +69,8 @@ var codegenEnv = map[string]inputClass{
 	"XO_PDB_OBJ_CHECK":        {"none", ""},    // prints the per-object DWARF check, changes no output
 	"XO_MODCACHE":             {"content", ""},
 	"XO_OFFLINE":              {"none", ""},
+	"XO_GIT_LOW_SPEED_TIME":   {"none", ""}, // a test knob (cmd/xo TestGitStalledRemote) for git's http.lowSpeedTime; no output changes
+	"XO_SUMDB_REFRESH_MIN":    {"none", ""}, // a test knob (cmd/xo checksum log tests) for sumdb serve's --refresh minimum; no output changes
 	"XO_WHOLE_BUILD":          {"none", ""}, // off: a build or run does not use the run cache (decision 0360), whose key holds every XO_ value
 	"XO_WORK":                 {"content", ""},
 	"XO_LLVM_OPT":             {"link", ""},

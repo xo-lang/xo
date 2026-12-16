@@ -2,8 +2,11 @@
 
 package main
 
-import "os"
+import "os/exec"
 
-// stopGroup stops p and the processes it started (stopgroup_unix_test.go;
-// on Windows killTree's taskkill /T).
-func stopGroup(p *os.Process) { killTree(p) }
+// stopGroup stops cmd's process and the processes it started
+// (stopgroup_unix_test.go; on Windows killTree's taskkill /T).
+func stopGroup(cmd *exec.Cmd) {
+	killTree(cmd.Process)
+	cmd.Wait()
+}

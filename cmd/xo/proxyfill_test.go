@@ -280,9 +280,10 @@ func TestChecksumLogOps(t *testing.T) {
 
 	// the rate limit counts per clock minute (sumserve.xo allow, unix
 	// time / 60): the two adds below and the third lookup must fall in one
-	// minute, so start with at least 20 seconds of this one left (a
-	// boundary between them let the third through, 2026-11-10's seed cut)
-	if left := 60 - time.Now().Unix()%60; left < 20 {
+	// minute, so start with at least 10 seconds of this one left (a
+	// boundary between them let the third through, 2026-11-10's seed cut;
+	// the margin was 20 s, up to 20 s of sleep per run, task #2319)
+	if left := 60 - time.Now().Unix()%60; left < 10 {
 		time.Sleep(time.Duration(left)*time.Second + 100*time.Millisecond)
 	}
 	minute := time.Now().Unix() / 60
@@ -407,7 +408,10 @@ func TestChecksumLogRefresh(t *testing.T) {
 	t.Cleanup(func() { modtest.MakeWritable(logData) })
 	xo(t, "mod", "sumdb", "serve", "--key="+key, "--refresh=1s", logData).want(2)
 	xo(t, "mod", "sumdb", "serve", "--key="+key, fill, "--refresh=10ms", logData).want(2)
-	logURL, stopLog := startHTTPServe(t, "mod", "sumdb", "serve", "--key="+key, "--fetch", fill, logData)
+	// the refresh interval's 1s minimum is a test knob (task #2319): the
+	// refresh loop runs every 10ms here
+	setenv(t, "XO_SUMDB_REFRESH_MIN", "10ms")
+	logURL, stopLog := startHTTPServe(t, "mod", "sumdb", "serve", "--key="+key, "--fetch", fill, "--refresh=10ms", logData)
 	setenv(t, "XO_SUMDB", verifier+" "+logURL)
 	emptyCache(t)
 	xo(t, "mod", "tidy", "--dir", app).want(0) // the log adds billing and money
@@ -469,7 +473,7 @@ func TestChecksumLogRefresh(t *testing.T) {
 
 	// --refresh: every module's list on the interval, with no request
 	stopLog()
-	logURL, _ = startHTTPServe(t, "mod", "sumdb", "serve", "--key="+key, "--fetch", fill, "--refresh=1s", logData)
+	logURL, _ = startHTTPServe(t, "mod", "sumdb", "serve", "--key="+key, "--fetch", fill, "--refresh=10ms", logData)
 	tag("v1.5.0")
 	waitList("v1.4.0\nv1.5.0\n")
 	if code, _, _ := get(t, logURL+"/latest", nil); code != 200 {
@@ -502,6 +506,7 @@ func TestChecksumLogFillRetry(t *testing.T) {
 	setenv(t, "XO_FILL_SECRET_ACCESS_KEY", s3.secret)
 	logData := t.TempDir()
 	t.Cleanup(func() { modtest.MakeWritable(logData) })
+	setenv(t, "XO_SUMDB_REFRESH_MIN", "10ms")
 	pending := func() string {
 		b, _ := os.ReadFile(filepath.Join(logData, "fill-pending"))
 		return string(b)
@@ -522,7 +527,7 @@ func TestChecksumLogFillRetry(t *testing.T) {
 
 	// an outage: the uploads wait in fill-pending, the next tick writes them
 	s3.setDown(true)
-	logURL, stopLog := startHTTPServe(t, "mod", "sumdb", "serve", "--key="+key, "--fetch", fill, "--refresh=1s", logData)
+	logURL, stopLog := startHTTPServe(t, "mod", "sumdb", "serve", "--key="+key, "--fetch", fill, "--refresh=10ms", logData)
 	setenv(t, "XO_SUMDB", verifier+" "+logURL)
 	emptyCache(t)
 	xo(t, "mod", "tidy", "--dir", app).want(0) // the log adds billing and money
@@ -639,7 +644,8 @@ func TestChecksumLogRefreshBackoff(t *testing.T) {
 	setenv(t, "XO_FILL_SECRET_ACCESS_KEY", s3.secret)
 	logData := t.TempDir()
 	t.Cleanup(func() { modtest.MakeWritable(logData) })
-	logURL, _ := startHTTPServe(t, "mod", "sumdb", "serve", "--key="+key, "--fetch", "--fill-to="+srv.URL+"/modules", "--refresh=1s", logData)
+	setenv(t, "XO_SUMDB_REFRESH_MIN", "10ms")
+	logURL, _ := startHTTPServe(t, "mod", "sumdb", "serve", "--key="+key, "--fetch", "--fill-to="+srv.URL+"/modules", "--refresh=10ms", logData)
 	setenv(t, "XO_SUMDB", verifier+" "+logURL)
 	emptyCache(t)
 	xo(t, "mod", "tidy", "--dir", app).want(0) // the log adds billing and money

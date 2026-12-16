@@ -516,8 +516,14 @@ fn (var c: ModCtx) run_mod_sumdb(args: List[Str]) -> Int uses (fs, net, proc, st
   }
   var refresh: Duration? = None
   if !fl.str("refresh").is_empty() {
+    // the minimum is 1s; XO_SUMDB_REFRESH_MIN is the test knob for it
+    // (cmd/xo TestChecksumLogRefreshBackoff and its neighbours, task #2319)
+    let min_refresh = match Duration.parse(c.getenv("XO_SUMDB_REFRESH_MIN")) {
+      Ok(d) if d.millis() > 0 => d
+      _ => 1s
+    }
     match Duration.parse(fl.str("refresh")) {
-      Ok(d) if d.millis() >= 1000 => refresh = Some(d)
+      Ok(d) if d.millis() >= min_refresh.millis() => refresh = Some(d)
       _ => {
         c.os.stdio.eprintln("xo mod sumdb serve: --refresh=${fl.str("refresh")} is not a duration of 1s or more")
         return 2

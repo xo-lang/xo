@@ -3851,7 +3851,10 @@ Last verified: 2026-10-09.
   remote that stalls fails that git after a minute (decision 0568; `xo
   get` from a stalled remote makes a few such attempts); git's
   `GIT_HTTP_LOW_SPEED_TIME` and `GIT_HTTP_LOW_SPEED_LIMIT=0` take
-  precedence over them. Each git also runs under a deadline,
+  precedence over them. `XO_GIT_LOW_SPEED_TIME` (a positive integer in
+  seconds) overrides `http.lowSpeedTime` for tests (default 60; cmd/xo
+  TestGitStalledRemote sets 1, task #2319), never for a user. Each git
+  also runs under a deadline,
   `XO_GIT_TIMEOUT` (a duration, default 30m): past it xo kills that git
   (the child it spawned, by its handle) and fails with "stopped after N
   s (XO_GIT_TIMEOUT)", for a remote that drips just above the low speed
@@ -4073,7 +4076,13 @@ Last verified: 2026-10-09.
   holds each record's Unix time, and `GET /index?since=<RFC 3339>` is the
   index feed. `GET /` (2026-11-15) is a plain page naming the service by
   the address asked (index.* or the log's name), its endpoints and curl
-  examples. Test: cmd/xo TestChecksumLogOps. Last verified: 2026-11-15.
+  examples. `--refresh` takes a duration of 1s or more by default;
+  `XO_SUMDB_REFRESH_MIN` (a duration, default 1s) is the test knob that
+  lowers its minimum so cmd/xo TestChecksumLogRefreshBackoff,
+  TestChecksumLogRefresh and TestChecksumLogFillRetry check the refresh
+  loop and its 2^n tick backoff in milliseconds (task #2319; no user
+  default changes). Test: cmd/xo TestChecksumLogOps. Last verified:
+  2026-12-16.
 - `xo repl` line editing (decision 0572 stage 2 step 1, 2026-11-09): on
   a terminal, compiler/cli/repl/line.xo edits entries on raw input
   (decision 0581); history in `<config dir>/xo/repl_history`,

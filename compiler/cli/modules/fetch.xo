@@ -330,8 +330,10 @@ fn tag_prefix(l: Location) -> Str {
 fn (c: ModCtx) git(dir: Str, args: List[Str]) -> Bytes ! Str uses (proc, clock) {
   // a transfer under 1 KB/s for a minute is abandoned: a stalled remote
   // otherwise held a fetch, a checksum log lookup or its --refresh loop
-  // for good (decision 0568)
-  let full = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "protocol.file.allow=always", "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60"] + args
+  // for good (decision 0568); XO_GIT_LOW_SPEED_TIME is the test knob for
+  // that window in seconds (cmd/xo TestGitStalledRemote)
+  let low = c.git_low_speed_time()
+  let full = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "protocol.file.allow=always", "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=${low}"] + args
   var cmd = c.os.proc.cmd("git", full).set_env("GIT_TERMINAL_PROMPT", "0").set_env("GIT_ASKPASS", "").set_env("SSH_ASKPASS", "").set_env("GIT_CONFIG_NOSYSTEM", "1")
   if !dir.is_empty() {
     cmd = cmd.dir(dir)
@@ -384,6 +386,17 @@ fn (c: ModCtx) git(dir: Str, args: List[Str]) -> Bytes ! Str uses (proc, clock) 
 /// The longest one git command xo runs may take (a clone of a large
 /// repository on a slow link is minutes; the module zip cap is 500 MB).
 const GIT_DEADLINE = 30m
+
+/// The seconds a git transfer may stay under 1 KB/s (http.lowSpeedTime):
+/// 60, or XO_GIT_LOW_SPEED_TIME when it is a positive integer (a test
+/// knob, never a user default change; also GIT_HTTP_LOW_SPEED_TIME below
+/// it takes precedence in git).
+fn (c: ModCtx) git_low_speed_time() -> Int {
+  match Int.parse(c.getenv("XO_GIT_LOW_SPEED_TIME")) {
+    Some(n) if n > 0 => n
+    _ => 60
+  }
+}
 
 /// GIT_DEADLINE, or XO_GIT_TIMEOUT when it is a positive duration.
 fn (c: ModCtx) git_deadline() -> Duration {
