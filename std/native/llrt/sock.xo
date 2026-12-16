@@ -26,6 +26,9 @@ use native/sys_windows
 pub const AF_UNIX: Int = 1
 pub const AF_INET: Int = 2
 pub const AF_INET6: Int = 10
+/// Linux's AF_VSOCK (decision 0824): virtio-vsock between a VM and its
+/// host; no other target has it.
+pub const AF_VSOCK: Int = 40
 pub const SOCK_STREAM: Int = 1
 pub const SOCK_DGRAM: Int = 2
 pub const SOCK_NONBLOCK: Int = 2048
@@ -701,6 +704,27 @@ pub fn sockaddr(ip: Bytes, port: Int, zone: Int) -> Bytes {
     for i in 0..4 {
       b.write_byte(UInt8((zone >> (8 * i)) & 255))
     }
+  }
+  b.freeze()
+}
+
+/// Linux's struct sockaddr_vm (decision 0824), 16 bytes little endian:
+/// svm_family (AF_VSOCK), svm_reserved1 0, svm_port and svm_cid (u32
+/// each), then 4 zero bytes (svm_flags and svm_zero).
+pub fn sockaddr_vm(cid: Int, port: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(16)
+  b.write_byte(UInt8(AF_VSOCK))
+  b.write_byte(UInt8(0))
+  b.write_byte(UInt8(0))
+  b.write_byte(UInt8(0))
+  for i in 0..4 {
+    b.write_byte(UInt8((port >> (8 * i)) & 255))
+  }
+  for i in 0..4 {
+    b.write_byte(UInt8((cid >> (8 * i)) & 255))
+  }
+  for _ in 0..4 {
+    b.write_byte(UInt8(0))
   }
   b.freeze()
 }

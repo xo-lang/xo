@@ -1873,3 +1873,4 @@ One file per gotcha: symptom, cause, fix or workaround. Mark each as
 - [wasm-golden-faults-want-wasm.md](wasm-golden-faults-want-wasm.md): a golden that builds for wasm and faults there needs want_wasm.txt, not a wasm_unsupported.txt line; then targetbr's stale allow lines
 - [check-sees-std-stubs.md](check-sees-std-stubs.md): a rule on the counted SSA sees one-block std stubs (borrowing by inference) in `xo check`; builds have the real bodies or std facts
 - [trace-signal-index-is-positional.md](trace-signal-index-is-positional.md): a recorded proc.signal is its Signal index; adding variants or moving STOP_SIG needs a trace format version bump (fxtrace.VERSION), or old traces replay wrong (task #2285)
+- [docker-seccomp-blocks-af-vsock.md](docker-seccomp-blocks-af-vsock.md): Docker's default seccomp profile makes socket(AF_VSOCK) EPERM; test vsock with `--security-opt seccomp=unconfined` and CID 1 loopback (decision 0824)

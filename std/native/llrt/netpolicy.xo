@@ -82,7 +82,7 @@ pub fn split_go(a: Bytes, lo: Int, hi: Int) -> (Bool, Int, Int, Int, Int) {
 fn entry_admits(e: Bytes, lo: Int, hi: Int, h: Bytes, p: Bytes) -> Bool {
   let en = hi - lo
   let hn = h.len()
-  if en >= 5 && same(e, lo, lo + 5, "unix:".bytes(), 0, 5) {
+  if (en >= 5 && same(e, lo, lo + 5, "unix:".bytes(), 0, 5)) || (en >= 6 && same(e, lo, lo + 6, "vsock:".bytes(), 0, 6)) {
     // admits only its socket (admits_addr)
     return false
   }
@@ -171,9 +171,10 @@ pub fn admits_addr(lists: Str, addr: Str) -> Bool {
   }
   let ab = addr.bytes()
   let n = ab.len()
-  if n >= 5 && same(ab, 0, 5, "unix:".bytes(), 0, 5) {
+  if (n >= 5 && same(ab, 0, 5, "unix:".bytes(), 0, 5)) || (n >= 6 && same(ab, 0, 6, "vsock:".bytes(), 0, 6)) {
     // a Unix domain socket: the entry `unix:PATH`, exactly, in every
-    // list (decision 0190)
+    // list (decision 0190); a vsock address, `vsock:CID:PORT` exactly
+    // (decision 0824)
     var i = 0
     while i < ln {
       i += 1

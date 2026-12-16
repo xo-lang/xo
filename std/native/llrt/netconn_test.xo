@@ -94,3 +94,71 @@ test "a waiting read on a fake connection times out at its deadline" {
   c.write("hi".bytes())?
   expect(sc.read(8)?) == Some("hi".bytes())
 }
+
+// vsock:CID:PORT (decision 0824): both numbers decimal u32, nothing else.
+test "a vsock address parses to its CID and port" {
+  expect(vsock_parse("vsock:2:5500")) == (true, 2, 5500)
+  expect(vsock_parse("vsock:0:0")) == (true, 0, 0)
+  expect(vsock_parse("vsock:4294967295:4294967295")) == (true, 4294967295, 4294967295)
+  expect(vsock_parse("vsock:3:1024")) == (true, 3, 1024)
+}
+
+test "a malformed vsock address does not parse" {
+  for a in ["vsock:", "vsock:2", "vsock:2:", "vsock::5500", "vsock:2:5500:1",
+            "vsock:-1:5500", "vsock:+2:5500", "vsock:2:55a0", "vsock:4294967296:1",
+            "vsock:2:4294967296", "vsock:00000000002:1", "VSOCK:2:5500",
+            "unix:/x", "127.0.0.1:5500", "vsock: 2:5500"] {
+    expect(vsock_parse(a)) == (false, 0, 0)
+  }
+}
+
+// struct sockaddr_vm as Linux lays it out on arm64 and x86_64: family 40
+// (u16), reserved (u16), port (u32), cid (u32), 4 zero bytes; little
+// endian.
+test "sockaddr_vm is Linux's 16 bytes" {
+  expect(sock.sockaddr_vm(2, 5500)) == b"\x28\x00\x00\x00\x7c\x15\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00"
+  expect(sock.sockaddr_vm(4294967295, 4294967295)) == b"\x28\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x00"
+  expect(sock.sockaddr_vm(0x01020304, 0x0a0b0c0d)) == b"\x28\x00\x00\x00\x0d\x0c\x0b\x0a\x04\x03\x02\x01\x00\x00\x00\x00"
+  expect(sock.AF_VSOCK) == 40
+}
+
+test "a vsock dial off Linux is a clear Io error" {
+  let cn = vsock_dial(ctx.cur(), "vsock:2:5500", poll.deadline(100000000), 3)
+  expect(cn) == 0
+  expect(status() != 0) == true
+  match target.os {
+    TargetOs.Linux => {}
+    TargetOs.Darwin | TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => {
+      expect(status()) == 4
+      expect(last_msg()) == "dial vsock 2:5500: AF_VSOCK is Linux only"
+    }
+  }
+}
+
+test "a malformed vsock dial names the form it wants" {
+  expect(vsock_dial(ctx.cur(), "vsock:2", 0, 3)) == 0
+  expect(status()) == 4
+  expect(last_msg()) == "dial vsock vsock:2: address vsock:2: want vsock:CID:PORT, decimal 32 bit numbers"
+}
+
+// Net.only (decision 0824, as 0190's unix:PATH): a vsock entry admits
+// exactly its address; host entries never admit one.
+test "Net.only admits a vsock address only by its exact entry" {
+  match os.net.only(["vsock:2:5500"]).dial("vsock:2:5501") {
+    Err(NetErr.Denied(addr: a)) => expect(a) == "vsock:2:5501"
+    _ => expect("denied") == "not denied"
+  }
+  match os.net.only(["vsock", "2", "*.vsock"]).dial("vsock:2:5500") {
+    Err(NetErr.Denied(addr: _)) => {}
+    _ => expect("denied") == "not denied"
+  }
+  match os.net.only(["vsock:2:5500"]).dial("vsock:2:80") {
+    Err(NetErr.Denied(addr: _)) => {}
+    _ => expect("denied") == "not denied"
+  }
+  // admitted: the fake network has no listener there
+  match os.net.only(["vsock:2:5500"]).dial("vsock:2:5500") {
+    Err(NetErr.Denied(addr: _)) => expect("admitted") == "denied"
+    _ => {}
+  }
+}

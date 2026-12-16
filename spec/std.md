@@ -1560,6 +1560,18 @@ attenuated `Net` an entry `unix:PATH` admits exactly that address (the
 path keeps its case); host entries never admit a socket and `unix:`
 entries never admit a host. FakeNet listens on them in memory. Used by `xo serve`.
 
+**vsock** (decision 0824): on Linux, an address `vsock:CID:PORT` (both
+decimal 32 bit numbers) dials an AF_VSOCK stream to port PORT of context
+CID: `os.net.dial_timeout("vsock:2:5500", 5s)` reaches the host from a
+VM guest. The result is the same `Conn` as a TCP dial's (reads, writes,
+`close`, deadlines); its `local_addr` and `remote_addr` are
+`vsock:CID:PORT`. Nothing listening on the port is `Refused`; the limit
+passing is as for TCP. On other targets the program compiles and the dial
+is `Io` (`dial vsock CID:PORT: AF_VSOCK is Linux only`); a malformed
+address is `Io` naming the wanted form. `listen` refuses a vsock address
+(`Io`). In an attenuated `Net` an entry `vsock:CID:PORT` admits exactly
+that address, as `unix:` entries do.
+
 Most code uses `std/http` instead of raw connections.
 
 **Attenuation** (decision 0156): `n.only(hosts)` is a `Net` whose `dial`

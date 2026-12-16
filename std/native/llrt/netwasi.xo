@@ -195,6 +195,10 @@ pub fn listen(lists: Str, addr: Str) -> Listener {
     fail(4, "listen unix ${addr[5..]}: wasi:sockets has no Unix domain sockets")
     return dead()
   }
+  if addr.starts_with("vsock:") {
+    fail(4, "listen vsock ${addr[6..]}: vsock addresses are for dial only")
+    return dead()
+  }
   let (has, host, port) = netpolicy.split_hostport(addr)
   if !has || host.len() >= 256 || port.len() >= 32 {
     fail(4, "listen tcp ${addr}: address ${addr}: missing port in address")
@@ -310,6 +314,11 @@ pub fn dial_addr(addr: Str, d: Int) -> Int {
 fn dial_limit(addr: Str, d: Int, timeout_tag: Int) -> Conn {
   if addr.starts_with("unix:") {
     fail(4, "dial unix ${addr[5..]}: wasi:sockets has no Unix domain sockets")
+    return dead()
+  }
+  if addr.starts_with("vsock:") {
+    // AF_VSOCK is Linux only (decision 0824)
+    fail(4, "dial vsock ${addr[6..]}: AF_VSOCK is Linux only")
     return dead()
   }
   let (has, host, port) = netpolicy.split_hostport(addr)

@@ -1,5 +1,23 @@
 # prelude changes
 
+## 2026-12-15: feature: Net.dial and Net.dial_timeout take vsock:CID:PORT on Linux (decision 0824)
+
+- Kind: feature
+- Commit: this commit
+- Found by: the Visor guest agent, which reached the host's vsock port
+  through a python3 bridge because Xo had no AF_VSOCK
+- Go reference: none in Go's net (github.com/mdlayher/vsock's Dial, over
+  the same struct sockaddr_vm)
+- Change: an address `vsock:CID:PORT` dials a Linux AF_VSOCK stream
+  through the TCP dial's nonblocking connect and poll and returns the
+  same Conn; a reset or refused connect is Refused; off Linux (and on
+  wasip2) an Io error, `dial vsock CID:PORT: AF_VSOCK is Linux only`;
+  Net.only admits it by its exact entry; listen refuses it.
+- Test: std/native/llrt/netconn_test.xo (address parsing, sockaddr_vm's
+  bytes, the off Linux error, Net.only); end to end on linux/arm64 in
+  Docker over vsock loopback (gotchas/docker-seccomp-blocks-af-vsock.md)
+- Shipped in: not yet released
+
 ## 2026-12-14: feature: List.truncate(n) and List.clear() keep the list's capacity (decision 0823)
 
 - Kind: feature

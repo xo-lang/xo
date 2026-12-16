@@ -1,7 +1,8 @@
 // owner: rt
 // The network of std.md 3.2 in Xo (the zero-C audit's B22 and B23
 // remnants, formerly xo_rt.c's): Net.listen and Net.dial (TCP and
-// "unix:PATH", decision 0190), Listener.accept, addr and close, and
+// "unix:PATH", decision 0190; Net.dial of "vsock:CID:PORT" on Linux,
+// decision 0824), Listener.accept, addr and close, and
 // Conn.read, write and close, over sock.xo's system calls, dns.xo's (or
 // the system's) name resolution, and poll.xo's descriptors. cabi_net.xo
 // exports them, and generated code calls the exports (compiler/ssa
@@ -741,6 +742,11 @@ fn listen_real(lists: Str, addr: Str) -> Int {
   if addr.starts_with("unix:") {
     return unix_listen(c, addr)
   }
+  if addr.starts_with("vsock:") {
+    // a client only (decision 0824)
+    fail(c, 4, "listen vsock ${raw.str_slice(addr, 6, addr.len())}: vsock addresses are for dial only")
+    return 0
+  }
   let (has, host, port) = netpolicy.split_hostport(addr)
   if !has || host.len() >= 256 || port.len() >= 32 {
     fail(c, 4, "listen tcp ${addr}: address ${addr}: missing port in address")
@@ -1412,6 +1418,9 @@ fn dial_timeout_real(addr: Str, d: Int, timeout_tag: Int, tr: List[fn(Int, Str) 
   if addr.starts_with("unix:") {
     return unix_dial(c, addr, when)
   }
+  if addr.starts_with("vsock:") {
+    return vsock_dial(c, addr, when, timeout_tag)
+  }
   let (has, host, port) = netpolicy.split_hostport(addr)
   if !has || host.len() >= 256 || port.len() >= 32 {
     fail(c, 4, "dial tcp ${addr}: address ${addr}: missing port in address")
@@ -1565,6 +1574,117 @@ fn unix_dial(c: Int, addr: Str, when: Int) -> Int {
     fail(c, 2, "")
   } else {
     fail(c, 4, "dial unix ${path}: connect: ${err_text(0 - e)}")
+  }
+  0
+}
+
+/// Whether the target has AF_VSOCK (decision 0824): Linux only. By
+/// sysio.layer as pick does, not a match on target.os, whose Wasi arm no
+/// wasi build links (TestTargetBranchesExercised).
+fn vsock_ok() -> Bool { os() == 1 }
+
+/// A decimal u32 of b[i0..i1] (no sign, at least one digit), or -1.
+fn vsock_u32(b: Bytes, i0: Int, i1: Int) -> Int {
+  if i1 <= i0 || i1 - i0 > 10 {
+    return -1
+  }
+  var v = 0
+  for i in i0..i1 {
+    let d = Int(b[i]) - 48
+    if d < 0 || d > 9 {
+      return -1
+    }
+    v = v * 10 + d
+  }
+  if v > 4294967295 { -1 } else { v }
+}
+
+/// The CID and port of a `vsock:CID:PORT` address (decision 0824): both
+/// decimal u32 (VMADDR_CID_HOST is 2); (true, cid, port), or (false, 0,
+/// 0) for anything else.
+pub fn vsock_parse(addr: Str) -> (Bool, Int, Int) {
+  let b = addr.bytes()
+  let n = b.len()
+  if n < 6 || !addr.starts_with("vsock:") {
+    return (false, 0, 0)
+  }
+  var colon = -1
+  for i in 6..n {
+    if b[i] == 58 {
+      if colon >= 0 {
+        return (false, 0, 0)
+      }
+      colon = i
+    }
+  }
+  if colon < 0 {
+    return (false, 0, 0)
+  }
+  let cid = vsock_u32(b, 6, colon)
+  let port = vsock_u32(b, colon + 1, n)
+  if cid < 0 || port < 0 {
+    return (false, 0, 0)
+  }
+  (true, cid, port)
+}
+
+/// `net.dial("vsock:CID:PORT")` (decision 0824): a Linux AF_VSOCK stream
+/// to port PORT of context CID (2, the host, from a guest), through the
+/// nonblocking connect and poll of a TCP dial, so the Conn reads, writes,
+/// closes and takes deadlines as TCP's. Nothing listening on the port
+/// (the peer's reset, ECONNRESET, as virtio-vsock reports it, or
+/// ECONNREFUSED) is Refused; the limit passing is Timeout for
+/// dial_timeout (timeout_tag 3); on another target an Io error.
+fn vsock_dial(c: Int, addr: Str, when: Int, timeout_tag: Int) -> Int {
+  let (good, cid, port) = vsock_parse(addr)
+  if !good {
+    fail(c, 4, "dial vsock ${addr}: address ${addr}: want vsock:CID:PORT, decimal 32 bit numbers")
+    return 0
+  }
+  let what = "dial vsock ${cid}:${port}"
+  if !vsock_ok() {
+    fail(c, 4, "${what}: AF_VSOCK is Linux only")
+    return 0
+  }
+  let fd = sock.socket(sock.AF_VSOCK, sock.SOCK_STREAM | conn_flags(), 0)
+  if fd < 0 {
+    fail(c, 4, "${what}: socket: ${err_text(0 - fd)}")
+    return 0
+  }
+  let _b = nonblock_rest(fd)
+  let pd = poll.pd_open(fd, true)
+  if pd < 0 {
+    let _c = sock.close(fd)
+    fail(c, 4, "${what}: ${err_text(0 - pd)}")
+    return 0
+  }
+  let _g = poll.pd_begin(pd)
+  let sa = sock.sockaddr_vm(cid, port)
+  var e = sock.connect_to(fd, sa)
+  while e == 0 - EINTR {
+    e = sock.connect_to(fd, sa)
+  }
+  if e == 0 - einprogress() || e == 0 - eagain() {
+    e = connect_wait(c, pd, fd, when)
+  }
+  poll.pd_end(pd)
+  if e == 0 {
+    return conn_new(c, fd, pd)
+  }
+  poll.pd_free(pd)
+  if e == 1 {
+    fail(c, 5, "")
+  } else if e == 2 {
+    // Net.dial_timeout's limit is Timeout, Net.dial's own Io (decision 0406)
+    if timeout_tag == 3 {
+      fail(c, 3, "")
+    } else {
+      fail(c, 4, "${what}: i/o timeout")
+    }
+  } else if e == 0 - econnrefused() || e == 0 - econnreset() {
+    fail(c, 2, "")
+  } else {
+    fail(c, 4, "${what}: connect: ${err_text(0 - e)}")
   }
   0
 }
@@ -1917,6 +2037,9 @@ pub fn conn_addr(cn: Int, peer: Bool) -> Str {
       out = raw.str_at(sa + 2, n)
     } else if family(sa) == sock.AF_INET || family(sa) == sock.af_inet6() {
       out = fmt_addr(sa)
+    } else if vsock_ok() && family(sa) == sock.AF_VSOCK {
+      // struct sockaddr_vm: svm_port at 4, svm_cid at 8 (decision 0824)
+      out = "vsock:${rt.mem_load(sa, 8, 4)}:${rt.mem_load(sa, 4, 4)}"
     }
   }
   mfree(sa)
