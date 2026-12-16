@@ -158,14 +158,26 @@ fn name_display(n: x509.Name) -> Str {
   // print last), then ToRDNSequence's order; then RDNSequence.String,
   // which writes the RDNs in reverse
   var rdns: List[List[(Str, Str)]] = []
-  for a in lx.name_atvs(n.raw) ?? [] {
-    if type_name(a.oid).is_some() {
-      continue
+  // "If there are no ExtraNames, surface the parsed value"
+  if n.extra_names.is_empty() {
+    for a in lx.name_atvs(n.raw) ?? [] {
+      if type_name(a.oid).is_some() {
+        continue
+      }
+      rdns.push([(a.oid, if a.text { a.value } else { remarshal(a.raw) })])
     }
-    rdns.push([(a.oid, if a.text { a.value } else { remarshal(a.raw) })])
   }
+  rdns = rdns + to_rdn_sequence(n)
+  rdn_sequence_display(rdns)
+}
+
+/// Go's Name.ToRDNSequence: the fields in its order, each skipped when an
+/// extra name has its OID (appendRDNs), then each extra name as its own RDN.
+fn to_rdn_sequence(n: x509.Name) -> List[List[(Str, Str)]] {
+  let extra = n.extra_names.map(fn(e) { e.0 })
+  var rdns: List[List[(Str, Str)]] = []
   for (vs, oid) in [(n.country, "2.5.4.6"), (n.province, "2.5.4.8"), (n.locality, "2.5.4.7"), (n.street_address, "2.5.4.9"), (n.postal_code, "2.5.4.17"), (n.organization, "2.5.4.10"), (n.organizational_unit, "2.5.4.11")] {
-    if !vs.is_empty() {
+    if !vs.is_empty() && !extra.contains(oid) {
       var rdn: List[(Str, Str)] = []
       for v in vs {
         rdn.push((oid, v))
@@ -173,13 +185,16 @@ fn name_display(n: x509.Name) -> Str {
       rdns.push(rdn)
     }
   }
-  if !n.common_name.is_empty() {
+  if !n.common_name.is_empty() && !extra.contains("2.5.4.3") {
     rdns.push([("2.5.4.3", n.common_name)])
   }
-  if !n.serial_number.is_empty() {
+  if !n.serial_number.is_empty() && !extra.contains("2.5.4.5") {
     rdns.push([("2.5.4.5", n.serial_number)])
   }
-  rdn_sequence_display(rdns)
+  for e in n.extra_names {
+    rdns.push([e])
+  }
+  rdns
 }
 
 fn rdn_sequence_display(seq: x509.RdnSequence) -> Str {
@@ -731,19 +746,22 @@ fn system_roots(fs: Fs) -> List[x509.Certificate] ! x509.CertErr uses fs {
 /// The DER of a Name to build: raw when set (Go's RawSubject), else
 /// ToRDNSequence's order, one RDN per attribute with every value
 /// (encoding/asn1's PrintableString or UTF8String choice).
-fn name_der(n: x509.Name) -> Bytes {
+fn name_der(n: x509.Name) -> Bytes ! x509.CertErr {
   if !n.raw.is_empty() {
-    return n.raw
+    return Ok(n.raw)
   }
+  // Go's ToRDNSequence (with ExtraNames, task #2351): a set of the values
+  // per field, an RDN per extra name; asn1.Marshal refuses a bad OID
   var rdns: List[Bytes] = []
-  for (vs, oid) in [(n.country, "2.5.4.6"), (n.province, "2.5.4.8"), (n.locality, "2.5.4.7"), (n.street_address, "2.5.4.9"), (n.postal_code, "2.5.4.17"), (n.organization, "2.5.4.10"), (n.organizational_unit, "2.5.4.11"), (if n.common_name.is_empty() { [] } else { [n.common_name] }, "2.5.4.3"), (if n.serial_number.is_empty() { [] } else { [n.serial_number] }, "2.5.4.5")] {
-    if vs.is_empty() {
-      continue
+  for rdn in to_rdn_sequence(n) {
+    var atvs: List[Bytes] = []
+    for (oid, v) in rdn {
+      let o = asn1.enc_oid(oid) ?? return Err(err("asn1: structure error: invalid object identifier"))
+      atvs.push(asn1.enc_seq([o, asn1.enc_string(v)]))
     }
-    let o = asn1.enc_oid(oid) ?? b""
-    rdns.push(asn1.enc_set_of(vs.map(fn(v) { asn1.enc_seq([o, asn1.enc_string(v)]) })))
+    rdns.push(asn1.enc_set_of(atvs))
   }
-  asn1.enc_seq(rdns)
+  Ok(asn1.enc_seq(rdns))
 }
 
 fn ext_der(oid: Str, critical: Bool, value: Bytes) -> Bytes ! x509.CertErr {
@@ -850,7 +868,7 @@ fn cert_tbs(r: Rand, t: x509.Template, public_key: crypto.PublicKey, parent: x50
   let (alg_id, hash, is_pss) = signing_named(key_pub, t.signature_algorithm)?
   let spki = crypto.marshal_public_key(public_key)
   let key_bytes = spki_key(spki)
-  let subject = name_der(t.subject)
+  let subject = name_der(t.subject)?
   let issuer = match parent {
     Some(p) => p.subject.raw
     None => subject
@@ -1096,6 +1114,8 @@ fn parse_revocation_list(der: Bytes) -> x509.RevocationList ! x509.CertErr {
     revoked: revoked,
     authority_key_id: l.aki,
     extensions: l.extensions.map(fn(x) { ext_of(x) }),
+    raw_tbs_revocation_list: l.tbs,
+    signature: l.signature,
   })
 }
 
@@ -1188,7 +1208,7 @@ fn create_revocation_list(r: Rand, t: x509.RevocationListTemplate, issuer: x509.
   if num.len() > 20 || (num.len() == 20 && Int(num[0]) >= 128) {
     return Err(err("x509: CRL number exceeds 20 octets"))
   }
-  let issuer_name = if issuer.subject.raw.is_empty() { name_der(issuer.subject) } else { issuer.subject.raw }
+  let issuer_name = if issuer.subject.raw.is_empty() { name_der(issuer.subject)? } else { issuer.subject.raw }
   var exts = [ext_der("2.5.29.35", false, asn1.enc_seq([asn1.enc_implicit(0, issuer.subject_key_id)]))?, ext_der("2.5.29.20", false, asn1.enc_uint(num))?]
   for e in t.extra_extensions {
     exts.push(ext_der(e.oid, e.critical, e.value)?)
@@ -1249,6 +1269,9 @@ fn request_of(c: lx.Cert, attrs: List[(Str, List[Bytes])]) -> x509.CertificateRe
     uris: c.uris,
     extensions: c.extensions.map(fn(x) { ext_of(x) }),
     attributes: attrs.map(fn(a) { x509.CsrAttribute{oid: a.0, values: a.1} }),
+    raw_tbs_certificate_request: c.tbs,
+    raw_subject_public_key_info: c.spki,
+    signature: c.signature,
   }
 }
 
@@ -1307,7 +1330,7 @@ fn create_request(r: Rand, t: x509.RequestTemplate, key: crypto.PrivateKey) -> x
   }
   // the attributes: the extension request when there are extensions
   let attrs = if exts.is_empty() { b"" } else { asn1.enc_seq([asn1.enc_oid("1.2.840.113549.1.9.14") ?? b"", asn1.enc_set_of([asn1.enc_seq(exts)])]) }
-  let tbs = asn1.enc_seq([asn1.enc_int(0), name_der(t.subject), crypto.marshal_public_key(key.public_key()), asn1.enc(0xa0, attrs)])
+  let tbs = asn1.enc_seq([asn1.enc_int(0), name_der(t.subject)?, crypto.marshal_public_key(key.public_key()), asn1.enc(0xa0, attrs)])
   let signed = if is_pss { crypto.sign_pss(r, key, hash, tbs) } else { crypto.sign(r, key, hash, tbs) }
   let sig = match signed {
     Ok(s) => s

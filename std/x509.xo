@@ -20,6 +20,11 @@ struct Name {
   serial_number: Str = ""
   common_name: Str = ""
   raw: Bytes = b""
+  /// Attributes (dotted OID, value) to write when building a Name, each
+  /// its own RDN after the fields above; one overrides a field with its
+  /// OID (Go's ExtraNames, task #2351). A parse leaves it empty (all of a
+  /// parsed name's attributes are in attributes()).
+  extra_names: List[(Str, Str)] = []
 }
 
 /// RFC 2253 text, as Go's Name.String() (`CN=example.com,O=Example`).
@@ -467,6 +472,13 @@ struct CertificateRequest {
   /// ones whose values are SEQUENCEs of AttributeTypeAndValue, decoded;
   /// these keep every value as its DER.
   attributes: List[CsrAttribute] = []
+  /// The signed CertificationRequestInfo's DER (Go's
+  /// RawTBSCertificateRequest), the subject's SubjectPublicKeyInfo DER
+  /// (RawSubjectPublicKeyInfo; a key std/crypto cannot parse is here when
+  /// public_key is None) and the signature's bytes (Signature).
+  raw_tbs_certificate_request: Bytes = b""
+  raw_subject_public_key_info: Bytes = b""
+  signature: Bytes = b""
 }
 
 /// A certificate request attribute (RFC 2986 4.1): its type's OID
@@ -528,6 +540,10 @@ struct RevocationList {
   revoked: List[RevokedCertificate]
   authority_key_id: Bytes
   extensions: List[Extension]
+  /// The signed TBSCertList's DER (Go's RawTBSRevocationList) and the
+  /// signature's bytes (Signature).
+  raw_tbs_revocation_list: Bytes = b""
+  signature: Bytes = b""
 }
 
 /// Go's ParseRevocationList of a DER CRL.

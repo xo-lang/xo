@@ -930,3 +930,47 @@ test "a request attribute with an empty SET of values is skipped, as Go 1.27.4's
   expect(q.attributes.map(fn(a) { a.oid })) == ["1.2.840.113549.1.9.2"]
   expect(q.attributes[0].values.len()) == 1
 }
+
+// task #2351: a request's and a revocation list's raw TBS, raw
+// SubjectPublicKeyInfo and signature, as Go's RawTBSCertificateRequest,
+// RawSubjectPublicKeyInfo, RawTBSRevocationList and Signature: the outer
+// SEQUENCE holds the TBS first and the signature last, and the signature
+// verifies over the TBS with the signer's key (Ed25519 signs the bytes
+// themselves).
+test "a request and a revocation list keep their TBS, public key info and signature, as Go's raw fields (task #2351)" uses (clock, rand) {
+  let key = crypto.generate_key(os.rand, crypto.KeyAlg.Ed25519).or_fault("ed25519")
+  let q = x509.create_request(os.rand, x509.RequestTemplate{subject: x509.Name{common_name: "csr.example"}}, key).or_fault("request")
+  let p = x509.parse_request(q.raw).or_fault("parse request")
+  // the outer SEQUENCE's header is 2 to 4 bytes, then the TBS
+  expect([2, 3, 4].contains(p.raw.find(p.raw_tbs_certificate_request) ?? -1)) == true
+  expect(p.raw.ends_with(p.signature) && p.signature.len() == 64) == true
+  expect(p.raw_subject_public_key_info) == crypto.marshal_public_key(key.public_key())
+  expect(crypto.verify(key.public_key(), crypto.Hash.Sha256, p.raw_tbs_certificate_request, p.signature)) == true
+  let now = os.clock.now()
+  let ca = x509.create_certificate(os.rand, x509.Template{serial: b"\x01", subject: x509.Name{common_name: "ca"}, not_before: now, not_after: Time.from_unix(now.unix() + 86400), is_ca: true, basic_constraints_valid: true, key_usage: [x509.KeyUsage.CertSign, x509.KeyUsage.CrlSign]}, key.public_key(), None, key).or_fault("ca")
+  let l = x509.create_revocation_list(os.rand, x509.RevocationListTemplate{number: b"\x02", this_update: now, next_update: Time.from_unix(now.unix() + 3600)}, ca, key).or_fault("crl")
+  expect([2, 3, 4].contains(l.raw.find(l.raw_tbs_revocation_list) ?? -1)) == true
+  expect(l.raw.ends_with(l.signature) && l.signature.len() == 64) == true
+  expect(crypto.verify(key.public_key(), crypto.Hash.Sha256, l.raw_tbs_revocation_list, l.signature)) == true
+  // a parse gives the same fields
+  let pl = x509.parse_revocation_list(l.raw).or_fault("parse crl")
+  expect((pl.raw_tbs_revocation_list, pl.signature)) == (l.raw_tbs_revocation_list, l.signature)
+}
+
+// go: TestCreateSelfSignedCertificate (ExtraNames: 2.5.4.42 added, and the Country it overrides)
+// go: TestPKIXNameString (the ExtraNames rows; Go 1.27 writes a string value of an OID without a short name as the string)
+test "Name.extra_names are written after the fields and override a field of their OID, as Go's ExtraNames (task #2351)" uses (clock, rand) {
+  let key = crypto.generate_key(os.rand, crypto.KeyAlg.Ed25519).or_fault("ed25519")
+  let now = os.clock.now()
+  let subject = x509.Name{common_name: "test.example.com", organization: ["Σ Acme Co"], country: ["US"], extra_names: [("2.5.4.42", "Gopher"), ("2.5.4.6", "NL")]}
+  let c = x509.create_certificate(os.rand, x509.Template{serial: b"\x01", subject: subject, not_before: now, not_after: Time.from_unix(now.unix() + 86400)}, key.public_key(), None, key).or_fault("create")
+  expect(c.subject.common_name) == "test.example.com"
+  expect(c.subject.country) == ["NL"]
+  expect(c.subject.attributes().contains(("2.5.4.42", "Gopher"))) == true
+  expect(c.issuer.country) == ["NL"]
+  expect(x509.Name{common_name: "foo.com", organization: ["Gopher Industries"], extra_names: [("2.5.4.3", "bar.com")]}.display()) == "CN=bar.com,O=Gopher Industries"
+  expect(x509.Name{locality: ["Gophertown"], extra_names: [("1.2.3.4.5", "golang.org")]}.display()) == "1.2.3.4.5=golang.org,L=Gophertown"
+  // asn1.Marshal's refusal of an OID it cannot encode
+  let bad = x509.create_certificate(os.rand, x509.Template{serial: b"\x01", subject: x509.Name{extra_names: [("3.1", "x")]}, not_before: now, not_after: Time.from_unix(now.unix() + 86400)}, key.public_key(), None, key)
+  expect(bad.map_err(fn(e) { e.msg }).map(fn(_) { "ok" })) == Err("asn1: structure error: invalid object identifier")
+}

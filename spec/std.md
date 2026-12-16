@@ -10526,6 +10526,7 @@ struct Name {
   locality: List[Str], province: List[Str], street_address: List[Str],
   postal_code: List[Str], serial_number: Str, common_name: Str,
   raw: Bytes                                // the Name's DER
+  extra_names: List[(Str, Str)] = []       // Go's ExtraNames: (OID, value) RDNs written after the fields, overriding a field's OID
 }
 fn (n: Name) display() -> Str               // Go's Name.String(): "CN=a.example,O=A,C=US"
 fn (n: Name) attributes() -> List[(Str, Str)]  // every (OID, value), in order
@@ -10640,6 +10641,7 @@ struct CertificateRequest {
   public_key: crypto.PublicKey?, dns_names: List[Str], ip_addresses: List[netip.Addr],
   email_addresses: List[Str], uris: List[Str], extensions: List[Extension],
   attributes: List[CsrAttribute] = []   // PKCS #10 attributes (Go's Attributes and challengePassword)
+  raw_tbs_certificate_request: Bytes = b"", raw_subject_public_key_info: Bytes = b"", signature: Bytes = b""
 }
 struct CsrAttribute { oid: Str, values: List[Bytes] }   // each value's DER
 struct RequestTemplate {
@@ -10656,7 +10658,8 @@ struct RevokedCertificate { serial: Bytes, revoked_at: Time, reason: Int, extens
 struct RevocationList {
   raw: Bytes, signature_algorithm: Str, issuer: Name, number: Bytes,
   this_update: Time, next_update: Time?, revoked: List[RevokedCertificate],
-  authority_key_id: Bytes, extensions: List[Extension]
+  authority_key_id: Bytes, extensions: List[Extension],
+  raw_tbs_revocation_list: Bytes = b"", signature: Bytes = b""
 }
 fn parse_revocation_list(der: Bytes) -> RevocationList ! CertErr
 fn (l: RevocationList) check_signature_from(issuer: Certificate) -> () ! CertErr
