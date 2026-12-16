@@ -57,7 +57,7 @@ window for an old edition.
 
 1.0 stays the owner's call and has no date. These are the conditions this policy proposes before the owner declares it:
 
-1. Every question of spec Appendix B is answered by a decision record.
+1. Every question of spec Appendix B is answered by a decision record (the questions are in knowledgebase/spec-open-questions.md since decision 0830; core.md's Appendix B is now Language versions).
 2. Several outside projects have been in real use for some months.
 3. A run of releases with no breaking change (the length of the run is the owner's).
 4. One or two release candidates.
