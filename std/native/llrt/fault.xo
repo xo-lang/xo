@@ -210,6 +210,12 @@ pub fn take(c: Int) -> Int {
   if rt.mem_load(c, C_FAULTING, 4) == 0 {
     return 0
   }
+  // a failed test's fault (testworld.fail, task #2339) is never caught:
+  // task.isolate and Map.update let it keep unwinding, as expect failed the
+  // whole test before
+  if test_fail_at(c) {
+    return 0
+  }
   rt.mem_store(c, C_FAULTING, 0, 4)
   rt.mem_store(c, layout.C_FAULT_AFTER_CANCEL, 0, 4)
   rt.mem_store(c, C_UNWINDING, 0, 4)
@@ -248,10 +254,44 @@ pub fn loc(c: Int, lenp: Int) -> Int {
   r
 }
 
+/// Whether c's fault is a failed test's (its location is TEST_FAIL_LOC,
+/// twflags.xo; task #2339).
+fn test_fail_at(c: Int) -> Bool {
+  let l = rt.mem_load(c, C_LOC, 8)
+  if l == 0 {
+    return false
+  }
+  let wb = twflags.TEST_FAIL_LOC.bytes()
+  if raw.cstr_len(l) != wb.len() {
+    return false
+  }
+  var i = 0
+  while i < wb.len() {
+    if rt.mem_load(l, i, 1) != Int(wb[i]) {
+      return false
+    }
+    i += 1
+  }
+  true
+}
+
 /// Reports the fault of the context c that nothing caught and ends the
 /// process with status 70: standard output flushed, then "fault: MSG at
-/// LOC" and the detail line, if any, on standard error in one write.
+/// LOC" and the detail line, if any, on standard error in one write. A
+/// failed test's fault (testworld.fail, task #2339) instead writes
+/// XO-TEST-FAIL and its message on the real standard output and exits 1,
+/// as a failed expect always did, after its deferred code ran.
 pub fn exit(c: Int) {
+  if test_fail_at(c) {
+    let m = rt.mem_load(c, C_FAULT_MSG, 8)
+    stdio.write_all(1, raw.data("XO-TEST-FAIL\n"), 13)
+    if m != 0 {
+      stdio.write_all(1, m, raw.cstr_len(m))
+    }
+    stdio.write_all(1, raw.data("\n"), 1)
+    process.os_exit(1)
+    return
+  }
   stdio.flush()
   // a property case with a testing.Gen input: its choices so far
   // (decision 0764), which the harness replays and shrinks

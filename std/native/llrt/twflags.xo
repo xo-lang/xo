@@ -39,6 +39,13 @@ const TW_SIZE = 80
 /// The bit of testworld.xo REAL_CLOCK.
 const REAL_CLOCK = 8
 
+/// The fault location a failed test carries (testworld.fail, task #2339):
+/// no source file is this, so fault.xo's uncaught exit reports the fault as
+/// XO-TEST-FAIL and status 1 (and fault.take lets it pass task.isolate) after
+/// the unwinding ran the test's deferred code like any fault. compiler/wasm
+/// rt.xo repeats the text (keep in step).
+pub const TEST_FAIL_LOC: Str = "\u{1}xo-test-fail"
+
 const ACQUIRE = 1
 const RELEASE = 2
 

@@ -3954,7 +3954,9 @@ test "retries after 503" {
     `os.clock.advance(d)` and `os.fs.fail_next(...)`; see `std/testing` in
     `spec/std.md`. Each fake satisfies the matching capability interface.
   - `expect(x)` followed by any comparison: `expect(a) == b`, `expect(n) <= 3`.
-    `expect(cond)` alone asserts a `Bool`.
+    `expect(cond)` alone asserts a `Bool`. A failed `expect` ends the test
+    like a fault: the deferred code of the test and of the blocks and
+    helpers it left runs before the test fails.
   - `testing`, the `std/testing` module.
 - The virtual clock auto advances: when every task in the test is blocked,
   time jumps to the next timer, so sleeps and timeouts finish instantly.

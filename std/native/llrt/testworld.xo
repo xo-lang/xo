@@ -586,8 +586,10 @@ pub fn fail(msg: Str) {
   // a testing.Gen case's choices first: the harness reads every line
   // after XO-TEST-FAIL as the message
   twflags.prop_end()
-  write_real("XO-TEST-FAIL\n${msg}\n")
-  quit(1)
+  // a fault with the test-failure location, not a direct exit: the
+  // unwinding runs the deferred code of the blocks and helpers it leaves,
+  // and fault.exit reports XO-TEST-FAIL and exits 1 (task #2339)
+  rt.fault_raise(msg, twflags.TEST_FAIL_LOC)
 }
 
 /// The first number of s as strtoll and strtoull read it (wrapping), 0

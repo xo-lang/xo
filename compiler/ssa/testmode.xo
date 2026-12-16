@@ -178,9 +178,7 @@ fn (var b: Builder) build_tests() {
         let (no2, join2) = b.if_then_begin(b.add(Op.Eq, bt, Aux.None, [tag, b.cint(ei)]))
         let e = b.add(Op.Payload, b.m.types[rt].variants[ei].fields[0].ty, Aux.P(tag: ei, field: 0), [r])
         let msg = b.append_display(b.const_str("error: "), e, err_ct)
-        b.tw_rt("test_fail", -1, [msg])
-        b.add(Op.Unreachable, -1, Aux.None, [])
-        b.dead()
+        b.test_fail(msg)
         b.if_then_end(no2, join2)
       }
       if looped {
@@ -192,9 +190,7 @@ fn (var b: Builder) build_tests() {
     }
     b.if_then_end(no, join)
   }
-  b.tw_rt("test_fail", -1, [b.const_str("no test with this index")])
-  b.add(Op.Unreachable, -1, Aux.None, [])
-  b.dead()
+  b.test_fail(b.const_str("no test with this index"))
   if looped {
     b.seal(head)
   }
@@ -291,9 +287,15 @@ fn (var b: Builder) root_scope_end(h: Int, sc: Int, sites: List[SpawnSite], mode
 }
 
 /// Fails the test with msg; it does not return (testFail).
+const TEST_FAIL_LOC: Str = "\u{1}xo-test-fail"
+
 fn (var b: Builder) test_fail(msg: Int) {
-  b.tw_rt("test_fail", -1, [msg])
-  b.add(Op.Unreachable, -1, Aux.None, [])
+  // a fault at TEST_FAIL_LOC (twflags.xo, testworld.fail), emitted here as
+  // a user fault() is: the unwinding runs the deferred code and releases
+  // the message, and only the runtime's exit reports XO-TEST-FAIL and
+  // exits 1 (task #2339). A call of testworld.fail, whose body ends
+  // unreachable, inlined lost that landing pad.
+  b.fault(msg, TEST_FAIL_LOC)
   b.dead()
 }
 

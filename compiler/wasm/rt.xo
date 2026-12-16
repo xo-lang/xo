@@ -67,6 +67,10 @@ fn rt_text(var g: Gen) -> Str {
   let oom = g.litp("fatal: out of memory\n")
   let nl = g.litp("\n")
   let fault = g.litp("fault: ")
+  let testfail_loc_s = "\u{1}xo-test-fail"
+  let testfail_loc = g.raw(testfail_loc_s.bytes())
+  let testfail_len = testfail_loc_s.len()
+  let testfail_hdr = g.litp("XO-TEST-FAIL\n")
   let at = g.litp(" at ")
   let ovf = g.litp("integer overflow: ")
   let dnf = g.litp(" does not fit Int")
@@ -1697,9 +1701,52 @@ fn rt_text(var g: Gen) -> Str {
     ;; catches the fault being raised (task.isolate, Map.update):
     ;; 1 and the program goes on, its message and position available to
     ;; rt.fault_msg and rt.fault_loc (xo_fault_take)
+    ;; a failed test's fault (std/native/llrt/twflags.xo TEST_FAIL_LOC; task
+    ;; #2339): it passes task.isolate and reports XO-TEST-FAIL at exit
+    (func $is_test_fail (result i32) (local $i i32)
+      global.get $flocn
+      i32.const ${testfail_len}
+      i32.ne
+      if
+        i32.const 0
+        return
+      end
+      block $done
+        loop $lp
+          local.get $i
+          i32.const ${testfail_len}
+          i32.ge_u
+          br_if $done
+          global.get $floc
+          local.get $i
+          i32.add
+          i32.load8_u
+          i32.const ${testfail_loc}
+          local.get $i
+          i32.add
+          i32.load8_u
+          i32.ne
+          if
+            i32.const 0
+            return
+          end
+          local.get $i
+          i32.const 1
+          i32.add
+          local.set $i
+          br $lp
+        end
+      end
+      i32.const 1)
+
     (func $fault_take (result i32)
       global.get $faulting
       i32.eqz
+      if
+        i32.const 0
+        return
+      end
+      call $is_test_fail
       if
         i32.const 0
         return
@@ -1763,6 +1810,23 @@ fn rt_text(var g: Gen) -> Str {
       local.get $n)
 
     (func $fault_report
+      call $is_test_fail
+      if
+        i32.const 1
+        ${testfail_hdr}
+        call $write
+        i32.const 1
+        global.get $fmsg
+        i32.const 8
+        i32.add
+        global.get $fmsgn
+        call $write
+        i32.const 1
+        ${nl}
+        call $write
+        i32.const 1
+        call $proc_exit
+      end
       i32.const 2
       ${fault}
       call $write
