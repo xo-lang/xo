@@ -1163,6 +1163,7 @@ test "a Conn's rows, each, query_as, query_one_as, prepare and query_all on the 
   db.close()?
 }
 
+
 test "array_dims, Row.dims, Row.dims_opt and Stmt.describe on the in memory Db" {
   let db = sql.memory("CREATE TABLE t (a INT[])")?
   let c = db.conn()?

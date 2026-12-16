@@ -403,7 +403,7 @@ fn (c: ModeConn) query(q: Str, args: List[sql.SqlValue]) -> sql.DriverRows ! sql
 fn (c: ModeConn) exec(q: Str, args: List[sql.SqlValue]) -> sql.ExecResult ! sql.SqlErr uses net.dial {
   record(c.log, q)
   if q.contains("UNCOMMITTED") {
-    return Err(sql.SqlErr.Server(code: "0A000", msg: "unsupported isolation level"))
+    return Err(sql.SqlErr.Server(err: sql.PgError{code: "0A000", msg: "unsupported isolation level"}))
   }
   Ok(sql.ExecResult{rows_affected: 0, last_insert_id: 0})
 }
@@ -497,7 +497,7 @@ test "a read only transaction on the in memory Db reads and refuses writes as Po
   for q in ["INSERT INTO t (n) VALUES (2)", "  update t SET n = 3", "DELETE FROM t", "CREATE TABLE u (id INT)"] {
     expect(match tx.exec(q) {
       Ok(_) => "ok"
-      Err(Server(code, msg)) => "${code} ${msg}"
+      Err(Server(err)) => "${err.code} ${err.msg}"
       Err(e) => e.display()
     }) == "25006 cannot execute ${q.trim().split(" ")[0].to_upper()} in a read-only transaction"
   }
@@ -722,7 +722,7 @@ fn (c: SessConn) pipeline(batches: List[List[sql.BatchQuery]], in_tx: Bool) -> L
     for x in b {
       c.note(x.query)
       if x.query.starts_with("FAIL") {
-        failed = Some(sql.SqlErr.Server(code: "42000", msg: x.query))
+        failed = Some(sql.SqlErr.Server(err: sql.PgError{code: "42000", msg: x.query}))
         break
       }
       if x.query.starts_with("RAISE ") {
@@ -995,7 +995,7 @@ test "Tx.batch on the in memory Db: inside the transaction, a failed batch chang
   expect(tx.batch([sql.BatchQuery{query: "SELECT n FROM t"}]).err()) == Some(sql.SqlErr.TxDone)
   let ro = db.begin(read_only: true)?
   expect(ro.batch([sql.BatchQuery{query: "SELECT n FROM t"}])?.len()) == 1
-  expect(ro.batch([sql.BatchQuery{query: "INSERT INTO t (n) VALUES (5)"}]).err()) == Some(sql.SqlErr.Server(code: "25006", msg: "cannot execute INSERT in a read-only transaction"))
+  expect(ro.batch([sql.BatchQuery{query: "INSERT INTO t (n) VALUES (5)"}]).err()) == Some(sql.SqlErr.Server(err: sql.PgError{code: "25006", msg: "cannot execute INSERT in a read-only transaction"}))
   ro.rollback()?
   let c = db.conn()?
   expect(affected(c.batch([sql.BatchQuery{query: "DELETE FROM t"}])?)) == [1]
@@ -1015,10 +1015,10 @@ test "a driver's batch and pipeline reach DriverConn.pipeline on one connection:
   expect(sess_log(d.log)) == "1 PIPELINE 1 in_tx=false|1 A|1 B"
   let outs = db.pipeline([[sql.BatchQuery{query: "C"}], [sql.BatchQuery{query: "FAIL x"}, sql.BatchQuery{query: "D"}], [sql.BatchQuery{query: "E"}]])?
   expect(outs.len()) == 3
-  expect(outs[1].err()) == Some(sql.SqlErr.Server(code: "42000", msg: "FAIL x"))
+  expect(outs[1].err()) == Some(sql.SqlErr.Server(err: sql.PgError{code: "42000", msg: "FAIL x"}))
   expect((outs[2].ok() ?? []).len()) == 1
   expect(sess_log(d.log)) == "1 PIPELINE 3 in_tx=false|1 C|1 FAIL x|1 E"
-  expect(db.batch([sql.BatchQuery{query: "FAIL y"}]).err()) == Some(sql.SqlErr.Server(code: "42000", msg: "FAIL y"))
+  expect(db.batch([sql.BatchQuery{query: "FAIL y"}]).err()) == Some(sql.SqlErr.Server(err: sql.PgError{code: "42000", msg: "FAIL y"}))
   let tx = db.begin()?
   tx.batch([sql.BatchQuery{query: "F"}])?
   tx.commit()?
@@ -1207,6 +1207,24 @@ test "a Conn's rows, each, query_as, query_one_as, prepare and query_all on the 
   expect(sets.len()) == 2
   expect(sets[0].rows()[0].int("id")?) == 1
   expect(sets[1].rows()[0].str("name")?) == "x"
+  c.close()
+  db.close()?
+}
+
+
+test "array_dims, Row.dims, Row.dims_opt and Stmt.describe on the in memory Db" {
+  let db = sql.memory("CREATE TABLE t (a INT[])")?
+  let c = db.conn()?
+  let dims = [sql.ArrayDimension{length: 2, lower_bound: 0}, sql.ArrayDimension{length: 2, lower_bound: 1}]
+  c.exec("INSERT INTO t (a) VALUES ($1)", [sql.array_dims([sql.int(1), sql.int(2), sql.int(3), sql.int(4)], dims)])?
+  let r = c.query_one("SELECT a FROM t")?
+  expect(r.dims("a")?) == dims
+  expect(r.dims_opt("a")?) == Some(dims)
+  expect(r.items("a")?) == [sql.int(1), sql.int(2), sql.int(3), sql.int(4)]
+  let st = c.prepare("SELECT a FROM t WHERE a = $1")?
+  let d = st.describe()?
+  expect(d.fields.len()) == 0
+  expect(d.param_oids.len()) == 0
   c.close()
   db.close()?
 }
