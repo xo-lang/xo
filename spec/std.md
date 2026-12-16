@@ -2533,6 +2533,7 @@ fn (r: Response) tls_state() -> TlsState?   // Go's resp.TLS: a client's respons
 fn (r: Response) proto() -> Str              // Go's resp.Proto: a client's response's version, "HTTP/2.0" over HTTP/2, else the status line's; "HTTP/1.1" for one the program built
 fn (r: Response) proto_major() -> Int        // Go's resp.ProtoMajor
 fn (r: Response) proto_minor() -> Int        // Go's resp.ProtoMinor
+fn (r: Response) uncompressed() -> Bool      // Go's resp.Uncompressed: the client asked for gzip and decoded the body (Content-Encoding and Content-Length gone)
 fn (r: Response) header(name: Str) -> Str?          // case insensitive for a token name; any other name matches only exactly
 fn (r: Response) header_values(name: Str) -> List[Str]   // every field of name, in order (decision 0288); found the way header is
 fn (r: Response) add_header(name: Str, value: Str) -> Response   // one more field of name
@@ -2759,6 +2760,7 @@ fn (c: Client) post_json[T: Json](url: Str, v: T) -> Response ! ClientErr uses n
 fn (c: Client) with_roots(pem: Bytes) -> Client ! TlsErr   // 4.6
 fn (c: Client) with_redirects(max: Int) -> Client          // decision 0404
 fn (c: Client) with_max_idle_per_host(n: Int) -> Client     // Go's MaxIdleConnsPerHost
+fn (c: Client) with_compression(on: Bool) -> Client        // false: Go's DisableCompression (no Accept-Encoding: gzip of its own, no gzip body decoded); true the default
 fn (c: Client) with_max_response_header_bytes(n: Int) -> Client  // Go's Transport.MaxResponseHeaderBytes for HTTP/1: a response head (status line, fields, the blank line) over n bytes fails the request with `net/http: server response headers exceeded N bytes; aborted`; 0 or less the default, 1052672 (1 MiB plus 4096, the server's cap), a deliberate difference from Go's 10 MiB (decision #764); on HTTP/2, n plus 320 caps the response's header list (name, value and 32 a field, Go's maxHeaderListSize), sent as SETTINGS_MAX_HEADER_LIST_SIZE, and a larger list fails with `stream error: stream ID N; PROTOCOL_ERROR; http2: response header list larger than advertised limit` (10 MiB when unset, as Go)
 fn (c: Client) with_dial_addr(addr: Str) -> Client          // Go's Transport.DialContext to one address: host:port or unix:PATH; the URL keeps Host, :authority and the TLS name; no proxy; Net.only must admit addr
 fn (c: Client) with_proxy(url: Url) -> Client              // decision 0617 B

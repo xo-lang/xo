@@ -536,6 +536,10 @@ fn (r: Response) tls_state() -> TlsState?
 fn (r: Response) proto() -> Str
 fn (r: Response) proto_major() -> Int
 fn (r: Response) proto_minor() -> Int
+/// Whether the client asked for gzip and decoded the body (Go's
+/// Response.Uncompressed): Content-Encoding and Content-Length are then
+/// gone from headers. False for a response the program built.
+fn (r: Response) uncompressed() -> Bool
 fn (r: Response) decode_json[T: Json]() -> T ! json.DecodeErr
 
 struct Server {}
@@ -855,6 +859,10 @@ fn (c: Client) with_redirects(max: Int) -> Client
 /// reused instead of redialed. At most 100 idle connections are kept in
 /// all (Go's MaxIdleConns).
 fn (c: Client) with_max_idle_per_host(n: Int) -> Client
+/// on false: the client neither asks for gzip (no Accept-Encoding: gzip
+/// of its own) nor decodes a gzip body (Go's Transport.DisableCompression,
+/// task #2349); true, the default, does both.
+fn (c: Client) with_compression(on: Bool) -> Client
 /// The client refusing an HTTP/1 response whose head (status line, fields
 /// and the blank line) is over n bytes (Go's
 /// Transport.MaxResponseHeaderBytes): the request fails with `net/http:

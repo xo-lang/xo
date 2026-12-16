@@ -7097,6 +7097,51 @@ test "two requests share a connection unless none are kept, as Go's TestTranspor
   }
 }
 
+// net/http's TestH12_AutoGzip, TestH12_AutoGzip_Disabled and
+// TestH12_AutoGzipWithDumpResponse (go1.26.11, task #2349), over HTTP/1
+// and HTTP/2 (h2c) as h12Compare: the client asks for gzip and decodes it
+// with Response.uncompressed set (Go's Uncompressed); with_compression(false)
+// (Go's DisableCompression) sends no Accept-Encoding, and a gzip body the
+// server sends anyway comes back as sent.
+test "with_compression(false) neither asks for nor decodes gzip, and uncompressed says when the client did, as Go's TestH12_AutoGzip tests" uses net {
+  let text = "I am some gzipped content. Go go go go go go go go go go go go should compress well."
+  var r = http.router()
+  r.handle("/auto", fn(req: http.Request) {
+    let ae = req.header("Accept-Encoding") ?? ""
+    if ae != "gzip" {
+      return http.text(500, "${req.proto()} Accept-Encoding = ${ae.quote()}; want gzip")
+    }
+    http.Response{status: 200, headers: {"Content-Encoding": "gzip"}, body: compress.gzip(text.bytes())}
+  })
+  r.handle("/off", fn(req: http.Request) {
+    let ae = req.header_values("Accept-Encoding").map(fn(v: Str) { v.quote() }).join(" ")
+    http.text(200, "[${ae}]")
+  })
+  // TestH12_AutoGzipWithDumpResponse's body: "FOO" gzipped, 23 bytes
+  let foo = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x00\x73\xf3\xf7\x07\x00\xab\x27\xd4\x1a\x03\x00\x00\x00"
+  r.handle("/dump", fn(_req: http.Request) { http.Response{status: 200, headers: {"Content-Encoding": "gzip", "Content-Length": "23"}, body: foo} })
+  let h1 = http.Protocol.Http1
+  let u2 = http.Protocol.UnencryptedHttp2
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, r).with_protocols(#{h1, u2})
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    for cp in [#{h1}, #{u2}] {
+      let c = http.client(os.net, timeout: 5s).with_protocols(cp)
+      let a = c.get("http://${hs.addr()}/auto").or_fault("auto")
+      expect((a.proto(), a.status, a.body.to_str_lossy(), a.uncompressed(), a.header("Content-Encoding"))) == (a.proto(), 200, text, true, None)
+      let d = c.get("http://${hs.addr()}/dump").or_fault("dump")
+      expect((d.proto(), d.body.to_str_lossy(), d.uncompressed(), d.header("Content-Length"))) == (d.proto(), "FOO", true, None)
+      let off = c.with_compression(false)
+      let o = off.get("http://${hs.addr()}/off").or_fault("off")
+      expect((o.proto(), o.body.to_str_lossy(), o.uncompressed())) == (o.proto(), "[]", false)
+      let raw = off.get("http://${hs.addr()}/dump").or_fault("dump off")
+      expect((raw.proto(), raw.body == foo, raw.uncompressed(), raw.header("Content-Encoding"))) == (raw.proto(), true, false, Some("gzip"))
+    }
+  }
+  expect(http.text(200, "x").uncompressed()) == false
+}
+
 // net/http's TestTransportGzip (go1.26.11, task #1652 part 42): the
 // client asks for gzip (not on HEAD) and hands back the decoded body
 // without its Content-Encoding, chunked or with a length; a large body

@@ -3820,3 +3820,13 @@ A response trailer with a pseudo-header (`:colon`), an empty or upper case name,
 - Shipped in: unreleased (task #2349)
 
 `Request.proto()`, `proto_major()` and `proto_minor()` give the version a server's request came over ("HTTP/1.0", "HTTP/1.1", "HTTP/2.0"), and `Response.proto()` and the same pair give a client's response's (2.0 over HTTP/2, else the status line's). A request or response the program builds is HTTP/1.1, as Go's NewRequest. `Request.pattern()` is the Router pattern that matched, as Go 1.23's r.Pattern, "" outside a Router's handler.
+
+## 2026-12-16: feature: Client.with_compression and Response.uncompressed
+
+- Kind: feature
+- Commit: this commit
+- Go reference: net/http go1.26.11 Transport.DisableCompression, Response.Uncompressed (x/net/http2 Transport.DisableCompression)
+- Test: native/http TestH12_AutoGzip, TestH12_AutoGzip_Disabled and TestH12_AutoGzipWithDumpResponse, over HTTP/1 and HTTP/2
+- Shipped in: unreleased (task #2349)
+
+`Client.with_compression(false)` sends no Accept-Encoding: gzip of its own and hands back a gzip body as sent, over HTTP/1, HTTP/2 and wasi:http. `Response.uncompressed()` is true when the client asked for gzip and decoded the body.
