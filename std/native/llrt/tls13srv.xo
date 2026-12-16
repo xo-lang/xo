@@ -252,12 +252,20 @@ pub struct Server {
   seen: Bool
   vers: Bool
   rin: Bytes
+  // the bytes fed after rin's while a record is cut across feeds,
+  // appended in place and joined to rin once the record is whole (task
+  // #2275: rin = cat2(rin, data) recopied rin with each piece)
+  rmore: Str
   hs: Bytes
   // app and out are read and taken by tlssrv.xo in place (its take and
   // recv_some): passing the Server as a var argument copied it in and
   // out once inlined into a caller holding the Conn in a local
   pub app: Bytes
   pub out: Bytes
+  // the bytes to send after out's first record, appended in place (put;
+  // task #2275: cat2 recopied out with each send before a take); out is
+  // empty while it is not
+  pub outs: Str
   tr: Bytes
   // the transcript's running hash (tr_hash): of its first trn bytes, with
   // hash trk (-1: none yet)
@@ -331,7 +339,7 @@ fn hs_out(var s: Server, level: Int, m: Bytes) {
   if s.conf.quic {
     s.quic_events.push(tls13.QuicEv{kind: tls13.QEV_DATA, level: level, suite: 0, data: m})
   } else {
-    s.out = tls13.cat2(s.out, tlsrec.seal(s.wk, tlsrec.CT_HANDSHAKE, m, 0x0303))
+    put(s, tlsrec.seal(s.wk, tlsrec.CT_HANDSHAKE, m, 0x0303))
   }
 }
 
@@ -385,14 +393,39 @@ pub fn send_ticket(var s: Server, early: Bool, extra: List[Bytes] = []) -> Str {
 
 /// A new server for conf, waiting for a ClientHello.
 pub fn server(cf: Conf) -> Server {
-  Server{conf: cf, key_alg: 0, state: WAIT_CH, err: "", closed: false, suite: 0, group: 0, alpn: "", scheme: 0, sni: "", hrr: false, resumed: false, hello: b"", rest: b"", seen: false, vers: false, rin: b"", hs: b"", app: b"", out: b"", tr: b"", trh: sha256.new(sha256.HASH_SHA256), trn: 0, trk: -1, random: b"", ch1: no_hello(), ccs_sent: false, c_hs: b"", client_fin: b"", c_ap: b"", tickets: false, rk: tlsrec.plain(), wk: tlsrec.plain()}
+  Server{conf: cf, key_alg: 0, state: WAIT_CH, err: "", closed: false, suite: 0, group: 0, alpn: "", scheme: 0, sni: "", hrr: false, resumed: false, hello: b"", rest: b"", seen: false, vers: false, rin: b"", rmore: "", hs: b"", app: b"", out: b"", outs: "", tr: b"", trh: sha256.new(sha256.HASH_SHA256), trn: 0, trk: -1, random: b"", ch1: no_hello(), ccs_sent: false, c_hs: b"", client_fin: b"", c_ap: b"", tickets: false, rk: tlsrec.plain(), wk: tlsrec.plain()}
 }
 
 /// The bytes to send to the client, taken.
 pub fn take(var s: Server) -> Bytes {
+  if !s.outs.is_empty() {
+    let t = s.outs
+    s.outs = ""
+    return t.bytes()
+  }
   let o = s.out
   s.out = b""
   o
+}
+
+/// Adds b to the bytes to send (task #2275): the first record stays as it
+/// is (the usual write takes it before the next send), the ones after it
+/// go into outs, appended in place, so a run of sends between takes
+/// copies each record once where cat2 recopied all of out with each.
+pub fn put(var s: Server, b: Bytes) {
+  if s.outs.is_empty() {
+    if s.out.is_empty() {
+      s.out = b
+      return
+    }
+    let o = s.out
+    s.out = b""
+    s.outs = rt.rs_append_bytes(rt.rs_append_bytes(rt.rs_with_cap(2 * (o.len() + b.len())), o, 0, o.len(), 0), b, 0, b.len(), 0)
+    return
+  }
+  let t = s.outs
+  s.outs = ""
+  s.outs = rt.rs_append_bytes(t, b, 0, b.len(), 0)
 }
 
 /// The application data received, taken.
@@ -419,27 +452,41 @@ pub fn ready(s: Server) -> Bool { s.state == DONE && !s.closed }
 /// Sends application data (after the handshake).
 pub fn send(var s: Server, data: Bytes) {
   if s.state == DONE {
-    s.out = tls13.cat2(s.out, tlsrec.seal(s.wk, tlsrec.CT_APP, data, 0x0303))
+    let r = tlsrec.seal(s.wk, tlsrec.CT_APP, data, 0x0303)
+    // the usual write (nothing waiting) in place: no call that passes
+    // the Server (see Server.app)
+    if s.out.is_empty() && s.outs.is_empty() {
+      s.out = r
+    } else {
+      put(s, r)
+    }
   }
 }
 
 /// send of the n bytes at address p (read before this returns).
 pub fn send_at(var s: Server, p: Int, n: Int) {
   if s.state == DONE {
-    s.out = tls13.cat2(s.out, tlsrec.seal_at(s.wk, tlsrec.CT_APP, p, n, 0x0303))
+    let r = tlsrec.seal_at(s.wk, tlsrec.CT_APP, p, n, 0x0303)
+    // as send
+    if s.out.is_empty() && s.outs.is_empty() {
+      s.out = r
+    } else {
+      put(s, r)
+    }
   }
 }
 
 /// Sends close_notify (Go's CloseWrite: a warning alert).
 pub fn close(var s: Server) {
   if s.state != FAILED {
-    s.out = tls13.cat2(s.out, tlsrec.seal(s.wk, tlsrec.CT_ALERT, b"\x01\x00", 0x0303))
+    put(s, tlsrec.seal(s.wk, tlsrec.CT_ALERT, b"\x01\x00", 0x0303))
   }
 }
 
 /// The bytes feed kept of a record that was not complete (the head of a
 /// record cut by the end of a read), taken.
 pub fn take_rin(var s: Server) -> Bytes {
+  join(s)
   let r = s.rin
   s.rin = b""
   r
@@ -447,8 +494,21 @@ pub fn take_rin(var s: Server) -> Bytes {
 
 /// Takes bytes the client sent: every complete record is processed.
 pub fn feed(var s: Server, data: Bytes) {
-  s.rin = tls13.cat2(s.rin, data)
-  while s.state != FAILED && s.state != HANDOFF && !s.closed && s.rin.len() >= 5 {
+  if s.rin.is_empty() {
+    // the usual read: data becomes rin, not a copy of it
+    s.rin = data
+  } else if !data.is_empty() {
+    // a record cut across feeds: the pieces after rin are appended in
+    // place, joined once it is whole (task #2275)
+    let t = s.rmore
+    s.rmore = ""
+    s.rmore = rt.rs_append_bytes(if t.is_empty() { rt.rs_with_cap(if data.len() < 256 { 256 } else { data.len() }) } else { t }, data, 0, data.len(), 0)
+    if s.rin.len() < 5 {
+      // the header's checks read rin
+      join(s)
+    }
+  }
+  while s.state != FAILED && s.state != HANDOFF && !s.closed && s.rin.len() + s.rmore.len() >= 5 {
     let n = Int(s.rin[3]) * 256 + Int(s.rin[4])
     // Go's readRecordOrCCS: an SSLv2 hello (type 0x80) before the
     // handshake ends, a record version other than TLS 1.2's once the
@@ -479,8 +539,11 @@ pub fn feed(var s: Server, data: Bytes) {
       fail(s, ALERT_RECORD_OVERFLOW, "tls: oversized record received with length ${n}")
       return
     }
-    if s.rin.len() < 5 + n {
+    if s.rin.len() + s.rmore.len() < 5 + n {
       return
+    }
+    if !s.rmore.is_empty() {
+      join(s)
     }
     // the record is opened where it is (no header or body slices); the
     // usual read holds exactly one
@@ -488,6 +551,18 @@ pub fn feed(var s: Server, data: Bytes) {
     s.rin = if 5 + n == buf.len() { b"" } else { buf[5 + n..buf.len()] }
     record(s, buf, n)
   }
+}
+
+/// rin then rmore as one, rmore emptied: the bytes of a cut record are
+/// copied once, when it is whole.
+fn join(var s: Server) {
+  if s.rmore.is_empty() {
+    return
+  }
+  let m = s.rmore
+  s.rmore = ""
+  let r = s.rin
+  s.rin = rt.rs_append_bytes(rt.rs_append_bytes(rt.rs_with_cap(r.len() + m.len()), r, 0, r.len(), 0), m.bytes(), 0, m.len(), 0).bytes()
 }
 
 /// One record: its header at the start of buf, then its n byte body.
@@ -1429,7 +1504,7 @@ fn ee_flight(var s: Server, h: Hello, chosen: Int, hash: Int, hs_secret: Bytes, 
       // QUIC tickets wait for send_ticket (Go's shouldSendSessionTickets)
       s.ticket_psk = psk2
     } else {
-      s.out = tls13.cat2(s.out, tlsrec.seal(s.wk, tlsrec.CT_HANDSHAKE, ticket_msg(s, psk2), 0x0303))
+      put(s, tlsrec.seal(s.wk, tlsrec.CT_HANDSHAKE, ticket_msg(s, psk2), 0x0303))
     }
   }
   if auth {
@@ -1623,7 +1698,7 @@ fn auth_ticket(var s: Server) {
   if s.conf.quic {
     s.ticket_psk = psk2
   } else {
-    s.out = tls13.cat2(s.out, tlsrec.seal(s.wk, tlsrec.CT_HANDSHAKE, ticket_msg(s, psk2), 0x0303))
+    put(s, tlsrec.seal(s.wk, tlsrec.CT_HANDSHAKE, ticket_msg(s, psk2), 0x0303))
   }
 }
 
@@ -1876,7 +1951,7 @@ pub fn chi_supports(h: tlsneg.HelloInfo, certs: List[Bytes], key: Bytes, suites1
 fn dummy_ccs(var s: Server) {
   if !s.ccs_sent && !s.conf.rfc && !s.conf.quic {
     s.ccs_sent = true
-    s.out = tls13.cat2(s.out, b"\x14\x03\x03\x00\x01\x01")
+    put(s, b"\x14\x03\x03\x00\x01\x01")
   }
 }
 
@@ -1930,7 +2005,7 @@ fn finished(var s: Server, msg: Bytes) {
   }
   set_keys(s, false, 3, s.c_ap)
   if !s.conf.ticket.is_empty() {
-    s.out = tls13.cat2(s.out, tlsrec.seal(s.wk, tlsrec.CT_HANDSHAKE, s.conf.ticket, 0x0303))
+    put(s, tlsrec.seal(s.wk, tlsrec.CT_HANDSHAKE, s.conf.ticket, 0x0303))
   }
   // the handshake's secrets are no longer needed
   s.c_hs = b""
@@ -1955,7 +2030,7 @@ fn key_update(var s: Server, msg: Bytes) {
   }
   s.rk = tlsrec.update(s.rk)
   if msg[4] == 1 {
-    s.out = tls13.cat2(s.out, tlsrec.seal(s.wk, tlsrec.CT_HANDSHAKE, tls13.message(HS_KEY_UPDATE, b"\x00"), 0x0303))
+    put(s, tlsrec.seal(s.wk, tlsrec.CT_HANDSHAKE, tls13.message(HS_KEY_UPDATE, b"\x00"), 0x0303))
     s.wk = tlsrec.update(s.wk)
   }
 }
@@ -1971,7 +2046,7 @@ fn fail(var s: Server, alert: Int, msg: Str) {
       return
     }
     // Go's record version: TLS 1.0's until the version is chosen
-    s.out = tls13.cat2(s.out, tlsrec.seal(s.wk, tlsrec.CT_ALERT, asn1.cat([tls13.u8(2), tls13.u8(alert)]), if s.vers { 0x0303 } else { 0x0301 }))
+    put(s, tlsrec.seal(s.wk, tlsrec.CT_ALERT, asn1.cat([tls13.u8(2), tls13.u8(alert)]), if s.vers { 0x0303 } else { 0x0301 }))
   }
 }
 

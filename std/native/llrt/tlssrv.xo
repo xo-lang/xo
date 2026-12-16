@@ -1037,6 +1037,11 @@ fn closed(c: Conn) -> Bool { if c.s12.is_empty() { c.ss[0].closed } else { c.s12
 fn take(var c: Conn) -> Bytes {
   if c.s12.is_empty() {
     // tls13srv.take's body on c.ss[0] in place (see Server.out)
+    if !c.ss[0].outs.is_empty() {
+      let t = c.ss[0].outs
+      c.ss[0].outs = ""
+      return t.bytes()
+    }
     let o = c.ss[0].out
     c.ss[0].out = b""
     return o

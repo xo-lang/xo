@@ -3,6 +3,7 @@
 // (maxUselessRecords, 16; Go 1.26.11 counts KeyUpdates too).
 
 use native/llrt/asn1
+use native/llrt/heapos
 use native/llrt/tls13
 use native/llrt/tlscache
 use native/llrt/tlsech
@@ -32,7 +33,7 @@ fn mem_pair() -> (tls13.Client, Server) {
 
 /// The server's KeyUpdate (not requesting one back), as key_update sends it.
 fn send_key_update(var s: Server) {
-  s.out = tls13.cat2(s.out, tlsrec.seal(s.wk, tlsrec.CT_HANDSHAKE, tls13.message(HS_KEY_UPDATE, b"\x00"), 0x0303))
+  put(s, tlsrec.seal(s.wk, tlsrec.CT_HANDSHAKE, tls13.message(HS_KEY_UPDATE, b"\x00"), 0x0303))
   s.wk = tlsrec.update(s.wk)
 }
 
@@ -427,5 +428,63 @@ test "with ECH the outer hello offers no PSK identity, only the encrypted inner 
     let hello = rec[5..rec.len()]
     // without ECH the PSK is offered in the clear, as the check needs
     expect((ech, has_ext(hello, 41), contains(rec, ticket))) == (ech, !ech, !ech)
+  }
+}
+
+/// The heap allocations so far, counting on (-1: the target keeps no
+/// counts).
+fn allocs() -> Int {
+  let _was = heapos.count_all()
+  let (a, _) = heapos.alloc_counts()
+  a
+}
+
+test "sends between takes are joined once, not recopied with each send (task #2275)" {
+  // out and rin were joined with cat2, which allocates and copies both:
+  // n sends before a take, or a record fed in n pieces, copied the
+  // buffer n times (quadratic) with an allocation each time
+  let n = 200
+  let data = b"x".repeat(64)
+  var (_c, s) = mem_pair()
+  // the usual write: a take after each send joins nothing
+  let a0 = allocs()
+  for _ in 0..n {
+    send(s, data)
+    let _o = take(s)
+  }
+  let a1 = allocs()
+  for _ in 0..n {
+    send(s, data)
+  }
+  let a2 = allocs()
+  let all = take(s)
+  expect(all.len()) == n * (data.len() + 5 + 17)
+  let base = a1 - a0
+  let many = a2 - a1
+  if a0 >= 0 && many - base > n / 4 {
+    fault("${n} sends before a take took ${many - base} allocations more than ${n} sends each taken (over ${n / 4}): out recopied on every send")
+  }
+}
+
+test "a record fed in pieces is joined once, not recopied with each piece (task #2275)" {
+  var (c, s) = mem_pair()
+  // one 4000 byte record fed in 250 pieces of 16 bytes
+  tls13.send(c, b"y".repeat(4000))
+  let rec = tls13.take(c)
+  var pieces: List[Bytes] = []
+  var i = 0
+  while i < rec.len() {
+    let j = if i + 16 < rec.len() { i + 16 } else { rec.len() }
+    pieces.push(rec[i..j])
+    i = j
+  }
+  let f0 = allocs()
+  for p in pieces {
+    feed(s, p)
+  }
+  let fed = allocs() - f0
+  expect(recv(s)) == b"y".repeat(4000)
+  if f0 >= 0 && fed > pieces.len() / 4 + 8 {
+    fault("a record fed in ${pieces.len()} pieces took ${fed} allocations (over ${pieces.len() / 4 + 8}): rin recopied on every piece")
   }
 }
