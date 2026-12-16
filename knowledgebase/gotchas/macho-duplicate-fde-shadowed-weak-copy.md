@@ -28,3 +28,15 @@ code is at the address, and fails the link when two FDEs with different
 rules both come from other objects. `unwind_info` gives every compact
 entry of one address the code owner's entry. Tests:
 compiler/macho/fde_dup_test.xo.
+
+## Follow-up: FDEs of dead code (Observed 2026-12-16, task #2302)
+
+Symptom: std's facts build (`xo dev stdobj`, conc=0) failed at 01008574a1
+with "two FDEs with different rules for the function at 2140 (no symbol at
+or below it)", and the darwin gate step with it. Cause: dead code removal
+drops an FDE only when its pc begin names a function's own symbol
+(strip.xo `eh_live`); one that points into an atom stays, and when the
+atom is dead its pc is the offset alone, an address no code is at. A std
+edit moved two such FDEs, with different rules, onto one offset. Fix:
+`fde_offsets` skips the check when no code is at the address (no unwind
+can use either FDE).

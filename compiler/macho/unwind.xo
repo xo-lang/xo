@@ -102,7 +102,12 @@ fn (var l: Linker) fde_offsets() -> Map[Int, Int] {
             let own = l.code_owner(pc)
             let fo = l.chunk_owner(l.s_eh, first)
             let no = l.chunk_owner(l.s_eh, off)
-            if no == own && fo != own {
+            if own < 0 {
+              // no code at pc: dead functions' FDEs whose pc begin
+              // pointed into their atom, not at its symbol (strip.xo
+              // eh_live keeps those), the offset alone; no unwind uses
+              // either (task #2302)
+            } else if no == own && fo != own {
               out.put(pc, off)
             } else if fo != own {
               l.fail("two FDEs with different rules for the function at ${pc}${l.names_at(pc)} (__eh_frame offsets ${first} and ${off}), neither from the object of its code (task #2145)")

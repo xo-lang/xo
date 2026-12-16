@@ -106,3 +106,15 @@ test "two FDEs with different rules, neither from the object of the code, fail t
   expect(l.err.contains("two FDEs with different rules")) == true
   expect(l.err.contains("task #2145")) == true
 }
+
+test "two FDEs with different rules at an address no code is at: dead functions' FDEs, not a failure (task #2302)" {
+  // an FDE whose pc begin points into a function's atom, not at its
+  // symbol, stays when dead code removal drops the atom (strip.xo
+  // eh_live), its pc the offset into the dead atom alone: two of them
+  // with one offset (2140, std's facts build at 1d9fea4956) named no
+  // code, so no unwind can use either
+  var l = fd_linker(2140, 16, 32, 0x2040, 48)
+  let m = l.fde_offsets()
+  expect(l.err) == ""
+  expect(m.get(0x2040)) == Some(60)
+}
