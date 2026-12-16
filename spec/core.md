@@ -1416,7 +1416,7 @@ as one `var` per name would be.
 
 - `xo check` succeeds with warnings and reports, for each hole, the expected
   type, the effects in scope, and in scope values or functions that fit
-  (diagnostic `XO0900`, see section 10).
+  (diagnostic `XO0900`, see toolchain 10.6).
 - `xo build` rejects programs with holes. `xo run --holes` and `xo test --holes`
   allow them and fault if a hole is evaluated (`evaluated a hole \`???\``),
   on every backend.
@@ -1709,7 +1709,7 @@ deny example.com/notes/store -> example.com/notes/api/...
   `XO1301` on its line. `xo mod tidy` and `xo get` keep `deny` lines.
 - `xo test` checks first, so a broken rule fails the tests too.
   `xo query imports <package>` and `xo query deps <package>` list the
-  `use` lines (10.3).
+  `use` lines (toolchain 10.3).
 
 `gc` lines tune the garbage collector of a program whose main
 module this is; they are ignored in imported modules:
@@ -1793,7 +1793,7 @@ its content hash.
   arguments use), imports by path rather than by local name, and the
   definitions of the same module it references replaced by their hashes
   (mutually recursive ones hashed together). `hash` covers that closure,
-  `own` the definition alone. `xo query hash <name>` prints them (10.3);
+  `own` the definition alone. `xo query hash <name>` prints them (toolchain 10.3);
   `xo publish` lists every definition, exported or not, whose hash
   differs from the previous release (`changed`, or `changed_via` when
   only a definition it uses changed), next to the API comparison. The
@@ -1816,7 +1816,7 @@ Go's standard library), run the Go code as a separate program (the `proc`
 capability's commands, std.md 3.8) or as a service called over the network
 (std/http), or reach a C library with `use c` (4.5). The codes XO1101 to
 XO1103, XO1106 and XO1107 belonged to `use go` and are no longer reported
-(section 10 keeps their rows).
+(toolchain 10.6 keeps their rows).
 
 ### 4.5 C headers
 
@@ -1830,7 +1830,7 @@ FailSource  = "errno" | "last_error" | "result" .
 ```
 
 A `CClause` may start a line of its own after the `use c` line; the
-clauses come in any order. Native builds (the default backend, 10.1) call
+clauses come in any order. Native builds (the default backend, toolchain 10.1) call
 C through bindings generated from a header:
 
 ```
@@ -2481,7 +2481,7 @@ fn (m: Mutex[T]) with[R, E, fx: Effects](f: fn(var T) -> R ! E uses fx) -> R ! E
 
 ### 5.5 Memory management
 
-Native builds (the default, 10.1 Backends) reference count their memory:
+Native builds (the default, toolchain 10.1 Backends) reference count their memory:
 a value is freed when its last reference goes, with no collector and
 no pauses. Values cannot form cycles, since Xo has no mutable references; a
 cycle can form only through a shared handle (a `Mutex`, an `Atomic`, or a
@@ -2744,7 +2744,7 @@ let tools = os.proc.only(["git"])
 `Net.only`, `Env.only`, and `Proc.only` (std.md 3.2, 3.5, 3.7)
 narrow the network to hosts, the environment to variables, and
 processes to commands; a denied operation fails before any effect.
-`xo audit` (10.1) lists the attenuations whose arguments are constants
+`xo audit` (toolchain 10.1) lists the attenuations whose arguments are constants
 and whether each capability passed into a dependency is attenuated.
 
 A program narrows what code may do by building an `Os` with a literal.
@@ -2779,7 +2779,7 @@ logs or sends is unchanged by what its program installs. The same rule
 covers what std already did implicitly: under `net.dial` and
 `net.listen`, TLS checks certificate expiry against the wall clock and
 the HTTP server writes its `Date` header from it, without `uses clock`.
-`xo audit` (10.1) lists every install site with the effects it charges.
+`xo audit` (toolchain 10.1) lists every install site with the effects it charges.
 
 ### 6.4 Tests and fakes
 
@@ -3063,7 +3063,7 @@ deterministic scheduler when given `--seed=N` or `--explore=N`, or when a test
 pins its seed (`test "x" seed N`): each test runs with its own seed, else
 `--seed`'s, else 1, and `--explore=N` runs a test without its own seed under
 seeds 1 to N until one fails, reporting how to reproduce and pin it. Other native tests run on the thread pool; `xo run --record` records
-natively on linux and darwin (11.3).
+natively on linux and darwin (toolchain 11.3).
 The rest of core 7 means the same on every backend.
 
 The pool's size, as Go's GOMAXPROCS: a native program
@@ -3179,7 +3179,7 @@ failed `Int32(x)` conversion, evaluated hole, explicit `fault("msg")`.
 
 - A fault terminates the current task. Its scope treats it like a failed child
   and cancels siblings. A fault reaching `main` exits the process with status
-  70 and writes a crash bundle (section 11.2).
+  70 and writes a crash bundle (toolchain 11.2).
 - `task.isolate(f) -> T ! Isolated[E]` runs `f` in a child scope and converts a
   fault into a value. `std/http` isolates every request and returns 500.
 - Every fault message includes the evaluated values:
@@ -3247,8 +3247,8 @@ marked `requires(debug)` or `ensures(debug)`.
   | flag | values | debug | release |
   |---|---|---|---|
   | `--debug-contracts` | on, off | on | off |
-  | `--dbg` | on, off | on | off (`dbg(x)` is `x`, 11.4) |
-  | `--error-args` | on, off | on | on (11.1) |
+  | `--dbg` | on, off | on | off (`dbg(x)` is `x`, toolchain 11.4) |
+  | `--error-args` | on, off | on | on (toolchain 11.1) |
   | `--debug-info` | on, off, split | on | off |
   | `--profile-support` | on, off | on | off (XO_PROF) |
   | `--trace-support` | on, off | on | off (XO_TRACE) |
