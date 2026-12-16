@@ -21,6 +21,7 @@ use native/llrt/process
 use native/llrt/prof
 use native/llrt/raw
 use native/llrt/stdio
+use native/llrt/sysio
 use native/llrt/tasks
 use native/llrt/tracerec
 use native/llrt/unwind
@@ -131,8 +132,16 @@ pub fn write() {
   }
   b.write("end of xo dump\n")
   let text = b.freeze()
-  stdio.eprint_real(text)
-  write_file(text)
+  let path = dump_file_path()
+  // `xo dump` prints the dump file to stdout and creates <path>.quiet
+  // before it sends SIGQUIT (compiler/cli/servers/dump.xo): a combined
+  // capture would otherwise hold the dump twice, here on the program's
+  // stderr and there on stdout (task #2300). A direct SIGQUIT or xo
+  // test's timeout dump has no marker and writes stderr as before.
+  if !file_exists("${path}.quiet") {
+    stdio.eprint_real(text)
+  }
+  write_file(path, text)
   heapblk.release(rec)
   // XO_HEAPSTATS=maps (decision 0763): a running program's mappings,
   // after the dump's own end line
@@ -418,7 +427,7 @@ fn unlink(path: Str) {
 /// xo-dump-<pid>.txt, as the Go backend's (std/rt DumpPath): a file there
 /// from an earlier dump is removed first, then the new one is created
 /// with prof.xo's rules (O_EXCL, O_NOFOLLOW, mode 0600).
-fn write_file(text: Str) {
+fn dump_file_path() -> Str {
   var dir = env1("XO_DUMP_DIR")
   if dir.is_empty() {
     dir = env1("TMPDIR")
@@ -433,9 +442,18 @@ fn write_file(text: Str) {
   if dir.is_empty() {
     dir = "/tmp"
   }
-  let path = "${dir.trim_suffix("/")}/xo-dump-${pid()}.txt"
+  "${dir.trim_suffix("/")}/xo-dump-${pid()}.txt"
+}
+
+fn write_file(path: Str, text: Str) {
   unlink(path)
   let _ok = prof.write_file(path, text.bytes())
+}
+
+/// Whether path exists (lstat: a symbolic link is itself). The quiet
+/// request `xo dump` makes beside the dump file (task #2300).
+fn file_exists(path: Str) -> Bool {
+  sysio.fs_exists(path, false)
 }
 
 fn env1(name: Str) -> Str {

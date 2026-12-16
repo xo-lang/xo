@@ -307,6 +307,14 @@ pub fn fs_write(op: Str, data: Bytes, x: Str) -> Int {
   0
 }
 
+/// Whether something exists at op (stat succeeds, following follow):
+/// without the error status fs_stat records, for runtime code that asks
+/// on a thread another operation may be observing (dump.xo's quiet
+/// request, task #2300).
+pub fn fs_exists(op: Str, follow: Bool) -> Bool {
+  stat(layer(), op, follow).1 == 0
+}
+
 /// os.Stat(op) (os.Lstat unless follow): the facts, an error naming the
 /// Xo path x.
 pub fn fs_stat(op: Str, follow: Bool, x: Str) -> Info {

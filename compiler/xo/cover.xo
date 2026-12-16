@@ -17,7 +17,6 @@ use github.com/xo-lang/xo/compiler/parser
 use github.com/xo-lang/xo/compiler/check
 use github.com/xo-lang/xo/compiler/cli/cmdhelp
 
-
 /// One block of a `mode: set` (or count) profile: its span, statements and count.
 struct CovBlock {
   l0: Int
@@ -388,13 +387,17 @@ fn cover_html(files: List[CovFile], mode: Str, title: Str) -> Str {
   sb.freeze()
 }
 
-/// `xo cover --func=PROFILE|--html=PROFILE [--dir=DIR] [-o FILE]` (main.xo):
-/// its exit status. --func prints to stdout (or -o FILE); --html writes
-/// -o FILE (default PROFILE's name with .html).
+/// `xo cover --func=PROFILE|--html=PROFILE [DIR | --dir=DIR] [-o FILE]`
+/// (main.xo): its exit status. --func prints to stdout (or -o FILE);
+/// --html writes -o FILE (default PROFILE's name with .html). DIR is the
+/// module root the profile's relative paths are read under; it may be
+/// given positionally, as other xo commands take a directory, or as
+/// --dir=DIR, once (task #2300).
 fn cover_cmd(os: Os, args: List[Str]) -> Int uses (env, fs, stdio) {
   var func_p = ""
   var html_p = ""
   var dir = "."
+  var dir_given = false
   var out = ""
   var i = 0
   while i < args.len() {
@@ -404,7 +407,12 @@ fn cover_cmd(os: Os, args: List[Str]) -> Int uses (env, fs, stdio) {
     } else if a.starts_with("--html=") {
       html_p = a.trim_prefix("--html=")
     } else if a.starts_with("--dir=") {
+      if dir_given {
+        os.stdio.eprint("xo cover: give the directory once\n${cmdhelp.usage("cover")}")
+        return 2
+      }
       dir = a.trim_prefix("--dir=")
+      dir_given = true
     } else if a.starts_with("-o=") {
       out = a.trim_prefix("-o=")
     } else if a == "-o" && i + 1 < args.len() {
@@ -413,6 +421,13 @@ fn cover_cmd(os: Os, args: List[Str]) -> Int uses (env, fs, stdio) {
     } else if a == "-h" || a == "--help" {
       os.stdio.print(cmdhelp.usage("cover"))
       return 0
+    } else if !a.starts_with("-") {
+      if dir_given {
+        os.stdio.eprint("xo cover: give the directory once\n${cmdhelp.usage("cover")}")
+        return 2
+      }
+      dir = a
+      dir_given = true
     } else {
       os.stdio.eprint("xo cover: unexpected argument ${a}\n${cmdhelp.usage("cover")}")
       return 2

@@ -1,5 +1,5 @@
-usage: xo cover --func=PROFILE [--dir=DIR] [-o FILE]
-       xo cover --html=PROFILE [--dir=DIR] [-o FILE]
+usage: xo cover --func=PROFILE [DIR | --dir=DIR] [-o FILE]
+       xo cover --html=PROFILE [DIR | --dir=DIR] [-o FILE]
 
 Read a coverage profile that xo build or xo test wrote with --cover=block
 (Go's mode: set) or --cover=func (mode: func; decision 0790) and show it,
@@ -15,5 +15,5 @@ and function's percentage. A func profile marks whole functions.
 
 The profile names the program's files relative to its module root and
 std's under std/: run xo cover in the module root it was made in, or give
-that root with --dir=DIR. A file the profile names that is not there is
-XO1533.
+that root as a positional DIR or with --dir=DIR (not both). A file the
+profile names that is not there is XO1533.

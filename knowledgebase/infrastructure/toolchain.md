@@ -1448,8 +1448,9 @@ compiler/xo/cover.xo) show a block or func profile: a table of functions
 (`FILE:LINE: NAME PERCENT`, a total line) or one self-contained page (-o,
 default PROFILE's name with .html). A block belongs to the function whose
 lines hold its first line; a line is covered when a block that ran spans
-it and no block that did not run does. Program files are read under
-`--dir` (default `.`), std's from the std in use; a missing one is XO1533.
+it and no block that did not run does. Program files are read under the
+directory given positionally or with --dir=DIR (default `.`, not both),
+std's from the std in use; a missing one is XO1533.
 `go tool cover` reads none of this on its own: -func parses .xo as Go,
 -html works only with a go.mod in the directory (ADR 0808). Tests:
 cmd/xo coverui_test.go (goldens in testdata/cover).

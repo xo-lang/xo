@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -171,15 +172,39 @@ func testDump(t *testing.T, backend string, env []string, want string) {
 	if !dumpHeader.MatchString(got) || !strings.HasSuffix(got, want) || len(dumpHeader.FindString(got))+len(want) != len(got) {
 		t.Fatalf("dump:\n%s\nwant (after the header):\n%s", got, want)
 	}
-	// the program printed the same dump on its standard error and goes on
-	if !strings.Contains(stderr.String(), want) {
-		t.Errorf("stderr lacks the dump:\n%s", stderr.String())
+	// `xo dump` asks for a quiet dump (a .quiet request beside the file):
+	// the program does not also print it on stderr, so a combined
+	// capture of both streams holds one copy (task #2300)
+	if stderr.String() != "" {
+		t.Errorf("the program printed to stderr during xo dump:\n%s", stderr.String())
 	}
 	if cmd.ProcessState != nil {
 		t.Errorf("the program exited after the dump")
 	}
 	if _, err := os.Stat(dumpPath(t, cmd.Process.Pid)); err == nil {
 		t.Errorf("xo dump left %s behind", dumpPath(t, cmd.Process.Pid))
+	}
+	// a direct SIGQUIT (not xo dump) still writes the tree to standard
+	// error and the file
+	if err := cmd.Process.Signal(syscall.Signal(3)); err != nil { // SIGQUIT on Linux and macOS (TestDump skips Windows)
+		t.Fatalf("SIGQUIT: %v", err)
+	}
+	for i := 0; i < 50; i++ {
+		if _, err := os.Stat(dumpPath(t, cmd.Process.Pid)); err == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !strings.Contains(stderr.String(), want) {
+		t.Errorf("a direct SIGQUIT did not write the dump to stderr:\n%s", stderr.String())
+	}
+	if _, err := os.Stat(dumpPath(t, cmd.Process.Pid)); err != nil {
+		t.Errorf("a direct SIGQUIT did not write %s: %v", dumpPath(t, cmd.Process.Pid), err)
+	} else if err := os.Remove(dumpPath(t, cmd.Process.Pid)); err != nil {
+		t.Error(err)
+	}
+	if cmd.ProcessState != nil {
+		t.Errorf("the program exited after a direct SIGQUIT")
 	}
 }
 

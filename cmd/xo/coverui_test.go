@@ -84,6 +84,46 @@ func TestCoverUI(t *testing.T) {
 	}
 }
 
+// TestCoverPositionalDir (task #2300): xo cover takes the module root as
+// a positional DIR as other xo commands take a directory, the same as
+// --dir=DIR; giving the directory both ways (or twice) is a usage error.
+func TestCoverPositionalDir(t *testing.T) {
+	src, _ := filepath.Abs(filepath.Join("testdata", "cover"))
+	prof := filepath.Join(src, "block.cov")
+	var want, got, errb bytes.Buffer
+	if code := run(t, []string{"cover", "--func=" + prof, "--dir=" + src}, &want, &errb); code != 0 {
+		t.Fatalf("--dir: exit %d\n%s", code, errb.String())
+	}
+	errb.Reset()
+	if code := run(t, []string{"cover", "--func=" + prof, src}, &got, &errb); code != 0 {
+		t.Fatalf("positional DIR: exit %d\n%s", code, errb.String())
+	}
+	if got.String() != want.String() {
+		t.Errorf("positional DIR output differs from --dir:\ngot:\n%s\nwant:\n%s", got.String(), want.String())
+	}
+	// the directory may come before the flags, and --html takes it too
+	html := filepath.Join(t.TempDir(), "p.html")
+	var out bytes.Buffer
+	errb.Reset()
+	if code := run(t, []string{"cover", src, "--html=" + filepath.Join(src, "func.cov"), "-o", html}, &out, &errb); code != 0 {
+		t.Fatalf("--html with positional DIR: exit %d\n%s", code, errb.String())
+	}
+	if b, err := os.ReadFile(html); err != nil || len(b) == 0 {
+		t.Errorf("--html with positional DIR wrote no page: %v", err)
+	}
+	for _, args := range [][]string{
+		{"cover", "--func=" + prof, "--dir=" + src, src},
+		{"cover", "--func=" + prof, src, src},
+		{"cover", "--func=" + prof, "--dir=" + src, "--dir=" + src},
+	} {
+		errb.Reset()
+		out.Reset()
+		if code := run(t, args, &out, &errb); code != 2 || !strings.Contains(errb.String(), "give the directory once") {
+			t.Errorf("%v: exit %d, want 2 with 'give the directory once':\n%s", args, code, errb.String())
+		}
+	}
+}
+
 func TestCoverUIMissingFile(t *testing.T) {
 	src, _ := filepath.Abs(filepath.Join("testdata", "cover"))
 	html := filepath.Join(t.TempDir(), "c.html")
