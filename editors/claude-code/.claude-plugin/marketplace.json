@@ -1,0 +1,16 @@
+{
+  "name": "xo-lang",
+  "owner": {
+    "name": "xo-lang"
+  },
+  "metadata": {
+    "description": "Claude Code plugins for the Xo language, from the Xo repository."
+  },
+  "plugins": [
+    {
+      "name": "xo-lsp",
+      "source": "./xo-lsp",
+      "description": "Code intelligence for Xo (.xo files) through `xo lsp`."
+    }
+  ]
+}

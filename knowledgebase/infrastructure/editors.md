@@ -2,6 +2,22 @@
 
 Last verified: 2026-10-13 (xo 0.9.0; VS Code 1.141.0, Node 22.22.1, vscode-tmgrammar-test 0.1.3, vscode-languageclient 9.0.1)
 
+## Claude Code plugin (editors/claude-code)
+
+editors/claude-code is a Claude Code plugin marketplace (`xo-lang`)
+with one plugin, `xo-lsp`, which registers `xo lsp` for `.xo` files
+(`lspServers` in `xo-lsp/.lsp.json`). Claude Code then reports Xo's
+diagnostics after each edit and answers its `LSP` tool (definition,
+references, hover types, symbols) from `xo lsp`. The launcher
+`xo-lsp/launch/xo-lsp` picks the xo as the VS Code extension does:
+`$XO_LSP_XO`, the project's `bin/xo`, its `.tools/bin/xo`, then PATH.
+Install and checks are in editors/claude-code/README.md;
+`python3 editors/claude-code/smoke.py` tests the launcher and server
+over stdio. Needs Claude Code 2.1.283 or later.
+
+Last verified: 2026-12-16 (Claude Code 2.1.348; `claude plugin
+validate` passes for the marketplace and the plugin).
+
 ## VS Code extension (xo-lang/vscode)
 
 Since decision 0516 (owner, 2026-11-05) the extension is its own

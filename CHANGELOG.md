@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Added (editors, task #2311): a Claude Code plugin, `xo-lsp` in editors/claude-code (a local plugin marketplace), registers `xo lsp` for `.xo` files, so Claude Code reports Xo diagnostics after each edit and answers definition, references, hover and symbols from it. Install: `claude plugin marketplace add ./editors/claude-code`, then `claude plugin install xo-lsp@xo-lang`; editors/claude-code/README.md.
 - Fixed (runtime, task #2302): a fault raised by main's body while its fiber ran on a worker and the root thread was in the scheduler loop (after a task join, with deferred wakes off or the test virtual clock) was re-raised on the root thread's stack against main's context with main's boundary on another stack, so it escaped `task.isolate` and ended the program with `fault: fault at ?` (found as TestStdCorpora llvm/taskfuzz failing). The root loop now runs with a context of its own.
 - Faster (std/tls, task #2275): a TLS 1.3 server no longer recopies its pending output with each send before it is written, or a record that arrives in pieces with each piece: each is copied once (200 sends before a write made 199 extra allocations).
 - Faster (std/tls, task #2305): a TLS 1.3 client no longer recopies its pending output with each send before it is read, or a record that arrives in pieces with each piece: each is copied once (200 sends before a read made 199 extra allocations).

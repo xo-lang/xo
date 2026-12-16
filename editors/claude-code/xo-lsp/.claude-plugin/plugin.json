@@ -1,0 +1,13 @@
+{
+  "name": "xo-lsp",
+  "displayName": "Xo language server",
+  "version": "0.1.0",
+  "description": "Code intelligence for Xo (.xo files) through `xo lsp`: diagnostics after each edit, definition, references, hover types and symbols.",
+  "author": {
+    "name": "xo-lang"
+  },
+  "homepage": "https://xolang.dev",
+  "repository": "https://github.com/xo-lang/xo",
+  "license": "MIT",
+  "keywords": ["xo", "lsp", "language-server"]
+}

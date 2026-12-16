@@ -1,0 +1,9 @@
+{
+  "xo": {
+    "command": "${CLAUDE_PLUGIN_ROOT}/launch/xo-lsp",
+    "extensionToLanguage": {
+      ".xo": "xo"
+    },
+    "startupTimeout": 30000
+  }
+}

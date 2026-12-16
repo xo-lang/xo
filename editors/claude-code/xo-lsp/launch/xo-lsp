@@ -1,0 +1,17 @@
+#!/bin/sh
+# Starts `xo lsp` for Claude Code (editors/claude-code/README.md). The xo
+# is the first of: $XO_LSP_XO, the project's bin/xo (an Xo checkout),
+# the project's .tools/bin/xo, then xo on PATH, the order the VS Code
+# extension uses. stdout is the LSP stream: nothing else may write to it,
+# so the only message goes to stderr.
+p=${CLAUDE_PROJECT_DIR:-$PWD}
+for x in "${XO_LSP_XO:-}" "$p/bin/xo" "$p/.tools/bin/xo"; do
+	if [ -n "$x" ] && [ -x "$x" ]; then
+		exec "$x" lsp
+	fi
+done
+if command -v xo >/dev/null 2>&1; then
+	exec xo lsp
+fi
+echo "xo-lsp: no xo found (XO_LSP_XO, $p/bin/xo, $p/.tools/bin/xo, or xo on PATH)" >&2
+exit 127
