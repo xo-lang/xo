@@ -73,6 +73,13 @@ fn (c: TlsCert) with_ocsp_staple(staple: Bytes) -> TlsCert
 /// asks, in TLS 1.3's Certificate and TLS 1.2's ServerHello; a client
 /// reads them as ConnState.signed_certificate_timestamps.
 fn (c: TlsCert) with_signed_certificate_timestamps(scts: List[Bytes]) -> TlsCert
+/// The certificate's parsed leaf (Go's Certificate.Leaf, which
+/// X509KeyPair fills since Go 1.23): cert refuses a leaf that does not
+/// parse, so None only for a TlsCert with no chain.
+fn (c: TlsCert) leaf() -> x509.Certificate?
+/// The certificate chain, parsed, leaf first (Go's Certificate.Certificate
+/// as parsed certificates).
+fn (c: TlsCert) chain() -> List[x509.Certificate]
 
 /// What a TLS server asks of a client's certificate (Go's
 /// tls.ClientAuthType, in Go's order and meaning; decision 0433).
@@ -293,6 +300,9 @@ struct ConnState {
   ocsp_response: Bytes = b""
   tls_unique: Bytes = b""
   ech_accepted: Bool = false
+  /// whether a HelloRetryRequest was sent (a server) or received (a
+  /// client) (Go's ConnectionState.HelloRetryRequest, Go 1.24)
+  hello_retry_request: Bool = false
 }
 
 /// The connection's ConnState; without TLS (FakeNet) a TLS 1.3 state
@@ -458,6 +468,10 @@ struct ClientHelloInfo {
   supported_protos: List[Str]
   supported_versions: List[Int]
   extensions: List[Int]
+  /// whether this ClientHello answered a HelloRetryRequest (Go's
+  /// ClientHelloInfo.HelloRetryRequest, Go 1.24): true in get_certificate
+  /// after a retry; false for get_config_for_client, which sees the first
+  hello_retry_request: Bool = false
   local_addr: Str
   remote_addr: Str
 }

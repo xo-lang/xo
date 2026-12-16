@@ -20,6 +20,9 @@ pub struct HelloInfo {
   pub protos: List[Str]
   pub versions: List[Int]
   pub exts: List[Int]
+  /// whether this ClientHello answered a HelloRetryRequest (Go's
+  /// ClientHelloInfo.HelloRetryRequest: true for GetCertificate's second hello)
+  pub hrr: Bool = false
 }
 
 pub struct Negotiated {

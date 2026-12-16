@@ -653,6 +653,64 @@ test "the key exchange is the curve the server prefers, as Go's crypto/tls (task
   expect(bad.join("\n")) == ""
 }
 
+/// go: TestX509KeyPairPopulateCertificate (GODEBUG unset: X509KeyPair fills Leaf)
+test "TlsCert.leaf and chain: the parsed certificate X509KeyPair fills as Go's Certificate.Leaf (task #2350)" uses (clock, rand) {
+  let (cp, kp) = x509.self_signed(os.rand, ["localhost"], os.clock.now()).or_fault("cert")
+  let c = cert(cp, kp).or_fault("pair")
+  let want = x509.parse_pem(cp).or_fault("parse")
+  expect(c.leaf().map(fn(l) { l.raw })) == Some(want[0].raw)
+  expect(c.leaf().map(fn(l) { l.dns_names })) == Some(["localhost"])
+  expect(c.chain().map(fn(l) { l.raw })) == want.map(fn(l) { l.raw })
+}
+
+/// go: TestHandshakeServerHelloRetryRequest (ConnectionState.HelloRetryRequest and ClientHelloInfo.HelloRetryRequest true)
+/// go: TestHandshakeServerKeySharePreference (both false for a hello whose key share the server takes)
+/// go: TestCurvePreferences (expectHRR: the server's and the client's ConnectionState.HelloRetryRequest)
+test "ConnState and ClientHelloInfo say whether a HelloRetryRequest ran, as Go 1.24's HelloRetryRequest fields (task #2350)" uses (net, clock, rand) {
+  let (cp, kp) = x509.self_signed(os.rand, ["localhost"], os.clock.now()).or_fault("cert")
+  let crt = cert(cp, kp).or_fault("pair")
+  let rts = roots(cp).or_fault("roots")
+  var got: List[Str] = []
+  // (the server's curves, the client's): the client's first curve is its key share, so a server without it retries
+  for (srv, cli) in [([CURVE_P256], [X25519, CURVE_P256]), ([X25519], [X25519])] {
+    let chi = Mutex[Str].new("not called")
+    let gcf = fn(h: ClientHelloInfo) -> TlsCert? ! Str uses sync {
+      chi.with(fn(var held: Str) -> () { held = "${h.hello_retry_request}" })
+      Some(crt)
+    }
+    let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: [], get_certificate: Some(gcf), curve_preferences: srv}).or_fault("listen")
+    let ss = Mutex[Str].new("")
+    var cs = ""
+    scope s {
+      s.spawn(fn() uses net, sync {
+        match l.accept() {
+          Ok(c) => {
+            c.handshake().ignore_err("the client reports it")
+            let st = c.state()
+            ss.with(fn(var held: Str) -> () { held = "${st.hello_retry_request}" })
+            c.close()
+          }
+          Err(_) => {}
+        }
+      })
+      cs = match dial(os.net, l.addr(), server_name: "localhost", roots: Some(rts), curve_preferences: cli) {
+        Ok(c) => {
+          let r = match c.handshake() {
+            Ok(_) => "${curve_name(c.state().curve_id)} client ${c.state().hello_retry_request}"
+            Err(e) => "err ${e}"
+          }
+          c.close()
+          r
+        }
+        Err(e) => "dial ${e}"
+      }
+    }
+    l.close()
+    got.push("${cs} server ${ss.with(fn(h: Str) -> Str { h })} get_certificate ${chi.with(fn(h: Str) -> Str { h })}")
+  }
+  expect(got) == ["CurveP256 client true server true get_certificate true", "X25519 client false server false get_certificate false"]
+}
+
 test "the server picks the certificate by SNI as Go's GetCertificate (task #1636)" uses (net, clock, rand) {
   let (locp, lock) = x509.self_signed(os.rand, ["localhost"], os.clock.now()).or_fault("cert")
   let (altp, altk) = x509.self_signed(os.rand, ["alt.example"], os.clock.now()).or_fault("cert")

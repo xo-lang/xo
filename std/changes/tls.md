@@ -1,5 +1,16 @@
 # std/tls changes
 
+## 2026-12-16: feature: TlsCert.leaf and chain; hello_retry_request on ConnState and ClientHelloInfo (task #2350)
+
+- Kind: feature
+- Commit: this push
+- Found by: the field-level std audit (owner decision 931, task #2343): tls.Certificate.Leaf, tls.ConnectionState.HelloRetryRequest and tls.ClientHelloInfo.HelloRetryRequest were gaps
+- Go reference: go1.26.11 crypto/tls tls.go X509KeyPair (Leaf since Go 1.23), conn.go connectionStateLocked (didHRR), handshake_server.go clientHelloInfo, handshake_server_tls13.go and handshake_client_tls13.go (didHRR = true)
+- Change: `TlsCert.leaf()` and `chain()` parse the handle's chain; `ConnState.hello_retry_request` is the engine's existing HRR flag (client and server); `ClientHelloInfo.hello_retry_request` is true for get_certificate after a retry (Go calls GetCertificate after the retry), false for get_config_for_client and the ECH key hook, which see the first hello as Go's
+- Test: tls_test.xo "TlsCert.leaf and chain: ..." (Go's TestX509KeyPairPopulateCertificate) and "ConnState and ClientHelloInfo say whether a HelloRetryRequest ran, ..." (Go's TestHandshakeServerHelloRetryRequest, TestHandshakeServerKeySharePreference, TestCurvePreferences' expectHRR)
+- Timing: none (a field copied; leaf and chain parse on request)
+- Shipped in: not yet released
+
 ## 2026-12-15: perf: a TLS 1.3 client's output and a record cut across reads are no longer recopied with each piece (task #2305)
 
 - Kind: perf

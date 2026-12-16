@@ -576,7 +576,7 @@ fn (t: TlsConn) state() -> tls.ConnState {
 /// The ConnState of what n negotiated; during the handshake (complete
 /// false: VerifyConnection's) without tls_unique.
 fn state_of(n: tlsneg.Negotiated, complete: Bool) -> tls.ConnState {
-  tls.ConnState{ocsp_response: n.ocsp, signed_certificate_timestamps: n.scts, version: n.vers, handshake_complete: complete, did_resume: n.resumed, cipher_suite: n.suite, curve_id: n.group, negotiated_protocol: n.alpn, server_name: n.server_name, peer_certificates: parse_ders(n.peer), verified_chains: n.verified.map(parse_ders), tls_unique: if complete { unique_of(n) } else { b"" }, ech_accepted: n.ech_accepted}
+  tls.ConnState{hello_retry_request: n.hrr, ocsp_response: n.ocsp, signed_certificate_timestamps: n.scts, version: n.vers, handshake_complete: complete, did_resume: n.resumed, cipher_suite: n.suite, curve_id: n.group, negotiated_protocol: n.alpn, server_name: n.server_name, peer_certificates: parse_ders(n.peer), verified_chains: n.verified.map(parse_ders), tls_unique: if complete { unique_of(n) } else { b"" }, ech_accepted: n.ech_accepted}
 }
 
 /// Go's ConnectionState.TLSUnique: TLS 1.2's first Finished, unless a
@@ -897,7 +897,7 @@ fn chi_of(h: tlsneg.HelloInfo, c: ServerConn) -> tls.ClientHelloInfo { chi_at(h,
 
 /// chi_of with the addresses given (QUIC's are the transport's: none).
 fn chi_at(h: tlsneg.HelloInfo, local: Str, remote: Str) -> tls.ClientHelloInfo {
-  tls.ClientHelloInfo{cipher_suites: h.suites, server_name: h.server_name, supported_curves: h.curves, supported_points: h.points, signature_schemes: h.schemes, supported_protos: h.protos, supported_versions: h.versions, extensions: h.exts, local_addr: local, remote_addr: remote}
+  tls.ClientHelloInfo{cipher_suites: h.suites, server_name: h.server_name, supported_curves: h.curves, supported_points: h.points, signature_schemes: h.schemes, supported_protos: h.protos, supported_versions: h.versions, extensions: h.exts, hello_retry_request: h.hrr, local_addr: local, remote_addr: remote}
 }
 
 /// ServerConfig's get_certificate as the engine's hook (decision 0644 T5).
@@ -920,6 +920,15 @@ fn server_get_cert_at(cfg: tls.ServerConfig, local: Str, remote: Str) -> (fn(tls
 fn (c: TlsCert) with_ocsp_staple(staple: Bytes) -> TlsCert { TlsCert{c: c.c with {ocsp: staple}} }
 
 fn (c: TlsCert) with_signed_certificate_timestamps(scts: List[Bytes]) -> TlsCert { TlsCert{c: c.c with {scts: scts}} }
+
+fn (c: TlsCert) leaf() -> x509.Certificate? {
+  if c.c.certs.is_empty() {
+    return None
+  }
+  x509.parse(c.c.certs[0]).ok()
+}
+
+fn (c: TlsCert) chain() -> List[x509.Certificate] { parse_ders(c.c.certs) }
 
 /// ServerConfig's get_config_for_client as the engine's hook: the
 /// configuration it gives as the engine's, with its own get_certificate
@@ -1208,7 +1217,7 @@ fn (t: TlsServerConn) state() -> tls.ConnState {
     return none
   }
   match rt.any_get[tlsneg.Negotiated](rt.obj_at[rt.Any](w)) {
-    Some(n) => tls.ConnState{version: n.vers, handshake_complete: true, did_resume: n.resumed, cipher_suite: n.suite, curve_id: n.group, negotiated_protocol: n.alpn, server_name: n.server_name, peer_certificates: parse_ders(n.peer), verified_chains: n.verified.map(parse_ders), tls_unique: unique_of(n), ech_accepted: n.ech_accepted}
+    Some(n) => tls.ConnState{hello_retry_request: n.hrr, version: n.vers, handshake_complete: true, did_resume: n.resumed, cipher_suite: n.suite, curve_id: n.group, negotiated_protocol: n.alpn, server_name: n.server_name, peer_certificates: parse_ders(n.peer), verified_chains: n.verified.map(parse_ders), tls_unique: unique_of(n), ech_accepted: n.ech_accepted}
     None => none
   }
 }

@@ -1789,7 +1789,8 @@ fn has_byte(b: Bytes, x: Int) -> Bool {
 fn hook_cert(var s: Server, h: Hello) -> Bool {
   if let Some(g) = s.conf.get_cert {
     if s.conf.certs.is_empty() || h.name != "" {
-      let ch = g(hello_info(h))
+      // Go's clientHelloInfo: HelloRetryRequest is c.didHRR (respond's call is after the retry)
+      let ch = g(hello_info(h) with {hrr: s.hrr})
       if !ch.err.is_empty() {
         fail(s, ALERT_INTERNAL_ERROR, ch.err)
         return false

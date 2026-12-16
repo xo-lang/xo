@@ -7790,6 +7790,7 @@ struct ConnState {                                 // Go's ConnectionState
   negotiated_protocol: Str, negotiated_protocol_is_mutual: Bool = true, server_name: Str
   peer_certificates: List[x509.Certificate], verified_chains: List[List[x509.Certificate]]
   signed_certificate_timestamps: List[Bytes] = [], ocsp_response: Bytes = b"", tls_unique: Bytes = b"", ech_accepted: Bool = false
+  hello_retry_request: Bool = false               // Go 1.24's HelloRetryRequest: sent (server) or received (client)
 }
 fn (t: TlsConn) state() -> ConnState
 fn cipher_suite_name(id: Int) -> Str               // Go's CipherSuiteName
@@ -7860,6 +7861,7 @@ fn (d: Dialer) dial(net: Net, addr: Str) -> TlsConn ! NetErr uses net.dial
 struct ClientHelloInfo {
   cipher_suites: List[Int], server_name: Str, supported_curves: List[Int], supported_points: List[Int]
   signature_schemes: List[Int], supported_protos: List[Str], supported_versions: List[Int], extensions: List[Int]
+  hello_retry_request: Bool = false               // Go 1.24's: this hello answered a HelloRetryRequest (get_certificate after a retry)
   local_addr: Str, remote_addr: Str
 }
 fn (i: ClientHelloInfo) supports_certificate(cert: TlsCert) -> () ! TlsErr
@@ -7886,6 +7888,8 @@ fn (t: TlsConn) err() -> TlsErr?
 fn (t: TlsServerConn) err() -> TlsErr?
 fn (c: TlsCert) with_ocsp_staple(staple: Bytes) -> TlsCert
 fn (c: TlsCert) with_signed_certificate_timestamps(scts: List[Bytes]) -> TlsCert
+fn (c: TlsCert) leaf() -> x509.Certificate?      // Go's Certificate.Leaf (X509KeyPair fills it since Go 1.23)
+fn (c: TlsCert) chain() -> List[x509.Certificate]  // the chain parsed, leaf first
 // ClientConfig gains: encrypted_client_hello_config_list: Bytes? = None,
 //   encrypted_client_hello_rejection_verify: (fn(ConnState) -> () ! Str)? = None
 // ServerConfig gains: encrypted_client_hello_keys: List[EchKey] = [],
