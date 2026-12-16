@@ -364,49 +364,68 @@ test "a write blocked on a full peer does not spin as the write grows (scaling g
   // (task #1854/#1858). When no deadline is set it waits in
   // poll.pd_wait_wr until there is room or input (task #2005, af59b32a13;
   // before that a 2 ms DRAIN_SLICE woke about 500 times a second), so a
-  // blocked write costs about one wait whatever its size. This times the
-  // work at n and n / 8 and fails if a blocked write's cost grows with the
-  // write: a per-wake rescan of the growing buffer would not be free
-  // (task #1971).
-  // The peer takes the connection and reads nothing for as long as the
-  // write takes, so every iteration blocks.
+  // blocked write costs about one wait whatever its size. A per-wake
+  // rescan of what the write has sent would not be free (task #1971).
+  // The peer reads at a fixed pace (1 ms after each 256 KiB), so the
+  // write blocks again and again and the time is the reader's, linear in
+  // the size: 64 MiB against 8 MiB measured 5.8 to 7.9 on darwin/arm64,
+  // linux/arm64 and Windows. Work each wake does in proportion to what
+  // the connection has sent grows with the square of the size: a stand-in
+  // scan of 1 ns a byte sent measured 17.9 to 28.3 on the Mac (9.2 to 12.3
+  // on linux/arm64, whose larger socket buffers wake the write less
+  // often), 4 ns a byte 23.8 to 39.7 on linux/arm64, so the ceiling is 16,
+  // not testing.growth's 24 (task #2303). Until then the peer read
+  // nothing for 50 ms and closed: at 256 KiB and 32 KiB only Windows
+  // blocked the larger, and the ratio was that sleep over a write that
+  // never waited (26 to 34; Mac and Linux blocked neither).
   let (cp, kp) = x509.self_signed(os.rand, ["127.0.0.1"], os.clock.now()).or_fault("cert")
   let crt = cert(cp, kp).or_fault("pair")
   let rts = roots(cp).or_fault("roots")
-  let g = testing.growth(1 << 18, fn(n: Int) -> Int ! Str uses (net.dial, net.listen, clock) {
+  let g = testing.growth(1 << 26, fn(n: Int) -> Int ! Str uses (net.dial, net.listen, clock) {
     let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: [crt]}).map_err(fn(e) { "${e}" })?
-    var ok = false
+    var got = ""
     scope sc {
       sc.spawn_background(fn() {
         let s = l.accept() ?? _ => return
-        s.handshake().ignore_err("the client reports it")
-        // let the client's write fill the socket and block, then close:
-        // the write's result is what this measures
-        os.clock.sleep(50ms)
+        var k = 0
+        var paced = 0
+        while true {
+          match s.read(1 << 18) ?? _ => None {
+            Some(b) => {
+              k += b.len()
+              while k - paced >= 1 << 18 {
+                paced += 1 << 18
+                os.clock.sleep(1ms)
+              }
+            }
+            None => break
+          }
+        }
+        s.write("${k}".bytes()).ignore_err("the client may be gone")
         s.close()
       })
       let c = dial_config(os.net, l.addr(), ClientConfig{server_name: "127.0.0.1", roots: Some(rts), min_version: VERSION_TLS13}).map_err(fn(e) { "${e}" })?
-      c.handshake().map_err(fn(e) { "${e}" })?
       let chunk = Bytes.zeroed(1 << 16)
       var left = n
       while left > 0 {
         let k = if left < chunk.len() { left } else { chunk.len() }
-        match c.write(chunk[0..k]) {
-          Ok(_) => {}
-          Err(_) => break
-        }
+        c.write(chunk[0..k]).map_err(fn(e) { "${e}" })?
         left -= k
       }
-      ok = true
+      c.close_write().map_err(fn(e) { "${e}" })?
+      while let Ok(Some(b)) = c.read(64) {
+        got = got + b.to_str_lossy()
+      }
       c.close()
     }
     l.close()
-    if !ok {
-      return Err("the guard's write did not run")
+    let v = Int.parse(got) ?? -1
+    if !(v == n) {
+      return Err("the guard's result is wrong: ${v}")
     }
-    Ok(n)
-  })
-  expect(g.or_fault("growth")) < 24.0
+    Ok(v)
+  }, limit: 16.0)
+  expect(g.or_fault("growth")) < 16.0
 }
 
 // BEGIN GENERATED scripts/tlsinterop: Go's crypto/tls answers to live handshakes
