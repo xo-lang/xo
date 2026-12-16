@@ -113,7 +113,7 @@ prints the rows for a kind. Each row's next step:
 - pushq adds the rest and refuses without them: `codegen` for
   compiler/ssa, arm64, llvm; `wasm` for std/native/llrt and rt*.xo;
   `darwin` (`HEAVY_CLASS=gate heavy.sh NAME bash WT/scripts/gatelib/darwin-step.sh WT`,
-  then `PUSHQ_RAN_HAND='darwin: NAME'`) for llrt, rt*.xo, sys_darwin,
+  then `PUSHQ_RAN_HAND='darwin: NAME'`) for any std/native .xo file,
   compiler/macho. x86 codegen or C compiler flags: the amd64 sample.
 - No rerun after a rebase unless the incoming commits touch what the
   change depends on, or a conflict changed code. A conflict that changes

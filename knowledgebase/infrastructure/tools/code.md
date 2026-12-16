@@ -108,8 +108,8 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
   (scripts/publish-removed.txt, in step with the owner's publish.sh), so
   a test reading scripts/lead/ fails in the private gate. Last verified:
   2026-12-08.
-- `darwin` (gate-needs.txt for std/native/llrt, std/native/rt*.xo,
-  sys_darwin, compiler/macho, compiler/xo/stdcache.xo or sepenv.xo;
+- `darwin` (gate-needs.txt for any std/native .xo file (task #2379),
+  compiler/macho, compiler/xo/stdcache.xo or sepenv.xo;
   about 1 minute): on the Mac run
   `HEAVY_CLASS=gate heavy.sh NAME bash WT/scripts/gatelib/darwin-step.sh WT`
   (darwin xobuild, near build smoke against the merge base's std,

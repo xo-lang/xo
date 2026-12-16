@@ -41,6 +41,7 @@ wasm	light	^std/native/(llrt/.*|rt[^/]*)\.xo$	-	CLAUDE.md's per-push rule (wasm 
 inputs	light	^compiler/xo/[^/]+\.xo$	\b(gm|lm|mi|m)\.[a-z_]+ = |env\.get\("XO_|os\.fs\b|\bfs\.read|uses fs\.	TestCodegenInputsClassified (a module field the driver sets, an XO_* read, a file system read, each classified) ran only in pushq's fast checks: 8f29306c26's ssa.Module keep_live passed its gate and was refused at push time (#1115, 2026-12-01)
 inputs	light	^compiler/[^/]+/[^/]+\.xo$	env\.get\("XO_|os\.fs\b|\bfs\.read|uses fs\.	the same test's XO_* and file system reads in the closure's modules (#1115)
 darwin	light	^(std/native/(llrt/.*|rt[^/]*|sys_darwin[^/]*)\.xo|compiler/macho/.*\.xo|compiler/xo/(stdcache|sepenv)\.xo)$	-	two darwin-only failures passed every linux gate on 2026-12-14: 8479eb1c73's heapos.xo change peaked TestGunzipPeakMemory at 371 MB on darwin (#2161), and f1537a0c10's heapos.xo edit broke every Mac build of main through the near build (#2163); the step runs on the Mac only (scripts/gatelib/darwin-step.sh, #2164)
+darwin	light	^std/native/[^/]+\.xo$	-	1d9fea4956 changed only std/native/x509.xo among std/native files, its gate ran no darwin step, and main's darwin std facts build (xo dev stdobj) failed with "two FDEs with different rules" until 1799bcd3e2, holding the 0.64.0 cut about 1 h (#2379, 2026-12-16; the real fix is #2373); the step takes 38 to 66 s on the Mac
 #
 # Covered elsewhere (no row): all of
 # internal/repotest (decision numbers, conflict markers, the std index,
