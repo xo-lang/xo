@@ -2,7 +2,7 @@
   {
     "code": "XO0177",
     "severity": "error",
-    "message": "`not` is Python syntax; Xo writes `!` (core 15 operators)",
+    "message": "`not` is Python syntax; Xo writes `!` (core 3 operators)",
     "span": {
       "file": "main.xo",
       "line": 2,

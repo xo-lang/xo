@@ -2315,7 +2315,7 @@ fn gs_swap(var xs: List[Float], i: Int, j: Int) {
 }
 
 /// Go's IEEE a < b: false when either is NaN (Xo's `<` is the total
-/// order, NaN greatest; core 822).
+/// order, NaN greatest; core 2.1).
 fn ieee_lt(a: Float, b: Float) -> Bool { !a.is_nan() && !b.is_nan() && a < b }
 
 fn gs_less(xs: List[Float], i: Int, j: Int) -> Bool { ieee_lt(xs[i], xs[j]) }

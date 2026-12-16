@@ -15,7 +15,7 @@ Trap: indexing a map keyed by enum variants and calling the result,
 for this case (a non generic callee with type arguments) rather than a generic
 type mismatch.
 
-Update (spec 0.4, 2026-10-07): effect arguments (core 15: TypeArg) may also
+Update (spec 0.4, 2026-10-07): effect arguments (core 2: TypeArg) may also
 appear: an element that is a whole `name` or `name.sub` counts. With an
 UpperCamel base everything in the brackets is type arguments
 (`Cache[Int, Item, net.dial].new()`); with a value base a call must follow and

@@ -12,7 +12,7 @@
     },
     "notes": [
       {
-        "message": "Python and TypeScript allow imports anywhere; an Xo file lists every `use` first (core 15: File)"
+        "message": "Python and TypeScript allow imports anywhere; an Xo file lists every `use` first (core 1.1: File)"
       }
     ],
     "fixes": [

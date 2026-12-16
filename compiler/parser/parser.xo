@@ -1060,7 +1060,7 @@ fn (var p: Parser) parse_fn_decl(doc: Doc?, is_pub: Bool, start: Pos, in_interfa
   if p.peek_past_newlines().kind == Kind.LBrace {
     p.skip_newlines()
     if in_interface && !p.bad {
-      p.soft(UNEXPECTED_TOKEN, p.tok.span, "interface method `${txt(name.name)}` cannot have a body (core 15: FnSig)")
+      p.soft(UNEXPECTED_TOKEN, p.tok.span, "interface method `${txt(name.name)}` cannot have a body (core 2.4: FnSig)")
     }
     if p.lazy && !in_interface {
       let (lb, sp) = p.skip_body()
@@ -1896,7 +1896,7 @@ fn (var p: Parser) parse_type() -> Type {
       return t
     }
   }
-  // `T?` and `T??` (core 3.5: Type = BaseType { "?" }): the lexer reads
+  // `T?` and `T??` (core 2: Type = BaseType { "?" }): the lexer reads
   // `??` as one coalesce token, which in a type is two `?`
   while p.at(Kind.Question) || p.at(Kind.Coalesce) {
     let two = p.at(Kind.Coalesce)

@@ -1,4 +1,4 @@
-// Patterns (core 3.5, 15: Pattern).
+// Patterns (core 3.5: Pattern).
 
 fn (var p: Parser) parse_pattern() -> Pattern {
   let start = p.tok.span.start

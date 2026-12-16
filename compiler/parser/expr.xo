@@ -1,4 +1,4 @@
-// Expressions (core 3, 15: Expr), with the precedence of core 15.
+// Expressions (core 3: Expr), with the precedence of core 3.
 
 use github.com/xo-lang/xo/compiler/lexer
 
@@ -21,7 +21,7 @@ fn (var p: Parser) parse_expr() -> Expr {
   x
 }
 
-/// Binary operator precedence, lowest first (core 15); 0 is not an
+/// Binary operator precedence, lowest first (core 3); 0 is not an
 /// operator.
 fn precedence(k: Kind) -> Int {
   match k {

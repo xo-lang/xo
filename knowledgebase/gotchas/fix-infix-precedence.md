@@ -10,7 +10,7 @@ was silent, and every word counted 1.
 
 ## Cause
 
-`??` binds loosest of the binary operators (core 15), so the rewrite
+`??` binds loosest of the binary operators (core 3), so the rewrite
 parsed as `m.get(w) ?? (0 + 1)`: the `+ 1` moved into the default. The fix
 replaced a postfix call, which binds tightest, with an infix form, and
 looked at nothing around it.

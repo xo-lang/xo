@@ -1,4 +1,4 @@
-// Statements and blocks (core 3, 15: Stmt).
+// Statements and blocks (core 3: Stmt).
 
 fn (var p: Parser) parse_block() -> Block {
   let start = p.tok.span.start
@@ -204,7 +204,7 @@ fn (var p: Parser) parse_simple_stmt() -> Stmt {
     return Stmt.AssignStmt(span: p.span_from(start), op: t.kind, target: x, value: value)
   }
   if t.kind is AmpAssign | PipeAssign | CaretAssign | ShlAssign | ShrAssign {
-    p.fail(UNEXPECTED_TOKEN, t.span, "`${kind_text(t.kind)}` is not an assignment operator; the compound assignments are `+= -= *= /= %=` (core 3.5, 15: AssignOp)")
+    p.fail(UNEXPECTED_TOKEN, t.span, "`${kind_text(t.kind)}` is not an assignment operator; the compound assignments are `+= -= *= /= %=` (core 5.2: AssignOp)")
     return Stmt.BadStmt(p.span_from(start))
   }
   Stmt.ExprStmt(span: expr_span(x), x: x)

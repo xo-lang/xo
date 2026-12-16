@@ -4,7 +4,7 @@ Status: Observed (2026-10-08: the native intrinsic `rt.launder1` returned an eff
 
 In `pub fn rate_limit(l: Limiter, clock: Clock) -> fn(http.Request, http.Next) -> http.Response uses clock {`
 the parser attaches `uses clock` to the returned function type, because a
-function type may end with `uses` (core 15, FnType) and the parser is greedy.
+function type may end with `uses` (core 2, FnType) and the parser is greedy.
 The declaration itself then has no `uses` clause and is pure.
 
 That matches the author's intent here (the returned middleware uses the

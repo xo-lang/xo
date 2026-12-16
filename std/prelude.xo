@@ -152,7 +152,7 @@ interface Cbor {}
 interface Asn1 {}
 
 // ---------------------------------------------------------------------------
-// Predeclared functions (core 1.4, 8, 11.4)
+// Predeclared functions (core 1.4, 8; toolchain 11.4)
 
 /// A fault with msg, as Go's panic (core 8): it ends the current task, and
 /// one reaching main exits with status 70 and a traceback. For a bug,

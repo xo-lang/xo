@@ -23,7 +23,7 @@ fn (var p: Parser) foreign_binary(x: Expr, min_prec: Int) -> Expr? {
     if prec < min_prec {
       return None
     }
-    let d = p.foreign(t.span, "`${txt(t.text)}` is Python syntax; Xo writes `${sym}` (core 15 operators)")
+    let d = p.foreign(t.span, "`${txt(t.text)}` is Python syntax; Xo writes `${sym}` (core 3 operators)")
     p.add_fix(d, "write `${sym}`", [replace_span(t.span, sym)])
     p.next()
     let y = p.parse_binary(prec + 1)
@@ -190,7 +190,7 @@ fn (var p: Parser) foreign_unary() -> Expr? {
     return Some(p.parse_unary())
   }
   if (is_word(t, b"not") && next.kind != Kind.Minus && next.kind != Kind.LBrace && starts_expr(next.kind) && next.kind != Kind.LParen) || (is_word(t, b"not") && next.kind == Kind.LParen && !adjacent(t, next)) {
-    let d = p.foreign(t.span, "`not` is Python syntax; Xo writes `!` (core 15 operators)")
+    let d = p.foreign(t.span, "`not` is Python syntax; Xo writes `!` (core 3 operators)")
     p.add_fix(d, "write `!`", [replace_range(t.span.start, next.span.start, "!")])
     p.next()
     let x = p.parse_unary()

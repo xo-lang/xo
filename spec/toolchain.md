@@ -380,7 +380,7 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO0170` | error | parser, checker | several effects in a function type must be parenthesized (core 15); the checker reports it inside type arguments, where only the arity tells a second effect from a type argument (decision 0438) |
 | `XO0171` | error | parser | `..` used more than once or not last in pattern fields |
 | `XO0172` | error | parser | function declaration without a body |
-| `XO0173` | error | parser | `use` after the first declaration (core 15: File) |
+| `XO0173` | error | parser | `use` after the first declaration (core 1.1: File) |
 | `XO0174` | error | parser | bare `self` parameter outside an interface method signature |
 | `XO0175` | error | parser | two statements or arms on one line |
 | `XO0176` | error | parser | `pub` before something that cannot be exported |
@@ -394,7 +394,7 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO0204` | error | checker | `?` on an Option in a function returning a Result (core 2.5) |
 | `XO0205` | error | checker | `?` where the enclosing function cannot return the failure (core 2.5, 2.6) |
 | `XO0206` | error | checker | `let _ =` discards a Result; use `.ignore_err("reason")` (core 2.6) |
-| `XO0207` | warning | vet | method chain on the right of `??` starts at a literal, so it applies only to the default (core 15 precedence) |
+| `XO0207` | warning | vet | method chain on the right of `??` starts at a literal, so it applies only to the default (core 3 precedence) |
 | `XO0208` | note | vet | `.ignore_err("reason")` discards an error; listed with its reason for review (core 2.6) |
 | `XO0209` | error | checker | an expression statement discards the result of a call that only computes it, such as `xs.reverse()` (core 2.6) |
 | `XO0210` | error | SSA (after reference counting; `xo check` and builds) | a `MutBytes.with_bytes` function may keep its `Bytes` past the call: returns, stores, captures or sends it, a slice or `to_str` of it, or passes it to a function that takes it owned, an interface method or a function value (decision 0821 (c)); copy with `b.clone()` |
@@ -462,7 +462,7 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO0539` | error | checker | a destructuring assignment names the same place twice (core 5.2, decision 0536) |
 | `XO0540` | warning | checker | a `Mutex.with` closure writes its `var` value, then a path returns `Err`, which undoes the write (core 5.4) |
 | `XO0541` | warning | vet | a slice of a `raw.bytes_buf` buffer that a loop reads into again is kept past the iteration (pushed, stored outside the loop, returned) without `.clone()`: the next read changes it (decision 0330 views) |
-| `XO0542` | warning | vet | `x ?? lit <op> z`: an operator binding tighter than `??` after a literal default applies only to the default (`x ?? (lit <op> z)`); `(x ?? lit) <op> z` is likely meant (core 15 precedence) |
+| `XO0542` | warning | vet | `x ?? lit <op> z`: an operator binding tighter than `??` after a literal default applies only to the default (`x ?? (lit <op> z)`); `(x ?? lit) <op> z` is likely meant (core 3 precedence) |
 | `XO0543` | error | checker | an argument of a `var` parameter needs an implicit conversion (a value to an interface, Some wrapping): the place must have the parameter's type (core 5.2) |
 | `XO0601` | error | checker | name does not resolve (core 4.3) |
 | `XO0602` | error | checker | import path does not yield a valid local name (core 4.1) |
@@ -484,7 +484,7 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO0803` | error | checker | task started without a scope handle (core 7.1) |
 | `XO0804` | warning | checker | value read in one `Mutex.with` is written back in a later one (core 5.4); `// xo:allow XO0804 <reason>` on the line or above it allows one |
 | `XO0900` | warning | checker | typed hole report (core 3.7) |
-| `XO0901` | warning | vet | `dbg(...)` left in code (core 11.4) |
+| `XO0901` | warning | vet | `dbg(...)` left in code (11.4) |
 | `XO0902` | warning | vet | `tls.Verify.None`: a TLS client that checks no certificate (std.md 27, decision 0281) |
 | `XO0903` | warning | vet | the error of a filesystem, network, or process call turned into a default (`.ok() ?? d`, or `Err(_) => <empty>` with no NotFound arm), so a transient error gives a smaller answer instead of an error; `// xo:allow XO0903 <reason>` on the line or above it allows one |
 | `XO0906` | note | vet | a `match` that only unwraps an Option or a Result or leaves, which `x ?? return v` (`r ?? e => return v`) writes in one line (core 2.5, 2.6, decision 0321) |
@@ -514,7 +514,7 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO0929` | warning | vet | `Db.exec`, `Db.query` or `Db.query_row` of std/sql given a compile time string whose first statement (after spaces and `--` or `/* */` comments, any case) is `BEGIN`, `START TRANSACTION` or `SET autocommit = 0`: the pool closes a connection given back inside a transaction (task #1806), so the transaction ends with the call; use `Db.begin` or `Db.conn` (`Tx` and `Conn` are not reported; owner decision xw #815 C, task #1848) |
 | `XO0930` | note | vet --cost | a `Mutex.with` closure that can return `Err` or be canceled at a wait (5.4) while its value holds a Bytes, List or Map: it keeps the value it was given, so its first write to that collection copies it on every call; do the waits and the fallible work outside `with` |
 | `XO0931` | note | vet | a `while true`, `while { }` or `for _ in RANGE` loop whose body is only a match with an arm that only breaks (`None`, `Err`, `_`) and a `Some` or `Ok` arm with the work: write `while let PATTERN = EXPR { work }` (3.5); on a range the note says the range also caps the drain |
-| `XO1001` | error | reserved | `std/sys/<os>` used outside the matching target arm (core 12.2) |
+| `XO1001` | error | reserved | `std/sys/<os>` used outside the matching target arm (12.2) |
 | `XO1101` | error | checker | Go package cannot be bound (not found, does not build, main package, or binding error) (retired in 0.56 with `use go`, decision 0746) |
 | `XO1102` | error | checker | Go name exists but its signature does not map to Xo, so the binding skipped it (retired in 0.56 with `use go`, decision 0746) |
 | `XO1103` | note | vet | per module report of `use go` packages and the functions that perform `go` (decision 0041) (retired in 0.56 with `use go`, decision 0746) |
