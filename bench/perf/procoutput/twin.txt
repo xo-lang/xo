@@ -1,0 +1,3 @@
+# twincheck: procoutput: Cmd.output's draining of a paced child's stdout against Go's os/exec Cmd.Output (task #2378).
+- - output
+- - spawn

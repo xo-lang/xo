@@ -1,0 +1,24 @@
+// procoutput: Cmd.output's pipe draining against Go's os/exec
+// Cmd.Output (twin.go.txt), task #2378. `output` runs a child that writes
+// 2.6 MB in 40 chunks with a 2 ms pause between them while stderr stays
+// open and quiet and sums the bytes received; `spawn` runs true 200
+// times. Usage: `<program> output|spawn [REPS]`. Prints
+// `<workload> <checksum>`; the twin prints the same.
+fn main(os: Os) ! uses (stdio, env, proc) {
+  let w = os.env.args().get(0) ?? "output"
+  let reps = Int.parse(os.env.args().get(1) ?? "1") ?? 1
+  let py = "import time; [print(\"x\"*65536, end=\"\", flush=True) or time.sleep(0.002) for i in range(40)]"
+  var sum = 0
+  for _ in 0..reps {
+    if w == "output" {
+      let o = os.proc.cmd("python3", ["-c", py]).output()?
+      sum += o.stdout.len()
+    } else if w == "spawn" {
+      let o = os.proc.cmd("true", []).output()?
+      sum += o.code + 1
+    } else {
+      return Err("unknown workload ${w}")
+    }
+  }
+  os.stdio.println("${w} ${sum}")
+}
