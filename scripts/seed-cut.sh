@@ -296,10 +296,11 @@ if [ "$prebumped" = 0 ]; then
   draft=${version%%.*}.$((minor + 1)); tagged=${version%.*}
   for f in spec/core.md spec/std.md; do
     grep -q "^Status: draft $draft " "$f" && continue
-    sed -i '' -E "s/^Status: draft [0-9]+\.[0-9]+ \([0-9-]+; [^)]*\)/Status: draft $draft ($(date +%Y-%m-%d); PLACEHOLDER)/" "$f"
+    sed -i '' -E "s/^Status: draft [0-9]+\.[0-9]+ \([^)]*\)/Status: draft $draft ($(date +%Y-%m-%d); PLACEHOLDER)/" "$f"
     grep -q "^Status: draft $draft " "$f" || die "$f: no Status: draft line to move to $draft"
   done
-  sed -i '' "s/^Status: draft $draft (\([0-9-]*\); PLACEHOLDER)$/Status: draft $draft (\1; $tagged tagged as toolchain v$version, decision 0089)/" spec/core.md
+  # core.md cites no date or decision (decision 0830)
+  sed -i '' "s/^Status: draft $draft ([0-9-]*; PLACEHOLDER)$/Status: draft $draft ($tagged tagged as toolchain v$version)/" spec/core.md
   sed -i '' "s/^Status: draft $draft (\([0-9-]*\); PLACEHOLDER)$/Status: draft $draft (\1; the same draft number as \`spec\/core.md\`, decision 0089)/" spec/std.md
   if ! grep -q "^## Changes in $draft\$" spec/changes.md; then
     awk -v d="$draft" '!done && /^## Changes in /{print "## Changes in " d; print ""; print "None yet."; print ""; done=1} {print}' spec/changes.md > spec/changes.md.new && mv spec/changes.md.new spec/changes.md

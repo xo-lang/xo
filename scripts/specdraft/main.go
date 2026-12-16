@@ -53,7 +53,8 @@ func main() {
 			fmt.Printf("spec/%s: draft 0.%d already\n", f, n)
 			continue
 		}
-		line := fmt.Sprintf("Status: draft 0.%d (%s; 0.%d released as toolchain v%s, decision 0089)", next, *date, rel, flag.Arg(0))
+		// core.md cites no date or decision (decision 0830)
+		line := fmt.Sprintf("Status: draft 0.%d (0.%d released as toolchain v%s)", next, rel, flag.Arg(0))
 		if f == "std.md" {
 			line = fmt.Sprintf("Status: draft 0.%d (%s; the same draft number as `spec/core.md`, decision 0089)", next, *date)
 		}
