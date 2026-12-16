@@ -126,7 +126,7 @@ elements c2: ["Span(lower: Inclusive(v: 1), upper: Exclusive(v: 3))", "Empty"]
 elements c3: [Some("a,b"), Some("q\"x"), None, Some("NULL")]
 elements c4: [Some(1), None]
 elements c5: 0
-elements c6: column c6: expected a one dimensional array, found text
+elements c6: 4
 elements c7: column c7: expected an array, found an integer
 elements c8: column c8: expected an array, found NULL
 elements_opt c8: None
