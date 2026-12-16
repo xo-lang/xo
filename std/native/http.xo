@@ -7296,10 +7296,16 @@ struct ReverseProxy {
   c: Client
   target: http.Url
   rewrite: List[fn(http.Request, http.Request) -> http.Request uses sync]
+  /// with_error_handler's f (Go's ErrorHandler), one entry or none
+  on_err: List[fn(http.Request, http.ClientErr) -> http.Response uses sync] = []
 }
 
 pub fn reverse_proxy(client: http.Client, target: http.Url) -> http.ReverseProxy {
   rt.cast[ReverseProxy, http.ReverseProxy](ReverseProxy{c: rt.cast[http.Client, Client](client).with_redirects(0), target: target, rewrite: []})
+}
+
+fn (p: ReverseProxy) with_error_handler(f: fn(http.Request, http.ClientErr) -> http.Response uses sync) -> http.ReverseProxy {
+  rt.cast[ReverseProxy, http.ReverseProxy](p with {on_err: [f]})
 }
 
 fn (p: ReverseProxy) with_rewrite(f: fn(http.Request, http.Request) -> http.Request uses sync) -> http.ReverseProxy {
@@ -7329,7 +7335,11 @@ fn (p: ReverseProxy) serve(req0: http.Request, body: http.BodyReader) -> http.Re
   // upgrade) survives the hop-by-hop removal (decision 0404 stage E)
   let up = upgrade_type(req.headers)
   if !up.is_empty() && !printable_ascii(up) {
-    return http.text(400, "client tried to switch to invalid protocol ${go_quote_s(up)}")
+    let why = "client tried to switch to invalid protocol ${go_quote_s(up)}"
+    if !p.on_err.is_empty() {
+      return p.on_err[0](req0, http.ClientErr.Protocol(msg: why))
+    }
+    return http.text(400, why)
   }
   var h = without_hop(req.headers)
   if !up.is_empty() {
@@ -7365,6 +7375,10 @@ fn (p: ReverseProxy) serve(req0: http.Request, body: http.BodyReader) -> http.Re
   let sent = if rt.cast[http.BodyReader, BodyReader](body).empty { rt.cast[http.Request, Request](out) } else { rt.cast[http.Request, Request](out).with_body_reader(body) }
   match c.open(sent) {
     Err(e) => {
+      // Go's ErrorHandler, given the outgoing request (task #2349)
+      if !p.on_err.is_empty() {
+        return p.on_err[0](out, e)
+      }
       log.error("http: proxy error", {"error": e.display()})
       return http.empty(if e is http.ClientErr.Timeout { 504 } else { 502 })
     }

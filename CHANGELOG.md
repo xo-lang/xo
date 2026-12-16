@@ -14,6 +14,7 @@ the text of every entry is unchanged).
 - Added (std/grpc, task #2353): `AuthInfo.spiffe_id()`, the peer certificate's SPIFFE ID as grpc-go's `TLSInfo.SPIFFEID`, and `spiffe_id_from_uris`.
 - Added (std/websocket, task #2352): `dial(..., proxy:)` connects through an HTTP CONNECT or SOCKS5 proxy, as gorilla's `Dialer.Proxy`.
 - Added (std/x509, task #2351): `Name.extra_names` (Go's `ExtraNames`), and `raw_tbs_certificate_request`, `raw_subject_public_key_info` and `signature` on `CertificateRequest`, `raw_tbs_revocation_list` and `signature` on `RevocationList`.
+- Added (task #2349): std/http `ReverseProxy.with_error_handler` (httputil's ErrorHandler).
 - Added (task #2349): std/http `Client.with_keep_alives(on)` (Go's DisableKeepAlives when false).
 - Added (task #2349): std/http `Client.with_proxy_connect_header` and `with_proxy_connect_header_func` (Go's ProxyConnectHeader and GetProxyConnectHeader); a proxy CONNECT now sends `User-Agent: Go-http-client/1.1` as Go's does.
 - Added (task #2349): std/http `Client.with_compression(on)` (Go's DisableCompression when false) and `Response.uncompressed()` (Go's Uncompressed).

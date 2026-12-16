@@ -2806,6 +2806,7 @@ fn (e: TraceEvent) name() -> Str             // Go's hook name: "GetConn", "DNSS
 pub fn reverse_proxy(client: Client, target: Url) -> ReverseProxy   // decision 0404
 struct ReverseProxy {}
 fn (p: ReverseProxy) with_rewrite(f: fn(Request, Request) -> Request uses sync) -> ReverseProxy
+fn (p: ReverseProxy) with_error_handler(f: fn(Request, ClientErr) -> Response uses sync) -> ReverseProxy  // Go's ErrorHandler: f(the outgoing request, the error) answers an unreachable target (a client's invalid Upgrade as Protocol) in place of the logged 502 (504 on a timeout)
 fn (p: ReverseProxy) serve(req: Request, body: BodyReader) -> Response uses net.dial
 
 fn (c: Client) open(req: Request) -> ClientStream ! ClientErr uses net.dial

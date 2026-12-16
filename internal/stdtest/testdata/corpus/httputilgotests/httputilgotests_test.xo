@@ -7,7 +7,8 @@
 // reverse proxy's forwarded request (TestReverseProxy,
 // TestReverseProxy_Post, TestReverseProxyQuery,
 // TestReverseProxyStripHeadersPresentInConnection,
-// TestUserAgentHeader).
+// TestUserAgentHeader, TestReverseProxyErrorHandler's rows without
+// ModifyResponse).
 //
 // Cited, with what std/http lacks:
 //
@@ -22,8 +23,7 @@
 // which takes its protocols from the http.Server it serves).
 //
 // httputil reverse proxy, Go hooks and knobs std does not have:
-// TestReverseProxyErrorHandler (no ErrorHandler: a failure is 502, a
-// timeout 504); TestReverseProxyModifyResponse and
+// TestReverseProxyModifyResponse and
 // TestModifyResponseClosesBody (no ModifyResponse hook);
 // TestReverseProxyFlushInterval, TestReverseProxyFlushIntervalHeaders,
 // TestReverseProxyResponseControllerFlushInterval and
@@ -163,6 +163,40 @@ test "reverse_proxy's forwarded request carries Go-http-client/1.1 when the clie
     let resp = c.send(http.new_request("GET", "http://${lf.addr()}/ua")).or_fault("send")
     expect(hg_str(resp.body)) == "Go-http-client/1.1"
     lu.close()
+    lf.close()
+    s.cancel()
+  }
+}
+
+test "reverse_proxy answers 502 for an unreachable target, or what with_error_handler gives (TestReverseProxyErrorHandler)" uses (net) {
+  // a target nothing listens on: its listener closed at once
+  let dead = os.net.listen("127.0.0.1:0").or_fault("listen dead")
+  let target = http.parse_url("http://${dead.addr()}/").or_fault("url")
+  dead.close()
+  let lf = os.net.listen("127.0.0.1:0").or_fault("listen front")
+  let plain = http.reverse_proxy(http.client(os.net), target)
+  let teapot = plain.with_error_handler(fn(req: http.Request, e: http.ClientErr) -> http.Response {
+    let kind = match e {
+      http.ClientErr.Connect(_) => "connect"
+      http.ClientErr.Protocol(msg) => "protocol: ${msg}"
+      _ => "other"
+    }
+    http.text(418, "${req.path} ${kind}")
+  })
+  var front = http.router()
+  front.handle_stream("/default/{rest...}", fn(req, body) { plain.serve(req, body) })
+  front.handle_stream("/handler/{rest...}", fn(req, body) { teapot.serve(req, body) })
+  let frs = http.server(lf, front)
+  let c = http.client(os.net)
+  scope s {
+    s.spawn_background(fn() { frs.serve().ignore_err("front") })
+    let d = c.send(http.new_request("GET", "http://${lf.addr()}/default/test")).or_fault("default")
+    expect(d.status) == 502
+    let h = c.send(http.new_request("GET", "http://${lf.addr()}/handler/test")).or_fault("handler")
+    expect((h.status, hg_str(h.body))) == (418, "/handler/test connect")
+    let up = c.send(http.new_request("GET", "http://${lf.addr()}/handler/up", {"Connection": "Upgrade", "Upgrade": "caf\u{e9}"})).or_fault("upgrade")
+    expect(up.status) == 418
+    expect(hg_str(up.body).starts_with("/handler/up protocol: client tried to switch to invalid protocol")) == true
     lf.close()
     s.cancel()
   }

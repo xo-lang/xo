@@ -3850,3 +3850,13 @@ A response trailer with a pseudo-header (`:colon`), an empty or upper case name,
 - Shipped in: unreleased (task #2349)
 
 `Client.with_keep_alives(false)` sends `Connection: close` on each request that names no Connection of its own, once, so no connection is reused.
+
+## 2026-12-16: feature: ReverseProxy.with_error_handler
+
+- Kind: feature
+- Commit: this commit
+- Go reference: net/http/httputil go1.26.11 ReverseProxy.ErrorHandler
+- Test: corpus httputilgotests TestReverseProxyErrorHandler (default 502, the handler's 418 with the outgoing path and a Connect error, an invalid Upgrade as Protocol)
+- Shipped in: unreleased (task #2349)
+
+`ReverseProxy.with_error_handler(f)` answers a failure to reach the target with f's response, given the outgoing request and the client's error; a client's invalid Upgrade reaches it as a Protocol error. Without it the proxy logs `http: proxy error` and answers 502 (504 on a timeout), as before.

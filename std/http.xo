@@ -816,6 +816,12 @@ struct ReverseProxy {}
 /// that does not parse is forwarded rebuilt from what parsed (Go's
 /// cleanQueryParams).
 fn (p: ReverseProxy) with_rewrite(f: fn(Request, Request) -> Request uses sync) -> ReverseProxy
+/// f answers in place of the default when the target cannot be reached
+/// (Go's ReverseProxy.ErrorHandler, task #2349): given the outgoing
+/// request and the client's error (a client's invalid Upgrade as
+/// Protocol), with no log line; the default logs `http: proxy error` and
+/// answers 502 (504 on a timeout).
+fn (p: ReverseProxy) with_error_handler(f: fn(Request, ClientErr) -> Response uses sync) -> ReverseProxy
 /// Forwards req, its body read from body, and returns the target's
 /// response with its body streamed back.
 fn (p: ReverseProxy) serve(req: Request, body: BodyReader) -> Response uses net.dial
