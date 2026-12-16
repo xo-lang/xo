@@ -450,4 +450,4 @@ In an editions file an enum is open unless `features.enum_type = CLOSED` is set 
 - Timing: not measured (a compile-time report, not a hot path)
 - Shipped in: not yet released
 
-`protoparse.parse_report(src) -> ParseReport`: the parser's checks all reported (`errors`), with the option-stage (`option_errors`) and linker-stage (`link_errors`) checks and the proto2 JSON name warnings apart, for `protodesc.build_report` (decision #933). New in it only: protocompile's validateJSONNamesInEnum and the default JSON name conflict in proto3 (protodesc.NewFile accepts both, so `parse` does).
+`protoparse.parse_report(src) -> ParseReport`: the parser's checks all reported (`errors`), with the option-stage (`option_errors`) and linker-stage (`link_errors`) checks and the proto2 JSON name warnings apart, for `protodesc.build_report` (decision #933). An option name may set a custom feature, `features.(ext).field` (it was a syntax error). New in parse_report only: protocompile's validateJSONNamesInEnum and the default JSON name conflict in proto3 (protodesc.NewFile accepts both, so `parse` does).

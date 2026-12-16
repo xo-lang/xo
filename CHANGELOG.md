@@ -9,7 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
-- Added (std/protodesc, std/protoparse, task #2354): `protodesc.build_report(src, name, deps)` returns a `Report` with every error and the warnings, as protocompile's reporter (decision #933): the unused import, proto2 JSON name conflict and enum JSON name warnings, and each stage's errors; `protoparse.parse_report` is its parser stage. `parse` and `build` are unchanged.
+- Added (std/protodesc, std/protoparse, task #2354): `protodesc.build_report(src, name, deps)` returns a `Report` with every error and the warnings, as protocompile's reporter (decision #933): the unused import, deprecated custom feature, proto2 JSON name conflict and enum JSON name warnings, and each stage's errors; `protoparse.parse_report` is its parser stage. `parse` and `build` are unchanged, except that an option name may now set a custom feature (`features.(ext).field`) and an enum value's `feature_support` stays in its descriptor.
 - Added (std/gif, task #2355): `Config.model`, the color model as Go's `image.Config.ColorModel` (always `Paletted`), as std/png and std/jpeg have.
 - Added (std/tls, task #2350): `TlsCert.leaf()` and `chain()` (Go's `Certificate.Leaf`), and `hello_retry_request` on `ConnState` and `ClientHelloInfo` (Go 1.24's `HelloRetryRequest` fields).
 - Added (std/grpc, task #2353): `AuthInfo.spiffe_id()`, the peer certificate's SPIFFE ID as grpc-go's `TLSInfo.SPIFFEID`, and `spiffe_id_from_uris`.

@@ -974,8 +974,14 @@ fn p_option(var p: P, compact: Bool = false) -> (Str, Bytes) ! ParseErr {
       name = name + ")"
       p.at += 1
     } else if p_ident_tok(p) {
-      name = name + p.ts[p.at].text
+      let text = p.ts[p.at].text
+      name = name + text
       p.at += 1
+      // the lexer keeps a name's dots in its identifier, a trailing one
+      // too: `features.(my.ext).x`'s first part is `features.` (task #2354)
+      if text.ends_with(".") && p_is(p, "(") {
+        continue
+      }
     } else {
       return Err(p_unexpected(p))
     }

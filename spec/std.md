@@ -12784,7 +12784,7 @@ fn build_with_source_info(src: Str, name: Str, deps: List[FileDesc] = [], extra_
 `build_report` is protocompile's Compiler with a Reporter that keeps going (decision #933): it reports every error
 of the first stage that has any (the parser's checks; then linking: imports, names, types; then option
 interpretation; then the linker's last checks: packed, JSON name conflicts, an open enum's first value, an
-extension's number), and with no error before the last stage, its warnings: an unused import, and the JSON name
+extension's number), and with no error before the last stage, its warnings: an unused import, a deprecated custom feature or feature value (`feature_support`), and the JSON name
 conflicts proto2 allows (default names, and an enum value's camel-case name with the enum's prefix removed). A
 syntax error is the only error. `desc` is the descriptor when there is no error. `parse` and `build` stay strict
 and as protodesc.NewFile: a proto3 default JSON name conflict is `build_report`'s error only.

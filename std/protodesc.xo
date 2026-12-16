@@ -892,7 +892,9 @@ pub fn build_report(src: Str, name: Str, deps: List[FileDesc] = []) -> Report {
   if !opt.is_empty() {
     return Report{desc: None, errors: opt, warnings: []}
   }
-  var warns = pr.warnings
+  // the options stage's warnings, then the linker's
+  var warns = deprecated_features(src, out, deps)
+  for w in pr.warnings { warns.push(w) }
   for w in unused_imports(src, pr.file, out, deps) { warns.push(w) }
   let errs = pr.link_errors
   Report{desc: if errs.is_empty() { Some(out) } else { None }, errors: errs, warnings: warns}
@@ -990,12 +992,107 @@ fn option_ext_names(f: protoparse.File) -> List[Str] {
   }
   for x in f.extends { for fl in x.fields { for o in fl.options { all.push(o) } } }
   for (k, _) in all {
-    if k.starts_with("(") {
-      let e = k.find(")") ?? k.len()
-      ks.push(k[1..e].trim_prefix("."))
+    // each `(name)` part: first (`(name).x`) or after a field
+    // (`features.(name).x`, a custom feature)
+    var rest = k
+    while let Some(i) = rest.find("(") {
+      let e = rest.find(")") ?? rest.len()
+      if e <= i { break }
+      ks.push(rest[i + 1..e].trim_prefix("."))
+      rest = rest[e..rest.len()]
     }
   }
   ks
+}
+
+/// protocompile's editionString: `2023` for EDITION_2023, `proto2` for
+/// EDITION_PROTO2.
+fn edition_text(e: Int) -> Str {
+  match e {
+    998 => "proto2"
+    999 => "proto3"
+    1000 => "2023"
+    1001 => "2024"
+    _ => "${e}"
+  }
+}
+
+/// A FieldOptions' (or an EnumValueOptions') feature_support (field num):
+/// its edition_deprecated (0 for none) and deprecation_warning.
+fn deprecated_in(opts: Bytes, num: Int) -> (Int, Str) {
+  for f in pw.fields(opts).ok() ?? [] {
+    if f.num != num || f.wire != 2 { continue }
+    var dep = 0
+    var why = ""
+    for g in pw.fields(f.data).ok() ?? [] {
+      if g.num == 2 && g.wire == 0 { dep = g.v }
+      if g.num == 3 && g.wire == 2 { why = g.data.to_str_lossy() }
+    }
+    return (dep, why)
+  }
+  (0, "")
+}
+
+/// protocompile's options.validateFeatureSupport warnings (task #2354):
+/// a custom feature (`features.(ext).field = VALUE`) whose field, or the
+/// enum value it is set to, has feature_support.edition_deprecated at or
+/// before the file's edition. At the option statement (`option` keyword)
+/// or a compact option's name, as protocompile's option node.
+fn deprecated_features(src: Str, out: FileDesc, deps: List[FileDesc]) -> List[protoparse.ParseErr] {
+  var ws: List[protoparse.ParseErr] = []
+  let edition = if out.edition > 0 { out.edition } else if out.syntax == "proto3" { 999 } else { 998 }
+  let ts = protoparse.tokens(src).ok() ?? []
+  let cx = co_cx(out, deps)
+  for i in 0..ts.len() {
+    let t = ts[i]
+    if !(t.kind == protoparse.Kind.Ident && (t.text == "features." || t.text.ends_with(".features."))) { continue }
+    if i + 1 >= ts.len() || ts[i + 1].text != "(" { continue }
+    // `(` NAME `)` `.` FIELD `=` VALUE, NAME maybe several tokens
+    var j = i + 2
+    var ext = ""
+    while j < ts.len() && ts[j].text != ")" {
+      ext = ext + ts[j].text
+      j += 1
+    }
+    if j + 1 >= ts.len() { continue }
+    var field = ts[j + 1].text.trim_prefix(".")
+    var k = j + 2
+    if field.is_empty() && k < ts.len() {
+      field = ts[k].text
+      k += 1
+    }
+    if k + 1 >= ts.len() || ts[k].text != "=" { continue }
+    let value = ts[k + 1].text
+    let (line, col) = if i > 0 && ts[i - 1].text == "option" { (ts[i - 1].line, ts[i - 1].col) } else { (t.line, t.col) }
+    let x = match co_resolve(ext, ".google.protobuf.FeatureSet", cx) {
+      Some(x) => x
+      None => continue
+    }
+    let m = match cx.msgs.get(x.type_name) {
+      Some(m) => m
+      None => continue
+    }
+    for fd in m.field {
+      if fd.name != field { continue }
+      let full = x.type_name.trim_prefix(".") + "." + fd.name
+      let (dep, why) = deprecated_in(fd.options, 22)
+      if dep > 0 && edition >= dep {
+        ws.push(protoparse.ParseErr{line: line, col: col, msg: "field ${full.quote()} is deprecated as of edition ${edition_text(dep)}${if why.is_empty() { "" } else { ": " + why }}"})
+      }
+      if fd.kind == TYPE_ENUM {
+        if let Some(e) = cx.enums.get(fd.type_name) {
+          for v in e.value {
+            if v.name != value { continue }
+            let (vdep, vwhy) = deprecated_in(v.options, 4)
+            if vdep > 0 && edition >= vdep {
+              ws.push(protoparse.ParseErr{line: line, col: col, msg: "enum value ${v.name.quote()} is deprecated as of edition ${edition_text(vdep)}${if vwhy.is_empty() { "" } else { ": " + vwhy }}"})
+            }
+          }
+        }
+      }
+    }
+  }
+  ws
 }
 
 fn msg_opts(var all: List[(Str, Bytes)], m: protoparse.Message) {
@@ -2086,7 +2183,7 @@ fn aggregate_fields(kind: Str) -> List[(Str, Int, Int, Str)] {
 }
 
 const ENUM_OPTS: List[(Str, Int, Int, Str)] = [("allow_alias", 2, 0, ""), ("deprecated", 3, 0, ""), ("features", 7, 5, "")]
-const ENUM_VALUE_OPTS: List[(Str, Int, Int, Str)] = [("deprecated", 1, 0, ""), ("debug_redact", 3, 0, ""), ("features", 2, 5, "")]
+const ENUM_VALUE_OPTS: List[(Str, Int, Int, Str)] = [("deprecated", 1, 0, ""), ("debug_redact", 3, 0, ""), ("features", 2, 5, ""), ("feature_support", 4, 4, "FeatureSupport")]
 const SERVICE_OPTS: List[(Str, Int, Int, Str)] = [("deprecated", 33, 0, ""), ("features", 34, 5, "")]
 const METHOD_OPTS: List[(Str, Int, Int, Str)] = [("deprecated", 33, 0, ""), ("idempotency_level", 34, 2, "IDEMPOTENCY_UNKNOWN:0,NO_SIDE_EFFECTS:1,IDEMPOTENT:2"), ("features", 35, 5, "")]
 /// FeatureSet's fields an edition file sets with `option features.NAME = VALUE` (kind 5 above: the
@@ -2588,7 +2685,7 @@ fn sw_known(kind: Int, name: Str) -> (Int, Bool, Str)? {
     1 => MESSAGE_OPTS + [("deprecated_legacy_json_field_conflicts", 11, 0, "")]
     2 => FIELD_OPTS
     3 => ENUM_OPTS + [("deprecated_legacy_json_field_conflicts", 6, 0, "")]
-    4 => ENUM_VALUE_OPTS + [("feature_support", 4, 4, "")]
+    4 => ENUM_VALUE_OPTS
     5 => SERVICE_OPTS
     6 => METHOD_OPTS
     7 => ONEOF_OPTS

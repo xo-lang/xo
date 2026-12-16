@@ -1037,3 +1037,24 @@ test "build_report reports every error of a stage and the warnings, as protocomp
   expect(build(protoparse.parse(p3).or_fault("p3"), "p3.proto") is Ok(_)) == true
   expect(build_report(p3, "p3.proto").errors.len()) == 1
 }
+
+// protocompile v0.14.1's options.validateFeatureSupport warnings (task
+// #2354): a custom feature whose field, and the enum value it is set to,
+// are deprecated in the file's edition; the lines are protocompile's
+// output for these two files (with its standard imports).
+test "build_report warns of a deprecated custom feature and feature value, as protocompile" {
+  var desc_src = ""
+  for (name, src, _) in PROTOC_FILES {
+    if name == "google/protobuf/descriptor.proto" { desc_src = src }
+  }
+  let d = build(protoparse.parse(desc_src).or_fault("descriptor.proto"), "google/protobuf/descriptor.proto").or_fault("descriptor.proto build")
+  let fr = build_report("edition = \"2023\";\nimport \"google/protobuf/descriptor.proto\";\npackage my;\nextend google.protobuf.FeatureSet { MyFeatures my = 9995; }\nmessage MyFeatures {\n  enum V {\n    V_UNKNOWN = 0;\n    A = 1;\n    B = 2 [feature_support = {edition_introduced: EDITION_2023, edition_deprecated: EDITION_2023, deprecation_warning: \"use A\"}];\n  }\n  V v = 1 [targets = TARGET_TYPE_FILE, targets = TARGET_TYPE_MESSAGE, feature_support = {edition_introduced: EDITION_2023, edition_deprecated: EDITION_2023, deprecation_warning: \"gone soon\"}, edition_defaults = {edition: EDITION_LEGACY, value: \"A\"}];\n}\n", "feat.proto", [d])
+  expect(fr.errors.len()) == 0
+  let r = build_report("edition = \"2023\";\nimport \"feat.proto\";\noption features.(my.my).v = B;\nmessage M {\n  option features.(my.my).v = A;\n}\n", "use.proto", [d, fr.desc.or_fault("feat")])
+  expect(r.errors.len()) == 0
+  expect(r.warnings.map(fn(w: protoparse.ParseErr) -> Str { w.display() })) == [
+    "3:1: field \"my.MyFeatures.v\" is deprecated as of edition 2023: gone soon",
+    "3:1: enum value \"B\" is deprecated as of edition 2023: use A",
+    "5:3: field \"my.MyFeatures.v\" is deprecated as of edition 2023: gone soon",
+  ]
+}

@@ -616,3 +616,9 @@ test "an editions open enum's first value is zero, as protocompile's linker" {
   // proto2 enums are closed
   expect(parse("syntax = \"proto2\";\nenum E {\n  A = 1;\n}") is Ok(_)) == true
 }
+
+test "an option name sets a custom feature: features.(ext).field (task #2354)" {
+  let f = parse("edition = \"2023\";\noption features.(my.ext).v = B;\nmessage M { option features.(.my.ext).v = A; }\n")?
+  expect(f.options.map(fn(o: (Str, Bytes)) -> Str { o.0 })) == ["features.(my.ext).v"]
+  expect(f.messages[0].options.map(fn(o: (Str, Bytes)) -> Str { o.0 })) == ["features.(.my.ext).v"]
+}
