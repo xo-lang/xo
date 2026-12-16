@@ -62,6 +62,14 @@ TopDecl     = { DocComment } [ "pub" ] ( FnDecl | StructDecl | EnumDecl | IfaceD
 ### 1.2 Comments
 
 ```
+DocComment  = "///" { unicode_char } .   // to the end of the line
+```
+
+A doc comment is a comment on a line of its own that starts with exactly
+three slashes (four or more make a plain line comment). It documents the declaration,
+field or variant on the line below it; consecutive doc comment lines join.
+
+```
 // line comment
 /// doc comment, attaches to the next declaration (Markdown)
 ```
@@ -3738,12 +3746,12 @@ defines each construct, as Go's specification gives it: `=` defines a
 production, `|` separates alternatives, `[ ]` is optional, `{ }` repeats
 zero or more times, `( )` groups, a quoted string is a token, and a
 lowercase name (`ident`, `int`, `float`, `duration`, `string`,
-`rawstring`, `bytes`, `rune`, `letter`, `digit`) is a token class of
-section 1. Every comma separated list allows a trailing comma and may span
+`rawstring`, `bytes`, `rune`, `letter`, `digit`, `unicode_char`) is a
+token class of section 1. Every comma separated list allows a trailing comma and may span
 lines. The parser of `xo` (`compiler/parser`) is the reference
 implementation.
 
-Where each production is: `File` and `TopDecl` (1.1); `Literal` (1.6);
+Where each production is: `File` and `TopDecl` (1.1); `DocComment` (1.2); `Literal` (1.6);
 `Type`, `BaseType`, `TypeArg`, `FnType`, `FnTParam`, `QualName` and
 `TypeName` (2); `StructDecl`, `Field`, `FieldFormat` and `Invariant`
 (2.2); `EnumDecl`, `Variant` and `VField` (2.3); `IfaceDecl` and `FnSig`

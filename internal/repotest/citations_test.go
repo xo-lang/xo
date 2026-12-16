@@ -157,3 +157,75 @@ func TestSpecCitationsResolve(t *testing.T) {
 		t.Fatalf("only %d citations found; the pattern no longer matches the sources", n)
 	}
 }
+
+var (
+	grammarQuoted  = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+	grammarComment = regexp.MustCompile(`//.*`)
+	grammarName    = regexp.MustCompile(`\b[A-Z][A-Za-z]*\b`)
+)
+
+// TestSpecGrammarDefined checks spec/core.md's grammar blocks (fenced
+// blocks whose first line defines a production): every non-terminal a
+// production uses is defined, and each is defined once. Task #2377 found
+// DocComment used by TopDecl, Field and Variant but defined nowhere.
+func TestSpecGrammarDefined(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(root, "spec", "core.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defined := map[string]int{}
+	used := map[string]int{}
+	var block []string
+	in := false
+	blocks := 0
+	flush := func() {
+		if len(block) == 0 || !productRe.MatchString(block[0]+"\n") {
+			return
+		}
+		blocks++
+		for _, line := range block {
+			line = grammarComment.ReplaceAllString(grammarQuoted.ReplaceAllString(line, `""`), "")
+			if m := productRe.FindStringSubmatch(line + "\n"); m != nil {
+				defined[m[1]]++
+				line = line[len(m[0]):]
+			}
+			for _, n := range grammarName.FindAllString(line, -1) {
+				if _, ok := used[n]; !ok {
+					used[n] = 0
+				}
+				used[n]++
+			}
+		}
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			if in {
+				flush()
+				block = nil
+			}
+			in = !in
+			continue
+		}
+		if in {
+			block = append(block, line)
+		}
+	}
+	if blocks < 20 {
+		t.Fatalf("only %d grammar blocks found in spec/core.md", blocks)
+	}
+	var names []string
+	for n := range used {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		if defined[n] == 0 {
+			t.Errorf("spec/core.md's grammar uses %s, which no production defines", n)
+		}
+	}
+	for n, c := range defined {
+		if c > 1 {
+			t.Errorf("spec/core.md defines %s %d times", n, c)
+		}
+	}
+}
