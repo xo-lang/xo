@@ -1,5 +1,16 @@
 # std/gif changes
 
+## 2026-12-16: feature: Config.model, the color model as Go's DecodeConfig (task #2355)
+
+- Kind: feature
+- Commit: this push
+- Found by: the field-level std audit (owner decision 931, task #2343): image.Config.ColorModel was a gap for std/gif.Config (std/png and std/jpeg have `model`)
+- Go reference: image/gif reader.go DecodeConfig (ColorModel: d.globalColorTable, a color.Palette even when empty)
+- Change: `Config.model`, always `image.Model.Paletted`; a defaulted field, so a Config literal without it still builds
+- Test: gif_test.xo "as Go's image/gif TestEncodeAllFramesOutOfBounds and TestEncodeImplicitConfigSize" (decode_config of a GIF with no global color table: model Paletted, palette empty)
+- Timing: none
+- Shipped in: not yet released
+
 ## 2026-12-08: test: the EncodeAll cites corrected, three rows ported (task #1826)
 
 - Kind: test (audit)

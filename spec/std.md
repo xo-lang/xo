@@ -13004,7 +13004,7 @@ Go's `image/gif` over whole buffers (decision 0578 step 5), with Go's error text
 
 ```xo
 struct GifErr { msg: Str }
-struct Config { width: Int, height: Int, palette: List[Int] }
+struct Config { width: Int, height: Int, palette: List[Int], model: image.Model = image.Model.Paletted }  // model: Go's ColorModel, always the palette
 struct Gif { frames: List[image.Image], delay: List[Int], disposal: List[Int], loop_count: Int,
              width: Int, height: Int, palette: List[Int], background_index: Int }
 fn decode(data: Bytes, max_pixels: Int = 100000000) -> image.Image ! GifErr   // gif.Decode: the first frame

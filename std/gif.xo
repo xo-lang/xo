@@ -17,12 +17,15 @@ struct GifErr {
 
 fn (e: GifErr) display() -> Str
 
-/// What DecodeConfig returns: the logical screen and the global color
-/// table (empty when there is none).
+/// What DecodeConfig returns: the logical screen, the global color
+/// table (empty when there is none) and the color model, always Paletted
+/// (Go's ColorModel is the global color table, a color.Palette, even when
+/// it is empty; task #2355).
 struct Config {
   width: Int
   height: Int
   palette: List[Int]
+  model: image.Model = image.Model.Paletted
 }
 
 /// Go's gif.GIF: the frames in order (each a Paletted Image whose min_x and

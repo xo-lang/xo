@@ -321,6 +321,9 @@ test "as Go's image/gif TestEncodeAllFramesOutOfBounds and TestEncodeImplicitCon
   let data = encode_all(Gif{frames: [f], delay: [0], disposal: [], loop_count: -1, width: 0, height: 0, palette: [], background_index: 0}).or_fault("encode_all")
   let c = decode_config(data).or_fault("config")
   expect([c.width, c.height]) == [3, 3]
+  // Go's DecodeConfig: ColorModel is the global color table, a color.Palette, here an empty one (task #2355)
+  expect(c.model) == image.Model.Paletted
+  expect(c.palette) == []
 }
 
 test "as Go's image/gif TestEncodeNonZeroMinPoint: Encode shifts a nonzero origin to 0, 0" {

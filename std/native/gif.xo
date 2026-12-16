@@ -340,7 +340,7 @@ fn decode_all(data: Bytes, max_pixels: Int) -> gif.Gif ! gif.GifErr {
 fn decode_config(data: Bytes) -> gif.Config ! gif.GifErr {
   var d = new_dec(data, -1)
   run(d, true, false)?
-  gif.Config{width: d.width, height: d.height, palette: d.gct}
+  gif.Config{width: d.width, height: d.height, palette: d.gct, model: image.Model.Paletted}
 }
 
 // ---- the encoder (Go's writer.go) ----
