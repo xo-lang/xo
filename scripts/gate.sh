@@ -1621,7 +1621,7 @@ fi
 steps=""
 for step in "$@"; do
   case $step in
-  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness|tracebacks|inputs|targetbr|pubtree|evidence|darwin)
+  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness|tracebacks|record|inputs|targetbr|pubtree|evidence|darwin)
     # pushq's proving checks: run after the named steps with the ones the
     # change's paths require (gate_plan), each once, and named in the
     # PUSHQ_RAN line when they pass (lead, 2026-11-08: a named `cross
@@ -2475,6 +2475,12 @@ prove_tracebacks() {
   [ "$failed" = 0 ] && ran="$ran tracebacks"
   [ "$f0" = 1 ] && failed=1
 }
+# cmd/xo's record and replay tests, without -short (they skip under it):
+# the trace's effects and its end's exit code on the native backend, and
+# TestRecordReplayNativeExitCode on native and llvm (#2328: cfae0b486f
+# moved main's status into the runtime entry, which ended a failing main's
+# recording with code 0, and no gate step ran these, #2327)
+prove_record() { prove_go record ./cmd/xo -run '^TestRecordReplay'; }
 # stdcov fails only on what the change adds: an uncovered declaration main
 # already has is a note (gatelib.sh gate_stdcov_blame; lead, 2026-11-16,
 # main red with 80 entries stopped every std push)

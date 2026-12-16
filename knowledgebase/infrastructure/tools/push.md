@@ -69,7 +69,10 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
   compiler/wasm/asm.xo), harness (full set: internal/xotool,
   clangcache, testtmp, lifeline, gate.sh), tracebacks (llrt
   crashbundle.xo, fault.xo, or a stderr or traceback line added in other
-  llrt writers), inputs (TestCodegenInputsClassified: a module field set
+  llrt writers), record (cmd/xo TestRecordReplay* without -short: llrt
+  entry, process, exitst, fxrec, fxtrace or fault.xo, or a std/native
+  line naming fxrec, exitst or exit_status; #2328), inputs
+  (TestCodegenInputsClassified: a module field set
   in compiler/xo, or an XO_* or file system read in a compiler module).
   Each is a gate.sh check `prove_STEP`: name it as a step or let paths
   require it. A new rule is a row plus two cases in

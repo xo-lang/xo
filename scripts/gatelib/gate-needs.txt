@@ -52,3 +52,5 @@ darwin	light	^(std/native/(llrt/.*|rt[^/]*|sys_darwin[^/]*)\.xo|compiler/macho/.
 # Proposed, a corpus change (or a rebase bringing one in) passes
 # stdcorpus -check. A changed default (an XO_* or flag default) has no
 # path signature: its full suites stay the author's call (CLAUDE.md).
+record	light	^std/native/llrt/(entry|process|exitst|fxrec|fxtrace|fault)\.xo$	-	cfae0b486f (#2318) moved main's exit status into the runtime entry, whose fxrec_finish call passed 0: a recorded failing main's trace ended with code 0; its gate ran no TestRecordReplay* (they skip under -short) and the v0.63.1 darwin verify caught it (#2327, #2328, 2026-12-16)
+record	light	^std/native/.*\.xo$	(fxrec|exitst|exit_status)	the same, for a new or changed caller of the recording's end or main's status (cabi.xo fxrec_finish, prelude.xo llrt_set_exit_status) (#2328)
