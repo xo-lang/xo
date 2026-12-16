@@ -189,15 +189,23 @@ fn main(os: Os) ! uses (net, stdio) {
 }
 `
 
-// tcpCostProg is tlsCostProg's loop over plain TCP: the same 4,000 records
-// of 256 bytes each way with no TLS work, the baseline the guard divides by
-// so a slower machine cancels (task #2256's ratio rule). 432M instructions
-// on the Mac.
-const tcpCostProg = `const N: Int = 4000
+// tlsTwinProg is tlsCostProg without TLS (task #2301): the same 4,000 records of
+// 256 bytes each way over plain TCP, each side sealing and opening its record
+// with std/crypto's ChaCha20-Poly1305, so it has the TLS loop's kernel and AEAD
+// work and none of the Conn's record handling. The guard divides by it so the
+// machine cancels: the plain TCP loop it replaced does its work in the kernel,
+// which scaled differently across hosts (its ratio was 4.23 on host 2 and 3.73
+// on host 4 for the same build). 533M instructions on the Mac.
+const tlsTwinProg = `use std/crypto
+
+const N: Int = 4000
 const SIZE: Int = 256
 
+// a fixed nonce: a cost twin of the TLS loop, never a protocol
 fn main(os: Os) ! uses (net, stdio) {
   let body = "x".repeat(SIZE)
+  let k = crypto.aead_key(crypto.Aead.ChaCha20Poly1305, "k".repeat(32).bytes())?
+  let nonce = "n".repeat(12).bytes()
   let l = os.net.listen("127.0.0.1:0")?
   let addr = l.addr()
   var total = 0
@@ -210,7 +218,10 @@ fn main(os: Os) ! uses (net, stdio) {
             match c.read(65536) {
               Ok(Some(d)) => {
                 got += 1
-                c.write(d).ignore_err("write")
+                match k.open(nonce, d) {
+                  Ok(p) => c.write(k.seal(nonce, p)).ignore_err("write")
+                  Err(_) => break
+                }
               }
               _ => break
             }
@@ -224,9 +235,9 @@ fn main(os: Os) ! uses (net, stdio) {
     let c = os.net.dial(addr)?
     let bb = body.bytes()
     for _ in 0..N {
-      c.write(bb)?
+      c.write(k.seal(nonce, bb))?
       match c.read(65536)? {
-        Some(d) => total += d.len()
+        Some(d) => total += k.open(nonce, d)?.len()
         None => break
       }
     }
@@ -251,6 +262,12 @@ fn main(os: Os) ! uses (net, stdio) {
 // instruction count, elsewhere user CPU time; a case with baseProg compares the two forms' costs
 // on the same machine (task #2256: the textproto case's fixed user CPU budget failed on a slower
 // shared CI runner, while the one-pass to two-pass ratio is about 0.91 on every CPU).
+// The tls case divides by tlsTwinProg, and off darwin compares user plus system CPU
+// time, the least of 3 runs (task #2301: its user time ratio against a plain TCP loop,
+// whose work is in the kernel, was 5.2 on host 2 and 7.7 on host 4 with the fix in;
+// against the twin, user plus system was 2.59 to 2.81 with the list of one and 3.22
+// and up with the Conn copy back on hosts 2 and 4, so 3.0; on the Mac its instructions
+// were 1.685 of the twin's with the list of one and 1.907 with the copy back, so 1.80).
 func TestTextCost(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs programs")
@@ -265,18 +282,26 @@ func TestTextCost(t *testing.T) {
 		// (darwin: instructions, elsewhere user CPU time).
 		baseProg string
 		maxRatio float64
+		// maxCPURatio, when set, is the ceiling elsewhere than darwin on
+		// prog's user plus system CPU time over baseProg's, the least of 3
+		// runs each, in place of maxRatio on user CPU time: for a base
+		// whose work is mostly in the kernel (task #2301: a plain TCP loop
+		// spent 2 to 7 ms of user and 5 to 10 ms of system time, so a user
+		// time ratio divided by noise)
+		maxCPURatio float64
 	}{
-		{"atoi", atoiCostProg, "-948823852", 450_000_000, 120 * time.Millisecond, "Int.parse lost strconv.Atoi's fast path", "", 0},
-		{"match", matchCostProg, "400000", 1_600_000_000, 400 * time.Millisecond, "path.is_match decodes an ASCII byte of a class or `?` with a call (Go inlines utf8.DecodeRuneInString's ASCII test)", "", 0},
-		{"trim", trimCostProg, "58800000", 850_000_000, 250 * time.Millisecond, "Str.trim_chars no longer trims both ends of an ASCII cutset in one pass", "", 0},
-		{"textproto", tpWalkCostProg, "622000000", 68_000_000_000, 0, "Header.entries() lost its one pass (keys() then values(key) per key canonicalizes and scans twice)", tpWalkTwoPassProg, 0.96},
-		{"tls", tlsCostProg, "1024000", 950_000_000, 0, "a server TLS record copies the whole Conn again (the TLS 1.3 server inline in it, task #2271: 1,013M instructions against 838M with ss a list of one, tlschacha --ab 0.894)", tcpCostProg, 2.15},
+		{"atoi", atoiCostProg, "-948823852", 450_000_000, 120 * time.Millisecond, "Int.parse lost strconv.Atoi's fast path", "", 0, 0},
+		{"match", matchCostProg, "400000", 1_600_000_000, 400 * time.Millisecond, "path.is_match decodes an ASCII byte of a class or `?` with a call (Go inlines utf8.DecodeRuneInString's ASCII test)", "", 0, 0},
+		{"trim", trimCostProg, "58800000", 850_000_000, 250 * time.Millisecond, "Str.trim_chars no longer trims both ends of an ASCII cutset in one pass", "", 0, 0},
+		{"textproto", tpWalkCostProg, "622000000", 68_000_000_000, 0, "Header.entries() lost its one pass (keys() then values(key) per key canonicalizes and scans twice)", tpWalkTwoPassProg, 0.96, 0},
+		{"tls", tlsCostProg, "1024000", 950_000_000, 0, "a server TLS record copies the whole Conn again (the TLS 1.3 server inline in it, task #2271: 1,013M instructions against 838M with ss a list of one, tlschacha --ab 0.894)", tlsTwinProg, 1.80, 3.0},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			// run builds prog and returns its instruction count (darwin)
-			// or user CPU time (elsewhere), checking its stdout.
-			run := func(prog string) (insn int64, user time.Duration) {
+			// run builds prog, runs it n times checking its stdout, and
+			// returns the least of the runs' instruction counts (darwin) or
+			// user CPU times and user plus system CPU times (elsewhere).
+			run := func(prog string, n int) (insn int64, user, total time.Duration) {
 				dir := t.TempDir()
 				if err := os.WriteFile(filepath.Join(dir, "xo.mod"), []byte("module "+c.name+"cost\n"), 0o644); err != nil {
 					t.Fatal(err)
@@ -292,32 +317,49 @@ func TestTextCost(t *testing.T) {
 					t.Fatalf("build failed:\n%s", res.Output)
 				}
 				bin := res.Binaries[xotool.Host()]
-				var cmd *exec.Cmd
-				if runtime.GOOS == "darwin" {
-					cmd = exec.Command("/usr/bin/time", "-l", bin)
-				} else {
-					cmd = exec.Command(bin)
-				}
-				cmd = testtmp.Guard(cmd)
-				var stdout, stderr bytes.Buffer
-				cmd.Stdout, cmd.Stderr = &stdout, &stderr
-				if err := cmd.Run(); err != nil {
-					t.Fatalf("%v\n%s", err, stderr.String())
-				}
-				if got := strings.TrimSpace(stdout.String()); got != c.want {
-					t.Fatalf("stdout %q, want %q", got, c.want)
-				}
-				if runtime.GOOS == "darwin" {
-					m := instrRE.FindStringSubmatch(stderr.String())
-					if m == nil {
-						t.Skipf("no instruction count from /usr/bin/time -l:\n%s", stderr.String())
+				for range n {
+					var cmd *exec.Cmd
+					if runtime.GOOS == "darwin" {
+						cmd = exec.Command("/usr/bin/time", "-l", bin)
+					} else {
+						cmd = exec.Command(bin)
 					}
-					n, _ := strconv.ParseInt(m[1], 10, 64)
-					return n, 0
+					cmd = testtmp.Guard(cmd)
+					var stdout, stderr bytes.Buffer
+					cmd.Stdout, cmd.Stderr = &stdout, &stderr
+					if err := cmd.Run(); err != nil {
+						t.Fatalf("%v\n%s", err, stderr.String())
+					}
+					if got := strings.TrimSpace(stdout.String()); got != c.want {
+						t.Fatalf("stdout %q, want %q", got, c.want)
+					}
+					if runtime.GOOS == "darwin" {
+						m := instrRE.FindStringSubmatch(stderr.String())
+						if m == nil {
+							t.Skipf("no instruction count from /usr/bin/time -l:\n%s", stderr.String())
+						}
+						if v, _ := strconv.ParseInt(m[1], 10, 64); insn == 0 || v < insn {
+							insn = v
+						}
+						continue
+					}
+					ps := cmd.ProcessState
+					if u := ps.UserTime(); user == 0 || u < user {
+						user = u
+					}
+					if u := ps.UserTime() + ps.SystemTime(); total == 0 || u < total {
+						total = u
+					}
 				}
-				return 0, cmd.ProcessState.UserTime()
+				return insn, user, total
 			}
-			insn, user := run(c.prog)
+			// the CPU time cases run each program 3 times and keep the
+			// least, so a scheduler hiccup in one run does not fail them
+			runs := 1
+			if c.maxCPURatio > 0 && runtime.GOOS != "darwin" {
+				runs = 3
+			}
+			insn, user, total := run(c.prog, runs)
 			if runtime.GOOS == "darwin" {
 				t.Logf("%d instructions (ceiling %d)", insn, c.maxInsn)
 				if insn > c.maxInsn {
@@ -325,12 +367,23 @@ func TestTextCost(t *testing.T) {
 				}
 			}
 			if c.baseProg != "" {
-				bInsn, bUser := run(c.baseProg)
+				bInsn, bUser, bTotal := run(c.baseProg, runs)
 				if runtime.GOOS == "darwin" {
 					ratio := float64(insn) / float64(bInsn)
 					t.Logf("%.3f of the two-pass form's instructions (ceiling %.2f)", ratio, c.maxRatio)
 					if ratio > c.maxRatio {
 						t.Errorf("%.3f of the two-pass form's instructions, over the %.2f ceiling: %s", ratio, c.maxRatio, c.what)
+					}
+					return
+				}
+				if c.maxCPURatio > 0 {
+					if bTotal <= 0 {
+						t.Fatalf("the base form reported no CPU time")
+					}
+					ratio := float64(total) / float64(bTotal)
+					t.Logf("%v of user plus system CPU time (base %v, ratio %.3f, ceiling %.2f; least of %d runs)", total, bTotal, ratio, c.maxCPURatio, runs)
+					if ratio > c.maxCPURatio {
+						t.Errorf("%.3f of the base form's user plus system CPU time, over the %.2f ceiling: %s", ratio, c.maxCPURatio, c.what)
 					}
 					return
 				}
