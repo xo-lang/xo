@@ -1,0 +1,13 @@
+// owner: rt
+// main's exit status (decision 0826), in a module of its own since rt.xo's
+// table gives each module one range: main's ExitCode, or 1 when main
+// failed, set by the SSA builder's main wrapper (std/native/prelude.xo
+// llrt_set_exit_status) and returned by entry.xo's main once the runtime's
+// end (the leak check, the atexit hooks) has run. 0 until set.
+use native/rt
+
+/// Keeps code as the status the process exits with when main returns.
+pub fn set(code: Int) { rt.mem_store(rt.static_word(149), 0, code, 8) }
+
+/// The status main left, 0 when none.
+pub fn get() -> Int { rt.mem_load(rt.static_word(149), 0, 8) }

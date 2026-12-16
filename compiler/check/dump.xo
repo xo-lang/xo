@@ -407,7 +407,8 @@ fn (var c: Checker) run() -> () ! Str {
 /// and a result of `()`, failing or not (`fn main(os: Os) !`). Nothing
 /// reads another result or another parameter: `fn main(os: Os) -> Int`
 /// compiled and the process exited 0 whatever it returned (decision
-/// 0825, task #2310).
+/// 0825, task #2310). Since decision 0826 main may return `ExitCode`, the
+/// process's status.
 /// Std modules are not programs (llrt's C entry `main(argc, argv, envp)
 /// -> Int`, decision 0234).
 fn (var c: Checker) check_main_sig(m: Int) {
@@ -422,7 +423,7 @@ fn (var c: Checker) check_main_sig(m: Int) {
   }
   let ps = c.objs[o].params
   let params_ok = ps.is_empty() || (ps.len() == 1 && c.is_prelude(ps[0].ty, "Os"))
-  let result_ok = c.objs[o].result < 0 || c.is_unit(c.objs[o].result)
+  let result_ok = c.objs[o].result < 0 || c.is_unit(c.objs[o].result) || c.is_prelude(c.objs[o].result, "ExitCode")
   if params_ok && result_ok && c.objs[o].tparams.is_empty() {
     return
   }
@@ -432,11 +433,11 @@ fn (var c: Checker) check_main_sig(m: Int) {
   } else if !params_ok {
     "`main` takes ${ps.len()} parameter(s); it takes none or one `Os`"
   } else {
-    "`main` returns `${c.show(c.objs[o].result)}`; nothing reads it, so the process would exit 0"
+    "`main` returns `${c.show(c.objs[o].result)}`; it returns `()` or `ExitCode`"
   }
-  let d = c.report(c.objs[o].file, "XO0610", sp, "${why} (a program's entry is `fn main(os: Os)`, `fn main(os: Os) !`, or `fn main()`)")
+  let d = c.report(c.objs[o].file, "XO0610", sp, "${why} (a program's entry is `fn main(os: Os)`, `fn main(os: Os) -> ExitCode`, either failing with `!`, or `fn main()`)")
   if !result_ok {
-    c.note(d, "to set the exit status, call `os.proc.exit(code)` (it does not return; defer blocks do not run), or fail with `!` for status 1")
+    c.note(d, "to set the exit status, return `ExitCode(n)` (0 to 255; main's deferred code runs first), or fail with `!` for status 1")
   }
 }
 

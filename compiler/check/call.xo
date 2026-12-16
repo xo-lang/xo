@@ -1918,6 +1918,16 @@ fn (var c: Checker) type_call(obj0: Int, targs0: List[Int], has_targs0: Bool, ca
     }
     c.check_ty(args[0].value, c.subst(c.objs[obj].target, c.args_subst(c.objs[obj].tparams, c.tys[nt].args)))
     c.ctor_calls[c.expr_key(call)] = true
+    // an exit status is 0 to 255 (decision 0826): a constant outside them
+    // is refused here; a computed one faults where it is made (ssa)
+    if c.objs[obj].module == c.prelude && oname == "ExitCode" {
+      if let Some(n) = c.const_int(c.cur_file, args[0].value, 0) {
+        if n < 0 || n > 255 {
+          let d = c.error("XO0611", parser.expr_span(args[0].value), "exit status ${n} is out of range 0..255")
+          c.note(d, "a process's exit status is one byte on POSIX systems: a larger value would wrap (${n} exits as ${((n % 256) + 256) % 256})")
+        }
+      }
+    }
     return nt
   }
   let d = c.error("XO0407", parser.expr_span(fun), "`${c.qual_name(obj)}` is a type and cannot be called")

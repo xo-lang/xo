@@ -1860,7 +1860,7 @@ fn (var b: Builder) wait_call(key: Str, fo: Int, es: List[Expr?], recv: Int, nt:
 /// the body of a root scope whose group is os.tasks (rootScope, mode 0:
 /// the tasks that are not background tasks are awaited); a group task
 /// that failed is the program's error before main's own.
-fn (var b: Builder) tasks_main(mf: Int, et: Int) {
+fn (var b: Builder) tasks_main(mf: Int, et: Int, ec: Bool) {
   b.m.rename_func(mf, "main.run")
   var params: List[Int] = []
   for p in b.m.funcs[mf].blocks[0].params {
@@ -1936,13 +1936,29 @@ fn (var b: Builder) tasks_main(mf: Int, et: Int) {
   if et >= 0 && !b.is_dead() {
     let ei = b.m.variant_index(rt, "Err")
     let tag = b.add(Op.Tag, it, Aux.None, [r])
-    let (no, join) = b.if_then_begin(b.add(Op.Eq, bt, Aux.None, [tag, b.cint(ei)]))
+    let (yes, no) = b.branch(b.add(Op.Eq, bt, Aux.None, [tag, b.cint(ei)]))
+    let join = b.new_block()
+    b.s.cur = yes
     let e = b.add(Op.Payload, b.m.types[rt].variants[ei].fields[0].ty, Aux.P(tag: ei, field: 0), [r])
     let msg = b.append_display(b.const_str("error: "), e, et)
     b.eprintln_rt(msg)
     b.print_trace(b.err_trace(r, ei))
-    b.exit_rt(b.cint(1))
-    b.if_then_end(no, join)
+    // status 1 after the runtime's end (decision 0826; was an exit here)
+    b.set_exit_status_rt(b.cint(1))
+    if !b.is_dead() {
+      b.jump(join, [])
+    }
+    b.s.cur = no
+    if ec {
+      let oi = b.m.variant_index(rt, "Ok")
+      let ect = b.m.types[rt].variants[oi].fields[0].ty
+      b.main_status(b.add(Op.Payload, ect, Aux.P(tag: oi, field: 0), [r]), ect)
+    }
+    b.jump(join, [])
+    b.seal(join)
+    b.s.cur = join
+  } else if ec && !b.is_dead() {
+    b.main_status(r, rt)
   }
   if !b.is_dead() {
     b.retv(b.unit())

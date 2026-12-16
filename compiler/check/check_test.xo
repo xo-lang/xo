@@ -38,6 +38,8 @@ const PRELUDE = """
   fn (b: Bytes) len() -> Int
   struct Map[K, V] {}
   fn (m: Map[K, V]) get(k: K) -> V?
+  type ExitCode struct(Int)
+  fn (static: ExitCode) OK() -> ExitCode
   """
 
 /// Checks the module in dir after writing files (path, source) and the
@@ -1296,8 +1298,34 @@ test "the program entry's forms are not XO0610" {
     "fn main(os: Os) -> () ! Error {\n}\n",
     "enum AppErr {\n  Bad\n}\nfn main(os: Os) -> () ! AppErr {\n}\n",
     "fn helper(os: Os) -> Int {\n  3\n}\nfn main(os: Os) {\n  let _n = helper(os)\n}\n",
+    // decision 0826: main returns its exit status
+    "fn main(os: Os) -> ExitCode {\n  ExitCode(3)\n}\n",
+    "fn main() -> ExitCode {\n  ExitCode.OK\n}\n",
+    "enum AppErr {\n  Bad\n}\nfn main(os: Os) -> ExitCode ! AppErr {\n  ExitCode(0)\n}\n",
   ] {
     let out = check_files(os, "s", [("s/main.xo", src)])?
     expect(out.contains("XO0610")) == false
+  }
+}
+
+// An exit status is 0 to 255 (decision 0826): `ExitCode(n)` of a
+// constant outside them is XO0611, at the argument; a computed value is
+// checked when the program runs (it faults), and 0 and 255 are fine.
+test "ExitCode of a constant outside 0..255 is XO0611" {
+  for (src, n) in [
+    ("fn main(os: Os) -> ExitCode {\n  ExitCode(256)\n}\n", "256"),
+    ("fn main(os: Os) -> ExitCode {\n  ExitCode(-1)\n}\n", "-1"),
+    ("const BIG = 300\nfn main(os: Os) -> ExitCode {\n  ExitCode(BIG)\n}\n", "300"),
+  ] {
+    let out = check_files(os, "s", [("s/main.xo", src)])?
+    expect(lines(out).any(fn(l) { l.contains("\"XO0611\"") && l.contains("exit status ${n} is out of range 0..255") })) == true
+  }
+  for src in [
+    "fn main(os: Os) -> ExitCode {\n  ExitCode(255)\n}\n",
+    "fn main(os: Os) -> ExitCode {\n  ExitCode(0)\n}\n",
+    "fn code(n: Int) -> ExitCode {\n  ExitCode(n + 300)\n}\nfn main(os: Os) -> ExitCode {\n  code(1)\n}\n",
+  ] {
+    let out = check_files(os, "s", [("s/main.xo", src)])?
+    expect(out.contains("XO0611")) == false
   }
 }

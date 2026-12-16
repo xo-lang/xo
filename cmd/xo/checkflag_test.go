@@ -187,3 +187,32 @@ test "plain again" {
 		t.Fatalf("xo test --check=leak: exit %d (want 1)\n%s", code, all)
 	}
 }
+
+// TestCheckLeakFailingMain: a main that fails returns to the runtime's
+// entry (decision 0826), so the leak check runs on that path too: its
+// report, then status 1. The error path exited at once before (the
+// SSA main wrapper's exit), and the check printed "skipped
+// (os.proc.exit)" instead.
+func TestCheckLeakFailingMain(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds programs")
+	}
+	if runtime.GOARCH != "arm64" || runtime.GOOS == "windows" {
+		t.Skip("the native arm64 backend runs on the host")
+	}
+	prog := strings.Replace(leakProg, "fn main(os: Os) {", "enum Down {\n  Now\n}\n\nfn (d: Down) display() -> Str { \"down\" }\n\nfn main(os: Os) -> () ! Down {", 1)
+	prog = strings.Replace(prog, "  os.stdio.println(\"stored ${m.with_read(fn(x) { x.len() })}\")\n}", "  os.stdio.println(\"stored ${m.with_read(fn(x) { x.len() })}\")\n  Err(Down.Now)\n}", 1)
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "main.xo"), []byte(prog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, be := range []string{"arm64", "llvm"} {
+		var out, errOut bytes.Buffer
+		code := run(t, []string{"run", "--backend=" + be, "--check=leak", src}, &out, &errOut)
+		errs := errOut.String()
+		if code != 1 || out.String() != "stored 1\n" || !strings.Contains(errs, "error: down") || !strings.Contains(errs, leakReport) || strings.Contains(errs, "skipped") {
+			t.Errorf("--backend=%s --check=leak, main fails: exit %d (want 1) stdout %q stderr %q (want the error, then the leak report)", be, code, out.String(), errs)
+		}
+	}
+}

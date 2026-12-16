@@ -163,6 +163,11 @@ fn (var g: Gen) call(v: Int) {
       g.e("i32.const ${g.empty_list}")
       g.def(v)
     }
+    "rt.set_exit_status" => {
+      g.push(g.f.arg(x.args, 0))
+      g.e("i32.wrap_i64")
+      g.e("global.set $exit_status")
+    }
     "rt.exit" => {
       if g.files {
         g.e("call $consts_free")

@@ -25,6 +25,9 @@ fn rt_imports() -> Str {
     (import "wasi_snapshot_preview1" "environ_get" (func $environ_get (param i32 i32) (result i32)))
     (import "wasi_snapshot_preview1" "random_get" (func $random_get (param i32 i32) (result i32)))
     (global $faulting (mut i32) (i32.const 0))
+    ;; main's exit status (decision 0826): its ExitCode, or 1 when it
+    ;; failed; _start's $flush_exit0 exits with it
+    (global $exit_status (mut i32) (i32.const 0))
     ;; the Str hash's seed and whether it was read ($str_hash, decision 0545)
     (global $hseed (mut i64) (i64.const 0))
     (global $hseeded (mut i32) (i32.const 0))
@@ -1292,7 +1295,7 @@ fn rt_text(var g: Gen) -> Str {
       call $proc_exit)
 
     (func $flush_exit0
-      i32.const 0
+      global.get $exit_status
       call $proc_exit)
 
     ;; faults: the message (a string object the runtime keeps) and the

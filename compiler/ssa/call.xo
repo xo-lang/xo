@@ -1200,6 +1200,9 @@ fn (var b: Builder) type_call(obj: Int, x: Expr) -> Int {
   let to = b.nat_of(x)
   if b.c.objs[obj].tkind == "newtype" && args.len() == 1 && b.tkind(to) == Kind.Struct && b.m.types[to].fields.len() == 1 {
     let v = b.value_as(args[0].value, b.m.types[to].fields[0].ty)
+    if b.is_prelude_mod(b.obj_mod(obj)) && b.obj_name(obj) == "ExitCode" {
+      b.exit_code_range(v, b.pos(span))
+    }
     return b.add(Op.Struct, to, Aux.None, [v])
   }
   if args.len() != 1 || !b.is_prelude_mod(b.obj_mod(obj)) {

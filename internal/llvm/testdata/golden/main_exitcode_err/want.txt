@@ -1,0 +1,4 @@
+exit 100
+--- stdout
+main: deferred
+--- stderr

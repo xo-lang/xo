@@ -682,6 +682,10 @@ pub fn (f: Func) shell() -> Func {
 
 /// A lowered program (ssa.Module).
 pub struct Module {
+  /// The program's main returns an ExitCode (decision 0826): a wasip2
+  /// build notes that wasi:cli/exit says only ok or err (compiler/xo
+  /// wasm.xo).
+  pub exit_code_main: Bool = false
   /// The Bool type of the landing checks mark_landings left to rc_func
   /// (XO_LAZY_LANDINGS), -1 when every landing is made by add_landings.
   pub land_bool: Int = -1

@@ -1,5 +1,24 @@
 # prelude changes
 
+## 2026-12-16: feature: ExitCode, the status main returns (decision 0826)
+
+- Kind: feature
+- Commit: this commit
+- Found by: task #2310 (`fn main(os: Os) -> Int` compiled and exited 0);
+  the owner chose option (a) of decision 0826 (xw decision #916)
+- Go reference: none (Go's main returns nothing; `os.Exit` skips deferred
+  calls). Rust's `std::process::ExitCode` (`fn main() -> ExitCode`)
+- Change: `type ExitCode struct(Int)` and `ExitCode.OK`. `fn main(os: Os)
+  -> ExitCode`, failing or not, exits with its value after main's deferred
+  code and the runtime's end (the leak check, the atexit hooks). 0 to 255:
+  `ExitCode(n)` of a constant outside them is XO0611, of a computed value a
+  fault where it is made. A failing main now returns to the entry too
+  (status 1 after the runtime's end, where it exited at once).
+- Test: internal/llvm/testdata/golden main_exitcode, main_exitcode_err,
+  main_exitcode_range (arm64, amd64, llvm, wasm); cmd/xo
+  TestCheckLeakFailingMain; compiler/check XO0611 and XO0610 tests
+- Shipped in: not yet released
+
 ## 2026-12-15: feature: Net.dial and Net.dial_timeout take vsock:CID:PORT on Linux (decision 0824)
 
 - Kind: feature

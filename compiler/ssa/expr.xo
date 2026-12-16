@@ -1288,6 +1288,10 @@ fn (var b: Builder) selector(e: Expr) -> Int {
     if b.is_prelude_mod(rm) && rr >= 0 && b.obj_name(rr) == "Time" && b.obj_name(r) == "UNIX_EPOCH" {
       return b.time_at(b.cint(0))
     }
+    // decision 0826: status 0
+    if b.is_prelude_mod(rm) && rr >= 0 && b.obj_name(rr) == "ExitCode" && b.obj_name(r) == "OK" {
+      return b.add(Op.Struct, b.nat_of(e), Aux.None, [b.cint(0)])
+    }
     b.unsupported("`${b.c.display_name(r)}`")
     return b.undef(b.nat_of(e))
   }

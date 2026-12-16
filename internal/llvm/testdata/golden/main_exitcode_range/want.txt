@@ -1,0 +1,5 @@
+exit 70
+--- stdout
+main: deferred
+--- stderr
+fault: exit status 300 is out of range 0..255 at main.xo:5:3

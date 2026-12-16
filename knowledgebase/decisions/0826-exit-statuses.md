@@ -1,6 +1,7 @@
 # 0826: Exit statuses: how a program chooses its status and still cleans up
 
-Status: Proposed (2026-12-16, xo-1, task #2312; for the owner to choose).
+Status: Accepted (2026-12-16: the owner chose option (a), xw decision
+#916; drafted by xo-1 in task #2312, implemented in task #2318).
 
 ## Context
 
@@ -189,7 +190,48 @@ whether values above 255 are refused (POSIX) or passed (Windows), and
 what wasip2 does with a status other than 0 or 1 (exit err, with a vet
 note).
 
-## Consequences (if (a) is chosen)
+## Decision
+
+Option (a), with the owner's answers to the open points (xw decision
+#916):
+
+- The type is `ExitCode` (as Rust), `type ExitCode struct(Int)` in the
+  prelude, with `ExitCode.OK` (0). main may return it, failing or not:
+  `fn main(os: Os) -> ExitCode` and `-> ExitCode ! E`.
+- The status returns through the runtime's entry on every path, `!`
+  failures included (status 1): main's deferred code, the leak check and
+  the atexit hooks run. The SSA main wrapper (and tasks_main for a program
+  with tasks) keeps the status in llrt's exitst word (static word 149);
+  llrt entry.xo's main returns it after its end. On wasm the runtime's
+  `$exit_status` global, which `_start`'s `$flush_exit0` exits with.
+- A status outside 0 to 255 is refused, never wrapped: `ExitCode(n)` of a
+  constant is XO0611 (checker), of a computed value a fault where it is
+  made (`exit status 300 is out of range 0..255`).
+- wasip2: a status other than 0 exits err (wasi:cli/exit has ok and err
+  only). A wasip2/wasm build (xo build, xo run) of a program whose main
+  returns ExitCode prints `note: main returns ExitCode; a wasip2 component
+  exits ok for status 0 and err for any other (wasi:cli/exit has only
+  those two)`. Not a vet note: vet reads source and knows no target (the
+  lead, xw message #2090).
+- (b), a status chosen by the error type, is recorded as a possible later
+  addition; (c), os.proc.exit running deferred code, is rejected.
+  `os.proc.exit` keeps its meaning: it ends the process at once.
+
+## Consequences
+
+- spec core 2.6 states main's forms and the status; core 10.6 lists
+  XO0611 and XO0610's narrower meaning; spec std 2.9 `ExitCode`.
+- A failing main exits 1 after the runtime's end where it exited at once:
+  `--check=leak` reports on that path (cmd/xo TestCheckLeakFailingMain)
+  instead of `skipped (os.proc.exit)`.
+- The change is additive for the seed (gotchas
+  runtime-abi-change-breaks-seed.md): llrt_exit stays, and a program built
+  by an older compiler never sets the word, so its status is the entry's
+  own, as before.
+- `testing.run_main` still takes a main of `fn(Os) -> () ! E`; a main
+  returning ExitCode is a later addition there.
+
+## Consequences as drafted (before the owner's choice)
 
 - spec core 2.6: main's forms gain `-> ExitCode` and `-> ExitCode ! E`;
   core 10.6 XO0610's meaning narrows; spec std: `ExitCode`.

@@ -733,11 +733,14 @@ pub fn (var b: Builder) build() uses fs.read {
       // (the SSA builder's time twice for a program with tasks)
       return
     }
-    b.tasks_main(mf, b.fail_err(b.c.objs[main_fo].err))
+    b.m.exit_code_main = b.main_exit_code()
+    b.tasks_main(mf, b.fail_err(b.c.objs[main_fo].err), b.m.exit_code_main)
   } else {
     let et = b.fail_err(b.c.objs[main_fo].err)
-    if et >= 0 {
-      b.main_wrapper(mf, et)
+    let ec = b.main_exit_code()
+    b.m.exit_code_main = ec
+    if et >= 0 || ec {
+      b.main_wrapper(mf, et, ec)
     }
   }
   b.run_queue()
@@ -4192,9 +4195,12 @@ fn (var b: Builder) apply(t: Int) -> Int {
   b.c.subst(t, b.s.sub)
 }
 
-/// main returning an error: the program's main becomes main.run, and main
-/// calls it and reports an error (mainWrapper).
-fn (var b: Builder) main_wrapper(mf: Int, et: Int) {
+/// main returning an error or an ExitCode (ec): the program's main becomes
+/// main.run, and main calls it and reports an error (mainWrapper). The
+/// status (1 for an error, the ExitCode's value) is kept for the entry,
+/// which exits with it after the runtime's end (decision 0826): main's
+/// deferred code, the leak check and the atexit hooks run on every path.
+fn (var b: Builder) main_wrapper(mf: Int, et: Int, ec: Bool) {
   b.m.rename_func(mf, "main.run")
   var params: List[Int] = []
   for p in b.m.funcs[mf].blocks[0].params {
@@ -4207,6 +4213,14 @@ fn (var b: Builder) main_wrapper(mf: Int, et: Int) {
   let ps = b.s.f.blocks[0].params
   let rt = main_fo.results[0]
   let r = b.call("main.run", rt, "", ps)
+  if et < 0 {
+    // `-> ExitCode`, no error
+    b.main_status(r, rt)
+    b.retv(b.unit())
+    b.finish_fn()
+    b.end(saved)
+    return
+  }
   let ei = b.m.variant_index(rt, "Err")
   let is_err = b.add(Op.Eq, b.bool_t(), Aux.None, [b.add(Op.Tag, b.int_t(), Aux.None, [r]), b.cint(ei)])
   let (yes, no) = b.branch(is_err)
@@ -4228,11 +4242,18 @@ fn (var b: Builder) main_wrapper(mf: Int, et: Int) {
   } else {
     b.print_trace(b.err_trace(r, ei))
   }
-  b.exit_rt(b.cint(1))
+  // status 1, after the runtime's end (decision 0826: was an exit here,
+  // which skipped the leak check and the atexit hooks)
+  b.set_exit_status_rt(b.cint(1))
   if !b.is_dead() {
     b.jump(join, [])
   }
   b.s.cur = no
+  if ec {
+    let oi = b.m.variant_index(rt, "Ok")
+    let ect = b.m.types[rt].variants[oi].fields[0].ty
+    b.main_status(b.add(Op.Payload, ect, Aux.P(tag: oi, field: 0), [r]), ect)
+  }
   b.jump(join, [])
   b.seal(join)
   b.s.cur = join
@@ -5042,6 +5063,53 @@ fn (var b: Builder) llrt_or_rt(name: Str, t: Int, args: List[Int]) -> Int {
 /// prelude's llrt_exit (std/native/llrt/process.xo, the zero-C audit's
 /// B03); in a WASI module or without the native prelude the runtime's
 /// rt.exit.
+/// Keeps code as the status the process exits with once main has
+/// returned (decision 0826): llrt's exitst word, which entry.xo's main
+/// returns after the runtime's end, or the wasm runtime's $exit_status,
+/// which _start's exit reads. With neither (a std older than the
+/// compiler), the process exits with it here, as before.
+fn (var b: Builder) set_exit_status_rt(code: Int) {
+  if !b.wasm {
+    let impl = b.prelude_impl("llrt_set_exit_status")
+    if impl >= 0 {
+      let f = b.declare(impl, [])
+      b.call(b.m.funcs[f].name, b.unit_t(), "", [code])
+      return
+    }
+    b.exit_rt(code)
+    return
+  }
+  b.rt("set_exit_status", -1, [code])
+}
+
+/// `ExitCode(v)` of a computed v (decision 0826): a status outside 0..255
+/// faults at pos (a constant one is the checker's XO0611); no wrap.
+fn (var b: Builder) exit_code_range(v: Int, pos: Str) {
+  let bt = b.bool_t()
+  let lo = b.add(Op.Lt, bt, Aux.None, [v, b.cint(0)])
+  let hi = b.add(Op.Gt, bt, Aux.None, [v, b.cint(255)])
+  let bad = b.add(Op.Or, bt, Aux.None, [lo, hi])
+  let (no, join) = b.if_then_begin(bad)
+  let msg = b.cat(b.append_display(b.const_str("exit status "), v, b.int_t()), b.const_str(" is out of range 0..255"))
+  b.fault(msg, pos)
+  b.dead()
+  b.if_then_end(no, join)
+}
+
+/// Whether the program's main returns an ExitCode, failing or not
+/// (decision 0826).
+fn (var b: Builder) main_exit_code() -> Bool {
+  let r = b.c.objs[b.main_fo_of()].result
+  r >= 0 && b.c.is_prelude(r, "ExitCode")
+}
+
+/// main's status from its ExitCode r of type ect (decision 0826): its
+/// value, kept for the entry's end.
+fn (var b: Builder) main_status(r: Int, ect: Int) {
+  let v = b.add(Op.Field, b.m.types[ect].fields[0].ty, Aux.I(n: 0), [r])
+  b.set_exit_status_rt(v)
+}
+
 fn (var b: Builder) exit_rt(code: Int) {
   if !b.wasm {
     let impl = b.prelude_impl("llrt_exit")

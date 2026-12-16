@@ -1,0 +1,11 @@
+// An exit status outside 0..255 (decision 0826): a constant is XO0611; a
+// computed one faults where the ExitCode is made, no silent wrap to 44.
+
+fn code(base: Int, args: List[Str]) -> ExitCode {
+  ExitCode(base + args.len() * 0 + 200)
+}
+
+fn main(os: Os) -> ExitCode {
+  defer os.stdio.println("main: deferred")
+  code(100, os.env.args())
+}

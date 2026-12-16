@@ -1567,6 +1567,17 @@ fn (static: Secret[T]) new(v: T) -> Secret[T]
 /// The wrapped value.
 fn (s: Secret[T]) reveal() -> T
 
+/// A program's exit status (core 2.6, decision 0826): `fn main(os: Os) ->
+/// ExitCode` (failing or not) returns it, and the process exits with it
+/// after main's deferred code and the runtime's end (the leak check, the
+/// atexit hooks). 0 to 255: `ExitCode(n)` of a constant outside them is
+/// XO0611, of a computed value a fault. A wasip2 component exits ok for 0
+/// and err for any other status (wasi:cli/exit has no other).
+type ExitCode struct(Int)
+
+/// Status 0, success; written `ExitCode.OK`, a constant.
+fn (static: ExitCode) OK() -> ExitCode
+
 // ---------------------------------------------------------------------------
 // Capabilities (std.md 3, core 6.3)
 

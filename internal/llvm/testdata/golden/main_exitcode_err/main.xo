@@ -1,0 +1,25 @@
+// main returns an ExitCode and may fail (decision 0826): Ok's status is
+// the process's; an Err prints and exits 1 after main's deferred code.
+
+enum AppErr {
+  Missing(key: Str)
+}
+
+fn (e: AppErr) display() -> Str {
+  match e {
+    Missing(k) => "missing ${k}"
+  }
+}
+
+fn lookup(key: Str, have: Bool) -> Int ! AppErr {
+  if !have {
+    return Err(AppErr.Missing(key: key))
+  }
+  100
+}
+
+fn main(os: Os) -> ExitCode ! AppErr {
+  defer os.stdio.println("main: deferred")
+  let n = lookup("PORT", os.env.args().len() < 5)?
+  ExitCode(n)
+}

@@ -1015,6 +1015,31 @@ line.
 
 ---
 
+### 2.9 ExitCode (decision 0826)
+
+A program's exit status, which `main` returns (core 2.6): main's
+deferred code and the runtime's end (the leak check, the atexit hooks)
+run, then the process exits with it.
+
+```
+type ExitCode struct(Int)    // 0 to 255; ExitCode(n) of a constant outside them is XO0611, of a computed one a fault
+ExitCode.OK: ExitCode        // status 0, success
+```
+
+```
+fn main(os: Os) -> ExitCode {
+  if os.env.args().len() < 2 {
+    os.stdio.eprintln("usage: tool FILE")
+    return ExitCode(2)
+  }
+  ExitCode.OK
+}
+```
+
+`fn main(os: Os) -> ExitCode ! E` exits with the ExitCode on success and
+1 when main fails. A wasip2 component exits ok for 0 and err for any
+other status (wasi:cli/exit has only those two).
+
 ## 3. Capabilities
 
 Predeclared interfaces. `main(os: Os)` receives the real ones; tests receive
@@ -8652,7 +8677,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-736 declarations.
+737 declarations.
 
 ### Range
 
@@ -9318,6 +9343,12 @@ fn (b: ByteBuffer) find(sub: Bytes) -> Int?
 ```
 fn (static: Secret[T]) new(v: T) -> Secret[T]
 fn (s: Secret[T]) reveal() -> T
+```
+
+### ExitCode
+
+```
+fn (static: ExitCode) OK() -> ExitCode
 ```
 
 ### FsErr

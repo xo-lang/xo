@@ -20,6 +20,7 @@ use native/llrt/cpu
 use native/llrt/crash
 use native/llrt/crashfile
 use native/llrt/ctx
+use native/llrt/exitst
 use native/llrt/fault
 use native/llrt/freebsd
 use native/llrt/heapblk
@@ -175,7 +176,11 @@ pub fn main(argc: Int, argv: Int, envp: Int, entry: Int, n: Int) -> Int {
   }
   // XO_LEAKCHECK's and XO_HEAPSTATS' reports; 1 for `--check=leak`'s
   // live blocks (decision 0638)
-  finish()
+  let st = finish()
+  // main's ExitCode, or 1 when it failed (decision 0826, exitst.xo): the
+  // status, over the leak check's
+  let es = exitst.get()
+  if es != 0 { es } else { st }
 }
 
 /// The size of main's stack.

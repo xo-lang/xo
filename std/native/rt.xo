@@ -445,6 +445,7 @@ fn prefetch(a: Int)
 ///   110 std/native/llrt/heapblk.xo: 1 under the free check (XO_FREE_CHECK, heapos.xo free_check_on), when heapblk.release and resize check the prefix (task #354)
 ///   148 std/native/llrt/peerport.xo: the port std/testing's peer_listen bound last (task #2034), 0 before the first
 ///   146-147 std/native/llrt/mapslot.xo: mapped files' header slot pool (decision 0809, task #1883): its lock and its first page
+///   149 std/native/llrt/exitst.xo: main's exit status (decision 0826: main's ExitCode, or 1 when main failed), 0 until set
 ///   141-145 std/native/llrt/cover.xo: function coverage's hit table (decision 0790, `--cover=func`): its address, its bytes (the functions), the address of its names (one `PATH FUNCTION` line a byte, newline ended) and their bytes, which the emitters set at link time; all 0 in a program built without --cover; 145 whether its profile was written
 ///   98 std/native/llrt/alloc.xo: XO_HEAPSTATS=waste's table of the size classes' asked and handed bytes (decision 0506's measurement), 0 when off
 fn static_word(k: Int) -> Int uses realtime

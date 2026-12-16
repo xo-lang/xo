@@ -1,0 +1,16 @@
+// main returns its exit status (decision 0826): main returns normally,
+// so its deferred code runs first, then the runtime's end (the leak
+// check, the atexit hooks), then the process exits with the status.
+
+fn status(args: List[Str]) -> ExitCode {
+  if args.len() > 5 {
+    return ExitCode.OK
+  }
+  ExitCode(5)
+}
+
+fn main(os: Os) -> ExitCode {
+  defer os.stdio.println("main: deferred")
+  os.stdio.println("working")
+  status(os.env.args())
+}
