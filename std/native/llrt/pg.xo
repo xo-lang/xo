@@ -12,6 +12,7 @@
 // connection for wait_notification and notices (decision 0648 item 14,
 // pgconn v5.12.0's WaitForNotification and OnNotice). Not yet: binary COPY.
 use std/crypto
+use std/json as js
 use std/sql
 use std/tls
 use native/llrt/fxrec
@@ -172,6 +173,12 @@ fn require_auth_check(ra: RequireAuth, m: Int) -> Str? {
   }
   Some("authentication method requirement ${ra.raw.quote()} failed: ${reason}")
 }
+
+/// RFC 7628 section 3.2.2's SASL error response JSON.
+struct OAuthErrResp {
+  status: Str = ""
+  scope: Str = ""
+} derive Json
 
 /// A connection's settings, from the connection string (pgconn Config).
 struct Config {
@@ -501,6 +508,9 @@ pub struct PgDriver {
   pub roots: Bytes
   /// open's allowed_keys: the connection string keys it may set.
   pub allowed_keys: List[Str]? = None
+  /// open's oauth_token: returns the bearer token when the server offers
+  /// OAUTHBEARER (pgconn's OAuthTokenProvider); an Err is a provider error.
+  pub oauth_token: (fn() -> Str ! Str uses sync)? = None
 }
 
 /// A connection to the server: plain, or upgraded to TLS after
@@ -564,7 +574,7 @@ fn (d: PgDriver) connect(net: Net, dsn: Str) -> sql.DriverConn ! sql.SqlErr uses
   var last = conn_err("no host to connect to")
   for (i, h) in cfg.hosts.indexed() {
     let port = if cfg.ports.len() == 1 { cfg.ports[0] } else { cfg.ports[i] }
-    match connect_one(net, cfg, d.roots, h, port) {
+    match connect_one(net, cfg, d.roots, h, port, d.oauth_token) {
       Ok(c) => return Ok(c)
       Err(Canceled) => return Err(sql.SqlErr.Canceled)
       // an authentication or server error is final, as pgconn's
@@ -582,7 +592,7 @@ fn net_err(e: NetErr) -> sql.SqlErr {
   }
 }
 
-fn connect_one(net: Net, cfg: Config, roots: Bytes, host: Str, port: Int) -> PgConn ! sql.SqlErr uses net.dial {
+fn connect_one(net: Net, cfg: Config, roots: Bytes, host: Str, port: Int, oauth_token: (fn() -> Str ! Str uses sync)?) -> PgConn ! sql.SqlErr uses net.dial {
   // a Unix socket never uses TLS (pgconn configTLS gives none for one)
   let unix = host.starts_with("/")
   let addr = if unix { "unix:${host}/.s.PGSQL.${port}" } else if host.contains(":") { "[${host}]:${port}" } else { "${host}:${port}" }
@@ -593,18 +603,18 @@ fn connect_one(net: Net, cfg: Config, roots: Bytes, host: Str, port: Int) -> PgC
   }
   if mode == "allow" {
     // pgconn's order for allow: plain first, then TLS without checks
-    return match connect_link(net, cfg, roots, host, addr, "disable") {
+    return match connect_link(net, cfg, roots, host, addr, "disable", oauth_token) {
       Ok(p) => Ok(p)
-      Err(Server(err)) => connect_link(net, cfg, roots, host, addr, "require").map_err(fn(_) { sql.SqlErr.Server(err: err) })
+      Err(Server(err)) => connect_link(net, cfg, roots, host, addr, "require", oauth_token).map_err(fn(_) { sql.SqlErr.Server(err: err) })
       Err(e) => Err(e)
     }
   }
-  connect_link(net, cfg, roots, host, addr, mode)
+  connect_link(net, cfg, roots, host, addr, mode, oauth_token)
 }
 
 /// Dials addr, upgrades to TLS as mode says (SSLRequest, then std/tls's
 /// client: decision 0281), and runs the startup handshake.
-fn connect_link(net: Net, cfg: Config, roots: Bytes, host: Str, addr: Str, mode: Str) -> PgConn ! sql.SqlErr uses net.dial {
+fn connect_link(net: Net, cfg: Config, roots: Bytes, host: Str, addr: Str, mode: Str, oauth_token: (fn() -> Str ! Str uses sync)?) -> PgConn ! sql.SqlErr uses net.dial {
   let c = (if cfg.connect_timeout.nanos() > 0 { net.dial_timeout(addr, cfg.connect_timeout) } else { net.dial(addr) }).map_err(fn(e) {
     match e {
       // the text std.md 10.9 gives for an attenuated Net
@@ -670,7 +680,7 @@ fn connect_link(net: Net, cfg: Config, roots: Bytes, host: Str, addr: Str, mode:
     }
   }
   let p = PgConn{c: link, buf: Mutex.new(b""), broken: Atomic.new(false), pid: Atomic.new(0), secret: Mutex.new(b""), net: net, addr: addr, stmt_n: Atomic.new(0), notifs: Mutex.new([]), notes: Mutex.new([]), tx_status: Mutex.new("I"), cursors: Atomic.new(0)}
-  match handshake(p, cfg) {
+  match handshake(p, cfg, oauth_token) {
     Ok(_) => p
     Err(e) => {
       p.c.close()
@@ -852,7 +862,7 @@ fn (p: PgConn) cancel() uses net.dial {
 /// capability is passed to a driver).
 fn nonce() -> Str { fxrec.rand_bytes(18).to_base64() }
 
-fn handshake(p: PgConn, cfg: Config) -> () ! sql.SqlErr uses net.dial {
+fn handshake(p: PgConn, cfg: Config, oauth_token: (fn() -> Str ! Str uses sync)?) -> () ! sql.SqlErr uses net.dial {
   var params = [("user", cfg.user), ("client_encoding", "UTF8"), ("TimeZone", "UTC"), ("DateStyle", "ISO")]
   // pgconn sends no database parameter when none is named; the server then
   // uses the user's name (sending an empty one would name no database)
@@ -872,11 +882,31 @@ fn handshake(p: PgConn, cfg: Config) -> () ! sql.SqlErr uses net.dial {
   }
   var scram: pgwire.Scram? = None
   var scram_plus = false
+  var oauth_expect = false
   var client_finished_auth = false
   var auth_accepted = false
   var channel_bound = false
   while {
     let msg = p.recv()?
+    // OAuth: the message right after SASLInitialResponse must be
+    // AuthenticationOk; a SASL continue is RFC 7628's JSON error, as
+    // pgconn's oauthAuth reads it (and anything else but an error is
+    // unexpected)
+    if oauth_expect {
+      oauth_expect = false
+      match msg {
+        AuthOk => {}
+        AuthSaslContinue(data) => {
+          let text = data.to_str() ?? ""
+          match js.decode_str[OAuthErrResp](text) {
+            Ok(e) => return Err(conn_err("failed SASL auth: OAuth authentication failed: ${e.status}"))
+            Err(_) => return Err(conn_err("failed SASL auth: invalid OAuth error response from server: ${text}"))
+          }
+        }
+        Error(f) => return Err(server_err(f))
+        _ => return Err(conn_err("failed SASL auth: unexpected message type during OAuth auth"))
+      }
+    }
     // with channel_binding=require, a password or MD5 request is refused
     // before any credentials are sent (pgconn)
     if cfg.channel_binding == "require" {
@@ -910,6 +940,32 @@ fn handshake(p: PgConn, cfg: Config) -> () ! sql.SqlErr uses net.dial {
         client_finished_auth = true
       }
       AuthSasl(mechs) => {
+        // OAUTHBEARER when the server offers it and a token provider is
+        // given; otherwise SCRAM-SHA-256(-PLUS), as pgconn picks.
+        let server_has_oauth = mechs.contains("OAUTHBEARER")
+        if server_has_oauth && oauth_token.is_some() {
+          if cfg.channel_binding == "require" {
+            return Err(channel_binding_fail())
+          }
+          if let Some(err) = require_auth_check(auth_policy, AUTH_OAUTH) {
+            return Err(require_auth_fail(err))
+          }
+          let prov = match oauth_token {
+            Some(f) => f
+            None => return Err(conn_err("OAuth authentication required but no token provider configured"))
+          }
+          let token = match prov() {
+            Ok(t) => t
+            Err(e) => return Err(conn_err("failed SASL auth: failed to obtain OAuth token: ${e}"))
+          }
+          // RFC 7628 section 3.1: the initial response is the GS2 header
+          // and auth=Bearer form, with  separators
+          let initial = "n,,\u{1}auth=Bearer ${token}\u{1}\u{1}".bytes()
+          p.send(pgwire.sasl_initial("OAUTHBEARER", initial))?
+          client_finished_auth = true
+          oauth_expect = true
+          continue
+        }
         if !mechs.contains("SCRAM-SHA-256") {
           return Err(conn_err("server offers no supported SASL mechanism (${mechs.join(", ")})"))
         }

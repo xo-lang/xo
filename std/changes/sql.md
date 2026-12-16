@@ -1,5 +1,15 @@
 # std/sql changes
 
+## 2026-12-16: feature: Postgres OAUTHBEARER authentication through an oauth_token provider (task #2356, decision #934)
+
+- Kind: feature
+- Commit: this commit
+- Found by: decision 931's field audit of std/sql (pgconn.Config.OAuthTokenProvider; decision #934)
+- Go reference: github.com/jackc/pgx/v5 v5.12.0 pgconn (auth_oauth.go oauthAuth, pgconn.go AuthenticationSASL selection) and RFC 7628
+- Change: `sql.open(..., oauth_token: (fn() -> Str ! Str uses sync)? = None)` (Postgres only; another driver refuses it as `Param`). When the server offers `OAUTHBEARER` and a provider is given, the driver sends RFC 7628's SASL initial response `n,,\x01auth=Bearer TOKEN\x01\x01` and expects `AuthenticationOk`; `channel_binding=require` and a `require_auth` list without `oauth` refuse before the provider is called. A provider error is `Conn("failed SASL auth: failed to obtain OAuth token: ...")`, a SASL continue JSON error reports its `status` (`OAuth authentication failed: ...`) and invalid JSON `invalid OAuth error response from server`. Without a provider SCRAM-SHA-256(-PLUS) is used as before.
+- Test: std/native/llrt/pg_test.xo "a fake server: OAUTHBEARER sends the RFC 7628 bearer response; require_auth, channel_binding and provider errors" (before: OAUTHBEARER was an unsupported authentication method)
+- Shipped in: not yet released
+
 ## 2026-12-16: feature: Postgres protocol 3.2 negotiation (task #2356, decision #934)
 
 - Kind: feature

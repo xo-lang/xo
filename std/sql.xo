@@ -442,7 +442,7 @@ struct TraceRecord {
 /// `min_idle_conns` are the minimum total and idle connections the pool
 /// keeps (pgxpool's MinConns and MinIdleConns; opened eagerly and after a
 /// connection closes).
-fn open(net: Net, driver: Str, dsn: Str, max_open: Int = 10, max_idle: Int = 2, max_lifetime: Duration = 30m, max_idle_time: Duration = 0s, roots: Bytes = b"", loc: time.Zone = time.utc(), server_pub_key: Bytes = b"", on_notice: (fn(Notice) uses sync)? = None, on_trace: (fn(TraceRecord) uses sync)? = None, allowed_keys: List[Str]? = None, max_lifetime_jitter: Duration = 0s, min_conns: Int = 0, min_idle_conns: Int = 0) -> Db ! SqlErr uses net.dial
+fn open(net: Net, driver: Str, dsn: Str, max_open: Int = 10, max_idle: Int = 2, max_lifetime: Duration = 30m, max_idle_time: Duration = 0s, roots: Bytes = b"", loc: time.Zone = time.utc(), server_pub_key: Bytes = b"", on_notice: (fn(Notice) uses sync)? = None, on_trace: (fn(TraceRecord) uses sync)? = None, allowed_keys: List[Str]? = None, max_lifetime_jitter: Duration = 0s, min_conns: Int = 0, min_idle_conns: Int = 0, oauth_token: (fn() -> Str ! Str uses sync)? = None) -> Db ! SqlErr uses net.dial
 /// An in memory database, optionally created with `schema` (`;` separated
 /// statements). Needs no capability.
 fn memory(schema: Str = "") -> Db ! SqlErr

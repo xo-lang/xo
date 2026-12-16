@@ -4339,7 +4339,8 @@ pub fn open(net: Net, driver: Str, dsn: Str,
             on_trace: (fn(TraceRecord) uses sync)? = None,              // 10.13
             allowed_keys: List[Str]? = None,                   // Postgres connection string allow list; 10.8
             max_lifetime_jitter: Duration = 0s,                // random 0..this added to max_lifetime
-            min_conns: Int = 0, min_idle_conns: Int = 0)       // pool minimums; pgxpool's
+            min_conns: Int = 0, min_idle_conns: Int = 0,       // pool minimums; pgxpool's
+            oauth_token: (fn() -> Str ! Str uses sync)? = None) // Postgres OAUTHBEARER provider; 10.8
     -> Db ! SqlErr uses net.dial
 pub fn memory(schema: Str = "") -> Db ! SqlErr         // no capability, no effect
 // std/testing: fake_db(schema: Str) -> Db ! SqlErr    // same as memory(schema)
@@ -4919,13 +4920,20 @@ pub fn open(net: Net, driver: Str, dsn: Str, max_open: Int = 10, max_idle: Int =
             max_lifetime: Duration = 30m, max_idle_time: Duration = 0s,
             roots: Bytes = b"", on_notice: ..., on_trace: ...,
             allowed_keys: List[Str]? = None, max_lifetime_jitter: Duration = 0s,
-            min_conns: Int = 0, min_idle_conns: Int = 0) -> Db ! SqlErr uses net.dial
+            min_conns: Int = 0, min_idle_conns: Int = 0,
+            oauth_token: (fn() -> Str ! Str uses sync)? = None) -> Db ! SqlErr uses net.dial
 ```
 
 `roots` is PEM: the certificates trusted instead of the system's for
 `verify-ca` and `verify-full` (a managed database's CA bundle, read by
 the caller with `Fs`). `allowed_keys` (10.1) and the pool arguments apply to
-this driver. `open` connects once and checks the server
+this driver. `oauth_token` (Postgres only) is a token provider: when the
+server offers `OAUTHBEARER` and it is given, the driver sends RFC 7628's
+initial response (`n,,`, then `auth=Bearer TOKEN` with `\x01`
+separators) and expects `AuthenticationOk`; an `Err` from the provider is
+`Conn("failed SASL auth: failed to obtain OAuth token: ...")`, and a SASL
+continue JSON error's `status` is in the `Conn` message. Without a
+provider the driver uses SCRAM-SHA-256(-PLUS) when offered. `open` connects once and checks the server
 (`ping`) before it returns, so a wrong password or host fails at `open`.
 
 **Connection strings** (pgx's `ParseConfig`): a URL
@@ -4974,7 +4982,7 @@ handshake on the same connection), by `sslmode`:
 | `verify-ca` | always | the chain, against `roots` or the system roots |
 | `verify-full` (default) | always | the chain and the host name |
 
-A Unix socket never uses TLS, whatever `sslmode` says (pgx). Authentication: trust, cleartext password, MD5, and
+A Unix socket never uses TLS, whatever `sslmode` says (pgx). Authentication: trust, cleartext password, MD5, OAUTHBEARER (with `oauth_token`, PostgreSQL 18), and
 SCRAM-SHA-256, and over TLS SCRAM-SHA-256-PLUS with the
 `tls-server-end-point` channel binding (RFC 5929: the hash of the
 server's leaf certificate under its signature algorithm, SHA-256 for
@@ -4983,9 +4991,9 @@ a method other than SCRAM-PLUS, or a certificate whose signature
 algorithm has no hash, and `prefer` upgrades to SCRAM-PLUS when the
 server offers it; `disable` sends ordinary SCRAM-SHA-256. `require_auth`
 refuses any method not on its list before credentials are sent and
-requires an authentication exchange unless `none` is allowed; a server
-that asks for another method (GSSAPI, SSPI, OAUTHBEARER) is
-`Conn("unsupported authentication method ...")`.
+requires an authentication exchange unless `none` is allowed, and
+`oauth` is the method OAUTHBEARER checks; a server that asks for another
+method (GSSAPI, SSPI) is `Conn("unsupported authentication method ...")`.
 
 **Statements.** `$1`, `$2`, ... are Postgres's own placeholders. A
 statement without arguments runs with the simple query protocol, so

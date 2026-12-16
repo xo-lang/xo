@@ -986,7 +986,7 @@ fn memory(schema: Str = "") -> Db ! sql.SqlErr {
   new_db(tables)
 }
 
-fn open(net: Net, driver: Str, dsn: Str, max_open: Int = 10, max_idle: Int = 2, max_lifetime: Duration = 30m, max_idle_time: Duration = 0s, roots: Bytes = b"", loc: time.Zone = time.utc(), server_pub_key: Bytes = b"", on_notice: (fn(sql.Notice) uses sync)? = None, on_trace: (fn(sql.TraceRecord) uses sync)? = None, allowed_keys: List[Str]? = None, max_lifetime_jitter: Duration = 0s, min_conns: Int = 0, min_idle_conns: Int = 0) -> Db ! sql.SqlErr uses net.dial {
+fn open(net: Net, driver: Str, dsn: Str, max_open: Int = 10, max_idle: Int = 2, max_lifetime: Duration = 30m, max_idle_time: Duration = 0s, roots: Bytes = b"", loc: time.Zone = time.utc(), server_pub_key: Bytes = b"", on_notice: (fn(sql.Notice) uses sync)? = None, on_trace: (fn(sql.TraceRecord) uses sync)? = None, allowed_keys: List[Str]? = None, max_lifetime_jitter: Duration = 0s, min_conns: Int = 0, min_idle_conns: Int = 0, oauth_token: (fn() -> Str ! Str uses sync)? = None) -> Db ! sql.SqlErr uses net.dial {
   if task.is_canceled() {
     return Err(sql.SqlErr.Canceled)
   }
@@ -1001,9 +1001,12 @@ fn open(net: Net, driver: Str, dsn: Str, max_open: Int = 10, max_idle: Int = 2, 
   if driver != "mysql" && !server_pub_key.is_empty() {
     return Err(sql.SqlErr.Param(msg: "server_pub_key: only the mysql driver takes an RSA key (driver ${driver.quote()})"))
   }
+  if oauth_token.is_some() && driver != "postgres" && driver != "postgresql" {
+    return Err(sql.SqlErr.Param(msg: "oauth_token: only the postgres driver supports OAUTHBEARER tokens (driver ${driver.quote()})"))
+  }
   if driver is "postgres" | "postgresql" {
     // the driver is Xo and dials through net, so Net.only applies (decision 0278)
-    return open_driver(net, pg.PgDriver{roots: roots, allowed_keys: allowed_keys}, dsn, max_open: max_open, max_idle: max_idle, max_lifetime: max_lifetime, max_idle_time: max_idle_time, on_notice: on_notice, on_trace: on_trace, max_lifetime_jitter: max_lifetime_jitter, min_conns: min_conns, min_idle_conns: min_idle_conns)
+    return open_driver(net, pg.PgDriver{roots: roots, allowed_keys: allowed_keys, oauth_token: oauth_token}, dsn, max_open: max_open, max_idle: max_idle, max_lifetime: max_lifetime, max_idle_time: max_idle_time, on_notice: on_notice, on_trace: on_trace, max_lifetime_jitter: max_lifetime_jitter, min_conns: min_conns, min_idle_conns: min_idle_conns)
   }
   if driver == "mysql" {
     // the driver is Xo and dials through net, as Postgres's (decision 0648)

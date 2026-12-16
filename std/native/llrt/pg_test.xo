@@ -2290,6 +2290,14 @@ fn fk_serve_proto(l: Listener, hello: Bytes, versions: Mutex[List[Int]], got: Mu
   Ok(())
 }
 
+
+/// A SASLInitialResponse body: the mechanism and its initial response data.
+fn fk_sasl_initial(body: Bytes) -> (Str, Bytes) {
+  let (mech, at) = fk_cstr_at(body, 0)
+  let n = fk_get32(body, at)
+  (mech, body[at + 4..at + 4 + n])
+}
+
 /// fk_serve, but the startup packet's parameters go to got first.
 fn fk_serve_startup(l: Listener, hello: Bytes, got: Mutex[List[Str]], answer: fn(Str, Bytes) -> Bytes uses sync) -> () ! NetErr {
   while let Ok(c) = l.accept() {
@@ -2412,6 +2420,112 @@ test "protocol version negotiation: 3.2 is requested, accepted, and refused belo
     expect(db.query("SELECT 1").is_ok()) == true
     s6.cancel()
   }
+}
+
+
+// go: TestConnectAuthenticationOk (oauth), TestConnectChannelBindingRequired (oauth),
+// TestConnectOAuthServerErrors, auth_policy_test's OAuth policy cases
+test "a fake server: OAUTHBEARER sends the RFC 7628 bearer response; require_auth, channel_binding and provider errors" {
+  let base = "host=db.test port=5432 user=app sslmode=disable"
+  // connects; OAUTHBEARER wins over SCRAM-SHA-256 when a token provider is set
+  let l = os.net.listen("db.test:5432")?
+  let got: Mutex[List[Str]] = Mutex.new([])
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_auth_sasl(["SCRAM-SHA-256", "OAUTHBEARER"]), fn(kind, body) {
+      if kind == "p" {
+        let (mech, data) = fk_sasl_initial(body)
+        got.with(fn(var xs) { xs.push(mech + "|" + (data.to_str() ?? "")) })
+        return fk_auth_ok() + fk_key_data() + fk_ready()
+      }
+      fk_query_server(kind, body)
+    }).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", "${base} require_auth=oauth", oauth_token: Some(fn() { Ok("tok en") }))?
+    expect(db.query("SELECT 1").is_ok()) == true
+    expect(got.with_read(fn(xs) { xs })) == ["OAUTHBEARER|n,,\u{1}auth=Bearer tok en\u{1}\u{1}"]
+    s.cancel()
+  }
+  // require_auth without oauth refuses before asking for a token
+  let l2 = os.net.listen("db.test:5432")?
+  let calls = Atomic.new(0)
+  scope s {
+    s.spawn_background(fn() { fk_serve(l2, fk_auth_sasl(["OAUTHBEARER"]), fn(kind, body) { b"" }).ignore_err("the server stops when the test ends") })
+    let r = sql.open(os.net, "postgres", "${base} require_auth=scram-sha-256", oauth_token: Some(fn() { calls.add(1); Ok("tok") }))
+    let msg = conn_err_text(r)
+    expect(msg.contains("require_auth check failed: authentication method requirement \"scram-sha-256\" failed: server requested oauth authentication")) == true
+    expect(calls.get()) == 0
+    s.cancel()
+  }
+  // channel_binding=require refuses OAUTHBEARER before asking for a token
+  let l3 = os.net.listen("db.test:5432")?
+  let calls3 = Atomic.new(0)
+  scope s {
+    s.spawn_background(fn() { fk_serve(l3, fk_auth_sasl(["OAUTHBEARER"]), fn(kind, body) { b"" }).ignore_err("the server stops when the test ends") })
+    let r = sql.open(os.net, "postgres", "${base} channel_binding=require", oauth_token: Some(fn() { calls3.add(1); Ok("tok") }))
+    let msg = conn_err_text(r)
+    expect(msg.contains("channel binding check failed: channel binding required but server did not authenticate using channel binding")) == true
+    expect(calls3.get()) == 0
+    s.cancel()
+  }
+  // a token provider error is reported as failed SASL auth
+  let l4 = os.net.listen("db.test:5432")?
+  scope s {
+    s.spawn_background(fn() { fk_serve(l4, fk_auth_sasl(["OAUTHBEARER"]), fn(kind, body) { b"" }).ignore_err("the server stops when the test ends") })
+    let r = sql.open(os.net, "postgres", base, oauth_token: Some(fn() { Err("vault down") }))
+    expect(conn_err_text(r).contains("failed to obtain OAuth token: vault down")) == true
+    s.cancel()
+  }
+  // RFC 7628 SASL continue error JSON, invalid JSON, and a server ErrorResponse
+  let cases = [("{\"status\":\"invalid_token\"}", "OAuth authentication failed: invalid_token"), ("{", "invalid OAuth error response from server")]
+  for (reply, want) in cases {
+    let lc = os.net.listen("db.test:5432")?
+    scope sc {
+      sc.spawn_background(fn() { fk_serve(lc, fk_auth_sasl(["OAUTHBEARER"]), fn(kind, body) {
+        if kind == "p" {
+          return fk_m("R", fk_be32(11) + reply.bytes())
+        }
+        b""
+      }).ignore_err("the server stops when the test ends") })
+      let r = sql.open(os.net, "postgres", base, oauth_token: Some(fn() { Ok("tok") }))
+      expect(conn_err_text(r).contains(want)) == true
+      sc.cancel()
+    }
+  }
+  let l5 = os.net.listen("db.test:5432")?
+  scope s {
+    s.spawn_background(fn() { fk_serve(l5, fk_auth_sasl(["OAUTHBEARER"]), fn(kind, body) {
+      if kind == "p" {
+        return fk_error_resp("28000", "OAuth rejected", "")
+      }
+      b""
+    }).ignore_err("the server stops when the test ends") })
+    let r = sql.open(os.net, "postgres", base, oauth_token: Some(fn() { Ok("tok") }))
+    expect(conn_err_text(r).contains("OAuth rejected")) == true
+    s.cancel()
+  }
+  // AuthenticationOk omitted after the initial response: unexpected message
+  let l6 = os.net.listen("db.test:5432")?
+  scope s {
+    s.spawn_background(fn() { fk_serve(l6, fk_auth_sasl(["OAUTHBEARER"]), fn(kind, body) {
+      if kind == "p" {
+        return fk_ready()
+      }
+      b""
+    }).ignore_err("the server stops when the test ends") })
+    let r = sql.open(os.net, "postgres", base, oauth_token: Some(fn() { Ok("tok") }))
+    expect(conn_err_text(r).contains("unexpected message type during OAuth auth")) == true
+    s.cancel()
+  }
+  // with no provider, SCRAM is still tried and fails when the server offers only OAUTHBEARER
+  let l7 = os.net.listen("db.test:5432")?
+  scope s {
+    s.spawn_background(fn() { fk_serve(l7, fk_auth_sasl(["OAUTHBEARER"]), fn(kind, body) { b"" }).ignore_err("the server stops when the test ends") })
+    let r = sql.open(os.net, "postgres", base)
+    expect(conn_err_text(r).contains("server offers no supported SASL mechanism")) == true
+    s.cancel()
+  }
+  // oauth_token is refused for another driver
+  let rb = sql.open(os.net, "mysql", "user=u", oauth_token: Some(fn() { Ok("tok") }))
+  expect(rb.err().map(fn(e) { e is Param(..) && ("${e}".contains("oauth_token")) })) == Some(true)
 }
 
 // go: TestConnect TestConnectWithOptions
