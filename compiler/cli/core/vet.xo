@@ -52,11 +52,14 @@ fn run_vet(os: Os, ctx: Ctx, args: List[Str], extra: List[Diag]) -> Int {
     match rel_below(std_root, dir) {
       Some(rel) => {
         let sub = if rel == "." { "" } else { "${rel}/" }
-        if !(sub is "" | "native/" | "native/llrt/") {
-          os.stdio.eprintln("xo vet: ${a}: std modules are the files of std, std/native, and std/native/llrt")
+        // a nested module's directory, std/DIR (std/term/vt.xo is
+        // std/term/vt, check.std_module_name; task #2370)
+        let nested = !(sub is "" | "native/" | "native/llrt/") && !sub.starts_with("native/") && !check.std_module_name("${sub}m.xo").is_empty()
+        if !(sub is "" | "native/" | "native/llrt/") && !nested {
+          os.stdio.eprintln("xo vet: ${a}: std modules are the files of std, std/native, std/native/llrt, and one directory below std (std/term/vt.xo is std/term/vt)")
           return 2
         }
-        let prefix = if sub.is_empty() { "std/" } else { sub }
+        let prefix = if sub.is_empty() || nested { "std/${sub}" } else { sub }
         let names = if is_dir { std_files(os, dir) } else { [base_of(ap)] }
         for n in names {
           if !n.ends_with("_test.xo") && !n.ends_with("_c.xo") && !(sub.is_empty() && n == "prelude.xo") {

@@ -844,7 +844,10 @@ func TestVetStd(t *testing.T) {
 		}
 		return v
 	}
-	for _, args := range [][]string{{"--std-module=native/llrt/pool"}, {"--std-module=json"}, {filepath.Join(xoStd(), "native", "llrt")}} {
+	// a nested module, std/term/vt.xo, by its directory and by its file
+	// (task #2370: "std modules are the files of std, std/native, and
+	// std/native/llrt", exit 2)
+	for _, args := range [][]string{{"--std-module=native/llrt/pool"}, {"--std-module=json"}, {filepath.Join(xoStd(), "native", "llrt")}, {filepath.Join(xoStd(), "term")}, {filepath.Join(xoStd(), "term", "vt.xo")}, {"--std-module=std/term/vt"}} {
 		v := vet(args...)
 		if fmt.Sprint(v["check_errors"]) != "0" {
 			t.Errorf("vet %v: check_errors %v", args, v["check_errors"])

@@ -80,27 +80,7 @@ fn (s: Session) toolchain_std_key(path: Str) -> Str {
 /// publishes its diagnostics (task #898).
 fn (s: Session) std_module_of(path: Str) -> Str {
   let k = s.toolchain_std_key(path)
-  if !k.ends_with(".xo") {
-    return ""
-  }
-  var n = k.trim_prefix("std/").trim_suffix(".xo").trim_suffix("_test")
-  if n.starts_with("native/llrt/") {
-    n = n.trim_suffix("_c")
-  } else if n.ends_with("/") {
-    return ""
-  } else if n.contains("/") && !n.starts_with("native/") {
-    // a nested module, std/A/B.xo beside its B_test.xo, is std/A/B, as xo
-    // test --std-module names it (opts.xo std_tested_modules): one level,
-    // never a testdata file (task #2341)
-    let parts = n.split("/")
-    if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() || parts[0] == "testdata" {
-      return ""
-    }
-  }
-  if n == "prelude" || n == "native/prelude" {
-    return ""
-  }
-  if n.starts_with("native/") { n } else { "std/${n}" }
+  if k.is_empty() { "" } else { check.std_module_name(k.trim_prefix("std/")) }
 }
 
 /// The view keys of the std modules of the open std files

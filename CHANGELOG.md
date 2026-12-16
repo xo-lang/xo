@@ -10,6 +10,7 @@ the text of every entry is unchanged).
 ## Unreleased
 
 - Fixed (arm64, task #2367): `task.isolate` (and any catching landing) missed a fault raised in an inlined callee that never returns, such as `fn boom() -> Int { fault("boom") }`; the program ended with an uncaught fault where LLVM caught it.
+- Fixed (xo vet, task #2370): `xo vet std/term` and `xo vet std/term/vt.xo` vet the nested std module std/term/vt; they exited 2 with "std modules are the files of std, std/native, and std/native/llrt". xo vet and xo lsp name std files with one helper (check.std_module_name).
 - Added (std/protodesc, std/protoparse, task #2354): `protodesc.build_report(src, name, deps)` returns a `Report` with every error and the warnings, as protocompile's reporter (decision #933): the unused import, deprecated custom feature, proto2 JSON name conflict and enum JSON name warnings, and each stage's errors; `protoparse.parse_report` is its parser stage. `parse` and `build` are unchanged, except that an option name may now set a custom feature (`features.(ext).field`) and an enum value's `feature_support` stays in its descriptor.
 - Added (std/gif, task #2355): `Config.model`, the color model as Go's `image.Config.ColorModel` (always `Paletted`), as std/png and std/jpeg have.
 - Added (std/tls, task #2350): `TlsCert.leaf()` and `chain()` (Go's `Certificate.Leaf`), and `hello_retry_request` on `ConnState` and `ClientHelloInfo` (Go 1.24's `HelloRetryRequest` fields).
