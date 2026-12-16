@@ -642,7 +642,11 @@ fn parse_money(s: Str) -> Money ! MoneyErr { ... }  // MoneyErr: Display
 
 ```
 IfaceDecl   = "interface" ident [ TypeParams ] "{" { FnSig } "}" .
+FnSig       = "fn" ident [ TypeParams ] Params [ "->" Type ] [ ErrSpec ] { FnClause } .
 ```
+
+A method signature has no body; its first parameter may be `self`
+(3.2).
 
 ```
 pub interface Store {
@@ -749,6 +753,10 @@ pub interface Store {
   exception (9.2): there `opt?` fails the test.
 
 ### 2.6 Results, errors, and explicit failure
+
+```
+ErrSpec     = "!" [ Type ] .
+```
 
 - A function that can fail declares its error type after `!`:
   `fn load(id: Int) -> User ! LoadErr`. Such a function returns
@@ -1090,6 +1098,10 @@ Everything else, including all numeric conversions, is explicit.
 ### 3.1 Bindings
 
 ```
+ConstDecl   = "const" ident [ ":" Type ] "=" Expr .
+```
+
+```
 let x = 10            // immutable binding
 var total = 0         // mutable binding
 total += x
@@ -1159,6 +1171,19 @@ const DEFAULT = Config{port: 8080}
   allowed.
 
 ### 3.2 Functions
+
+```
+FnDecl      = "fn" [ Receiver ] ident [ TypeParams ] Params [ "->" Type ] [ ErrSpec ]
+              { FnClause } Block .
+Params      = "(" [ Param { "," Param } ] ")" .
+Param       = [ "var" ] ( ident ":" Type [ "=" Expr ] | "self" ) .   // self: interface methods only
+FnClause    = EffectClause
+            | "requires" [ "(" "debug" ")" ] Expr [ "else" Expr ]
+            | "ensures" [ "(" "debug" ")" ] Expr
+            | "as" "c" string .                      // a C export
+```
+
+The `->` and each clause may start a line of their own.
 
 ```
 /// Returns the user with the given id.
@@ -1266,6 +1291,10 @@ let load = fn(id: Int) -> User ! LoadErr uses net { store.get(id)? }
   (`Task[Never, E]`).
 
 ### 3.4 Methods
+
+```
+Receiver    = "(" [ "var" ] ident ":" Type ")" .
+```
 
 ```
 fn (u: User) display_name() -> Str { u.name }
@@ -2594,6 +2623,12 @@ within noise.
 
 ### 6.1 Effect labels
 
+```
+EffectClause = "uses" ( EffectList | "(" EffectList ")" ) .
+EffectList  = Effect { "," Effect } .
+Effect      = ident [ "." ident ] .
+```
+
 The builtin effects are:
 
 | Effect | Sub effects | Authority |
@@ -3375,6 +3410,11 @@ struct Account { id: Int, balance: Money } invariant balance >= 0
 ### 9.2 Tests
 
 ```
+TestDecl    = "test" string [ "for" Param { "," Param } ] [ "seed" int ]
+              [ EffectClause ] Block .
+```
+
+```
 test "fetch missing user" {
   let store = new_store()
   expect(store.get(7)) == Err(LoadErr.NotFound(id: 7))
@@ -3590,30 +3630,15 @@ them; this summary keeps the rest. In their sections: `UseDecl`,
 `FnType`, `FnTParam`, `QualName` and `TypeName` (2); `StructDecl`,
 `Field`, `FieldFormat` and `Invariant` (2.2); `EnumDecl`, `Variant` and
 `VField` (2.3); `IfaceDecl` (2.4); `TypeParams` and `TypeParam` (2.7);
-`TypeDecl` (2.8); `Derive`, `DeriveItem` and `DeriveArg` (2.9).
+`TypeDecl` (2.8); `Derive`, `DeriveItem` and `DeriveArg` (2.9);
+`FnSig` (2.4); `ErrSpec` (2.6); `ConstDecl` (3.1); `FnDecl`, `Params`,
+`Param` and `FnClause` (3.2); `Receiver` (3.4); `EffectClause`,
+`EffectList` and `Effect` (6.1); `TestDecl` (9.2).
 
 ```
 File        = { UseDecl } { TopDecl } .                // UseDecl: 4.1
 TopDecl     = { DocComment } [ "pub" ] ( FnDecl | StructDecl | EnumDecl | IfaceDecl
             | TypeDecl | ConstDecl ) | TestDecl .
-
-FnDecl      = "fn" [ Receiver ] ident [ TypeParams ] Params [ "->" Type ] [ ErrSpec ]
-              { FnClause } Block .
-FnSig       = "fn" ident [ TypeParams ] Params [ "->" Type ] [ ErrSpec ] { FnClause } .
-Receiver    = "(" [ "var" ] ident ":" Type ")" .
-Params      = "(" [ Param { "," Param } ] ")" .
-Param       = [ "var" ] ( ident ":" Type [ "=" Expr ] | "self" ) .   // self: interface methods only
-ErrSpec     = "!" [ Type ] .
-FnClause    = "uses" ( EffectList | "(" EffectList ")" )
-            | "requires" [ "(" "debug" ")" ] Expr [ "else" Expr ]
-            | "ensures" [ "(" "debug" ")" ] Expr
-            | "as" "c" string .                      // a C export (3.2)
-EffectList  = Effect { "," Effect } .
-Effect      = ident [ "." ident ] .
-
-ConstDecl   = "const" ident [ ":" Type ] "=" Expr .
-TestDecl    = "test" string [ "for" Param { "," Param } ] [ "seed" int ]
-              [ "uses" EffectList ] Block .
 
 Stmt        = "let" Pattern [ ":" Type ] "=" Expr
             | "var" ident [ ":" Type ] "=" Expr
