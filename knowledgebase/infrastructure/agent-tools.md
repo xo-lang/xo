@@ -2469,6 +2469,11 @@ lead's exception). Last verified: 2026-12-12
   The record's key (gatelib gate_patch_id, #1635) leaves out the change's
   CHANGELOG.md and std/changes/*.md hunks, so a rebase onto a main whose
   new commits touch only those files keeps the gate.
+  Since 2026-12-16 (#2306) a worktree with no record of its own for the
+  change takes a passing record of the same patch id from another
+  worktree of the repository (a takeover in a new worktree), and the push
+  log names that worktree; the record is void if that worktree's last
+  gate of the change ended other than 0 (130, cancelled, excepted).
   Squash only onto your branch's own merge-base:
   `git reset --soft "$(git merge-base HEAD origin/main)"`, commit, then let
   pushq rebase. Squashing with `git reset --soft origin/main` after main
