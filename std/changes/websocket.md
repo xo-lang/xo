@@ -1,5 +1,16 @@
 # std/websocket changes
 
+## 2026-12-16: feature: dial through an HTTP or SOCKS5 proxy (task #2352)
+
+- Kind: feature
+- Commit: this push
+- Found by: the field-level std audit (owner decision 931, task #2343): websocket.Dialer.Proxy was a gap
+- Go reference: github.com/gorilla/websocket v1.5.3 proxy.go (httpProxyDialer), x_net_proxy.go (FromURL, SOCKS5 from golang.org/x/net/proxy), client.go hostPortNoPort
+- Change: `dial(..., proxy: http.Url? = None)`: an http proxy gets Go's CONNECT request (Host, Go's User-Agent, Proxy-Authorization: Basic with a password) and a non-200 fails with its reason phrase; a socks5 proxy gets x/net/proxy's greeting, RFC 1929 authentication and CONNECT with its error texts; another scheme is `proxy: unknown scheme: S`
+- Test: websocket_test.xo "dial goes through an HTTP proxy's CONNECT, ..." (gorilla's TestProxyDial and TestProxyAuthorizationDial, the CONNECT head byte for byte), "a proxy that refuses the CONNECT fails the dial with its reason, ...", "dial goes through a SOCKS5 proxy, ..." (gorilla's TestSocksProxyDial)
+- Timing: none (no proxy: the direct dial as before)
+- Shipped in: not yet released
+
 ## 2026-12-11: test: the hostile-server reference applies the UTF-8 rule (task #2012)
 
 - Kind: test

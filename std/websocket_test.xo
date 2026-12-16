@@ -1595,3 +1595,177 @@ test "a message writer is closed by close and by the next writer, as gorilla's T
 //   // go: TestSubprotocols  gorilla picks the first of the server's
 //   protocols the client offers; std's upgrade picks the first the client
 //   offers (its documented rule; RFC 6455 allows both)
+
+// Proxies (task #2352): gorilla's TestProxyDial, TestProxyAuthorizationDial and
+// TestSocksProxyDial. gorilla's proxy is its own test server answering CONNECT;
+// here a one-connection fake proxy answers the handshake, then copies bytes both
+// ways. wp_hello answers the proxy's side and gives the target address.
+
+/// The client's bytes up to and with the empty line that ends an HTTP head.
+fn wp_head(c: ServerConn) -> Str uses net.listen {
+  var got = b""
+  while got.find("\r\n\r\n".bytes()) is None {
+    match c.read(1) {
+      Ok(Some(b)) => got = got + b
+      _ => return got.to_str_lossy()
+    }
+  }
+  got.to_str_lossy()
+}
+
+/// n bytes from c (fewer when it ends).
+fn wp_read(c: ServerConn, n: Int) -> Bytes uses net.listen {
+  var got = b""
+  while got.len() < n {
+    match c.read(n - got.len()) {
+      Ok(Some(b)) => got = got + b
+      _ => return got
+    }
+  }
+  got
+}
+
+/// One proxied connection on l: hello answers the client's proxy handshake
+/// and gives the target, or "" to end there; then bytes go both ways.
+fn wp_proxy(n: Net, l: Listener, hello: fn(ServerConn) -> Str uses (net.listen, sync)) uses net.dial, net.listen, sync {
+  let a = l.accept().or_fault("proxy accept")
+  let target = hello(a)
+  if target.is_empty() {
+    a.close()
+    return
+  }
+  let b = n.dial(target).or_fault("proxy dial")
+  scope s {
+    s.spawn(fn() uses net.dial, net.listen {
+      while true {
+        match a.read(65536) {
+          Ok(Some(x)) => if b.write(x) is Err(_) { break }
+          _ => break
+        }
+      }
+      b.close_write().ignore_err("the server may have gone")
+    })
+    while true {
+      match b.read(65536) {
+        Ok(Some(x)) => if a.write(x) is Err(_) { break }
+        _ => break
+      }
+    }
+    a.close()
+  }
+  b.close()
+}
+
+/// A CONNECT proxy's hello: records the head, answers status, and gives
+/// the CONNECT's target when status is 200.
+fn wp_connect(head: Mutex[Str], status: Str) -> fn(ServerConn) -> Str uses (net.listen, sync) {
+  fn(c: ServerConn) -> Str uses (net.listen, sync) {
+    let h = wp_head(c)
+    head.with(fn(var held: Str) -> () { held = h })
+    c.write("HTTP/1.1 ${status}\r\n\r\n".bytes()).or_fault("proxy answer")
+    if !status.starts_with("200") {
+      return ""
+    }
+    let line = h.split("\r\n")[0]
+    line.split(" ")[1]
+  }
+}
+
+/// Dials ws://addr/ws through proxy and echoes "hello" ("ok hello"), or the
+/// dial's error.
+fn wp_dial(n: Net, addr: Str, proxy: Str) -> Str uses net.dial {
+  // http.parse_url takes only http and https; a socks5 or ftp proxy URL
+  // is built as gorilla's url.Parse gives it
+  let i = proxy.find("://") ?? 0
+  let scheme = proxy[..i]
+  let p = if scheme == "http" || scheme == "https" {
+    http.parse_url(proxy).or_fault("proxy url")
+  } else {
+    let hp = proxy[i + 3..]
+    let c = hp.rfind(":") ?? hp.len()
+    http.Url{scheme: scheme, host: hp[..c], port: Int.parse(hp[c + 1..]), path: "", query: {}}
+  }
+  match dial(n, "ws://${addr}/ws", proxy: Some(p)) {
+    Ok(c) => {
+      c.write_text("hello").or_fault("write")
+      let got = c.read().or_fault("read").data.to_str_lossy()
+      c.close().ignore_err("closing")
+      "ok ${got}"
+    }
+    Err(e) => "err ${e.display()}"
+  }
+}
+
+// go: TestProxyDial
+// go: TestProxyAuthorizationDial
+test "dial goes through an HTTP proxy's CONNECT, as gorilla's TestProxyDial and TestProxyAuthorizationDial" uses (net.dial, net.listen, sync) {
+  var r = http.router()
+  r.handle("GET /ws", fn(req) { upgrade(req, echo) })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, r)
+  let addr = srv.addr()
+  var got: List[Str] = []
+  scope s {
+    s.spawn_background(fn() { srv.serve().or_fault("serve") })
+    for (user, want_auth) in [("", ""), ("username:password@", "Proxy-Authorization: Basic ${base64.encode("username:password".bytes())}\r\n")] {
+      let pl = os.net.listen("127.0.0.1:0").or_fault("proxy listen")
+      let head = Mutex[Str].new("")
+      var res = ""
+      scope p {
+        p.spawn(fn() { wp_proxy(os.net, pl, wp_connect(head, "200 OK")) })
+        res = wp_dial(os.net, addr, "http://${user}${pl.addr()}")
+      }
+      pl.close()
+      let h = head.with(fn(x: Str) -> Str { x })
+      got.push("${res} ${h == "CONNECT ${addr} HTTP/1.1\r\nHost: ${addr}\r\nUser-Agent: Go-http-client/1.1\r\n${want_auth}\r\n"}")
+    }
+  }
+  expect(got) == ["ok hello true", "ok hello true"]
+}
+
+test "a proxy that refuses the CONNECT fails the dial with its reason, as gorilla's httpProxyDialer" uses (net.dial, net.listen, sync) {
+  let pl = os.net.listen("127.0.0.1:0").or_fault("proxy listen")
+  let head = Mutex[Str].new("")
+  var res = ""
+  scope p {
+    p.spawn(fn() { wp_proxy(os.net, pl, wp_connect(head, "407 Proxy Authentication Required")) })
+    res = wp_dial(os.net, "127.0.0.1:9", "http://${pl.addr()}")
+  }
+  pl.close()
+  expect(res) == "err ${WsErr.Net(err: NetErr.Io(msg: "Proxy Authentication Required")).display()}"
+  // gorilla's proxy_FromURL: a scheme it has no dialer for
+  expect(wp_dial(os.net, "127.0.0.1:9", "ftp://127.0.0.1:1")) == "err ${WsErr.Net(err: NetErr.Io(msg: "proxy: unknown scheme: ftp")).display()}"
+}
+
+// go: TestSocksProxyDial
+test "dial goes through a SOCKS5 proxy, as gorilla's TestSocksProxyDial" uses (net.dial, net.listen, sync) {
+  var r = http.router()
+  r.handle("GET /ws", fn(req) { upgrade(req, echo) })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, r)
+  let addr = srv.addr()
+  let seen = Mutex[Str].new("")
+  var res = ""
+  scope s {
+    s.spawn_background(fn() { srv.serve().or_fault("serve") })
+    let pl = os.net.listen("127.0.0.1:0").or_fault("proxy listen")
+    scope p {
+      p.spawn(fn() {
+        wp_proxy(os.net, pl, fn(c: ServerConn) -> Str uses (net.listen, sync) {
+          let greet = wp_read(c, 3)
+          c.write(b"\x05\x00").or_fault("method")
+          let req = wp_read(c, 10)
+          seen.with(fn(var held: Str) -> () { held = "${greet.to_hex()} ${req[0..4].to_hex()}" })
+          // the request echoed with reply 0 (succeeded), as gorilla's proxy
+          c.write(b"\x05\x00" + req[2..10]).or_fault("reply")
+          "${req[4]}.${req[5]}.${req[6]}.${req[7]}:${Int(req[8]) * 256 + Int(req[9])}"
+        })
+      })
+      res = wp_dial(os.net, addr, "socks5://${pl.addr()}")
+    }
+    pl.close()
+  }
+  expect(res) == "ok hello"
+  // the greeting [5 1 0] and the CONNECT of an IPv4 address [5 1 0 1], as gorilla's test reads
+  expect(seen.with(fn(x: Str) -> Str { x })) == "050100 05010001"
+}

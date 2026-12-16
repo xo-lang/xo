@@ -9952,8 +9952,14 @@ pub fn join(c: WsConn, term: Str = "") -> Joined  // gorilla's JoinMessages: c's
 fn (j: Joined) read(max: Int = 32768) -> Bytes ! WsErr   // the next 1 to max bytes; an empty message with an empty term gives nothing; a close is read()'s error
 pub fn is_upgrade(req: http.Request) -> Bool     // gorilla's IsWebSocketUpgrade
 pub fn upgrade[fx: Effects](req: http.Request, f: fn(WsConn) -> () uses fx, protocols: List[Str] = [], origins: List[Str] = [], max_message: Int = 1048576, compress: Bool = false) -> http.Response uses fx
-pub fn dial(net: Net, url: Str, headers: Map[Str, Str] = {}, protocols: List[Str] = [], max_message: Int = 1048576, roots: Bytes = b"", compress: Bool = false) -> WsConn ! WsErr uses net.dial
+pub fn dial(net: Net, url: Str, headers: Map[Str, Str] = {}, protocols: List[Str] = [], max_message: Int = 1048576, roots: Bytes = b"", compress: Bool = false, proxy: http.Url? = None) -> WsConn ! WsErr uses net.dial
 ```
+
+- `proxy` (gorilla's `Dialer.Proxy`, task #2352) dials through an `http://`
+  proxy's CONNECT tunnel (`Proxy-Authorization: Basic` when the URL sets a
+  password) or a `socks5://` proxy (RFC 1928 and 1929); another scheme is
+  `Net` with `proxy: unknown scheme: S`, a refused CONNECT `Net` with the
+  proxy's reason phrase, as gorilla v1.5.3.
 
 - `upgrade` is called in a handler and its response returned. It checks
   the request as gorilla's Upgrader: `Connection: upgrade` and `Upgrade:

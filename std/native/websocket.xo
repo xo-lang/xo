@@ -8,6 +8,7 @@ use std/base64
 use std/compress
 use std/crypto
 use std/http
+use std/netip
 use std/task
 use std/tls
 use std/websocket
@@ -177,6 +178,201 @@ const WRITE_FRAME = 4096
 fn protocol_err(msg: Str) -> websocket.WsErr { websocket.WsErr.Protocol(msg: msg) }
 
 fn net_err(msg: Str) -> websocket.WsErr { websocket.WsErr.Net(err: NetErr.Io(msg: msg)) }
+
+// Proxies: gorilla/websocket v1.5.3's Dialer.Proxy (proxy.go's
+// httpProxyDialer and x_net_proxy.go's SOCKS5 dialer, from
+// golang.org/x/net/proxy; Copyright 2013 and 2011 The Go Authors and the
+// Gorilla WebSocket Authors, BSD-style licenses), task #2352.
+
+/// A connection to addr (host:port), through proxy when there is one.
+fn dial_via(net: Net, proxy: http.Url?, addr: Str) -> Conn ! websocket.WsErr uses net.dial {
+  let p = match proxy {
+    Some(p) => p
+    None => return net.dial(addr).map_err(fn(e) { websocket.WsErr.Net(err: e) })
+  }
+  let h = if p.host.contains(":") { "[${p.host}]" } else { p.host }
+  if p.scheme == "socks5" {
+    // proxy_SOCKS5("tcp", u.Host, ...): the URL's host as it is, no default port
+    let paddr = match p.port {
+      Some(n) => "${h}:${n}"
+      None => h
+    }
+    let c = net.dial(paddr).map_err(fn(e) { websocket.WsErr.Net(err: e) })?
+    let user = p.user
+    let pass = p.password ?? ""
+    if let Err(e) = socks5_connect(c, paddr, user, pass, addr) {
+      c.close()
+      return Err(net_err(e))
+    }
+    return Ok(c)
+  }
+  if p.scheme != "http" {
+    return Err(net_err("proxy: unknown scheme: ${p.scheme}"))
+  }
+  // hostPortNoPort: the proxy's port, else 80 (443 for https, which gorilla does not register)
+  let c = net.dial("${h}:${p.port ?? 80}").map_err(fn(e) { websocket.WsErr.Net(err: e) })?
+  if let Err(e) = http_connect(c, p, addr) {
+    c.close()
+    return Err(net_err(e))
+  }
+  Ok(c)
+}
+
+/// The CONNECT request gorilla's httpProxyDialer writes with Go's
+/// Request.Write: Host, Go's User-Agent, then Proxy-Authorization when the
+/// proxy URL sets a password.
+fn connect_request(p: http.Url, addr: Str) -> Str {
+  var r = "CONNECT ${addr} HTTP/1.1\r\nHost: ${addr}\r\nUser-Agent: Go-http-client/1.1\r\n"
+  if let Some(pw) = p.password {
+    r = r + "Proxy-Authorization: Basic ${base64.encode("${p.user}:${pw}".bytes())}\r\n"
+  }
+  r + "\r\n"
+}
+
+/// The CONNECT through an HTTP proxy, as gorilla's httpProxyDialer.Dial:
+/// "" for a 200, else the status's reason phrase (Go's
+/// strings.SplitN(resp.Status, " ", 2)[1]) or the read's error.
+fn http_connect(c: Conn, p: http.Url, addr: Str) -> () ! Str uses net.dial {
+  c.write(connect_request(p, addr).bytes()).map_err(fn(e) { "${e}" })?
+  var all = b""
+  var end = -1
+  while end < 0 {
+    match c.read(65536) {
+      Ok(Some(b)) => {
+        all = all + b
+        end = all.find("\r\n\r\n".bytes()) ?? -1
+        if end < 0 && all.len() > 65536 {
+          return Err("net/http: response header too large")
+        }
+      }
+      Ok(None) => return Err("unexpected EOF")
+      Err(e) => return Err("${e}")
+    }
+  }
+  connect_status(all[0..end].to_str() ?? "")
+}
+
+/// The status line of a CONNECT's answer as gorilla reads it: Ok for 200,
+/// Err of the reason phrase for another code, Go's ReadResponse text for a
+/// line that is not a status line.
+fn connect_status(head: Str) -> () ! Str {
+  let line = head.split("\r\n")[0]
+  let malformed = "malformed HTTP response ${json_quote(line)}"
+  let (proto, status) = match line.find(" ") {
+    Some(i) => (line[0..i], line[i + 1..].trim_start())
+    None => return Err(malformed)
+  }
+  if !proto.starts_with("HTTP/") {
+    return Err(malformed)
+  }
+  let code = status.split(" ")[0]
+  if code.len() != 3 || Int.parse(code) == None {
+    return Err("malformed HTTP status code ${json_quote(code)}")
+  }
+  if code == "200" {
+    return Ok(())
+  }
+  let parts = status.split_n(" ", 2)
+  Err(if parts.len() == 2 { parts[1] } else { "" })
+}
+
+fn json_quote(s: Str) -> Str { "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\"" }
+
+/// gorilla's SOCKS5 failure texts by reply code.
+const SOCKS5_ERRORS: List[Str] = ["", "general failure", "connection forbidden", "network unreachable", "host unreachable", "connection refused", "TTL expired", "command not supported", "address type not supported"]
+
+/// The bytes xs (each 0 to 255).
+fn bs(xs: List[Int]) -> Bytes {
+  var b = BytesBuilder.with_capacity(xs.len())
+  for x in xs {
+    b.write_byte(UInt8(x))
+  }
+  b.freeze()
+}
+
+/// n bytes from c, or Err of what stopped it.
+fn read_n(c: Conn, n: Int) -> Bytes ! Str uses net.dial {
+  var out = b""
+  while out.len() < n {
+    match c.read(n - out.len()) {
+      Ok(Some(b)) => out = out + b
+      Ok(None) => return Err(if out.is_empty() { "EOF" } else { "unexpected EOF" })
+      Err(e) => return Err("${e}")
+    }
+  }
+  Ok(out)
+}
+
+/// x/net/proxy's socks5.connect: the greeting (with user/password when the
+/// user is 1 to 255 bytes and the password under 256), RFC 1929's
+/// authentication when the proxy picks it, and CONNECT to target; Err of
+/// x/net/proxy's text.
+fn socks5_connect(c: Conn, paddr: Str, user: Str, pass: Str, target: Str) -> () ! Str uses net.dial {
+  let at = "SOCKS5 proxy at ${paddr}"
+  let (host, port_s) = split_host_port(target) ?? return Err("address ${target}: missing port in address")
+  let port = Int.parse(port_s) ?? return Err("proxy: failed to parse port number: ${port_s}")
+  if port < 1 || port > 0xffff {
+    return Err("proxy: port number out of range: ${port_s}")
+  }
+  let pw = user.len() > 0 && user.len() < 256 && pass.len() < 256
+  let greet = if pw { bs([5, 2, 0, 2]) } else { bs([5, 1, 0]) }
+  c.write(greet).map_err(fn(e) { "proxy: failed to write greeting to ${at}: ${e}" })?
+  let g = read_n(c, 2).map_err(fn(e) { "proxy: failed to read greeting from ${at}: ${e}" })?
+  if g[0] != 5 {
+    return Err("proxy: ${at} has unexpected version ${g[0]}")
+  }
+  if g[1] == 0xff {
+    return Err("proxy: ${at} requires authentication")
+  }
+  if g[1] == 2 {
+    let auth = bs([1, user.len()]) + user.bytes() + bs([pass.len()]) + pass.bytes()
+    c.write(auth).map_err(fn(e) { "proxy: failed to write authentication request to ${at}: ${e}" })?
+    let a = read_n(c, 2).map_err(fn(e) { "proxy: failed to read authentication reply from ${at}: ${e}" })?
+    if a[1] != 0 {
+      return Err("proxy: ${at} rejected username/password")
+    }
+  }
+  var req = bs([5, 1, 0])
+  match netip.parse_addr(host) {
+    Ok(ip) => {
+      // Go's ip.To4(): 4 bytes for an IPv4 or v4-mapped address, else 16
+      let ipb = ip.unmap().bytes()
+      req = req + bs([if ipb.len() == 4 { 1 } else { 4 }]) + ipb
+    }
+    Err(_) => {
+      if host.len() > 255 {
+        return Err("proxy: destination host name too long: ${host}")
+      }
+      req = req + bs([3, host.len()]) + host.bytes()
+    }
+  }
+  req = req + bs([port >> 8, port & 0xff])
+  c.write(req).map_err(fn(e) { "proxy: failed to write connect request to ${at}: ${e}" })?
+  let r = read_n(c, 4).map_err(fn(e) { "proxy: failed to read connect reply from ${at}: ${e}" })?
+  let failure = if Int(r[1]) < SOCKS5_ERRORS.len() { SOCKS5_ERRORS[Int(r[1])] } else { "unknown error" }
+  if !failure.is_empty() {
+    return Err("proxy: ${at} failed to connect: ${failure}")
+  }
+  let skip = match Int(r[3]) {
+    1 => 4
+    4 => 16
+    3 => Int(read_n(c, 1).map_err(fn(e) { "proxy: failed to read domain length from ${at}: ${e}" })?[0])
+    t => return Err("proxy: got unknown address type ${t} from ${at}")
+  }
+  read_n(c, skip).map_err(fn(e) { "proxy: failed to read address from ${at}: ${e}" })?
+  read_n(c, 2).map_err(fn(e) { "proxy: failed to read port from ${at}: ${e}" })?
+  Ok(())
+}
+
+/// Go's net.SplitHostPort for a host:port or [v6]:port: None without a port.
+fn split_host_port(a: Str) -> (Str, Str)? {
+  if a.starts_with("[") {
+    let e = a.find("]:")?
+    return Some((a[1..e], a[e + 2..]))
+  }
+  let i = a.rfind(":")?
+  Some((a[0..i], a[i + 1..]))
+}
 
 /// gorilla's CloseError texts.
 fn close_name(code: Int) -> Str {
@@ -1119,7 +1315,7 @@ fn (l: Link) close() {
   }
 }
 
-fn dial(net: Net, url: Str, headers: Map[Str, Str] = {}, protocols: List[Str] = [], max_message: Int = 1048576, roots: Bytes = b"", compress: Bool = false) -> WsConn ! websocket.WsErr uses net.dial {
+fn dial(net: Net, url: Str, headers: Map[Str, Str] = {}, protocols: List[Str] = [], max_message: Int = 1048576, roots: Bytes = b"", compress: Bool = false, proxy: http.Url? = None) -> WsConn ! websocket.WsErr uses net.dial {
   let malformed = websocket.WsErr.Handshake(status: 0, msg: "websocket: malformed ws or wss URL")
   let secure = url.starts_with("wss://")
   if !url.starts_with("ws://") && !secure {
@@ -1140,10 +1336,7 @@ fn dial(net: Net, url: Str, headers: Map[Str, Str] = {}, protocols: List[Str] = 
   let has_port = if host.starts_with("[") { host.ends_with("]") == false } else { host.contains(":") }
   let dport = if secure { 443 } else { 80 }
   let addr = if has_port { host } else if host.starts_with("[") { "${host}:${dport}" } else { "${name}:${dport}" }
-  let pc = match net.dial(addr) {
-    Ok(c) => c
-    Err(e) => return Err(websocket.WsErr.Net(err: e))
-  }
+  let pc = dial_via(net, proxy, addr)?
   var c = Link.Plain(c: pc)
   if secure {
     // std/tls's client (no ALPN: the server answers HTTP/1.1)
