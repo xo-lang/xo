@@ -2,7 +2,8 @@
 // (twin.go.txt), decision 0827. A 100x30 emulator (scrollback 2000)
 // fed a deterministic stream in 4096 byte slices: paint redraws 400
 // styled frames with wide text and cursor moves; scroll writes 12,000
-// styled lines with wide text. none is the setup alone. Prints
+// styled lines with wide text; clusters writes 6,000 lines of emoji,
+// flag, conjunct and combining clusters. none is the setup alone. Prints
 // `<workload> <lines> <text bytes> <render bytes> <scrollback lines> <checksum>`;
 // the twin prints the same.
 use std/term/vt
@@ -19,6 +20,15 @@ fn make_input(work: Str) -> Bytes {
         row += 1
       }
       f += 1
+    }
+  } else if work == "clusters" {
+    // multi-rune clusters, measured as vt does (task #2335): emoji with a
+    // skin tone and ZWJ, a flag, Devanagari conjuncts (GB9c), combining
+    // marks, a hexagram and a lone modifier
+    var i = 0
+    while i < 6000 {
+      b.write_str("\u{1b}[3${i % 8}m${i} \u{1F44D}\u{1F3FD} \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} \u{1F1FA}\u{1F1F8} \u{0915}\u{094D}\u{0937}\u{093F} e\u{0301}a\u{0308}\u{0323} \u{4DC0}\u{1F3FD} \u{0D15}\u{0D4D}\u{0D15} text\u{1b}[0m\r\n")
+      i += 1
     }
   } else if work == "scroll" {
     var i = 0

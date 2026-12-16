@@ -54,6 +54,13 @@ Buffer.DeleteLineArea through ScrollUp, where the port returns a screen.
    test holds `send` and `term.decode_key` inverse for every key beyond
    vt's set (modified cursor, Home/End, Insert/Delete/Page keys, F1-F20,
    control runes, paste, focus and SGR mouse).
+   Clusters are split and measured as vt's x/ansi does, with uax29 v2.7.0
+   (Unicode 17.0.0) and displaywidth v0.11.0 ported privately into
+   std/term/vt (task #2335), not with std/grapheme: std/grapheme ports
+   uniseg (Unicode 15.0.0), which splits Indic conjuncts (GB9c) and
+   measures 4193 code points differently, so a faithful port cannot use it;
+   std/grapheme stays uniseg's, and a public width module would be its own
+   decision.
 4. **No fault on terminal input.** Where vt v0.1.0 panics the port returns
    a screen; a std module must not fault on bytes from a program. That is
    a recorded divergence from vt; a test replays the ten seed 1 streams

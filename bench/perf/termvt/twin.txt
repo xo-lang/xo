@@ -1,5 +1,6 @@
-# twincheck: term/vt: std/term/vt against charmbracelet/x/vt v0.1.0, feeding a deterministic stream of styled full-screen paints (paint) and 12,000 scrolling lines with wide text (scroll); none is the setup alone.
+# twincheck: term/vt: std/term/vt against charmbracelet/x/vt v0.1.0, feeding a deterministic stream of styled full-screen paints (paint) and 12,000 scrolling lines with wide text (scroll), 6,000 lines of emoji, flag, conjunct and combining clusters (clusters); none is the setup alone.
 require github.com/charmbracelet/x/vt v0.1.0
 - - none
 - - paint
 - - scroll
+- - clusters

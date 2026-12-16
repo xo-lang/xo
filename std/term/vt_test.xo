@@ -545,6 +545,32 @@ test "utf8: a write ending flushes the cluster as vt v0.1.0 does" {
   expect(c5.width) == 1
 }
 
+// The first cell's text and width, and the column "x" lands in, after
+// writing s (expected values from vt v0.1.0, task #2335).
+fn vt_first_cell(s: Str, text: Str, width: Int, xcol: Int) {
+  var e = new(1, 8)
+  e.write_str(s)
+  let c0 = e.cell(0, 0) ?? fault("cell")
+  expect(c0.text) == text
+  expect(c0.width) == width
+  let cx = e.cell(0, xcol) ?? fault("cell")
+  expect(cx.text) == "x"
+  expect(e.cursor().col) == xcol + 1
+}
+
+test "utf8: clusters split by uax29 and measured by displaywidth as in vt v0.1.0" {
+  // GB9c (Unicode 15.1): a consonant, a virama and a consonant are one
+  // cluster; std/grapheme (uniseg, Unicode 15.0) splits them
+  vt_first_cell("\u{0915}\u{094D}\u{0937}x", "\u{0915}\u{094D}\u{0937}", 1, 1)
+  vt_first_cell("\u{0D15}\u{0D4D}\u{0D15}x", "\u{0D15}\u{0D4D}\u{0D15}", 1, 1)
+  // displaywidth's widths where uniseg's differ
+  vt_first_cell("\u{4DC0}x", "\u{4DC0}", 2, 2)
+  vt_first_cell("\u{2630}x", "\u{2630}", 2, 2)
+  vt_first_cell("\u{1FA89}x", "\u{1FA89}", 2, 2)
+  vt_first_cell("\u{2E3A}x", "\u{2E3A}", 1, 1)
+  vt_first_cell("\u{1F3FD}x", "\u{1F3FD}", 2, 2)
+}
+
 test "charsets: SO and SI are ignored as in vt v0.1.0" {
   var e = new(1, 12)
   e.write_str("\u{1b})0\u{0e}lqk")

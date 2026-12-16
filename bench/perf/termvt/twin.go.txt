@@ -17,6 +17,10 @@ func makeInput(work string) []byte {
 				b = append(b, []byte(fmt.Sprintf("frame %d row %d 世界 with a few words and more text on the line\x1b[K", f, row))...)
 			}
 		}
+	} else if work == "clusters" {
+		for i := 0; i < 6000; i++ {
+			b = append(b, []byte(fmt.Sprintf("\x1b[3%dm%d \U0001F44D\U0001F3FD \U0001F468\u200D\U0001F469\u200D\U0001F467 \U0001F1FA\U0001F1F8 \u0915\u094D\u0937\u093F e\u0301a\u0308\u0323 \u4DC0\U0001F3FD \u0D15\u0D4D\u0D15 text\x1b[0m\r\n", i%8, i))...)
+		}
 	} else if work == "scroll" {
 		for i := 0; i < 12000; i++ {
 			b = append(b, []byte(fmt.Sprintf("\x1b[0m\x1b[3%dmline %d 世界 wide and styled text for the scrollback\x1b[0m\r\n", i%8, i))...)
