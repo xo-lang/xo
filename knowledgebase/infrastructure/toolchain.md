@@ -403,7 +403,18 @@ and runs `gh release create`. The order:
    VERSION`). It builds cold: XO_BACKEND_CACHE, XO_FE_CACHE, XO_CHK_CACHE
    and XO_BIN_CACHE off and an empty XO_CHECKOUT_CACHE, so xobuild's host
    xo comes from the seed (lead, 2026-11-12; XO_RELEASE_WARM=1 keeps the
-   caches for a rehearsal). Without HEAVY_JOB, release.sh refuses with exit 64 (as
+   caches for a rehearsal). Since task #2320 (2026-12-16) the compiler
+   builds that need only xo1 run at once: xo1's rebuild of the darwin/arm64
+   xo and every cross build (linux arm64/amd64, darwin/amd64, windows
+   amd64/arm64, wasip1), each with its log printed in order afterwards;
+   XO_RELEASE_SERIAL=1 runs them one by one. Every `==` line carries its
+   start time, and on exit (failed too) release.sh prints each step's
+   seconds and the total. scripts/sqlite-prebuilt.sh builds its objects
+   at once too (87 s serial, 42 s parallel on the Mac, 2026-12-16) and
+   copies an object whose source key and compile command match one built
+   before from XO_SQLITE_CACHE_DIR (default ~/Library/Caches/xo/sqlite-prebuilt;
+   `off` compiles all); its objects are byte identical run to run since
+   that task (gotchas/sqlite-prebuilt-not-reproducible.md). Without HEAVY_JOB, release.sh refuses with exit 64 (as
    `go run ./scripts/xobuild` does), unless it is a dry run or
    XO_UNGUARDED=1 is set (2026-11-05). It also refuses, before building,
    when VERSION (its v and any -suffix dropped) is not compiler/cli/core

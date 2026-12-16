@@ -150,6 +150,38 @@ run() {
 		"$@"
 	fi
 }
+# step NAME: the '==' line of a step, with the time it starts; the step
+# before it ends there. step_table (on exit, so a failed build has one
+# too) prints each step's seconds and the whole run's (task #2320).
+release_t0=$(date +%s)
+step_name=
+step_t=$release_t0
+step_rows=()
+step() {
+	local now
+	now=$(date +%s)
+	[ -n "$step_name" ] && step_rows+=("$((now - step_t))	$step_name")
+	step_name=$1
+	step_t=$now
+	printf '== %s %s\n' "$(date +%H:%M:%S)" "$1" >&2
+}
+step_table() {
+	local rc=$? now row
+	# a subshell's exit (a background build) prints none; macOS's bash 3.2
+	# has no BASHPID, so a child sh names this shell's process
+	[ "$(exec sh -c 'echo "$PPID"')" = "$$" ] || return 0
+	now=$(date +%s)
+	[ -n "$step_name" ] && step_rows+=("$((now - step_t))	$step_name")
+	step_name=
+	{
+		echo "== step times (s)$([ "$rc" != 0 ] && echo ", exit $rc")"
+		for row in "${step_rows[@]}"; do
+			printf '%6s  %s\n' "${row%%	*}" "${row#*	}"
+		done
+		printf '%6s  %s\n' "$((now - release_t0))" "total"
+	} >&2
+}
+trap step_table EXIT
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo"
@@ -291,10 +323,10 @@ race_plats="darwin-arm64 darwin-amd64 linux-arm64 freebsd-arm64 freebsd-amd64"
 [ "$win" != 0 ] && race_plats="$race_plats windows-amd64"
 for plat in $race_plats; do
 	if race_reuse "$plat"; then
-		echo "== race runtime $plat: kept lib/xo/race/$plat (XO_RELEASE_RACE=reuse)" >&2
+		step "race runtime $plat: kept lib/xo/race/$plat (XO_RELEASE_RACE=reuse)"
 		continue
 	fi
-	echo "== race runtime $plat: scripts/race-runtime.sh (LLVM compiler-rt, several minutes)" >&2
+	step "race runtime $plat: scripts/race-runtime.sh (LLVM compiler-rt, several minutes)"
 	if [ "$plat" = darwin-arm64 ]; then
 		run bash scripts/race-runtime.sh "$race_work/$plat" "$repo" >&2
 	elif [ "${plat%-*}" = freebsd ]; then
@@ -321,7 +353,7 @@ if [ -n "${XO_CLANG:-}" ] && [ -n "${XO_WINSYSROOT:-}" ]; then
 	# windows/arm64's too with its archive (decision 0569 stage 6)
 	[ "$winarm" = 1 ] && sq_plats="$sq_plats windows-arm64"
 elif [ "${XO_RELEASE_NO_WIN_SQLITE:-}" = 1 ] || [ "${XO_RELEASE_WINDOWS:-}" = 0 ]; then
-	echo "== sqlite prebuilt: no windows-amd64 object (XO_RELEASE_NO_WIN_SQLITE=1 or no windows archive): a windows/amd64 std/sqlite build then needs clang, and release-verify.sh fails the windows archive without XO_VERIFY_NO_SQLITE=1" >&2
+	step "sqlite prebuilt: no windows-amd64 object (XO_RELEASE_NO_WIN_SQLITE=1 or no windows archive): a windows/amd64 std/sqlite build then needs clang, and release-verify.sh fails the windows archive without XO_VERIFY_NO_SQLITE=1"
 else
 	# a release without it shipped (0.51.1, the owner's Windows
 	# evaluation, bug 24, task #244): this was a warning in a long log
@@ -437,15 +469,92 @@ else
 	[ ${#stamp[@]} -gt 0 ] || { echo "release.sh: no provenance stamp (go run ./scripts/xobuild --stamp-args)" >&2; exit 1; }
 fi
 
-echo "== darwin/arm64: the seed builds xo1" >&2
+step "darwin/arm64: the seed builds xo1"
 run "$host_xo" build --backend=arm64 --std="$repo/std" "${stamp[@]}" -o "$darwin/bin/xo" compiler/xo >&2
 xo1="$darwin/bin/xo"
 run "$xo1" version >&2
+# the compiler builds below need only xo1, so they run at once (task
+# #2320): xo1 builds the shipped darwin/arm64 xo again and cross builds
+# the other targets' xo. A cross build's xo is the same whether the xo
+# that builds it was built by the seed or by itself (the fixed point;
+# release.sh compares nothing here, the archives' SHA256SUMS against a
+# serial build's showed it, task #2320). Each build's output is in
+# $plog/K.log, printed in start order once all end;
+# XO_RELEASE_SERIAL=1 runs them one after another.
+plog=$(mktemp -d "${TMPDIR:-/tmp}/xo-release-builds.XXXXXX")
+par_names=()
+par_pids=()
+# par NAME CMD...: CMD, in the background unless XO_RELEASE_SERIAL=1; its
+# output, seconds and exit status in $plog/K.{log,time,rc}
+par() {
+	local k=${#par_names[@]}
+	par_names+=("$1")
+	if [ "${XO_RELEASE_SERIAL:-}" = 1 ]; then
+		par_one "$k" "$@"
+		par_pids+=(0)
+	else
+		par_one "$k" "$@" &
+		par_pids+=($!)
+	fi
+}
+par_one() {
+	local k=$1 name=$2 t rc=0
+	shift 2
+	t=$(date +%s)
+	echo "== $(date +%H:%M:%S) $name" > "$plog/$k.log"
+	"$@" >> "$plog/$k.log" 2>&1 || rc=$?
+	echo "$(($(date +%s) - t))" > "$plog/$k.time"
+	echo "$rc" > "$plog/$k.rc"
+}
+# win_llvm_build: windows/amd64's xo with the LLVM backend
+# (bench/results/windows-2026-10-12.md, "xo1 built by Xo for Windows")
+win_llvm_build() {
+	XO_CLANG="$win_clang" XO_AR="$(dirname "$win_clang")/llvm-ar" XO_WINSYSROOT="$XO_WINSYSROOT" 		XO_LLVM_SPLIT="${XO_RELEASE_WIN_SPLIT:-16}" XO_LLVM_LTO="${XO_RELEASE_WIN_LTO:-thin}" 		XO_LLVM_JOBS="${XO_RELEASE_WIN_JOBS:-4}" XO_LLVM_OPT=O2 		run "$xo1" build --backend=llvm "${stamp[@]}" --targets=windows/amd64 		-o "$(stage_of windows/amd64)/bin/xo.exe" compiler/xo
+}
+step "compiler builds from xo1, at once"
 # the seed that built xo1 may predate --trimpath (decision 0354's addendum):
 # xo1 builds the shipped darwin/arm64 xo again, so no binary of the release
 # carries the paths of this checkout or of the home directory
-echo "== darwin/arm64: xo1 builds xo again (--trimpath, on by default)" >&2
-run "$xo1" build --backend=arm64 --std="$repo/std" "${stamp[@]}" -o "$darwin/bin/xo.next" compiler/xo >&2
+par "darwin-arm64: xo1 builds xo again (--trimpath, on by default)" \
+	run "$xo1" build --backend=arm64 --std="$repo/std" "${stamp[@]}" -o "$darwin/bin/xo.next" compiler/xo
+par "linux-arm64: xo1 cross builds xo (compiler/macho's ELF link, no cc)" \
+	run "$xo1" build --backend=arm64 "${stamp[@]}" --target=linux/arm64 --ld=macho -o "$linux_arm64/bin/xo" compiler/xo
+par "darwin-amd64: xo1 cross builds xo with the amd64 backend" \
+	run "$xo1" build --backend=amd64 "${stamp[@]}" --target=darwin/amd64 -o "$darwin_amd64/bin/xo" compiler/xo
+par "linux-amd64: xo1 cross builds xo with the amd64 backend (compiler/macho's ELF link, no cc)" \
+	run "$xo1" build --backend=amd64 "${stamp[@]}" --targets=linux/amd64 -o "$linux_amd64/bin/xo" compiler/xo
+if [ "$win" = native ]; then
+	par "windows-amd64: xo1 cross builds xo with the amd64 backend and Xo's PE linker" \
+		run "$xo1" build --backend=amd64 "${stamp[@]}" --targets=windows/amd64 -o "$(stage_of windows/amd64)/bin/xo.exe" compiler/xo
+elif [ "$win" = llvm ]; then
+	par "windows-amd64: xo1 cross builds xo with the LLVM backend" win_llvm_build
+fi
+if [ "$winarm" = 1 ]; then
+	par "windows-arm64: xo1 cross builds xo with the arm64 backend and Xo's PE linker (decision 0569)" \
+		run "$xo1" build --backend=arm64 "${stamp[@]}" --targets=windows/arm64 -o "$(stage_of windows/arm64)/bin/xo.exe" compiler/xo
+fi
+if [ "$wasi" = 1 ]; then
+	par "wasip1-wasm: xo1 builds xo for WASI (decision 0405)" \
+		run "$xo1" build "${stamp[@]}" --targets=wasip1/wasm -o "$(stage_of wasip1/wasm)/bin/xo.wasm" compiler/xo
+fi
+par_failed=()
+for k in "${!par_names[@]}"; do
+	[ "${par_pids[$k]}" = 0 ] || wait "${par_pids[$k]}" || true
+done
+# the group's row, then each build's
+step_rows+=("$(($(date +%s) - step_t))	$step_name")
+step_name=
+step_t=$(date +%s)
+for k in "${!par_names[@]}"; do
+	[ "$(cat "$plog/$k.rc" 2>/dev/null)" = 0 ] || par_failed+=("${par_names[$k]}")
+	cat "$plog/$k.log" >&2
+	step_rows+=("$(cat "$plog/$k.time" 2>/dev/null || echo '?')	  ${par_names[$k]}")
+done
+rm -rf "${plog:?}"
+if [ ${#par_failed[@]} -gt 0 ]; then
+	printf 'release.sh: the build failed: %s\n' "${par_failed[@]}" >&2
+	exit 1
+fi
 run mv "$darwin/bin/xo.next" "$darwin/bin/xo"
 xo1="$darwin/bin/xo"
 if [ "$dry" != 1 ]; then
@@ -456,43 +565,6 @@ if [ "$dry" != 1 ]; then
 	fi
 fi
 # no runtime packs since decision 0234: a program has no C runtime
-
-echo "== linux/arm64: xo1 cross builds xo1 (compiler/macho's ELF link, no cc)" >&2
-run "$xo1" build --backend=arm64 "${stamp[@]}" \
-	--target=linux/arm64 --ld=macho -o "$linux_arm64/bin/xo" compiler/xo >&2
-
-echo "== darwin/amd64: xo1 cross builds xo1 with the amd64 backend" >&2
-run "$xo1" build --backend=amd64 "${stamp[@]}" \
-	--target=darwin/amd64 -o "$darwin_amd64/bin/xo" compiler/xo >&2
-
-echo "== linux/amd64: xo1 cross builds xo1 with the amd64 backend (compiler/macho's ELF link, no cc)" >&2
-run "$xo1" build --backend=amd64 "${stamp[@]}" --targets=linux/amd64 -o "$linux_amd64/bin/xo" compiler/xo >&2
-
-if [ "$win" = native ]; then
-	echo "== windows/amd64: xo1 cross builds xo1 with the amd64 backend and Xo's PE linker" >&2
-	run "$xo1" build --backend=amd64 "${stamp[@]}" --targets=windows/amd64 \
-		-o "$(stage_of windows/amd64)/bin/xo.exe" compiler/xo >&2
-elif [ "$win" = llvm ]; then
-	echo "== windows/amd64: xo1 cross builds xo1 with the LLVM backend" >&2
-	# bench/results/windows-2026-10-12.md, "xo1 built by Xo for Windows"
-	XO_CLANG="$win_clang" XO_AR="$(dirname "$win_clang")/llvm-ar" XO_WINSYSROOT="$XO_WINSYSROOT" \
-		XO_LLVM_SPLIT="${XO_RELEASE_WIN_SPLIT:-16}" XO_LLVM_LTO="${XO_RELEASE_WIN_LTO:-thin}" \
-		XO_LLVM_JOBS="${XO_RELEASE_WIN_JOBS:-4}" XO_LLVM_OPT=O2 \
-		run "$xo1" build --backend=llvm "${stamp[@]}" --targets=windows/amd64 \
-		-o "$(stage_of windows/amd64)/bin/xo.exe" compiler/xo >&2
-fi
-
-if [ "$winarm" = 1 ]; then
-	echo "== windows/arm64: xo1 cross builds xo1 with the arm64 backend and Xo's PE linker (decision 0569)" >&2
-	run "$xo1" build --backend=arm64 "${stamp[@]}" --targets=windows/arm64 \
-		-o "$(stage_of windows/arm64)/bin/xo.exe" compiler/xo >&2
-fi
-
-if [ "$wasi" = 1 ]; then
-	echo "== wasip1/wasm: xo1 builds xo for WASI (decision 0405)" >&2
-	run "$xo1" build "${stamp[@]}" --targets=wasip1/wasm \
-		-o "$(stage_of wasip1/wasm)/bin/xo.wasm" compiler/xo >&2
-fi
 
 # no executable of the release holds the path of this checkout or of the
 # home directory (the build information's dir, the DWARF directories)
@@ -570,7 +642,7 @@ if [ "$sign" = 1 ]; then
 	done
 	notarize=--notarize
 	[ "${XO_RELEASE_NO_NOTARIZE:-}" = 1 ] && notarize=
-	echo "== darwin: sign ${#signed[@]} files${notarize:+ and notarize them}" >&2
+	step "darwin: sign ${#signed[@]} files${notarize:+ and notarize them}"
 	XO_SIGN_IDENTITY="$XO_SIGN_ID" run bash scripts/sign-macos.sh $notarize "${signed[@]}" >&2
 fi
 # sign the windows executables (Authenticode, RFC 3161 timestamp), before
@@ -580,7 +652,7 @@ if [ "$winsign" = 1 ]; then
 	[ "$win" != 0 ] && wsigned+=("$(stage_of windows/amd64)/bin/xo.exe")
 	[ "$winarm" = 1 ] && wsigned+=("$(stage_of windows/arm64)/bin/xo.exe")
 	if [ ${#wsigned[@]} -gt 0 ]; then
-		echo "== windows: sign ${#wsigned[@]} executables, bin/xo.exe of each windows archive (Azure Artifact Signing)" >&2
+		step "windows: sign ${#wsigned[@]} executables, bin/xo.exe of each windows archive (Azure Artifact Signing)"
 		run win_sign "${wsigned[@]}" >&2
 	fi
 fi

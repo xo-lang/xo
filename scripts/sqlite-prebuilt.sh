@@ -30,7 +30,13 @@
 # a prebuilt and a compiled program behave alike.
 # Their debug information names the checkout as . (-ffile-prefix-map): the
 # 0.44.0 build's objects held the release checkout's path under $HOME
-# (gotchas/debug-map-names-cache-paths.md).
+# (gotchas/debug-map-names-cache-paths.md). The work directory (a mktemp
+# directory, which holds unit.c) is . too, windows' objects included, and
+# a windows object's COFF header has no time stamp
+# (-mno-incremental-linker-compatible): before task #2320 every darwin and
+# windows object held its own temp path, and a windows one its build
+# time, so no two builds gave the same object
+# (gotchas/sqlite-prebuilt-not-reproducible.md).
 set -euo pipefail
 repo=${1:?usage: sqlite-prebuilt.sh REPO XO PLAT...}
 xo=${2:?usage: sqlite-prebuilt.sh REPO XO PLAT...}
@@ -58,16 +64,27 @@ adapter=${adapters[0]}
 
 printf '#include "%s/sqlite3.c"\n#include "%s/xo_sqlite.c"\n#include "%s"\n' "$src" "$src" "$adapter" > "$work/unit.c"
 
-for plat in "$@"; do
+# the objects build at once, each in its own work directory with its
+# output in $work/PLAT.log, printed in the order given (task #2320). An
+# object whose source key and compile command match one built before is
+# copied from $XO_SQLITE_CACHE_DIR (default: the user cache's
+# xo/sqlite-prebuilt), with its compiler line; XO_SQLITE_CACHE_DIR=off
+# compiles every one.
+cache=${XO_SQLITE_CACHE_DIR:-$([ "$(uname -s)" = Darwin ] && echo "$HOME/Library/Caches" || echo "${XDG_CACHE_HOME:-$HOME/.cache}")/xo/sqlite-prebuilt}
+[ "$cache" = off ] && cache=
+build_plat() {
+	plat=$1
 	goos=${plat%-*}
 	arch=${plat#*-}
+	w="$work/$plat"
+	mkdir -p "$w"
 	out="$repo/lib/xo/sqlite/$plat"
 	mkdir -p "$out"
 	ext=o
 	docker=0
 	case $plat in
-	darwin-arm64) cmd=(cc -arch arm64 -g -O2 "-ffile-prefix-map=$repo=.") ;;
-	darwin-amd64) cmd=(cc -arch x86_64 -g -O2 "-ffile-prefix-map=$repo=.") ;;
+	darwin-arm64) cmd=(cc -arch arm64 -g -O2 "-ffile-prefix-map=$repo=." "-ffile-prefix-map=$work=.") ;;
+	darwin-amd64) cmd=(cc -arch x86_64 -g -O2 "-ffile-prefix-map=$repo=." "-ffile-prefix-map=$work=.") ;;
 	linux-arm64|linux-amd64)
 		if [ "$(uname -s)" = Darwin ] && [ -z "${XO_SQLITE_CC:-}" ]; then
 			# docker-linux.sh mounts REPO at /xo and the work directory at /work
@@ -78,38 +95,23 @@ for plat in "$@"; do
 			# own /usr/include (arm64's)
 			[ "$arch" = amd64 ] && cmd+=(-nostdlibinc -isystem /usr/x86_64-linux-gnu/include)
 		else
-			cmd=(${XO_SQLITE_CC:-cc} -g -O2 -fPIC "-ffile-prefix-map=$repo=.")
+			cmd=(${XO_SQLITE_CC:-cc} -g -O2 -fPIC "-ffile-prefix-map=$repo=." "-ffile-prefix-map=$work=.")
 		fi
 		;;
 	# the windows defines are compiler/xo cffi.xo sqlite_win_defines', which
 	# a windows/arm64 build from source uses
 	windows-amd64)
 		ext=obj
-		cmd=("${XO_CLANG:?windows-amd64 needs XO_CLANG}" --target=x86_64-pc-windows-msvc -Xmicrosoft-windows-sys-root "${XO_WINSYSROOT:?windows-amd64 needs XO_WINSYSROOT}" -O2 -DSQLITE_THREADSAFE=2 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_WIN32_MALLOC=1 -DSQLITE_MAX_WORKER_THREADS=0 -DSQLITE_OMIT_SEH)
+		cmd=("${XO_CLANG:?windows-amd64 needs XO_CLANG}" --target=x86_64-pc-windows-msvc "-ffile-prefix-map=$work=." -mno-incremental-linker-compatible -Xmicrosoft-windows-sys-root "${XO_WINSYSROOT:?windows-amd64 needs XO_WINSYSROOT}" -O2 -DSQLITE_THREADSAFE=2 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_WIN32_MALLOC=1 -DSQLITE_MAX_WORKER_THREADS=0 -DSQLITE_OMIT_SEH)
 		;;
 	windows-arm64)
 		ext=obj
-		cmd=("${XO_CLANG:?windows-arm64 needs XO_CLANG}" --target=aarch64-pc-windows-msvc -Xmicrosoft-windows-sys-root "${XO_WINSYSROOT:?windows-arm64 needs XO_WINSYSROOT}" -fno-stack-protector -O2 -DSQLITE_THREADSAFE=2 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_WIN32_MALLOC=1 -DSQLITE_MAX_WORKER_THREADS=0 -DSQLITE_OMIT_SEH)
+		cmd=("${XO_CLANG:?windows-arm64 needs XO_CLANG}" --target=aarch64-pc-windows-msvc "-ffile-prefix-map=$work=." -mno-incremental-linker-compatible -Xmicrosoft-windows-sys-root "${XO_WINSYSROOT:?windows-arm64 needs XO_WINSYSROOT}" -fno-stack-protector -O2 -DSQLITE_THREADSAFE=2 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_WIN32_MALLOC=1 -DSQLITE_MAX_WORKER_THREADS=0 -DSQLITE_OMIT_SEH)
 		;;
 	*) echo "sqlite-prebuilt.sh: no recipe for $plat" >&2; exit 1 ;;
 	esac
 	obj="$out/sqlite.$ext"
-	echo "+ ${cmd[*]} -I $src -c unit.c -o $obj" >&2
-	# the adapter includes "sqlite/xo_sqlite.h", relative to std/native
-	# (compiler/cli/bind std_key)
-	if [ "$docker" = 1 ]; then
-		[ "$(cd "$(dirname "$0")/.." && pwd)" = "$(cd "$repo" && pwd)" ] || { echo "sqlite-prebuilt.sh: a linux object from the Mac needs REPO to be this script's checkout (docker-linux.sh mounts it)" >&2; exit 1; }
-		printf '#include "/xo/std/native/sqlite/sqlite3.c"\n#include "/xo/std/native/sqlite/xo_sqlite.c"\n#include "/xo/%s"\n' "${adapter#"$repo"/}" > "$work/dunit.c"
-		dev=libc6-dev; [ "$arch" = amd64 ] && dev=libc6-dev-amd64-cross
-		rm -f "$work/sqlite.o" "$work/cc-version"
-		XO_DOCKER_ROOT=1 nice -n 10 "$(dirname "$0")/docker-linux.sh" arm64 "$work" -- "(apt-get update -qq && apt-get install -y -qq --no-install-recommends $dev) >/dev/null 2>&1 && clang --version | head -1 > /work/cc-version && ${cmd[*]} ${features[*]} -I /xo/std/native/sqlite -I /xo/std/native -c /work/dunit.c -o /work/sqlite.o"
-		[ -s "$work/sqlite.o" ] || { echo "sqlite-prebuilt.sh: the Docker compile wrote no $plat object" >&2; exit 1; }
-	else
-		"${cmd[@]}" "${features[@]}" -I "$src" -I "$repo/std/native" -c "$work/unit.c" -o "$work/sqlite.$ext"
-	fi
-	mv "$work/sqlite.$ext" "$obj"
-	(cd "$out" && shasum -a 256 "sqlite.$ext" > "sqlite.$ext.sha256")
-	python3 -I - "$src" "$adapter" "$goos" "$arch" "${features[*]}" > "$obj.key" <<'EOF'
+	python3 -I - "$src" "$adapter" "$goos" "$arch" "${features[*]}" > "$w/key" <<'EOF'
 import hashlib, sys
 d, adapter, goos, arch, features = sys.argv[1:6]
 b = f'xo sqlite prebuilt v2 {goos}/{arch} {features}\n'.encode()
@@ -120,6 +122,40 @@ for f in [f'{d}/sqlite3.c', f'{d}/xo_sqlite.c', f'{d}/xo_sqlite.h', adapter]:
     b += f'{len(data)}\n'.encode() + data
 print(hashlib.sha256(b).hexdigest())
 EOF
+	# the cache entry: the source key and the compile command, with this
+	# checkout's path as REPO (-ffile-prefix-map maps it out of the object)
+	ck=$(printf '%s\n%s\n%s\n' "$(cat "$w/key")" "$(printf %s "${cmd[*]//$repo/REPO}" | sed "s|$work|WORK|g")" "${features[*]}" | shasum -a 256 | cut -d' ' -f1)
+	ce="$cache/$plat/$ck"
+	if [ -n "$cache" ] && [ -s "$ce/sqlite.$ext" ] && [ -s "$ce/compiler" ]; then
+		cp "$ce/sqlite.$ext" "$w/sqlite.$ext"
+		cp "$ce/compiler" "$w/compiler"
+		echo "$plat: the cached object of key $ck ($ce)" >&2
+	else
+	echo "+ ${cmd[*]} -I $src -c unit.c -o $obj" >&2
+	# the adapter includes "sqlite/xo_sqlite.h", relative to std/native
+	# (compiler/cli/bind std_key)
+	if [ "$docker" = 1 ]; then
+		[ "$(cd "$(dirname "$0")/.." && pwd)" = "$(cd "$repo" && pwd)" ] || { echo "sqlite-prebuilt.sh: a linux object from the Mac needs REPO to be this script's checkout (docker-linux.sh mounts it)" >&2; exit 1; }
+		printf '#include "/xo/std/native/sqlite/sqlite3.c"\n#include "/xo/std/native/sqlite/xo_sqlite.c"\n#include "/xo/%s"\n' "${adapter#"$repo"/}" > "$w/dunit.c"
+		dev=libc6-dev; [ "$arch" = amd64 ] && dev=libc6-dev-amd64-cross
+		rm -f "$w/sqlite.o" "$w/cc-version"
+		XO_DOCKER_ROOT=1 nice -n 10 "$(dirname "$0")/docker-linux.sh" arm64 "$w" -- "(apt-get update -qq && apt-get install -y -qq --no-install-recommends $dev) >/dev/null 2>&1 && clang --version | head -1 > /work/cc-version && ${cmd[*]} ${features[*]} -I /xo/std/native/sqlite -I /xo/std/native -c /work/dunit.c -o /work/sqlite.o"
+		[ -s "$w/sqlite.o" ] || { echo "sqlite-prebuilt.sh: the Docker compile wrote no $plat object" >&2; exit 1; }
+	else
+		"${cmd[@]}" "${features[@]}" -I "$src" -I "$repo/std/native" -c "$work/unit.c" -o "$w/sqlite.$ext"
+	fi
+	if [ "$docker" = 1 ]; then
+		echo "$(cat "$w/cc-version") (docker-linux.sh, --target=$tgt)" > "$w/compiler"
+	else
+		"${cmd[0]}" --version 2>/dev/null | head -1 > "$w/compiler"
+	fi
+	if [ -n "$cache" ]; then
+		mkdir -p "$ce.tmp.$$" && cp "$w/sqlite.$ext" "$w/compiler" "$ce.tmp.$$/" && rm -rf "$ce" && mv "$ce.tmp.$$" "$ce"
+	fi
+	fi
+	mv "$w/sqlite.$ext" "$obj"
+	mv "$w/key" "$obj.key"
+	(cd "$out" && shasum -a 256 "sqlite.$ext" > "sqlite.$ext.sha256")
 	if [ "$goos" = windows ]; then
 		# every symbol the object needs is an import of compiler/macho
 		# peimports.xo (__imp_ too), a C function cabi_wincrt.xo or
@@ -161,11 +197,7 @@ if bad:
 		echo "sqlite: $(sed -n '1s/^SQLite \([0-9.]*\).*/\1/p' "$src/VERSION")"
 		echo "sqlite3.c sha256: $(shasum -a 256 "$src/sqlite3.c" | cut -d' ' -f1)"
 		echo "key: $(cat "$obj.key")"
-		if [ "$docker" = 1 ]; then
-			echo "compiler: $(cat "$work/cc-version") (docker-linux.sh, --target=$tgt)"
-		else
-			echo "compiler: $("${cmd[0]}" --version 2>/dev/null | head -1)"
-		fi
+		echo "compiler: $(cat "$w/compiler")"
 		if [ "$goos" = windows ]; then
 			echo "windows sdk: $(ls "$XO_WINSYSROOT/Windows Kits/10/Include" 2>/dev/null | sort -V | tail -1)"
 			echo "msvc: $(ls "$XO_WINSYSROOT/VC/Tools/MSVC" 2>/dev/null | sort -V | tail -1)"
@@ -177,4 +209,17 @@ if bad:
 		exit 1
 	fi
 	echo "$plat: $obj ($(wc -c < "$obj") bytes), key $(cat "$obj.key")" >&2
+}
+pids=()
+for plat in "$@"; do
+	build_plat "$plat" > "$work/$plat.log" 2>&1 &
+	pids+=($!)
 done
+rc=0
+i=0
+for plat in "$@"; do
+	wait "${pids[$i]}" || { rc=1; echo "sqlite-prebuilt.sh: $plat failed" >> "$work/$plat.log"; }
+	cat "$work/$plat.log" >&2
+	i=$((i + 1))
+done
+exit $rc
