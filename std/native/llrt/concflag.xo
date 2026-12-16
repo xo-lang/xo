@@ -7,3 +7,10 @@
 // use concurrency drops them. A build that does not fold it (the Go and wasm
 // backends, a test of this module) keeps them.
 pub fn built() -> Bool { true }
+
+/// Whether the binary is a test binary (`xo test`; Builder.tests): the SSA
+/// builder folds a call of this to true or false, so a built program takes
+/// the signal handlers and dump names of a program whatever XO_TEST says in
+/// its environment (task #2338). A build that does not fold it (task #2338's
+/// tests of this module) says false.
+pub fn test_binary() -> Bool { false }

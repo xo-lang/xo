@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -100,5 +101,51 @@ func TestTestRealListenFirst(t *testing.T) {
 	r := xo(t, "test", "--real", "--fail-empty", "--count=1", "--json", dir)
 	if r.code != 0 || !strings.Contains(r.out, `"pass"`) {
 		t.Errorf("xo test --real of a first listen: exit %d\n%s\n%s", r.code, r.out, r.err)
+	}
+}
+
+// TestRealChildIgnoresXoTest (task #2338): a built Xo program that a `xo
+// test --real` test runs inherits XO_TEST, XO_TEST_REAL and XO_TEST_SEED,
+// and must still behave as the built program: its Proc.notify
+// subscription receives SIGTERM and it ends with status 0. Before, the
+// runtime's entry read XO_TEST to tell a test binary and took the test
+// world's signals (no SIGTERM handler and notify register), so SIGTERM
+// ended the built child with its default action (status 143).
+func TestRealChildIgnoresXoTest(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds programs")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("SIGTERM and sh")
+	}
+	setenv(t, "XO_NO_SERVE", "1")
+	dir := t.TempDir()
+	trapDir := filepath.Join(dir, "trap")
+	bin := filepath.Join(dir, "trapbin")
+	modtest.WriteFiles(t, trapDir, map[string]string{
+		"xo.mod": "module example.com/lptrap\nedition preview\n",
+		"main.xo": `fn main(os: Os) {
+  let sigs = os.proc.notify([Signal.Interrupt, Signal.Terminate])
+  os.stdio.println("armed")
+  os.proc.run("sh", ["-c", "kill -TERM $PPID"]).or_fault("kill")
+  match sigs.recv() {
+    Some(Signal.Terminate) => os.stdio.println("got terminate")
+    Some(_) => os.stdio.println("got another signal")
+    None => os.stdio.println("closed")
+  }
+}
+`,
+	})
+	if r := xo(t, "build", "-o", bin, trapDir); r.code != 0 {
+		t.Fatalf("xo build: exit %d\n%s\n%s", r.code, r.out, r.err)
+	}
+	testDir := filepath.Join(dir, "t")
+	modtest.WriteFiles(t, testDir, map[string]string{
+		"xo.mod":       "module example.com/lpreal\nedition preview\n",
+		"trap_test.xo": fmt.Sprintf("test \"built child traps SIGTERM\" uses proc {\n  let r = os.proc.run(%q, [])?\n  expect(\"${r.code} ${r.stdout.to_str_lossy()}\") == \"0 armed\\ngot terminate\\n\"\n}\n", bin),
+	})
+	if r := xo(t, "test", "--real", testDir); r.code != 0 {
+		t.Fatalf("xo test --real: exit %d\n%s\n%s", r.code, r.out, r.err)
 	}
 }

@@ -842,6 +842,12 @@ fn (var b: Builder) target_test(e: Expr) -> Bool? {
     // handlers need them; a release build gives them up for size)
     return Some(b.conc || !b.release)
   }
+  if b.llrt_flag_call(e, "native/llrt/concflag", "test_binary") {
+    // a test binary (Builder.tests): the test world's signals, the test
+    // name in a dump and the test seed; every other program ignores the
+    // test variables in its environment (task #2338)
+    return Some(b.tests)
+  }
   if b.llrt_flag_call(e, "native/llrt/wasiworld", "component") {
     // a wasi:http component rather than a command (decision 0447 R2b)
     return Some(b.wasi_comp)

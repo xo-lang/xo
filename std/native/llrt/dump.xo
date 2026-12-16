@@ -13,6 +13,7 @@ use native/llrt/maptab
 use native/llrt/mapsreport
 use native/llrt/heapblk
 use native/llrt/layout
+use native/llrt/concflag
 use native/llrt/ctx
 use native/llrt/dwline
 use native/llrt/linux
@@ -481,7 +482,7 @@ pub fn deadlock_text(none: Str) -> Str {
 pub fn deadlock_report(none: Str) -> (Str, Str, Str) {
   let rec = rt.heap_large(unwind.PROF_RECORD)
   var d = new_dump(rec)
-  let root_name = if process.env_real_at("XO_TEST") != 0 { "test" } else { "main" }
+  let root_name = if concflag.test_binary() { "test" } else { "main" }
   let r = ctx.roots()
   if r != 0 {
     let n = rt.slot_load[Int](r, 0, 1).min(ctx.ROOTS_MAX)

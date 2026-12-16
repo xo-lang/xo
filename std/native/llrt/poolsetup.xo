@@ -6,6 +6,7 @@
 // thread's record, which it makes on first use. Not in pool.xo: these
 // read the environment through process.xo, which stdio.xo's imports
 // reach, and stdio.xo imports pool.xo.
+use native/llrt/concflag
 use native/llrt/cgroupcpu
 use native/llrt/det
 use native/llrt/fxrec
@@ -80,7 +81,7 @@ fn setup(p: Int) {
     // XO_SEED (xo run, a built program), else a test's XO_TEST_SEED
     // (stage 2: its `seed N`, else --seed, else 1)
     let s = env_int("XO_SEED")
-    let seed = if s != 0 { s } else { env_int("XO_TEST_SEED") }
+    let seed = if s != 0 { s } else if concflag.test_binary() { env_int("XO_TEST_SEED") } else { 0 }
     det.start(seed)
     // `xo run --record` (XO_RECORD, fxrec.xo; decision 0350 stage 4)
     fxrec.start(if seed == 0 { 1 } else { seed })

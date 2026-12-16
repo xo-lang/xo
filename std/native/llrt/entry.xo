@@ -427,9 +427,10 @@ pub fn start(argc: Int, argv: Int, envp: Int) {
   crashfile.open()
   // hardware faults (decision 0343): reported, then the default action
   crash.install()
-  if process.env_real_at("XO_TEST") != 0 {
+  if concflag.test_binary() {
     // a test binary's main starts the test world itself (the native
-    // prelude's llrt_tw_start)
+    // prelude's llrt_tw_start); its signals are the test world's, and a
+    // built program keeps signals() whatever XO_TEST says (task #2338)
     ignore_sigpipe()
     test_quit()
   } else {
