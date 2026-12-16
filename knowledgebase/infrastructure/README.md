@@ -9,7 +9,8 @@
 - [ci.md](ci.md): on demand CI (decision 0225): running `gh workflow run ci.yml`, the suites of scripts/ci/suite.sh, how the autostart, registration, and idle stop work, the runners, the AWS and GitHub App inventory, operations (add or remove runners, debugging, key rotation), measurements, and cost.
 - [public-ci-draft.md](public-ci-draft.md): public GitHub Actions for ADR 0774 item 5: gate.yml landed 2026-12-03 (task #1229, a week's measure on xo-lang/xo); postsubmit, race/long and fuzz workflows drafted on branch l1109 (task #1109)
 - [agent-workflow.md](agent-workflow.md): how agents on the team's machines take, build, gate and push work (xw, heavy.sh, pushq, hosts)
-- [agent-tools.md](agent-tools.md): one index of the tools built for agents (lookups, triage, tests, measuring, coordination) and when to use each
+- [agent-tools.md](agent-tools.md): the short index of the tools built for agents (symptom to tool), linking to [tools/](tools/README.md)
+- [tools/](tools/README.md): one topic file per area (code, debugging, testing, std tools and evidence, measuring, runs, push, xw) with each tool's detail
 - [agent-rules.md](agent-rules.md): every agent rule, its home, enforcement and test; the schedules registry (#139).
 - [test-policy.md](test-policy.md): the dated record of the test and push policy (moved from CLAUDE.md on 2026-11-10; CLAUDE.md has the current rules)
 - [code-signing.md](code-signing.md): signing and notarizing macOS binaries linked by Xo's own linker (scripts/sign-macos.sh), the team ID trap, verification commands; Authenticode signing of Windows executables with Azure Artifact Signing and jsign (scripts/sign-windows.sh)
