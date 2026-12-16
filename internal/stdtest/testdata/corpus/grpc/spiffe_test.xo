@@ -1,0 +1,15 @@
+// grpc-go's credentials TestSPIFFEIDFromCert rows (v1.85.0, task #2353),
+// written by hand beside the generated grpc_test.xo: spiffe_id_from_uris
+// keeps one well formed spiffe:// URI, and a cleartext AuthInfo has none.
+use std/grpc
+use std/url
+
+test "spiffe_id_from_uris keeps one spiffe ID, as grpc-go's SPIFFEIDFromCert" {
+  let id = url.Url{scheme: "spiffe", host: "foo.bar.com", path: "workload/wl1", raw_path: "workload/wl1"}
+  let web = url.Url{scheme: "https", host: "foo.bar.com", path: "workload/wl1", raw_path: "workload/wl1"}
+  let empty: List[url.Url] = []
+  expect(grpc.spiffe_id_from_uris([id]).map(fn(u: url.Url) { u.host })) == Some("foo.bar.com")
+  expect(grpc.spiffe_id_from_uris([id, web]).is_some()) == false
+  expect(grpc.spiffe_id_from_uris(empty).is_some()) == false
+  expect(grpc.insecure_info().spiffe_id().is_some()) == false
+}

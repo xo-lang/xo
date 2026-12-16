@@ -8,6 +8,7 @@ use std/base64
 use std/compress
 use std/http
 use std/task
+use std/url
 use std/json
 use std/x509
 use std/protobuf
@@ -497,6 +498,51 @@ pub fn insecure_info() -> AuthInfo {
 /// The AuthInfo of a TLS connection (grpc-go's TLSInfo: PrivacyAndIntegrity).
 pub fn tls_info(state: http.TlsState?) -> AuthInfo {
   AuthInfo{auth_type: "tls", level: SecurityLevel.PrivacyAndIntegrity, tls: state}
+}
+
+/// The peer's SPIFFE ID (grpc-go's TLSInfo.SPIFFEID): the spiffe:// URI SAN of the leaf of `tls`'s
+/// peer_certificates (the client's on a server, the server's on a client), or None: over cleartext, with no peer
+/// certificate, or when the leaf's URI SANs are not exactly one valid SPIFFE ID (spiffe_id_from_uris).
+pub fn (a: AuthInfo) spiffe_id() -> url.Url? {
+  let t = match a.tls {
+    Some(t) => t
+    None => return None
+  }
+  if t.peer_certificates.is_empty() || t.peer_certificates[0].uris.is_empty() {
+    return None
+  }
+  var us: List[url.Url] = []
+  for raw in t.peer_certificates[0].uris {
+    // Go's x509 refuses a certificate whose URI SAN does not parse, so it has no ID
+    match url.parse(raw) {
+      Ok(u) => us.push(u)
+      Err(_) => return None
+    }
+  }
+  spiffe_id_from_uris(us)
+}
+
+/// The SPIFFE ID among a certificate's URI SANs, or None. A spiffe URI (not opaque, no user name) is the ID when it
+/// is at most 2048 bytes, has a trust domain (host, at most 255 bytes) and a path, and is the certificate's only
+/// URI SAN; any other spiffe URI means no ID. Ported from grpc-go's internal/credentials SPIFFEIDFromCert
+/// (spiffe.go, v1.85.0; Copyright 2020 gRPC authors, Apache License 2.0).
+pub fn spiffe_id_from_uris(uris: List[url.Url]) -> url.Url? {
+  var id: url.Url? = None
+  for u in uris {
+    let named = match u.user {
+      Some(ui) => ui.username != ""
+      None => false
+    }
+    if u.scheme != "spiffe" || u.opaque != "" || named {
+      continue
+    }
+    // from here the URI is meant as a SPIFFE ID
+    if u.display().len() > 2048 || u.host == "" || u.path == "" || u.host.len() > 255 || uris.len() > 1 {
+      return None
+    }
+    id = Some(u)
+  }
+  id
 }
 
 /// Whether the connection may carry a call whose `:authority` is authority (grpc-go's AuthorityValidator, TLSInfo's

@@ -1,5 +1,16 @@
 # std/grpc changes
 
+## 2026-12-16: feature: AuthInfo.spiffe_id, the peer's SPIFFE ID (task #2353)
+
+- Kind: feature
+- Commit: this push
+- Found by: the field-level std audit (owner decision 931, task #2343): credentials.TLSInfo.SPIFFEID was a gap
+- Go reference: google.golang.org/grpc v1.85.0 credentials/tls.go (TLSInfo.SPIFFEID), internal/credentials/spiffe.go SPIFFEIDFromState and SPIFFEIDFromCert
+- Change: `AuthInfo.spiffe_id()` reads the spiffe:// URI SAN of the peer leaf in `tls` (the client's on a server, the server's on a client); `spiffe_id_from_uris` is grpc-go's SPIFFEIDFromCert: at most 2048 bytes, a trust domain of 1 to 255 bytes, a path, and the certificate's only URI SAN, else None. A URI SAN that does not parse gives None (Go's x509 refuses such a certificate).
+- Test: grpc_test.xo "spiffe_id_from_uris as grpc-go's SPIFFEIDFromCert" (grpc-go's table) and "AuthInfo.spiffe_id reads the peer leaf as grpc-go's SPIFFEIDFromState" (grpc-go's three test certificates)
+- Timing: none (computed on request from the TLS state)
+- Shipped in: not yet released
+
 ## 2026-12-09: fix: concurrent HTTP/2 requests over one shared TLS connection no longer crash the client or lose a call (task #1858)
 
 - Kind: fix

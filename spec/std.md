@@ -12422,6 +12422,8 @@ fn (c: Client) with_call_creds(cr: PerRpcCreds) -> Client      // the PerRPCCred
 fn (c: Client) with_authority(a: Str) -> Client           // WithAuthority: every call's :authority, over https the server name too
 fn (c: Client) with_call_authority(a: Str) -> Client      // CallAuthority: the calls' :authority, checked against the server's certificate
 fn (a: AuthInfo) validate_authority(authority: Str) -> () ! Str   // AuthorityValidator (TLSInfo's and insecure's ValidateAuthority)
+fn (a: AuthInfo) spiffe_id() -> url.Url?     // TLSInfo.SPIFFEID: the peer leaf's one spiffe:// URI SAN, else None
+fn spiffe_id_from_uris(uris: List[url.Url]) -> url.Url?   // grpc-go's SPIFFEIDFromCert rules (2048 bytes, host 1..255, a path, the only URI SAN)
 ```
 
 Balancing (decision 0707): a client given addresses (with_addrs, with_dns,
