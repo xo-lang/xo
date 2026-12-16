@@ -1886,8 +1886,10 @@ func stressCheckOnly(module, dir string, minutes, tasks int, host string) error 
 // with no module's: the primitives of std/crypto (its AEADs, SHA-3, BLAKE2b,
 // ML-KEM and Ed25519) are benched by algorithm, and the prelude's Str,
 // Bytes, BytesBuilder, List and Map methods and number text by what they do
-// (task #87, 2026-11-16).
-var perfOwners = map[string]string{"aead": "crypto", "blake2b": "crypto", "aesgcm": "crypto", "aesmodes": "crypto", "chacha": "crypto", "sha3": "crypto", "mlkem": "crypto", "ed25519": "crypto",
+// (task #87, 2026-11-16). A nested module's bench is named here too: the
+// prefix rule sees only std/NAME.xo, so bench/perf/termvt would be term's
+// (task #2336).
+var perfOwners = map[string]string{"termvt": "term/vt", "aead": "crypto", "blake2b": "crypto", "aesgcm": "crypto", "aesmodes": "crypto", "chacha": "crypto", "sha3": "crypto", "mlkem": "crypto", "ed25519": "crypto",
 	"bytebuf": "prelude", "bytespredicate": "prelude", "bytessearch": "prelude", "bytessplit": "prelude", "bytestransform": "prelude", "mapiter": "prelude",
 	"repeat": "prelude", "sort": "prelude", "strconv": "prelude", "strsplit": "prelude", "gomath": "prelude", "trimchars": "prelude", "unicode": "prelude"}
 
