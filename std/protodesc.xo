@@ -839,10 +839,183 @@ fn import_indexes(imports: List[Str], marked: List[Str]) -> List[Int] {
 /// presence or in proto3, an rpc type that is not a message). Options descriptor.proto does not define
 /// (custom options) and aggregate option values are left out.
 pub fn build(f: protoparse.File, name: Str, deps: List[FileDesc] = []) -> FileDesc ! protoparse.ParseErr {
+  var errs: List[(Int, protoparse.ParseErr)] = []
+  let out = build_in(f, name, deps, errs)
+  if !errs.is_empty() {
+    return Err(errs[0].1)
+  }
+  Ok(out)
+}
+
+/// build_in's stages, as protocompile's (build_report): linking (imports,
+/// names, types, unique symbols), then option interpretation.
+const B_LINK = 1
+const B_OPTIONS = 2
+
+/// What build_report found: the descriptor when there was no error, every
+/// error (a syntax error alone, as it stops the parse), and the warnings
+/// (decision #933: protocompile's reporter).
+pub struct Report {
+  pub desc: FileDesc?
+  pub errors: List[protoparse.ParseErr]
+  pub warnings: List[protoparse.ParseErr]
+}
+
+/// build from the source of the file `name`, as protocompile's Compiler
+/// with a Reporter that returns nil (decision #933, task #2354): the
+/// parser's and build's checks each add an error and the compile goes on,
+/// so one run reports them all; a syntax error still ends it. The
+/// warnings are protocompile's: an import nothing uses (public ones
+/// aside) and a JSON name conflict that proto2 (or json_format
+/// LEGACY_BEST_EFFORT) allows.
+pub fn build_report(src: Str, name: Str, deps: List[FileDesc] = []) -> Report {
+  let pr = match protoparse.parse_report(src) {
+    Ok(r) => r
+    Err(e) => return Report{desc: None, errors: [e], warnings: []}
+  }
+  // protocompile's stages, each ending the compile when it found an
+  // error: the parser's checks, linking, option interpretation, then the
+  // linker's last checks with its warnings
+  if !pr.errors.is_empty() {
+    return Report{desc: None, errors: pr.errors, warnings: []}
+  }
+  var tagged: List[(Int, protoparse.ParseErr)] = []
+  let out = build_in(pr.file, name, deps, tagged)
+  let link = tagged.filter(fn(t: (Int, protoparse.ParseErr)) -> Bool { t.0 == B_LINK }).map(fn(t: (Int, protoparse.ParseErr)) -> protoparse.ParseErr { t.1 })
+  if !link.is_empty() {
+    return Report{desc: None, errors: link, warnings: []}
+  }
+  var opt = pr.option_errors
+  for (k, e) in tagged {
+    if k == B_OPTIONS { opt.push(e) }
+  }
+  if !opt.is_empty() {
+    return Report{desc: None, errors: opt, warnings: []}
+  }
+  var warns = pr.warnings
+  for w in unused_imports(src, pr.file, out, deps) { warns.push(w) }
+  let errs = pr.link_errors
+  Report{desc: if errs.is_empty() { Some(out) } else { None }, errors: errs, warnings: warns}
+}
+
+/// protocompile's checkForUnusedImports: each import, not public, that
+/// no type, extendee or method type of out resolves into, at its
+/// `import` statement.
+fn unused_imports(src: Str, f: protoparse.File, out: FileDesc, deps: List[FileDesc]) -> List[protoparse.ParseErr] {
+  var owner: Map[Str, Str] = {}
+  for d in deps {
+    let pre = if d.package.is_empty() { "." } else { "." + d.package + "." }
+    for m in d.message_type { owner_syms(owner, d.name, pre, m) }
+    for e in d.enum_type { owner[pre + e.name] = d.name }
+    for x in d.extension { owner[pre + x.name] = d.name }
+  }
+  var used: Set[Str] = #{}
+  for r in type_refs(out) {
+    if let Some(dn) = owner.get(r) { used.add(dn) }
+  }
+  // a custom option's extension, `(name)`, from a dep
+  for k in option_ext_names(f) {
+    for (full, dn) in owner {
+      if full == "." + k || full.ends_with("." + k) { used.add(dn) }
+    }
+  }
+  // each `import` statement's token, in order
+  var at: List[(Int, Int)] = []
+  let ts = protoparse.tokens(src).ok() ?? []
+  for i in 0..ts.len() {
+    if ts[i].text == "import" && i + 1 < ts.len() && (ts[i + 1].kind == protoparse.Kind.Str || ts[i + 1].text == "public" || ts[i + 1].text == "weak") {
+      at.push((ts[i].line, ts[i].col))
+    }
+  }
+  var ws: List[protoparse.ParseErr] = []
+  for (i, imp) in f.imports.indexed() {
+    if f.public_imports.contains(imp) || used.contains(imp) {
+      continue
+    }
+    let (l, c) = if i < at.len() { at[i] } else { (0, 0) }
+    ws.push(protoparse.ParseErr{line: l, col: c, msg: "import ${imp.quote()} not used"})
+  }
+  ws
+}
+
+fn owner_syms(var owner: Map[Str, Str], dn: Str, pre: Str, m: MessageDesc) {
+  let full = pre + m.name
+  owner[full] = dn
+  for n in m.nested_type { owner_syms(owner, dn, full + ".", n) }
+  for e in m.enum_type { owner[full + "." + e.name] = dn }
+  for x in m.extension { owner[full + "." + x.name] = dn }
+}
+
+/// Every type name, extendee and method type out refers to.
+fn type_refs(out: FileDesc) -> List[Str] {
+  var rs: List[Str] = []
+  for m in out.message_type { msg_refs(rs, m) }
+  for x in out.extension {
+    if !x.type_name.is_empty() { rs.push(x.type_name) }
+    if !x.extendee.is_empty() { rs.push(x.extendee) }
+  }
+  for sv in out.service {
+    for md in sv.method {
+      rs.push(md.input_type)
+      rs.push(md.output_type)
+    }
+  }
+  rs
+}
+
+fn msg_refs(var rs: List[Str], m: MessageDesc) {
+  for fd in m.field {
+    if !fd.type_name.is_empty() { rs.push(fd.type_name) }
+  }
+  for x in m.extension {
+    if !x.type_name.is_empty() { rs.push(x.type_name) }
+    if !x.extendee.is_empty() { rs.push(x.extendee) }
+  }
+  for n in m.nested_type { msg_refs(rs, n) }
+}
+
+/// The extension names of f's custom options (`(name)` or `(name).x`),
+/// at every level.
+fn option_ext_names(f: protoparse.File) -> List[Str] {
+  var ks: List[Str] = []
+  var all: List[(Str, Bytes)] = f.options
+  for m in f.messages { msg_opts(all, m) }
+  for e in f.enums {
+    for o in e.options { all.push(o) }
+    for v in e.values { for o in v.options { all.push(o) } }
+  }
+  for sv in f.services {
+    for o in sv.options { all.push(o) }
+    for r in sv.rpcs { for o in r.options { all.push(o) } }
+  }
+  for x in f.extends { for fl in x.fields { for o in fl.options { all.push(o) } } }
+  for (k, _) in all {
+    if k.starts_with("(") {
+      let e = k.find(")") ?? k.len()
+      ks.push(k[1..e].trim_prefix("."))
+    }
+  }
+  ks
+}
+
+fn msg_opts(var all: List[(Str, Bytes)], m: protoparse.Message) {
+  for o in m.options { all.push(o) }
+  for fl in m.fields { for o in fl.options { all.push(o) } }
+  for e in m.enums {
+    for o in e.options { all.push(o) }
+    for v in e.values { for o in v.options { all.push(o) } }
+  }
+  for n in m.nested { msg_opts(all, n) }
+}
+
+/// build's work: each check's error added to errs and the build going on
+/// past it (an element that fails is left out), the descriptor of what
+/// built.
+fn build_in(f: protoparse.File, name: Str, deps: List[FileDesc], var errs: List[(Int, protoparse.ParseErr)]) -> FileDesc {
   for imp in f.imports {
     // protodesc.NewFile resolves each import in its registry (protoc, on its import path)
     if !deps.any(fn(d: FileDesc) -> Bool { d.name == imp }) {
-      return Err(protoparse.ParseErr{line: 0, col: 0, msg: "could not resolve import ${imp.quote()}: not found"})
+      errs.push((B_LINK, protoparse.ParseErr{line: 0, col: 0, msg: "could not resolve import ${imp.quote()}: not found"}))
     }
   }
   var syms: Map[Str, Int] = {}
@@ -868,24 +1041,61 @@ pub fn build(f: protoparse.File, name: Str, deps: List[FileDesc] = []) -> FileDe
   // an editions file's field_presence (edition 2023: EXPLICIT); "" outside editions
   let ed_presence = if f.syntax == "editions" { b_feature(f.options, "field_presence") ?? "EXPLICIT" } else { "" }
   for m in f.messages {
-    out.message_type.push(b_message(syms, f.package, m, proto3, ed_presence)?)
+    out.message_type.push(b_message(syms, f.package, m, proto3, ed_presence, errs))
   }
   for e in f.enums {
-    out.enum_type.push(b_enum(e)?)
+    match b_enum(e) {
+      Ok(ed) => out.enum_type.push(ed)
+      Err(x) => errs.push((B_LINK, x))
+    }
   }
   for x in f.extends {
-    for fd in b_extend(syms, f.package, x, f.syntax == "proto3")? { out.extension.push(fd) }
+    match b_extend(syms, f.package, x, f.syntax == "proto3") {
+      Ok(fds) => {
+        for fd in fds { out.extension.push(fd) }
+      }
+      Err(e) => errs.push((B_LINK, e))
+    }
   }
   for sv in f.services {
     var sd = ServiceDesc{name: sv.name}
-    let (so, sset) = b_opts(opt_names_ok(sv.options, "ServiceOptions")?, SERVICE_OPTS, kinds: sv.option_kinds)?
-    sd.options = so
-    sd.options_set = sset
+    match b_opts_named(sv.options, "ServiceOptions", SERVICE_OPTS, sv.option_kinds) {
+      Ok((so, sset)) => {
+        sd.options = so
+        sd.options_set = sset
+      }
+      Err(e) => errs.push((B_OPTIONS, e))
+    }
     for r in sv.rpcs {
-      let (mo, mset) = b_opts(opt_names_ok(r.options, "MethodOptions")?, METHOD_OPTS, kinds: r.option_kinds)?
       let mfull = (if f.package.is_empty() { "" } else { f.package + "." }) + sv.name + "." + r.name
-      let in_t = b_method_type(syms, f.package, r.req, mfull, "input")?
-      let out_t = b_method_type(syms, f.package, r.resp, mfull, "output")?
+      var ok = true
+      let (mo, mset) = match b_opts_named(r.options, "MethodOptions", METHOD_OPTS, r.option_kinds) {
+        Ok(v) => v
+        Err(e) => {
+          errs.push((B_OPTIONS, e))
+          ok = false
+          (b"", false)
+        }
+      }
+      let in_t = match b_method_type(syms, f.package, r.req, mfull, "input") {
+        Ok(t) => t
+        Err(e) => {
+          errs.push((B_LINK, e))
+          ok = false
+          ""
+        }
+      }
+      let out_t = match b_method_type(syms, f.package, r.resp, mfull, "output") {
+        Ok(t) => t
+        Err(e) => {
+          errs.push((B_LINK, e))
+          ok = false
+          ""
+        }
+      }
+      if !ok {
+        continue
+      }
       sd.method.push(MethodDesc{name: r.name, input_type: in_t,
         output_type: out_t, options: mo, options_set: mset || r.body,
         client_streaming: r.client_stream, server_streaming: r.server_stream,
@@ -893,14 +1103,28 @@ pub fn build(f: protoparse.File, name: Str, deps: List[FileDesc] = []) -> FileDe
     }
     out.service.push(sd)
   }
-  let (fo, fset) = b_opts(opt_names_ok(f.options, "FileOptions")?, FILE_OPTS, kinds: f.option_kinds)?
-  out.options = fo
-  out.options_set = fset
-  b_unique(out)?
+  match b_opts_named(f.options, "FileOptions", FILE_OPTS, f.option_kinds) {
+    Ok((fo, fset)) => {
+      out.options = fo
+      out.options_set = fset
+    }
+    Err(e) => errs.push((B_OPTIONS, e))
+  }
+  if let Err(e) = b_unique(out) {
+    errs.push((B_LINK, e))
+  }
+  if !errs.is_empty() {
+    return out
+  }
   // custom options: extensions of descriptor.proto's options messages, from this file and deps
   let cx = co_cx(out, deps)
-  if cx.exts.is_empty() { return Ok(out) }
-  Ok(co_file(f, out, cx))
+  if cx.exts.is_empty() { return out }
+  co_file(f, out, cx)
+}
+
+/// b_opts of the options named for msg (opt_names_ok first).
+fn b_opts_named(opts: List[(Str, Bytes)], msg: Str, known: List[(Str, Int, Int, Str)], kinds: List[protoparse.LitKind]) -> (Bytes, Bool) ! protoparse.ParseErr {
+  b_opts(opt_names_ok(opts, msg)?, known, kinds: kinds)
 }
 
 // Custom options (protoc): an option named `(ext)` or `(ext).field.field` sets an extension of the
@@ -1559,14 +1783,19 @@ fn b_type(syms: Map[Str, Int], scope: Str, t: Str) -> (Int, Str) ! protoparse.Pa
 }
 
 /// `presence` is the editions field_presence the message inherits ("" outside editions).
-fn b_message(syms: Map[Str, Int], scope: Str, m: protoparse.Message, proto3: Bool, presence0: Str) -> MessageDesc ! protoparse.ParseErr {
+/// A message's descriptor; each check that fails adds its error to errs
+/// (a field that fails is left out, options that fail are left unset).
+fn b_message(syms: Map[Str, Int], scope: Str, m: protoparse.Message, proto3: Bool, presence0: Str, var errs: List[(Int, protoparse.ParseErr)]) -> MessageDesc {
   let full = if scope.is_empty() { m.name } else { scope + "." + m.name }
   let presence = if presence0.is_empty() { "" } else { b_feature(m.options, "field_presence") ?? presence0 }
   var d = MessageDesc{name: m.name}
   for (k, o) in m.oneofs.indexed() {
     let oo = if k < m.oneof_options.len() { m.oneof_options[k] } else { [] }
     let ok_kinds = if k < m.oneof_option_kinds.len() { m.oneof_option_kinds[k] } else { [] }
-    let (ob, oset) = b_opts(opt_names_ok(oo, "OneofOptions")?, ONEOF_OPTS, kinds: ok_kinds)?
+    let (ob, oset) = b_opts_named(oo, "OneofOptions", ONEOF_OPTS, ok_kinds) ?? e => {
+      errs.push((B_OPTIONS, e))
+      (b"", false)
+    }
     d.oneof_decl.push(OneofDesc{name: o, options: ob, options_set: oset})
   }
   var entries: List[(Int, MessageDesc)] = []
@@ -1574,13 +1803,17 @@ fn b_message(syms: Map[Str, Int], scope: Str, m: protoparse.Message, proto3: Boo
   var mi = 0
   for f in m.fields {
     if !b_valid_number(f.num) {
-      return Err(protoparse.ParseErr{line: 0, col: 0, msg: "message field ${(full + "." + f.name).quote()} has an invalid number: ${f.num}"})
+      errs.push((B_LINK, protoparse.ParseErr{line: 0, col: 0, msg: "message field ${(full + "." + f.name).quote()} has an invalid number: ${f.num}"}))
+      continue
     }
     var fd = FieldDesc{name: f.name, number: f.num, label: b_label(f), json_name: if f.json_name.is_empty() { json_name_of(f.name) } else { f.json_name },
       json_name_set: true}
     if !f.key.is_empty() {
       let en = map_entry_name(f.name)
-      let (vk, vt) = b_type(syms, full, f.typ)?
+      let (vk, vt) = b_type(syms, full, f.typ) ?? e => {
+        errs.push((B_LINK, e))
+        continue
+      }
       var entry = MessageDesc{name: en, options: b"\x38\x01", options_set: true}
       entry.field.push(FieldDesc{name: "key", number: 1, label: LABEL_OPTIONAL, kind: b_scalar(f.key), json_name: "key"})
       entry.field.push(FieldDesc{name: "value", number: 2, label: LABEL_OPTIONAL, kind: vk, type_name: vt, json_name: "value"})
@@ -1593,23 +1826,30 @@ fn b_message(syms: Map[Str, Int], scope: Str, m: protoparse.Message, proto3: Boo
       fd.kind = TYPE_GROUP
       fd.type_name = ".${full}.${f.typ}"
       if let Some(why) = b_composite_default(f, TYPE_GROUP) {
-        return Err(protoparse.ParseErr{line: 0, col: 0, msg: "message field ${(full + "." + f.name).quote()} has invalid default: ${why}"})
+        errs.push((B_LINK, protoparse.ParseErr{line: 0, col: 0, msg: "message field ${(full + "." + f.name).quote()} has invalid default: ${why}"}))
+        continue
       }
     } else {
-      let (k, tn) = b_type(syms, full, f.typ)?
+      let (k, tn) = b_type(syms, full, f.typ) ?? e => {
+        errs.push((B_LINK, e))
+        continue
+      }
       fd.kind = k
       fd.type_name = tn
       if let Some(why) = b_composite_default(f, k) {
-        return Err(protoparse.ParseErr{line: 0, col: 0, msg: "message field ${(full + "." + f.name).quote()} has invalid default: ${why}"})
+        errs.push((B_LINK, protoparse.ParseErr{line: 0, col: 0, msg: "message field ${(full + "." + f.name).quote()} has invalid default: ${why}"}))
+        continue
       }
       fd.default_value = b_default(k, f.default_value)
       if !f.default_value.is_empty() && !b_has_presence(f, k, proto3, presence) {
-        return Err(protoparse.ParseErr{line: 0, col: 0, msg: "message field ${(full + "." + f.name).quote()} has invalid default: cannot be specified with implicit field presence"})
+        errs.push((B_LINK, protoparse.ParseErr{line: 0, col: 0, msg: "message field ${(full + "." + f.name).quote()} has invalid default: cannot be specified with implicit field presence"}))
+        continue
       }
       if !f.default_value.is_empty() && proto3 {
         // a proto3 `optional` field has presence (protodesc.NewFile accepts it); protoc rejects any
         // default in proto3
-        return Err(protoparse.ParseErr{line: 0, col: 0, msg: "message field ${(full + "." + f.name).quote()}: explicit default values are not allowed in proto3"})
+        errs.push((B_LINK, protoparse.ParseErr{line: 0, col: 0, msg: "message field ${(full + "." + f.name).quote()}: explicit default values are not allowed in proto3"}))
+        continue
       }
     }
     if !f.oneof.is_empty() {
@@ -1624,7 +1864,10 @@ fn b_message(syms: Map[Str, Int], scope: Str, m: protoparse.Message, proto3: Boo
       fd.proto3_optional = true
       fd.oneof_index = Some(m.oneofs.len() + synthetic.len() - 1)
     }
-    let (fo, fset) = b_opts(opt_names_ok(f.options, "FieldOptions")?, FIELD_OPTS, kinds: f.option_kinds)?
+    let (fo, fset) = b_opts_named(f.options, "FieldOptions", FIELD_OPTS, f.option_kinds) ?? e => {
+      errs.push((B_OPTIONS, e))
+      (b"", false)
+    }
     fd.options = fo
     fd.options_set = fset
     d.field.push(fd)
@@ -1638,28 +1881,44 @@ fn b_message(syms: Map[Str, Int], scope: Str, m: protoparse.Message, proto3: Boo
       d.nested_type.push(entries[ei].1)
       ei += 1
     } else {
-      d.nested_type.push(b_message(syms, full, m.nested[ni], proto3, presence)?)
+      d.nested_type.push(b_message(syms, full, m.nested[ni], proto3, presence, errs))
       ni += 1
     }
   }
-  for e in m.enums { d.enum_type.push(b_enum(e)?) }
+  for e in m.enums {
+    match b_enum(e) {
+      Ok(ed) => d.enum_type.push(ed)
+      Err(x) => errs.push((B_LINK, x))
+    }
+  }
   for x in m.extends {
-    for fd in b_extend(syms, full, x, proto3)? { d.extension.push(fd) }
+    match b_extend(syms, full, x, proto3) {
+      Ok(fds) => {
+        for fd in fds { d.extension.push(fd) }
+      }
+      Err(e) => errs.push((B_LINK, e))
+    }
   }
   var ri = 0
   for (a, b) in m.extensions {
     let ro = if ri < m.extension_options.len() { m.extension_options[ri] } else { [] }
     let rk = if ri < m.extension_option_kinds.len() { m.extension_option_kinds[ri] } else { [] }
-    let (eo, eset) = b_opts(opt_names_ok(ro, "ExtensionRangeOptions")?, EXT_RANGE_OPTS, kinds: rk)?
+    let (eo, eset) = b_opts_named(ro, "ExtensionRangeOptions", EXT_RANGE_OPTS, rk) ?? e => {
+      errs.push((B_OPTIONS, e))
+      (b"", false)
+    }
     d.extension_range.push(ExtensionRange{start: a, end: b + 1, options: eo, options_set: eset})
     ri += 1
   }
   for (a, b) in m.reserved { d.reserved_range.push(ReservedRange{start: a, end: b + 1}) }
   d.reserved_name = m.reserved_names
-  let (mo, mset) = b_opts(opt_names_ok(m.options, "MessageOptions")?, MESSAGE_OPTS, kinds: m.option_kinds)?
+  let (mo, mset) = b_opts_named(m.options, "MessageOptions", MESSAGE_OPTS, m.option_kinds) ?? e => {
+    errs.push((B_OPTIONS, e))
+    (b"", false)
+  }
   d.options = mo
   d.options_set = mset
-  Ok(d)
+  d
 }
 
 /// A number default as protoc writes it: an integer in decimal (`0x10` is `16`), a float or double as

@@ -12614,6 +12614,7 @@ struct ParseErr { line: Int, col: Int, msg: Str }              // 1 based; displ
 fn tokens(src: Str) -> List[Token] ! ParseErr
 fn lex(src: Str) -> Lexed ! ParseErr                           // tokens, comments, and the end's position
 fn parse(src: Str) -> File ! ParseErr
+fn parse_report(src: Str) -> ParseReport ! ParseErr             // every check's error, by protocompile stage; a syntax error still Err
 fn gen(f: File) -> Str ! ParseErr
 fn gen_set(files: List[(Str, File)]) -> List[Str] ! ParseErr   // (import path, File) each; one source per file
 fn aggregate_pairs(v: Bytes) -> List[(Str, Bytes)]             // an aggregate option value's (key, value) pairs
@@ -12776,8 +12777,17 @@ their wire reader and writers are the internal module `std/protowire` (not for p
 fn encode(f: FileDesc) -> Bytes
 fn decode(data: Bytes) -> FileDesc ! protobuf.ProtoErr
 fn build(f: protoparse.File, name: Str, deps: List[FileDesc] = []) -> FileDesc ! protoparse.ParseErr
+fn build_report(src: Str, name: Str, deps: List[FileDesc] = []) -> Report    // Report{desc: FileDesc?, errors, warnings}
 fn build_with_source_info(src: Str, name: Str, deps: List[FileDesc] = [], extra_comments: Bool = false, extra_option_locations: Bool = false) -> FileDesc ! protoparse.ParseErr
 ```
+
+`build_report` is protocompile's Compiler with a Reporter that keeps going (decision #933): it reports every error
+of the first stage that has any (the parser's checks; then linking: imports, names, types; then option
+interpretation; then the linker's last checks: packed, JSON name conflicts, an open enum's first value, an
+extension's number), and with no error before the last stage, its warnings: an unused import, and the JSON name
+conflicts proto2 allows (default names, and an enum value's camel-case name with the enum's prefix removed). A
+syntax error is the only error. `desc` is the descriptor when there is no error. `parse` and `build` stay strict
+and as protodesc.NewFile: a proto3 default JSON name conflict is `build_report`'s error only.
 
 `encode` writes fields in field number order, the order protobuf-go's Deterministic marshaling uses; a proto2 file has an
 empty `syntax`. Unknown fields other than a `FieldDesc`'s are dropped.

@@ -465,7 +465,7 @@ fn check_open_enum(var p: P, e: Enum, pre: Str, kind0: Str) ! ParseErr {
   let kind = g_feature(e.options, "enum_type") ?? kind0
   if kind != "CLOSED" && e.values.len() > 0 && e.values[0].num != 0 {
     p.at = e.first_at
-    return Err(p_err(p, "first value of open enum ${pre}${e.name} must have numeric value zero"))
+    p_bad(p, "first value of open enum ${pre}${e.name} must have numeric value zero", STAGE_VALIDATE)?
   }
 }
 
@@ -482,7 +482,7 @@ fn check_extend_ranges(var p: P, f: File) ! ParseErr {
           }
           if !ok {
             p.at = if k < x.tag_at.len() { x.tag_at[k] } else { 0 }
-            return Err(p_err(p, "extension ${x.fields[k].name}: tag ${n} is not in valid range for extended type ${x.extendee}"))
+            p_bad(p, "extension ${x.fields[k].name}: tag ${n} is not in valid range for extended type ${x.extendee}", STAGE_VALIDATE)?
           }
         }
       }
@@ -497,9 +497,33 @@ fn check_extend_ranges(var p: P, f: File) ! ParseErr {
 /// names are kept; `extend` blocks are read and dropped. In proto2 every field outside a oneof needs a
 /// label (`required`, `optional` or `repeated`); a `group` becomes a nested message and a field of
 /// that type named in lower case. A proto3 file rejects `required` and `group`.
-pub fn parse(src: Str) -> File ! ParseErr {
+pub fn parse(src: Str) -> File ! ParseErr { Ok(parse_in(src, false)?.file) }
+
+/// A parse that goes on past failed checks (decision #933, protocompile's
+/// reporter returning nil): the file read, every check's error in source
+/// order, and the warnings (a JSON name conflict in proto2, as
+/// protocompile's). A syntax error still ends it, as the Err.
+pub struct ParseReport {
+  pub file: File
+  /// the parser's checks (protocompile's parser stage)
+  pub errors: List[ParseErr]
+  /// checks protocompile makes as it interprets options (a default of the
+  /// wrong kind), after linking
+  pub option_errors: List[ParseErr]
+  /// checks protocompile's linker makes last (packed, JSON names, an open
+  /// enum's first value, an extension's number for its extendee)
+  pub link_errors: List[ParseErr]
+  /// the JSON name conflicts proto2 allows (link_errors' stage)
+  pub warnings: List[ParseErr]
+}
+
+/// parse's collecting form (task #2354): its checks do not stop the
+/// parse, they fill the report's errors; only a syntax error is an Err.
+pub fn parse_report(src: Str) -> ParseReport ! ParseErr { parse_in(src, true) }
+
+fn parse_in(src: Str, collect: Bool) -> ParseReport ! ParseErr {
   // a file with no syntax statement is proto2, as protoc reads it
-  var p = P{ts: tokens(src)?, at: 0, proto2: true}
+  var p = P{ts: tokens(src)?, at: 0, proto2: true, collect: collect}
   var f = File{syntax: "proto2", package: "", imports: [], messages: [], enums: [], services: []}
   while p.at < p.ts.len() {
     // syntax and edition come first, before any statement, even `;` (protocompile proto.y)
@@ -513,7 +537,7 @@ pub fn parse(src: Str) -> File ! ParseErr {
       f.syntax = p_str(p)?
       if !(f.syntax is "proto2" | "proto3") {
         p.at = sat
-        return Err(p_err(p, "syntax value must be \"proto2\" or \"proto3\""))
+        p_bad(p, "syntax value must be \"proto2\" or \"proto3\"")?
       }
       p.proto2 = f.syntax == "proto2"
       p_expect(p, ";")?
@@ -523,7 +547,7 @@ pub fn parse(src: Str) -> File ! ParseErr {
       let ed = p_str(p)?
       // protoc 36.2 compiles editions 2023 and 2024
       if !(ed is "2023" | "2024") {
-        return Err(p_err(p, "edition ${ed.quote()} is not supported (2023 and 2024 are)"))
+        p_bad(p, "edition ${ed.quote()} is not supported (2023 and 2024 are)")?
       }
       f.syntax = "editions"
       f.edition = ed
@@ -550,7 +574,11 @@ pub fn parse(src: Str) -> File ! ParseErr {
       if weak { f.weak_imports.push(path) }
       p_expect(p, ";")?
     } else if p_is(p, "option") {
-      f.options.push(p_option_stmt(p)?)
+      let fo = p_option_stmt(p)?
+      if fo.0 == "features.json_format" {
+        p.json_legacy = fo.1 == b"LEGACY_BEST_EFFORT"
+      }
+      f.options.push(fo)
       f.option_kinds.push(p.lit)
     } else if p_is(p, "extend") {
       p.at += 1
@@ -574,7 +602,7 @@ pub fn parse(src: Str) -> File ! ParseErr {
   }
   check_extend_ranges(p, f)?
   check_open_enums(p, f)?
-  Ok(f)
+  Ok(ParseReport{file: f, errors: p.errs, option_errors: p.opt_errs, link_errors: p.val_errs, warnings: p.warns})
 }
 
 /// Xo source for the messages, enums and oneofs of `f`, using `derive Proto` (decision 0530):
@@ -677,7 +705,39 @@ struct P {
   /// p_opts list's values
   lit: LitKind = LitKind.Ident
   lits: List[LitKind] = []
+  /// parse_report: checks add to errs and warnings instead of failing
+  collect: Bool = false
+  /// the file's features.json_format is LEGACY_BEST_EFFORT (as read so far)
+  json_legacy: Bool = false
+  errs: List[ParseErr] = []
+  opt_errs: List[ParseErr] = []
+  val_errs: List[ParseErr] = []
+  warns: List[ParseErr] = []
 }
+
+/// A check's failure (protocompile's validation, not syntax): an error
+/// at the current token, or with p.collect (parse_report) one more of
+/// p.errs, the parse going on (task #2354, decision #933).
+fn p_bad(var p: P, msg: Str, stage: Int = 0) -> () ! ParseErr {
+  let e = p_err(p, msg)
+  if p.collect {
+    if stage == STAGE_OPTIONS {
+      p.opt_errs.push(e)
+    } else if stage == STAGE_VALIDATE {
+      p.val_errs.push(e)
+    } else {
+      p.errs.push(e)
+    }
+    return Ok(())
+  }
+  Err(e)
+}
+
+/// The protocompile stage a check belongs to (parse_report): the parser's
+/// own, option interpretation, or the linker's validation after it.
+const STAGE_PARSE = 0
+const STAGE_OPTIONS = 2
+const STAGE_VALIDATE = 3
 
 fn p_err(p: P, msg: Str) -> ParseErr {
   if p.at < p.ts.len() {
@@ -835,12 +895,12 @@ fn p_extend(var p: P) -> (Extend, List[Message]) ! ParseErr {
     let x = m.fields[m.fields.len() - 1]
     if x.required {
       p.at = lab
-      return Err(p_err(p, "extension ${x.name}: extension fields cannot be 'required'"))
+      p_bad(p, "extension ${x.name}: extension fields cannot be 'required'")?
     }
   }
   if m.fields.is_empty() {
     p.at = ext_kw
-    return Err(p_err(p, "extend sections must define at least one extension"))
+    p_bad(p, "extend sections must define at least one extension")?
   }
   p.at += 1
   p.fat = outer_fat
@@ -1114,7 +1174,7 @@ fn p_ranges_opts(var p: P, max: Int, signed: Bool = false, names: Bool = false) 
     if p.editions && is_ident && (!names || !rs.is_empty()) { return Err(p_unexpected(p, "int literal")) }
     if p.editions && !is_ident && !is_str && !ns.is_empty() { return Err(p_unexpected(p, "identifier")) }
     if is_str {
-      if p.editions { return Err(p_err(p, "reserved names are identifiers in editions, not strings")) }
+      if p.editions { p_bad(p, "reserved names are identifiers in editions, not strings")? }
       p.names_at.push(p.at)
       ns.push(p_str(p)?)
     } else if is_ident {
@@ -1216,32 +1276,35 @@ fn check_fields(var p: P, scope: Str, m: Message, fat: List[(Int, Int, Int, Int)
   for k in 0..m.reserved_names.len() {
     if !is_identifier(m.reserved_names[k]) && k < rn_at.len() {
       p.at = rn_at[k]
-      return Err(p_err(p, "${scope}: reserved name ${m.reserved_names[k].quote()} is not a valid identifier"))
+      p_bad(p, "${scope}: reserved name ${m.reserved_names[k].quote()} is not a valid identifier")?
     }
   }
   if fat.len() != m.fields.len() { return Ok(()) }
+  // protocompile's validateMessage checks JSON names before its fields
+  check_json_names(p, m, fat)?
   for i in 0..m.fields.len() {
     let fl = m.fields[i]
     if m.reserved_names.contains(fl.name) {
       p.at = fat[i].0
-      return Err(p_err(p, "${scope}: field ${fl.name} is using a reserved name"))
+      p_bad(p, "${scope}: field ${fl.name} is using a reserved name")?
     }
     for j in 0..i {
       if m.fields[j].num == fl.num {
         p.at = fat[i].1
-        return Err(p_err(p, "${scope}: fields ${m.fields[j].name} and ${fl.name} both have the same tag ${fl.num}"))
+        p_bad(p, "${scope}: fields ${m.fields[j].name} and ${fl.name} both have the same tag ${fl.num}")?
+        break
       }
     }
     for (a, b) in m.reserved {
       if a <= fl.num && fl.num <= b {
         p.at = fat[i].1
-        return Err(p_err(p, "${scope}: field ${fl.name} is using tag ${fl.num} which is in reserved range ${a} to ${b}"))
+        p_bad(p, "${scope}: field ${fl.name} is using tag ${fl.num} which is in reserved range ${a} to ${b}")?
       }
     }
     for (a, b) in m.extensions {
       if a <= fl.num && fl.num <= b {
         p.at = fat[i].1
-        return Err(p_err(p, "${scope}: field ${fl.name} is using tag ${fl.num} which is in extension range ${a} to ${b}"))
+        p_bad(p, "${scope}: field ${fl.name} is using tag ${fl.num} which is in extension range ${a} to ${b}")?
       }
     }
     // protocompile's validatePacked: packed only on repeated, and only on
@@ -1253,17 +1316,17 @@ fn check_fields(var p: P, scope: Str, m: Message, fat: List[(Int, Int, Int, Int)
     if packed {
       if !fl.repeated {
         p.at = fat[i].2
-        return Err(p_err(p, "packed option is only allowed on repeated fields"))
+        p_bad(p, "packed option is only allowed on repeated fields", STAGE_VALIDATE)?
       }
       if fl.group || fl.typ == "string" || fl.typ == "bytes" {
         p.at = fat[i].3
-        return Err(p_err(p, "packed option is only allowed on numeric, boolean, and enum fields"))
+        p_bad(p, "packed option is only allowed on numeric, boolean, and enum fields", STAGE_VALIDATE)?
       }
     }
     // protocompile's options: a bytes default written as a number
     if fl.typ == "bytes" && i < def_kind.len() && !def_kind[i].is_empty() && def_kind[i] != "string" {
       p.at = def_at[i]
-      return Err(p_err(p, "field ${m.name}.${fl.name}: option default: expecting bytes, got ${def_kind[i]}"))
+      p_bad(p, "field ${m.name}.${fl.name}: option default: expecting bytes, got ${def_kind[i]}", STAGE_OPTIONS)?
     }
     // protocompile's options: a scalar default written as its type takes
     // it (task #1544: `int32 a = 1 [default = "s"]` from the corpus
@@ -1273,26 +1336,56 @@ fn check_fields(var p: P, scope: Str, m: Message, fat: List[(Int, Int, Int, Int)
       let vt = if da + 1 < p.ts.len() && p.ts[da].kind == Kind.Sym && (p.ts[da].text == "-" || p.ts[da].text == "+") { p.ts[da + 1].text } else { p.ts[da].text }
       if let Some(want) = default_kind_bad(fl.typ, def_kind[i], vt) {
         p.at = def_at[i]
-        return Err(p_err(p, "field ${m.name}.${fl.name}: option default: expecting ${want}, got ${def_kind[i]}"))
-      }
-    }
-    // protocompile's validateFieldJSONNames: a custom JSON name in
-    // conflict is an error (a default against a default is only a warning,
-    // which the parser does not carry)
-    let jn = if fl.json_name.is_empty() { json_name_of(fl.name) } else { fl.json_name }
-    for j in 0..i {
-      let fj = m.fields[j]
-      let jj = if fj.json_name.is_empty() { json_name_of(fj.name) } else { fj.json_name }
-      if jj == jn && (!fl.json_name.is_empty() || !fj.json_name.is_empty()) {
-        let mine = if fl.json_name.is_empty() { "default" } else { "custom" }
-        let theirs = if fj.json_name.is_empty() { "default" } else { "custom" }
-        let was = p.ts[fat[j].2]
-        p.at = fat[i].2
-        return Err(p_err(p, "field ${m.name}.${fl.name}: ${mine} JSON name ${jn.quote()} conflicts with ${theirs} JSON name of field ${fj.name}, defined at ${was.line}:${was.col}"))
+        p_bad(p, "field ${m.name}.${fl.name}: option default: expecting ${want}, got ${def_kind[i]}", STAGE_OPTIONS)?
       }
     }
   }
   Ok(())
+}
+
+/// protocompile's validateFieldJSONNames, its two passes (the first only
+/// in parse_report: parse accepts what protodesc.NewFile does): the default
+/// JSON names first (a conflict an error in a JSON-compliant message,
+/// proto3 or editions' json_format ALLOW, else a warning: proto2 had no
+/// JSON names, task #2354), then the custom ones (a conflict involving
+/// a custom name an error). Each field against the first that holds its
+/// name.
+fn check_json_names(var p: P, m: Message, fat: List[(Int, Int, Int, Int)]) ! ParseErr {
+  if fat.len() != m.fields.len() { return Ok(()) }
+  let legacy = g_feature(m.options, "json_format") ?? (if p.json_legacy { "LEGACY_BEST_EFFORT" } else { "ALLOW" })
+  let compliant = !p.proto2 && legacy == "ALLOW"
+  // the default names' pass is protocompile's alone: parse, as
+  // protodesc.NewFile, accepts such a conflict (build_report reports it)
+  for custom_pass in (if p.collect { [false, true] } else { [true] }) {
+    for i in 0..m.fields.len() {
+      let fl = m.fields[i]
+      let mine_custom = custom_pass && !fl.json_name.is_empty()
+      let jn = if mine_custom { fl.json_name } else { json_name_of(fl.name) }
+      for j in 0..i {
+        let fj = m.fields[j]
+        let theirs_custom = custom_pass && !fj.json_name.is_empty()
+        let jj = if theirs_custom { fj.json_name } else { json_name_of(fj.name) }
+        if jj != jn {
+          continue
+        }
+        if custom_pass && !mine_custom && !theirs_custom {
+          // a default pair: the first pass's
+          break
+        }
+        let mine = if mine_custom { "custom" } else { "default" }
+        let theirs = if theirs_custom { "custom" } else { "default" }
+        let was = p.ts[fat[j].2]
+        p.at = fat[i].2
+        let msg = "field ${m.name}.${fl.name}: ${mine} JSON name ${jn.quote()} conflicts with ${theirs} JSON name of field ${fj.name}, defined at ${was.line}:${was.col}"
+        if !custom_pass && !compliant {
+          p.warns.push(p_err(p, msg))
+        } else {
+          p_bad(p, msg, STAGE_VALIDATE)?
+        }
+        break
+      }
+    }
+  }
 }
 
 /// protocompile's isIdentifier: letters, digits and `_`, not starting with a digit.
@@ -1332,7 +1425,7 @@ fn check_overlap(var p: P, scope: Str, what: Str, rs: List[(Int, Int)], at: List
     let (c, d) = rs[o[k]]
     if c <= b {
       p.at = at[o[k]]
-      return Err(p_err(p, "${scope}: ${what} ranges overlap: ${a} to ${b} and ${c} to ${d}"))
+      p_bad(p, "${scope}: ${what} ranges overlap: ${a} to ${b} and ${c} to ${d}")?
     }
   }
   Ok(())
@@ -1351,7 +1444,7 @@ fn check_ext_reserved(var p: P, scope: Str, rs: List[(Int, Int)], rat: List[Int]
     let r_in_x = rs0 >= xs0 && rs0 <= xe
     if r_in_x || (xs0 >= rs0 && xs0 <= re) {
       p.at = if r_in_x { rat[ro[i]] } else { xat[xo[j]] }
-      return Err(p_err(p, "${scope}: extension range ${xs0} to ${xe} overlaps reserved range ${rs0} to ${re}"))
+      p_bad(p, "${scope}: extension range ${xs0} to ${xe} overlaps reserved range ${rs0} to ${re}")?
     }
     if rs0 < xs0 { i += 1 } else { j += 1 }
   }
@@ -1416,15 +1509,15 @@ fn p_enum(var p: P) -> Enum ! ParseErr {
   let scope = "enum ${name}"
   if e.values.is_empty() {
     p.at = enum_at
-    return Err(p_err(p, "${scope}: enums must define at least one value"))
+    p_bad(p, "${scope}: enums must define at least one value")?
   }
   if alias_bad >= 0 {
     p.at = alias_bad
-    return Err(p_err(p, "${scope}: expecting bool value for allow_alias option"))
+    p_bad(p, "${scope}: expecting bool value for allow_alias option")?
   }
   if !p.proto2 && !p.editions && e.values.len() > 0 && e.values[0].num != 0 {
     p.at = val_at[0]
-    return Err(p_err(p, "${scope}: proto3 requires that first value of enum have numeric value zero"))
+    p_bad(p, "${scope}: proto3 requires that first value of enum have numeric value zero")?
   }
   var has_alias = false
   for i in 0..e.values.len() {
@@ -1432,7 +1525,7 @@ fn p_enum(var p: P) -> Enum ! ParseErr {
       if e.values[j].num == e.values[i].num {
         if alias_at < 0 {
           p.at = val_at[i]
-          return Err(p_err(p, "${scope}: values ${e.values[j].name} and ${e.values[i].name} both have the same numeric value ${e.values[i].num}; use allow_alias option if intentional"))
+          p_bad(p, "${scope}: values ${e.values[j].name} and ${e.values[i].name} both have the same numeric value ${e.values[i].num}; use allow_alias option if intentional")?
         }
         has_alias = true
       }
@@ -1440,21 +1533,21 @@ fn p_enum(var p: P) -> Enum ! ParseErr {
   }
   if alias_at >= 0 && !has_alias {
     p.at = alias_at
-    return Err(p_err(p, "${scope}: allow_alias is true but no values are aliases"))
+    p_bad(p, "${scope}: allow_alias is true but no values are aliases")?
   }
   check_overlap(p, scope, "reserved", e.reserved, rsv_at)?
   // reserved names are identifiers; then each value: a reserved name, a number in a reserved range
   for k in 0..e.reserved_names.len() {
     if !is_identifier(e.reserved_names[k]) && k < rn_at.len() {
       p.at = rn_at[k]
-      return Err(p_err(p, "${scope}: reserved name ${e.reserved_names[k].quote()} is not a valid identifier"))
+      p_bad(p, "${scope}: reserved name ${e.reserved_names[k].quote()} is not a valid identifier")?
     }
   }
   for i in 0..e.values.len() {
     let v = e.values[i]
     if e.reserved_names.contains(v.name) {
       p.at = vname_at[i]
-      return Err(p_err(p, "${scope}: value ${v.name} is using a reserved name"))
+      p_bad(p, "${scope}: value ${v.name} is using a reserved name")?
     }
     // the first range by start (then end) that reaches the number, as sort.Search
     var hit = -1
@@ -1467,11 +1560,99 @@ fn p_enum(var p: P) -> Enum ! ParseErr {
     }
     if hit >= 0 {
       p.at = val_at[i]
-      return Err(p_err(p, "${scope}: value ${v.name} is using number ${v.num} which is in reserved range ${e.reserved[hit].0} to ${e.reserved[hit].1}"))
+      p_bad(p, "${scope}: value ${v.name} is using number ${v.num} which is in reserved range ${e.reserved[hit].0} to ${e.reserved[hit].1}")?
+    }
+  }
+  // protocompile's validateJSONNamesInEnum (task #2354; parse_report
+  // only, as protodesc.NewFile accepts it): two values of
+  // different numbers whose camel-case names, the enum's name as a prefix
+  // removed, are the same; an error in a JSON-compliant enum, a warning
+  // in proto2 or under json_format LEGACY_BEST_EFFORT
+  if p.collect && vname_at.len() == e.values.len() {
+    let jf = g_feature(e.options, "json_format") ?? (if p.json_legacy { "LEGACY_BEST_EFFORT" } else { "ALLOW" })
+    let compliant = !p.proto2 && jf == "ALLOW"
+    var seen: List[(Str, Int)] = []
+    for i in 0..e.values.len() {
+      let v = e.values[i]
+      let cn = enum_val_camel(remove_prefix(v.name, e.name))
+      var hit = -1
+      for (k, (n, _)) in seen.indexed() {
+        if n == cn { hit = k }
+      }
+      if hit < 0 {
+        seen.push((cn, i))
+        continue
+      }
+      let first = e.values[seen[hit].1]
+      if first.num == v.num {
+        continue
+      }
+      let was = p.ts[vname_at[seen[hit].1]]
+      p.at = vname_at[i]
+      let msg = "enum value ${e.name}.${v.name}: camel-case name (with optional enum name prefix removed) ${cn.quote()} conflicts with camel-case name of enum value ${first.name}, defined at ${was.line}:${was.col}"
+      if compliant {
+        p_bad(p, msg, STAGE_VALIDATE)?
+      } else {
+        p.warns.push(p_err(p, msg))
+      }
     }
   }
   p.at = end + 1
   Ok(e)
+}
+
+/// protocompile's removePrefix (from protoc's descriptor.cc): str without
+/// prefix, matched ignoring case and underscores, and the underscores
+/// that then lead; str itself when it does not start with prefix or
+/// nothing would be left.
+fn remove_prefix(str: Str, prefix: Str) -> Str {
+  let sb = str.bytes()
+  let pb = prefix.bytes()
+  var j = 0
+  for i in 0..sb.len() {
+    let r = Int(sb[i])
+    if r == 95 {
+      continue
+    }
+    while j < pb.len() && Int(pb[j]) == 95 {
+      j += 1
+    }
+    if j == pb.len() {
+      var k = i
+      while k < sb.len() && Int(sb[k]) == 95 {
+        k += 1
+      }
+      if k == sb.len() {
+        return str
+      }
+      return str[k..]
+    }
+    if ascii_lower(r) != ascii_lower(Int(pb[j])) {
+      return str
+    }
+    j += 1
+  }
+  str
+}
+
+fn ascii_lower(c: Int) -> Int { if c >= 65 && c <= 90 { c + 32 } else { c } }
+
+/// protocompile's enumValCamelCase: upper camel case, `_` starting the
+/// next word.
+fn enum_val_camel(name: Str) -> Str {
+  var out: List[UInt8] = []
+  var up = true
+  for x in name.bytes() {
+    let c = Int(x)
+    if c == 95 {
+      up = true
+      continue
+    }
+    let o = if up { if c >= 97 && c <= 122 { c - 32 } else { c } } else { ascii_lower(c) }
+    up = false
+    out.push(UInt8.wrapping_from(o))
+  }
+  Bytes.from_list(out).to_str_lossy()
 }
 
 fn p_field(var p: P, oneof: Str, var m: Message) -> Message ! ParseErr {
@@ -1492,13 +1673,13 @@ fn p_field(var p: P, oneof: Str, var m: Message) -> Message ! ParseErr {
       labeled = true
       p.at += 1
     } else if p_is(p, "optional") {
-      if p.editions { return Err(p_err(p, "`optional` is not allowed in editions (presence is features.field_presence)")) }
+      if p.editions { p_bad(p, "`optional` is not allowed in editions (presence is features.field_presence)")? }
       optional = true
       labeled = true
       p.at += 1
     } else if p_is(p, "required") {
-      if p.editions { return Err(p_err(p, "`required` is not allowed in editions (use features.field_presence = LEGACY_REQUIRED)")) }
-      if !p.proto2 { return Err(p_err(p, "`required` is proto2 only")) }
+      if p.editions { p_bad(p, "`required` is not allowed in editions (use features.field_presence = LEGACY_REQUIRED)")? }
+      if !p.proto2 { p_bad(p, "`required` is proto2 only")? }
       required = true
       labeled = true
       p.at += 1
@@ -1511,19 +1692,20 @@ fn p_field(var p: P, oneof: Str, var m: Message) -> Message ! ParseErr {
       return Err(p_unexpected(p))
     }
     if p.proto2 && !labeled && !is_map {
-      return Err(p_err(p, "proto2 field needs `required`, `optional` or `repeated`, found `${p_peek(p)}`"))
+      p_bad(p, "proto2 field needs `required`, `optional` or `repeated`, found `${p_peek(p)}`")?
     }
   }
   if p_is(p, "group") {
-    if p.editions { return Err(p_err(p, "`group` is not allowed in editions (use features.message_encoding = DELIMITED)")) }
-    if !p.proto2 { return Err(p_err(p, "`group` is proto2 only")) }
+    if p.editions { p_bad(p, "`group` is not allowed in editions (use features.message_encoding = DELIMITED)")? }
+    if !p.proto2 { p_bad(p, "`group` is proto2 only")? }
     p.at += 1
     let gname_at = p.at
     let gname = p_name(p, "'='")?
     let g0 = if gname.len() > 0 { Int(gname.bytes()[0]) } else { 0 }
     if !(g0 >= 65 && g0 <= 90) {
       p.at -= 1
-      return Err(p_err(p, "group ${gname} should have a name that starts with a capital letter"))
+      p_bad(p, "group ${gname} should have a name that starts with a capital letter")?
+      p.at += 1
     }
     p_expect(p, "=")?
     if p_is(p, "-") { return Err(p_unexpected(p, "int literal")) }
@@ -1734,7 +1916,7 @@ fn p_message_body(var p: P, name: Str) -> Message ! ParseErr {
       }
       if m.fields.len() == nf {
         p.at = on_at
-        return Err(p_err(p, "oneof must contain at least one field"))
+        p_bad(p, "oneof must contain at least one field")?
       }
       m.oneof_options.push(oo)
       m.oneof_option_kinds.push(ok_kinds)
@@ -1757,11 +1939,11 @@ fn p_message_body(var p: P, name: Str) -> Message ! ParseErr {
   p.def_kind = outer_def_kind
   if !p.proto2 && !p.editions && m.extensions.len() > 0 {
     p.at = ext_at[0] + 1
-    return Err(p_err(p, "${scope}: extension ranges are not allowed in proto3"))
+    p_bad(p, "${scope}: extension ranges are not allowed in proto3")?
   }
   if msw_bad >= 0 {
     p.at = msw_bad
-    return Err(p_err(p, "${scope}: expecting bool value for message_set_wire_format option"))
+    p_bad(p, "${scope}: expecting bool value for message_set_wire_format option")?
   }
   check_overlap(p, scope, "reserved", m.reserved, rsv_at)?
   check_overlap(p, scope, "extension", m.extensions, ext_at)?

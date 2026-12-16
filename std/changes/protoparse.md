@@ -439,3 +439,15 @@ accepts both), where protoc's proto2 output is unpacked.
 - Shipped in: every release with editions support in std/protoparse; the first was not traced
 
 In an editions file an enum is open unless `features.enum_type = CLOSED` is set on it, on a message around it, or on the file (anywhere in the file), and protocompile's linker requires an open enum's first value to be zero. std checked only proto3 files and read such an enum. `parse` now fails with protocompile's message, `first value of open enum PKG.E must have numeric value zero`, at the first value's number.
+
+## 2026-12-16: feature: parse_report collects every error and the warnings
+
+- Kind: feature
+- Commit: this push
+- Found by: task #2354 (stdaudit gap protocompile.Compiler.Reporter), decision #933
+- Go reference: github.com/bufbuild/protocompile v0.14.1 (reporter, linker, options)
+- Test: see below
+- Timing: not measured (a compile-time report, not a hot path)
+- Shipped in: not yet released
+
+`protoparse.parse_report(src) -> ParseReport`: the parser's checks all reported (`errors`), with the option-stage (`option_errors`) and linker-stage (`link_errors`) checks and the proto2 JSON name warnings apart, for `protodesc.build_report` (decision #933). New in it only: protocompile's validateJSONNamesInEnum and the default JSON name conflict in proto3 (protodesc.NewFile accepts both, so `parse` does).

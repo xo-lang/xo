@@ -998,3 +998,42 @@ test "visibility (DescriptorProto field 11, EnumDescriptorProto field 6) is a kn
   expect(back.message_type[0].visibility) == 2
   expect(back.enum_type[0].visibility) == 1
 }
+
+
+
+// protocompile v0.14.1's Compiler with a Reporter that returns nil (each
+// row's lines are its output there, the file name dropped; decision
+// #933, task #2354): the parser's checks all reported, and the stages
+// after it not run; the linker's last checks with its warnings (JSON
+// names, packed, an unused import); proto2's JSON conflicts as warnings.
+test "build_report reports every error of a stage and the warnings, as protocompile's reporter" {
+  let d = build(protoparse.parse("syntax = \"proto3\";\npackage d;\nmessage D { int32 x = 1; }\n").or_fault("d"), "d.proto").or_fault("d build")
+  let e = build(protoparse.parse("syntax = \"proto3\";\npackage e;\nmessage E {}\n").or_fault("e"), "e.proto").or_fault("e build")
+  let rows: List[(Str, Str, List[Str])] = [
+    ("a.proto", "syntax = \"proto2\";\nimport \"d.proto\";\nimport \"e.proto\";\nmessage A {\n  optional d.D a = 1;\n  optional int32 foo_bar = 2;\n  optional int32 fooBar = 3;\n}\nenum Col { COL_RED = 1; RED = 2; }\n", ["warning 7:3: field A.fooBar: default JSON name \"fooBar\" conflicts with default JSON name of field foo_bar, defined at 6:3", "warning 9:25: enum value Col.RED: camel-case name (with optional enum name prefix removed) \"Red\" conflicts with camel-case name of enum value COL_RED, defined at 9:12", "warning 3:1: import \"e.proto\" not used"]),
+    ("b.proto", "syntax = \"proto3\";\nmessage B {\n  int32 a = 1;\n  int32 b = 1;\n  reserved 9;\n  int32 c = 9;\n  Missing m = 4;\n}\nenum Col { COL_ZERO = 1; }\n", ["error 4:13: message B: fields a and b both have the same tag 1", "error 6:13: message B: field c is using tag 9 which is in reserved range 9 to 9", "error 9:23: enum Col: proto3 requires that first value of enum have numeric value zero"]),
+    ("f.proto", "syntax = \"proto3\";\nimport \"e.proto\";\nmessage F {\n  int32 foo_bar = 2;\n  int32 fooBar = 3;\n  int32 x_y = 4 [json_name = \"z\"];\n  int32 z = 5;\n  repeated string s = 6 [packed = true];\n}\nenum Col { COL_ZERO = 0; ZERO = 1; COL_ONE = 2; ONE = 3; }\n", ["error 5:3: field F.fooBar: default JSON name \"fooBar\" conflicts with default JSON name of field foo_bar, defined at 4:3", "error 7:3: field F.z: default JSON name \"z\" conflicts with custom JSON name of field x_y, defined at 6:3", "error 8:12: packed option is only allowed on numeric, boolean, and enum fields", "error 10:26: enum value Col.ZERO: camel-case name (with optional enum name prefix removed) \"Zero\" conflicts with camel-case name of enum value COL_ZERO, defined at 10:12", "error 10:49: enum value Col.ONE: camel-case name (with optional enum name prefix removed) \"One\" conflicts with camel-case name of enum value COL_ONE, defined at 10:36", "warning 2:1: import \"e.proto\" not used"]),
+  ]
+  for (name, src, want) in rows {
+    let r = build_report(src, name, [d, e])
+    var got: List[Str] = []
+    for x in r.errors { got.push("error ${x.display()}") }
+    for x in r.warnings { got.push("warning ${x.display()}") }
+    expect((name, got)) == (name, want)
+    expect((name, r.desc is Some(_))) == (name, r.errors.is_empty())
+  }
+  // linking reports each unknown type (in Xo's words: build's message, at
+  // line 0) and stops before the later checks
+  let c = build_report("syntax = \"proto3\";\nmessage C {\n  int32 a = 1;\n  Missing m = 4;\n  Other o = 5;\n}\nservice S { rpc R(Nope) returns (C); rpc T(C) returns (Gone); }\n", "c.proto", [d, e])
+  expect(c.errors.map(fn(x: protoparse.ParseErr) -> Str { x.msg })) == ["unknown type `Missing`", "unknown type `Other`", "unknown type `Nope`", "unknown type `Gone`"]
+  // a syntax error alone
+  let syn = build_report("message {", "s.proto")
+  expect(syn.errors.map(fn(x: protoparse.ParseErr) -> Str { x.display() })) == ["1:9: expected a name, found `{`"]
+  // the strict twins stop at the first error (parse, at the custom JSON
+  // name conflict), and accept what NewFile accepts (a proto3 default
+  // JSON name conflict)
+  expect(protoparse.parse("syntax = \"proto3\";\nimport \"e.proto\";\nmessage F {\n  int32 foo_bar = 2;\n  int32 fooBar = 3;\n  int32 x_y = 4 [json_name = \"z\"];\n  int32 z = 5;\n  repeated string s = 6 [packed = true];\n}\nenum Col { COL_ZERO = 0; ZERO = 1; COL_ONE = 2; ONE = 3; }\n").ok().map(fn(_x: protoparse.File) -> Str { "parsed" }) ?? "stopped") == "stopped"
+  let p3 = "syntax = \"proto3\";\nmessage M { int32 foo_bar = 1; int32 fooBar = 2; }\n"
+  expect(build(protoparse.parse(p3).or_fault("p3"), "p3.proto") is Ok(_)) == true
+  expect(build_report(p3, "p3.proto").errors.len()) == 1
+}

@@ -321,3 +321,15 @@ reserved and extension ranges, and descriptor.proto's own options (custom and so
 - Shipped in: not yet released
 
 `protodesc.decode` and `encode` (spec/std.md 72). Hand written codec over std/protobuf (derive Proto does not expand in std, decision 0549). Test: internal/stdtest/testdata/corpus/protodesc (descriptor.proto, the well known types, grpc-go health, reflection and test descriptors: decode, counts, byte exact re-encode) on arm64, LLVM and the Go backend; `xo test --std-module=native/protodesc`.
+
+## 2026-12-16: feature: build_report collects every error and the warnings
+
+- Kind: feature
+- Commit: this push
+- Found by: task #2354 (stdaudit gap protocompile.Compiler.Reporter), decision #933
+- Go reference: github.com/bufbuild/protocompile v0.14.1 (reporter, linker, options)
+- Test: see below
+- Timing: not measured (a compile-time report, not a hot path)
+- Shipped in: not yet released
+
+`protodesc.build_report(src, name, deps) -> Report{desc, errors, warnings}`, protocompile v0.14.1's Compiler with a Reporter that returns nil (decision #933): stage by stage (parser, linking, options, the linker's last checks), every error of the first stage that has one; the warnings protocompile gives (unused import, JSON name conflicts proto2 allows) when the last stage runs. The deprecated option warning applies only to custom features with `edition_deprecated` (none in descriptor.proto); not reported. Test: std/protodesc_test.xo, rows from protocompile's output on the same files; internal/stdtest/testdata/corpus/protodesc/report_test.xo.
