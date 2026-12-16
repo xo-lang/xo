@@ -73,3 +73,4 @@ std/mmap
 std/quant
 std/grapheme
 std/width
+std/term/vt

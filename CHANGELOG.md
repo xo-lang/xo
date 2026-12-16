@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Added (std, decision 0827, task #2324): std/term/vt's API as a stub, a terminal emulator to port from charmbracelet/x/vt v0.1.0 (feed a program's PTY output, read the screen, scrollback, cursor and replies); every function faults "not implemented" until the port lands.
 - Added (xo lsp, task #2316): `textDocument/implementation` on an interface type answers the workspace types that implement it, and on an interface method the implementing methods of those types, across packages (the wide workspace check when the interface is in a user file); `implementationProvider` is advertised.
 - Added (xo lsp, task #2315): `workspace/symbol` answers the declarations of the workspace's modules as SymbolInformation (name, kind, location, containerName) from a declarations-only check of the initialize roots (workspaceFolders, else rootUri, else the working directory) and matches the query as a case-insensitive substring of the name or module path (empty lists every symbol); Claude Code's workspaceSymbol no longer gets -32601.
 - Added (xo lsp, task #2317, decision 917): the call hierarchy. `textDocument/prepareCallHierarchy`, `callHierarchy/incomingCalls` (callers, in the packages that import the function's package too) and `callHierarchy/outgoingCalls` (the functions a body calls) are answered, so Claude Code's `LSP` tool and VS Code's Show Call Hierarchy work on Xo; before, the server answered "method not supported".

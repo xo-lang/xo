@@ -1,0 +1,202 @@
+/// std/term/vt: a terminal emulator. Feed it the bytes a program writes
+/// to its terminal (a PTY's output) and read back the screen as text or
+/// styled text, its scrollback, its cursor, and the bytes a terminal
+/// would answer with (replies to queries, and the keys, text and mouse
+/// events sent to the program).
+///
+/// A port of github.com/charmbracelet/x/vt v0.1.0 (MIT) behind Xo's own
+/// names (decision 0827). Its oracle is that library's output on
+/// six recorded programs (std/testdata/term_vt/), matched byte for byte,
+/// its differences from xterm included.
+///
+/// Not implemented yet: every function faults. The signatures are the
+/// decision's API for review.
+use std/term
+
+/// How a cell's text is underlined (SGR 4 and 4:N).
+pub enum Underline {
+  None
+  Single
+  Double
+  Curly
+  Dotted
+  Dashed
+} derive Eq, Display
+
+/// A cell's colors and attributes: std/term's Style and what a terminal
+/// also keeps (an underline style and color, blink, conceal).
+pub struct CellStyle {
+  pub fg: term.Color = term.Color.Default
+  pub bg: term.Color = term.Color.Default
+  pub underline_color: term.Color = term.Color.Default
+  pub underline: Underline = Underline.None
+  pub bold: Bool = false
+  pub dim: Bool = false
+  pub italic: Bool = false
+  pub blink: Bool = false
+  pub rapid_blink: Bool = false
+  pub reverse: Bool = false
+  pub conceal: Bool = false
+  pub strike: Bool = false
+} derive Eq, Display
+
+/// The term.Style closest to s, for drawing on a term.Screen: an
+/// underline of any kind is `underline`, blink and conceal drop.
+pub fn (s: CellStyle) term_style() -> term.Style { fault("std/term/vt: not implemented (decision 0827)") }
+
+/// An OSC 8 hyperlink; an empty url is none.
+pub struct Link {
+  pub url: Str = ""
+  pub params: Str = ""
+} derive Eq, Display
+
+/// One column of the screen. A wide character's cell has width 2 and the
+/// cell after it width 0 and empty text.
+pub struct Cell {
+  pub text: Str = " "
+  pub width: Int = 1
+  pub style: CellStyle = CellStyle{}
+  pub link: Link = Link{}
+} derive Eq, Display
+
+/// The cursor's shape (DECSCUSR).
+pub enum CursorShape {
+  Block
+  Underline
+  Bar
+} derive Eq, Display
+
+/// Where the cursor is (row and col from 0) and how it shows.
+pub struct Cursor {
+  pub row: Int = 0
+  pub col: Int = 0
+  pub hidden: Bool = false
+  pub shape: CursorShape = CursorShape.Block
+  pub blink: Bool = true
+} derive Eq, Display
+
+/// What the program asked of the terminal, in the order it asked: vt's
+/// callbacks as values, read with `events`.
+pub enum Event {
+  /// BEL (0x07).
+  Bell
+  /// OSC 0 or 2.
+  Title(text: Str)
+  /// OSC 0 or 1.
+  IconName(text: Str)
+  /// OSC 7, as sent (a file:// URL).
+  WorkingDirectory(url: Str)
+  /// CSI ?1049h and its older forms.
+  AltScreen(on: Bool)
+  /// CSI ?25h / l.
+  CursorVisible(on: Bool)
+  CursorShape(shape: CursorShape, blink: Bool)
+  /// OSC 10, 11 and 12 setting a color; None is a reset (OSC 110, 111, 112).
+  ForegroundColor(c: term.Color?)
+  BackgroundColor(c: term.Color?)
+  CursorColor(c: term.Color?)
+  /// A mode set or reset (SM, RM, DECSET, DECRST): its number, whether it
+  /// is a private (`?`) mode, and on.
+  Mode(n: Int, private: Bool, on: Bool)
+} derive Eq, Display
+
+/// The scrollback lines kept when none is set (vt's
+/// DefaultScrollbackSize).
+pub const DEFAULT_SCROLLBACK: Int = 10000
+
+/// A terminal of rows by cols: a screen, an alternate screen, a cursor,
+/// modes, a scrollback, and the bytes it has to send back. A value: one
+/// task owns it (vt's SafeEmulator, a mutex around it, has no port).
+pub struct Emulator {
+  rows: Int
+  cols: Int
+}
+
+/// A blank terminal of rows by cols (each at least 1), with
+/// DEFAULT_SCROLLBACK lines of scrollback. vt.NewEmulator(w, h): the
+/// arguments are rows first, as term.new_screen.
+pub fn new(rows: Int, cols: Int) -> Emulator { fault("std/term/vt: not implemented (decision 0827)") }
+
+/// Interpret b, the program's output: text, controls, and escape
+/// sequences, any of them split across calls. A grapheme cluster at b's
+/// end is drawn when b ends, as vt's Write does.
+pub fn (var e: Emulator) write(b: Bytes) { fault("std/term/vt: not implemented (decision 0827)") }
+
+/// The bytes the terminal sends to the program since the last call, in
+/// order: replies to queries (device attributes, cursor position, colors,
+/// modes) and what `send` encoded. vt's Read, without blocking: empty
+/// when there is nothing.
+pub fn (var e: Emulator) replies() -> Bytes { fault("std/term/vt: not implemented (decision 0827)") }
+
+/// The events since the last call, oldest first.
+pub fn (var e: Emulator) events() -> List[Event] { fault("std/term/vt: not implemented (decision 0827)") }
+
+/// Change the size to rows by cols (each at least 1). Lines are not
+/// reflowed (vt's Resize); rows that leave the top of the main screen go
+/// to the scrollback.
+pub fn (var e: Emulator) resize(rows: Int, cols: Int) { fault("std/term/vt: not implemented (decision 0827)") }
+
+pub fn (e: Emulator) rows() -> Int { fault("std/term/vt: not implemented (decision 0827)") }
+
+pub fn (e: Emulator) cols() -> Int { fault("std/term/vt: not implemented (decision 0827)") }
+
+/// The screen as text: one line per row, joined by \n, trailing spaces of
+/// each line and trailing empty lines dropped (vt's String).
+pub fn (e: Emulator) text() -> Str { fault("std/term/vt: not implemented (decision 0827)") }
+
+/// The screen as text with its styles and links as escape sequences (SGR
+/// and OSC 8), one line per row (vt's Render).
+pub fn (e: Emulator) render() -> Str { fault("std/term/vt: not implemented (decision 0827)") }
+
+/// The cell at row and col (from 0); None outside the screen.
+pub fn (e: Emulator) cell(row: Int, col: Int) -> Cell? { fault("std/term/vt: not implemented (decision 0827)") }
+
+pub fn (e: Emulator) cursor() -> Cursor { fault("std/term/vt: not implemented (decision 0827)") }
+
+/// Whether the alternate screen is showing.
+pub fn (e: Emulator) alt_screen() -> Bool { fault("std/term/vt: not implemented (decision 0827)") }
+
+/// The last title the program set (OSC 0 or 2); "" before any.
+pub fn (e: Emulator) title() -> Str { fault("std/term/vt: not implemented (decision 0827)") }
+
+/// Keep at most lines lines of scrollback (lines <= 0 is
+/// DEFAULT_SCROLLBACK, as vt), dropping the oldest beyond it.
+pub fn (var e: Emulator) set_scrollback(lines: Int) { fault("std/term/vt: not implemented (decision 0827)") }
+
+/// The scrollback's lines, oldest first.
+pub fn (e: Emulator) scrollback_len() -> Int { fault("std/term/vt: not implemented (decision 0827)") }
+
+/// Scrollback line i (from 0, the oldest) as text, trailing spaces
+/// dropped; "" outside.
+pub fn (e: Emulator) scrollback_text(i: Int) -> Str { fault("std/term/vt: not implemented (decision 0827)") }
+
+/// Scrollback line i with its styles and links as escape sequences.
+pub fn (e: Emulator) scrollback_render(i: Int) -> Str { fault("std/term/vt: not implemented (decision 0827)") }
+
+/// The cell at col of scrollback line i; None outside.
+pub fn (e: Emulator) scrollback_cell(i: Int, col: Int) -> Cell? { fault("std/term/vt: not implemented (decision 0827)") }
+
+pub fn (var e: Emulator) clear_scrollback() { fault("std/term/vt: not implemented (decision 0827)") }
+
+/// Send k to the program, encoded as this terminal's modes ask (cursor
+/// keys mode, keypad mode, bracketed paste for Key.Paste, the mouse
+/// tracking and encoding for Key.Mouse, focus events for Key.Focus): the
+/// bytes go to `replies`. decode_key's inverse; nothing for a key the
+/// modes do not report. vt's SendKey, SendText, Paste, SendMouse, Focus
+/// and Blur.
+pub fn (var e: Emulator) send(k: term.Key) { fault("std/term/vt: not implemented (decision 0827)") }
+
+/// Send text as typed, unbracketed (vt's SendText).
+pub fn (var e: Emulator) send_text(text: Str) { fault("std/term/vt: not implemented (decision 0827)") }
+
+/// The default foreground, background and cursor colors, which OSC 10,
+/// 11 and 12 queries answer and their resets restore.
+pub fn (var e: Emulator) set_default_colors(fg: term.Color, bg: term.Color, cursor: term.Color) { fault("std/term/vt: not implemented (decision 0827)") }
+
+/// Palette entry n (0 to 255), which OSC 4 queries answer.
+pub fn (var e: Emulator) set_palette(n: Int, c: term.Color) { fault("std/term/vt: not implemented (decision 0827)") }
+
+/// s with the emulator's screen drawn at row top and col left, clipped to
+/// s (vt's Draw onto a std/term cell buffer): each cell's text and
+/// term_style.
+pub fn (e: Emulator) draw(s: term.Screen, top: Int, left: Int) -> term.Screen { fault("std/term/vt: not implemented (decision 0827)") }

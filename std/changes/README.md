@@ -92,6 +92,7 @@ entries yet.
 - [image.md](image.md): std/image (spec/std.md 75)
 - [gif.md](gif.md): std/gif (spec/std.md 76)
 - [term.md](term.md): std/term (spec/std.md 15)
+- [term/vt.md](term/vt.md): std/term/vt (spec/std.md 15.6)
 - [textproto.md](textproto.md): std/textproto (spec/std.md 77)
 - [random.md](random.md): std/random (spec/std.md 79)
 - [asn1.md](asn1.md): std/asn1 (spec/std.md 78)

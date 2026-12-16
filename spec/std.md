@@ -6748,6 +6748,60 @@ fn suspend(io: Stdio, proc: Proc) -> () ! ProcErr uses (stdio, proc)
 
 ---
 
+### 15.6 std/term/vt (decision 0827)
+
+Status: accepted (decision 0827, 2026-12-16); a stub whose functions
+fault "not implemented" until ds-1's port lands (tasks #2323, #2324). A terminal emulator: a port of
+`github.com/charmbracelet/x/vt` v0.1.0, matched byte for byte to that
+library's output on six recorded programs (std/testdata/term_vt/), its
+differences from xterm included.
+
+```
+pub fn new(rows: Int, cols: Int) -> Emulator           // DEFAULT_SCROLLBACK lines of scrollback
+fn (var e: Emulator) write(b: Bytes)                    // the program's output; sequences may split across calls
+fn (var e: Emulator) replies() -> Bytes                 // what the terminal sent back since the last call
+fn (var e: Emulator) events() -> List[Event]            // bell, title, alternate screen, modes, colors, in order
+fn (var e: Emulator) resize(rows: Int, cols: Int)       // no reflow
+fn (e: Emulator) rows() -> Int
+fn (e: Emulator) cols() -> Int
+fn (e: Emulator) text() -> Str                          // trailing spaces and empty lines dropped
+fn (e: Emulator) render() -> Str                        // with SGR and OSC 8
+fn (e: Emulator) cell(row: Int, col: Int) -> Cell?      // from 0
+fn (e: Emulator) cursor() -> Cursor
+fn (e: Emulator) alt_screen() -> Bool
+fn (e: Emulator) title() -> Str
+fn (var e: Emulator) set_scrollback(lines: Int)
+fn (e: Emulator) scrollback_len() -> Int
+fn (e: Emulator) scrollback_text(i: Int) -> Str         // i from 0, the oldest
+fn (e: Emulator) scrollback_render(i: Int) -> Str
+fn (e: Emulator) scrollback_cell(i: Int, col: Int) -> Cell?
+fn (var e: Emulator) clear_scrollback()
+fn (var e: Emulator) send(k: term.Key)                  // encoded as the terminal's modes ask, into replies
+fn (var e: Emulator) send_text(text: Str)
+fn (var e: Emulator) set_default_colors(fg: term.Color, bg: term.Color, cursor: term.Color)
+fn (var e: Emulator) set_palette(n: Int, c: term.Color)
+fn (e: Emulator) draw(s: term.Screen, top: Int, left: Int) -> term.Screen
+pub const DEFAULT_SCROLLBACK: Int = 10000
+
+struct Cell { text: Str = " ", width: Int = 1, style: CellStyle, link: Link }
+struct CellStyle { fg, bg, underline_color: term.Color, underline: Underline, bold, dim, italic,
+                   blink, rapid_blink, reverse, conceal, strike: Bool }
+fn (s: CellStyle) term_style() -> term.Style
+enum Underline { None, Single, Double, Curly, Dotted, Dashed }
+struct Link { url: Str, params: Str }
+struct Cursor { row: Int, col: Int, hidden: Bool, shape: CursorShape, blink: Bool }
+enum CursorShape { Block, Underline, Bar }
+enum Event { Bell, Title(text: Str), IconName(text: Str), WorkingDirectory(url: Str), AltScreen(on: Bool),
+             CursorVisible(on: Bool), CursorShape(shape: CursorShape, blink: Bool),
+             ForegroundColor(c: term.Color?), BackgroundColor(c: term.Color?), CursorColor(c: term.Color?),
+             Mode(n: Int, private: Bool, on: Bool) }
+```
+
+- Positions are (row, col) from 0, rows first as `term.new_screen`.
+- A wide character's cell has width 2; the cell after it width 0 and
+  empty text.
+- `Emulator` is a value that one task owns.
+
 ## 16. std/csv
 
 Status: implemented on every backend (decision 0164, 2026-10-11; Go
