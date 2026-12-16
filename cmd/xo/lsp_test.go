@@ -766,7 +766,7 @@ fn main(os: Os) {
 		return out
 	}
 	wantType := map[string]bool{
-		fmt.Sprintf("main.xo:%d", lineOf(main, "struct Rect")):  true,
+		fmt.Sprintf("main.xo:%d", lineOf(main, "struct Rect")):   true,
 		fmt.Sprintf("lib.xo:%d", lineOf(lib, "pub struct Line")): true,
 	}
 	gotType := got("interface Sha")
@@ -775,7 +775,7 @@ fn main(os: Os) {
 	}
 	wantMethod := map[string]bool{
 		fmt.Sprintf("main.xo:%d", lineOf(main, "pub fn (r: Rect) area")): true,
-		fmt.Sprintf("lib.xo:%d", lineOf(lib, "pub fn (l: Line) area")): true,
+		fmt.Sprintf("lib.xo:%d", lineOf(lib, "pub fn (l: Line) area")):   true,
 	}
 	gotMethod := got("fn are")
 	if len(gotMethod) != len(wantMethod) || !gotMethod[fmt.Sprintf("main.xo:%d", lineOf(main, "pub fn (r: Rect) area"))] || !gotMethod[fmt.Sprintf("lib.xo:%d", lineOf(lib, "pub fn (l: Line) area"))] {

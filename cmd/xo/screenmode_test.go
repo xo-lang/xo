@@ -39,10 +39,10 @@ func TestStdioScreenMode(t *testing.T) {
 		"term/main.xo":      "fn main(os: Os) {\n" + enter + "  os.proc.kill(os.proc.pid(), \"TERM\") ?? _ => ()\n  os.clock.sleep(Duration.from_secs_int(2))\n}\n",
 		"back/xo.mod":       "module example.com/back\n",
 		"back/main.xo":      "fn main(os: Os) {\n" + enter + "  let off = os.stdio.screen_mode(false, true)\n  os.stdio.println(\"off=${off}\")\n}\n",
-		"mouse/xo.mod":       "module example.com/mouse\n",
-		"mouse/main.xo":      "use std/term\nfn main(os: Os) {\n" + enter + "  let m = term.mouse(os.stdio, term.MouseMode.Motion, focus: true)\n  os.stdio.println(\"mouse=${m}\")\n  let xs: List[Int] = []\n  os.stdio.println(\"${xs[3]}\")\n}\n",
-		"susp/xo.mod":        "module example.com/susp\n",
-		"susp/main.xo":       "use std/term\nfn main(os: Os) {\n" + enter + "  let _m = term.mouse(os.stdio, term.MouseMode.Clicks)\n  term.suspend(os.stdio, os.proc) ?? _ => ()\n  os.stdio.println(\"resumed\")\n}\n",
+		"mouse/xo.mod":      "module example.com/mouse\n",
+		"mouse/main.xo":     "use std/term\nfn main(os: Os) {\n" + enter + "  let m = term.mouse(os.stdio, term.MouseMode.Motion, focus: true)\n  os.stdio.println(\"mouse=${m}\")\n  let xs: List[Int] = []\n  os.stdio.println(\"${xs[3]}\")\n}\n",
+		"susp/xo.mod":       "module example.com/susp\n",
+		"susp/main.xo":      "use std/term\nfn main(os: Os) {\n" + enter + "  let _m = term.mouse(os.stdio, term.MouseMode.Clicks)\n  term.suspend(os.stdio, os.proc) ?? _ => ()\n  os.stdio.println(\"resumed\")\n}\n",
 	})
 	const in, out = "\x1b[?1049h\x1b[?25l", "\x1b[?25h\x1b[?1049l"
 	for _, way := range []string{"ret", "exit", "fault", "taskfault", "term", "back"} {
