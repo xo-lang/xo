@@ -11,23 +11,74 @@ import (
 // with its one "# std/MODULE changes" heading on line 1, and its entries,
 // newest first, follow it. Ten logs had the heading mid-file (sql.md at
 // line 260), because new entries were put at the top of the file, above
-// it (task #2051, 2026-12-12).
+// it (task #2051, 2026-12-12). A nested module's log is nested too
+// (std/changes/term/vt.md, which pushq requires for std/term/vt), and the
+// walk goes into folders: it globbed std/changes/*.md and never read
+// term/vt.md (task #2325).
 func TestStdChangesHeading(t *testing.T) {
-	files, err := filepath.Glob(filepath.Join(root, "std", "changes", "*.md"))
-	if err != nil || len(files) == 0 {
-		t.Fatalf("no std/changes/*.md under %s (%v)", root, err)
+	errs, n := changesHeadingErrs(filepath.Join(root, "std", "changes"))
+	if n == 0 {
+		t.Fatalf("no std/changes/*.md under %s", root)
 	}
-	for _, f := range files {
-		if filepath.Base(f) == "README.md" {
-			continue
-		}
-		b, err := os.ReadFile(f)
+	for _, e := range errs {
+		t.Error(e)
+	}
+}
+
+// changesHeadingErrs walks dir and its folders: each .md file but
+// README.md that breaks the rule, as "std/changes/PATH: why", and the
+// number of logs read.
+func changesHeadingErrs(dir string) ([]string, int) {
+	var errs []string
+	n := 0
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
+			return err
+		}
+		if d.IsDir() || filepath.Ext(path) != ".md" || d.Name() == "README.md" {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		n++
+		rel, _ := filepath.Rel(dir, path)
+		if msg := changesHeadingErr(string(b)); msg != "" {
+			errs = append(errs, "std/changes/"+filepath.ToSlash(rel)+": "+msg)
+		}
+		return nil
+	})
+	if err != nil {
+		errs = append(errs, err.Error())
+	}
+	return errs, n
+}
+
+// TestChangesHeadingErrsNested: a nested log with its heading mid-file is
+// reported by its path (task #2325: the glob skipped folders).
+func TestChangesHeadingErrsNested(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, text string) {
+		t.Helper()
+		p := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if msg := changesHeadingErr(string(b)); msg != "" {
-			t.Errorf("std/changes/%s: %s", filepath.Base(f), msg)
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
 		}
+	}
+	write("README.md", "## not a log\n")
+	write("term.md", "# std/term changes\n\n## 2026-12-16: new: a\n")
+	write("term/vt.md", "## 2026-12-16: new: a\n\n# std/term/vt changes\n")
+	write("term/README.md", "## not a log\n")
+	errs, n := changesHeadingErrs(dir)
+	if n != 2 {
+		t.Errorf("read %d logs, want 2 (term.md and term/vt.md; READMEs skipped)", n)
+	}
+	if len(errs) != 1 || !strings.HasPrefix(errs[0], "std/changes/term/vt.md: the heading # std/term/vt changes is on line 3") {
+		t.Errorf("errors = %q, want one for std/changes/term/vt.md's heading on line 3", errs)
 	}
 }
 
