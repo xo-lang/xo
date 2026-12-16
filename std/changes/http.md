@@ -3810,3 +3810,13 @@ The HTTP/2 client capped each decoded name and value but not the header list, an
 - Shipped in: earlier releases with HTTP/2 response trailers (decision 0433); the first release that holds them was not traced
 
 A response trailer with a pseudo-header (`:colon`), an empty or upper case name, or a value with a control byte (a newline) sent in a single HEADERS frame was dropped without a word: `ClientStream.trailers()` left it out and the body read ended Ok. The read now fails with Go's stream error, `stream error: stream ID N; PROTOCOL_ERROR; invalid pseudo-header ":colon"` (or `invalid header field name "Capital"`, `invalid header field value for "x"`), as x/net/http2's Transport fails the stream. The same block split across a CONTINUATION frame now gives the same error.
+
+## 2026-12-16: feature: a Request and a Response say their HTTP version, and a Request its matched pattern
+
+- Kind: feature
+- Commit: this commit
+- Go reference: net/http go1.26.11 Request.Proto, ProtoMajor, ProtoMinor, Pattern; Response.Proto, ProtoMajor, ProtoMinor
+- Test: native/http TestPathValueAndPattern (pattern), TestTransportServerProtocols (now reads req.proto() and checks resp.proto(), as Go's reads r.Proto), the wire rows for HTTP/1.0 and HTTP/1.1, and "a client's response says the status line's version"
+- Shipped in: unreleased (task #2349)
+
+`Request.proto()`, `proto_major()` and `proto_minor()` give the version a server's request came over ("HTTP/1.0", "HTTP/1.1", "HTTP/2.0"), and `Response.proto()` and the same pair give a client's response's (2.0 over HTTP/2, else the status line's). A request or response the program builds is HTTP/1.1, as Go's NewRequest. `Request.pattern()` is the Router pattern that matched, as Go 1.23's r.Pattern, "" outside a Router's handler.

@@ -1883,10 +1883,10 @@ test "a second FakeNet.handle for the same pattern replaces the first, and param
 // Protocols alone (TLSNextProto, ForceAttemptHTTP2 and GODEBUG have no
 // counterpart; Go's custom Transport defaults to HTTP/1 where std's client
 // offers both, so its rows without a transport take Go's own default of
-// that loop, HTTP/1 and HTTP/2). The handler reads the version from the
-// User-Agent std's client sends (Go-http-client/1.1 or /2.0), as Go's
-// reads req.Proto; "error" is any failed request. The certificate is made
-// at run time.
+// that loop, HTTP/1 and HTTP/2). The handler answers req.proto() (Go's
+// req.Proto), and the client's Response.proto() must agree with it (task
+// #2349); "error" is any failed request. The certificate is made at run
+// time.
 test "the client and server agree on HTTP/1.1 or HTTP/2 by their protocol sets, as Go's TestTransportServerProtocols" uses (net, clock, rand) {
   let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
   let now = os.clock.now()
@@ -1913,8 +1913,7 @@ test "the client and server agree on HTTP/1.1 or HTTP/2 by their protocol sets, 
   ]
   var r = http.router()
   r.handle("/", fn(req: http.Request) {
-    let ua = req.header("User-Agent") ?? ""
-    http.text(200, if ua.ends_with("/2.0") { "HTTP/2.0" } else { "HTTP/1.1" })
+    http.text(200, "${req.proto()}")
   })
   var bad: List[Str] = []
   for (name, scheme, cp, sp, want) in rows {
@@ -1928,7 +1927,11 @@ test "the client and server agree on HTTP/1.1 or HTTP/2 by their protocol sets, 
         c = c.with_roots(crt.pem()).or_fault("roots")
       }
       let got = match c.get("${scheme}://${hs.addr()}/") {
-        Ok(resp) => resp.body.to_str_lossy()
+        Ok(resp) => {
+          let sv = resp.body.to_str_lossy()
+          let cv = "HTTP/${resp.proto_major()}.${resp.proto_minor()}"
+          if resp.proto() == sv && cv == sv { sv } else { "server ${sv}, client ${resp.proto()} (${cv})" }
+        }
         Err(_) => "error"
       }
       if got != want {
@@ -2079,8 +2082,9 @@ test "the client keeps a CRLF out of the request head, as Go's TestRequestBadUse
 
 // net/http's TestPathValueAndPattern (go1.26.11): a Router param is the
 // segment decoded once, a {name...} the rest decoded per segment, and a
-// name the pattern lacks is "" (Go's PathValue); std has no Request.Pattern
-test "Router params as Go's PathValue (TestPathValueAndPattern)" {
+// name the pattern lacks is "" (Go's PathValue), and Request.pattern is
+// the route's pattern (Go's r.Pattern)
+test "Router params as Go's PathValue and pattern (TestPathValueAndPattern)" {
   let rows: List[(Str, Str, List[(Str, Str)])] = [
     ("/{a}/is/{b}/{c...}", "/now/is/the/time/for/all", [("a", "now"), ("b", "the"), ("c", "time/for/all"), ("d", "")]),
     ("/names/{name}/{other...}", "/names/%2fjohn/address", [("name", "/john"), ("other", "address")]),
@@ -2094,10 +2098,11 @@ test "Router params as Go's PathValue (TestPathValueAndPattern)" {
       for (k, _) in want {
         got.push("${k}=${req.param_opt(k) ?? ""}")
       }
+      got.push("pattern=${req.pattern()}")
       http.text(200, got.join(" "))
     })
     let resp = r.call(http.new_request("GET", "http://a${path}"))
-    let w = want.map(fn(p: (Str, Str)) { "${p.0}=${p.1}" }).join(" ")
+    let w = want.map(fn(p: (Str, Str)) { "${p.0}=${p.1}" }).join(" ") + " pattern=${pattern}"
     expect((pattern, path, resp.status, resp.body.to_str_lossy())) == (pattern, path, 200, w)
   }
 }
@@ -3118,6 +3123,8 @@ fn wire_echo_router() -> http.Router {
   r.handle("/", fn(req) {
     http.text(200, "${req.method} ${req.path} host=${req.host()} body=${req.body.to_str_lossy()}")
   })
+  // Go's r.Proto, r.ProtoMajor, r.ProtoMinor (task #2349)
+  r.handle("/proto", fn(req) { http.text(200, "${req.proto()} ${req.proto_major()} ${req.proto_minor()}") })
   r
 }
 
@@ -3126,6 +3133,8 @@ test "the server reads a request line, Host, Content-Length and chunked bodies a
     ("GET / HTTP/1.1\r\nHost: a\r\n\r\n", 200, "GET / host=a body="),
     ("GET / HTTP/1.1\r\n\r\n", 400, "400 Bad Request: missing required Host header"),
     ("GET / HTTP/1.0\r\n\r\n", 200, "GET / host= body="),
+    ("GET /proto HTTP/1.1\r\nHost: a\r\n\r\n", 200, "HTTP/1.1 1 1"),
+    ("GET /proto HTTP/1.0\r\n\r\n", 200, "HTTP/1.0 1 0"),
     ("GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n", 400, "400 Bad Request"),
     ("GET\r\nHost: a\r\n\r\n", 400, "400 Bad Request"),
     ("GET / HTTP/3.0\r\nHost: a\r\n\r\n", 505, "505 HTTP Version Not Supported: unsupported protocol version"),
@@ -5663,6 +5672,25 @@ test "a chunked 304 has no body, as Go's TestNoBodyOnChunked304Response" uses ne
     expect((resp.status, resp.body.len())) == (304, 0)
     l.close()
   }
+}
+
+// net/http's TestReadResponse rows (go1.26.11): a status line's version is
+// the Response's Proto, ProtoMajor and ProtoMinor ("HTTP/1.0 200 OK" gives
+// HTTP/1.0, 1, 0); a response the program builds is HTTP/1.1 (task #2349).
+test "a client's response says the status line's version, as Go's Response.Proto" uses net {
+  for (line, want) in [("HTTP/1.0 200 OK", ("HTTP/1.0", 1, 0)), ("HTTP/1.1 200 OK", ("HTTP/1.1", 1, 1))] {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    scope s {
+      s.spawn_background(fn() { raw_server(l, "${line}\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".bytes()) })
+      let resp = http.client(os.net).get("http://${l.addr()}/").or_fault("get")
+      expect((line, resp.proto(), resp.proto_major(), resp.proto_minor(), resp.body.to_str_lossy())) == (line, want.0, want.1, want.2, "ok")
+      l.close()
+    }
+  }
+  let built = http.text(200, "x")
+  expect((built.proto(), built.proto_major(), built.proto_minor())) == ("HTTP/1.1", 1, 1)
+  let q = http.new_request("GET", "http://a/")
+  expect((q.proto(), q.pattern())) == ("HTTP/1.1", "")
 }
 
 // net/http's TestTransportContentEncodingCaseInsensitive (go1.26.11): a

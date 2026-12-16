@@ -260,6 +260,16 @@ fn (r: Request) host() -> Str
 /// `r.Header[":protocol"]`; decision 0687), such as "websocket"; "" for
 /// any other request.
 fn (r: Request) protocol() -> Str
+/// The HTTP version the request came over (Go's Request.Proto, ProtoMajor
+/// and ProtoMinor, task #2349): "HTTP/1.1", "HTTP/1.0", "HTTP/2.0"; 1.1
+/// for a request built in the program, as Go's NewRequest.
+fn (r: Request) proto() -> Str
+fn (r: Request) proto_major() -> Int
+fn (r: Request) proto_minor() -> Int
+/// The router's pattern that matched the request, as it was registered
+/// (Go 1.23's Request.Pattern), such as "GET /items/{id}"; a mounted
+/// route's is rebuilt with its prefix. "" outside a Router's handler.
+fn (r: Request) pattern() -> Str
 /// Whether the request came over TLS (Go's `r.TLS != nil`); `url.scheme`
 /// is then "https".
 fn (r: Request) tls() -> Bool
@@ -519,6 +529,13 @@ fn (r: Response) text() -> Str?
 /// Response.TLS), the server's certificates in peer_certificates; None over
 /// a plain connection and for a response the program built.
 fn (r: Response) tls_state() -> TlsState?
+/// The HTTP version a client's response came over (Go's Response.Proto,
+/// ProtoMajor, ProtoMinor, task #2349): "HTTP/2.0" over HTTP/2, else the
+/// status line's ("HTTP/1.1", "HTTP/1.0"); "HTTP/1.1" for a response the
+/// program built.
+fn (r: Response) proto() -> Str
+fn (r: Response) proto_major() -> Int
+fn (r: Response) proto_minor() -> Int
 fn (r: Response) decode_json[T: Json]() -> T ! json.DecodeErr
 
 struct Server {}

@@ -1918,6 +1918,9 @@ pub struct Req {
   pub target: Str = ""
   /// The Host header as sent (Request.host).
   pub rawhost: Str = ""
+  /// The request line's version (Go's Request.ProtoMajor, ProtoMinor).
+  pub major: Int = 1
+  pub minor: Int = 1
 }
 
 /// The next request (its body read: body), or None when the connection
@@ -2607,7 +2610,7 @@ fn req_of(h: Head) -> Req {
       port = v
     }
   }
-  Req{method: h.method, path: h.url.path, scheme: h.url.scheme, host: host, port: port, headers: h.headers, query: h.query, rawquery: h.url.rawquery, fields: h.fields, target: h.target, rawhost: h.host, trailer: h.trailer}
+  Req{method: h.method, path: h.url.path, scheme: h.url.scheme, host: host, port: port, headers: h.headers, query: h.query, rawquery: h.url.rawquery, fields: h.fields, target: h.target, rawhost: h.host, trailer: h.trailer, major: h.major, minor: h.minor}
 }
 
 // ---------------------------------------------------------------------------
@@ -4722,6 +4725,9 @@ pub struct RespHead {
   /// shouldClose: HTTP/1.1 with Connection: close, HTTP/1.0 without
   /// Connection: keep-alive, HTTP/0.x; decision 0303)
   close: Bool
+  /// the status line's version (Go's Response.ProtoMajor and ProtoMinor)
+  major: Int = 1
+  minor: Int = 1
 }
 
 fn resp_fail(res: Int, why: Str) -> RespHead { RespHead{res: res, used: 0, status: 0, headers: [], chunked: false, clen: -1, why: why, close: true} }
@@ -5060,7 +5066,7 @@ pub fn parse_response(s: Str, eof: Bool, method: Str, cap: Int = MAX_HEAD) -> Re
     headers.push(key)
     headers.push(vals[j])
   }
-  RespHead{res: OK, used: end, status: code, headers: headers, chunked: chunked, clen: length, why: "", close: close}
+  RespHead{res: OK, used: end, status: code, headers: headers, chunked: chunked, clen: length, why: "", close: close, major: major, minor: minor}
 }
 
 /// The end of one exchange: s (CC_*), the failure's text, and the
@@ -5078,6 +5084,9 @@ struct Exchange {
   /// no byte of a response came (a pooled connection's failure is then
   /// replayed on a new one)
   none: Bool
+  /// the response's version (RespHead.major, minor)
+  major: Int = 1
+  minor: Int = 1
 }
 
 fn ex_fail(s: Int, why: Str) -> Exchange { Exchange{s: s, why: why, status: 0, headers: [], body: b"", keep: false, none: false} }
@@ -5185,7 +5194,7 @@ fn read_response(r: rthttp.CResp, method: Str, tr: List[fn(Int, Str) uses sync] 
     // reported, task #1529: the client waited for a body the server
     // never sends and gave Timeout)
     if method == "HEAD" {
-      return Exchange{s: CC_OK, why: "", status: code, headers: headers, body: b"", keep: open && hclient.avail(r) == 0, none: false}
+      return Exchange{s: CC_OK, why: "", status: code, headers: headers, body: b"", keep: open && hclient.avail(r) == 0, none: false, major: h.major, minor: h.minor}
     }
     if h.chunked && h.clen != 0 {
       while true {
@@ -5193,7 +5202,7 @@ fn read_response(r: rthttp.CResp, method: Str, tr: List[fn(Int, Str) uses sync] 
         let c = chunked(hclient.input(r, 2), eof)
         if c.res == HB_OK {
           hclient.skip(r, c.used)
-          return Exchange{s: CC_OK, why: "", status: code, headers: headers, body: c.body.bytes(), keep: open && hclient.avail(r) == 0, none: false}
+          return Exchange{s: CC_OK, why: "", status: code, headers: headers, body: c.body.bytes(), keep: open && hclient.avail(r) == 0, none: false, major: h.major, minor: h.minor}
         }
         if c.res == HB_ERR || eof {
           return ex_fail(CC_ERR, "\u{1}" + (if c.why.is_empty() { "unexpected EOF" } else { c.why }))
@@ -5208,13 +5217,13 @@ fn read_response(r: rthttp.CResp, method: Str, tr: List[fn(Int, Str) uses sync] 
       let have = hclient.avail(r)
       if h.clen >= 0 && have >= h.clen {
         let b = hclient.take(r, h.clen)
-        return Exchange{s: CC_OK, why: "", status: code, headers: headers, body: b, keep: open && hclient.avail(r) == 0, none: false}
+        return Exchange{s: CC_OK, why: "", status: code, headers: headers, body: b, keep: open && hclient.avail(r) == 0, none: false, major: h.major, minor: h.minor}
       }
       if h.clen - have >= 65536 && target.arch != TargetArch.Wasm32 {
         // a large body of known length: read into its own allocation
         let (s, b) = hclient.take_exact(r, h.clen)
         if s == CC_OK {
-          return Exchange{s: CC_OK, why: "", status: code, headers: headers, body: b, keep: open && hclient.avail(r) == 0, none: false}
+          return Exchange{s: CC_OK, why: "", status: code, headers: headers, body: b, keep: open && hclient.avail(r) == 0, none: false, major: h.major, minor: h.minor}
         }
         if s == CC_EOF {
           return ex_fail(CC_ERR, "\u{1}unexpected EOF")
@@ -5226,7 +5235,7 @@ fn read_response(r: rthttp.CResp, method: Str, tr: List[fn(Int, Str) uses sync] 
           return ex_fail(CC_ERR, "\u{1}unexpected EOF")
         }
         // a body that ends at EOF: the connection is done
-        return Exchange{s: CC_OK, why: "", status: code, headers: headers, body: hclient.take(r, have), keep: false, none: false}
+        return Exchange{s: CC_OK, why: "", status: code, headers: headers, body: hclient.take(r, have), keep: false, none: false, major: h.major, minor: h.minor}
       }
       let f = hclient.more(r)
       if f != CC_OK && f != CC_EOF {
@@ -5386,7 +5395,7 @@ pub fn read_head(r: rthttp.CResp, method: Str, tr: List[fn(Int, Str) uses sync] 
       continue
     }
     let open = !h.close && code != 101
-    let x = Exchange{s: CC_OK, why: "", status: code, headers: h.headers, body: b"", keep: open, none: false}
+    let x = Exchange{s: CC_OK, why: "", status: code, headers: h.headers, body: b"", keep: open, none: false, major: h.major, minor: h.minor}
     if code == 101 {
       // switched protocols (decision 0404 stage E): the connection's
       // bytes from here on, both ways, until it closes
@@ -5743,6 +5752,10 @@ pub struct CResult {
   /// what the response's TLS connection negotiated (Go's Response.TLS),
   /// none over a plain connection
   pub neg: List[tlsneg.Negotiated] = []
+  /// the response's version (Go's Response.ProtoMajor, ProtoMinor): 2.0
+  /// over HTTP/2, else the status line's
+  pub major: Int = 1
+  pub minor: Int = 1
 }
 
 fn cfail(err: Int, msg: Str) -> CResult { CResult{err: err, msg: msg, status: 0, headers: [], body: b""} }
@@ -6227,6 +6240,8 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
     var status = 0
     var headers: List[Str] = []
     var rbody = b""
+    var vmajor = 1
+    var vminor = 1
     var neg: List[tlsneg.Negotiated] = []
     if wasiworld.component() {
       // a wasi:http component (decision 0447): the host holds the
@@ -6315,6 +6330,8 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
         }
         if h1 && hclient.err(r) == 0 {
           status = x.status
+          vmajor = x.major
+          vminor = x.minor
           headers = x.headers
           rbody = x.body
         }
@@ -6322,6 +6339,8 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
       if !h1 && hclient.err(r) == 0 {
         // an HTTP/2 response
         status = hclient.status(r)
+        vmajor = 2
+        vminor = 0
         headers = hclient.headers(r)
         // a streamed response's body is still arriving: on a shared
         // connection another request's task, the connection's reader,
@@ -6358,7 +6377,7 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
             // after a request that asked to close (Go's Request.Close)
             hb.keep = false
           }
-          return CResult{err: 0, msg: "", status: status, headers: headers, body: b"", open: true, conn: Some(r), read: hb, https: conn_https, addr: conn_addr, name: conn_name, gz: gz, h2: h2x, neg: neg}
+          return CResult{err: 0, msg: "", status: status, headers: headers, body: b"", open: true, conn: Some(r), read: hb, https: conn_https, addr: conn_addr, name: conn_name, gz: gz, h2: h2x, neg: neg, major: vmajor, minor: vminor}
         }
         // a redirect: its body read and dropped, its connection pooled
         // before the next hop
@@ -6402,7 +6421,7 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
     if !follow || max_redirects <= 0 {
       // (max_redirects 0: CheckRedirect's ErrUseLastResponse, the 3xx
       // with its Location as sent; decision 0404)
-      return CResult{err: 0, msg: "", status: status, headers: headers, body: rbody, neg: neg}
+      return CResult{err: 0, msg: "", status: status, headers: headers, body: rbody, neg: neg, major: vmajor, minor: vminor}
     }
     last_loc = headers[li + 1]
     if redirects >= max_redirects {

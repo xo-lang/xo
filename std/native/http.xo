@@ -93,6 +93,13 @@ struct Request {
   trailer_names: List[Str] = []
   /// with_trace's on (decision 0677), one entry or none. Hidden.
   trace: List[fn(http.TraceEvent) uses sync] = []
+  /// the version the request came over (Go's ProtoMajor, ProtoMinor):
+  /// 1.1 for one built here, as Go's NewRequest. Hidden (proto()).
+  ver_major: Int = 1
+  ver_minor: Int = 1
+  /// the router's pattern that matched (Go's Request.Pattern), "" before
+  /// routing. Hidden (pattern()).
+  route_pattern: Str = ""
 }
 
 struct ReqValue {
@@ -263,6 +270,10 @@ struct Response {
   /// a client's response over TLS: what the handshake negotiated, for
   /// tls_state (Go's Response.TLS). Hidden.
   tls_neg: List[tlsneg.Negotiated] = []
+  /// the version a client's response came over (Go's Response.ProtoMajor,
+  /// ProtoMinor); 1.1 for a response built here. Hidden (proto()).
+  ver_major: Int = 1
+  ver_minor: Int = 1
 }
 
 /// The native stream number of r (0: none); a wasm stream's function
@@ -1936,7 +1947,7 @@ fn dispatch(r: Router, req: Request) -> http.Response {
   }
   let route = r.routes[best]
   let h = route.h
-  let q = req with {params: if esc { bind_params(route, parts, uparts) } else { bind_in(route, cp, sb) }}
+  let q = req with {params: if esc { bind_params(route, parts, uparts) } else { bind_in(route, cp, sb) }, route_pattern: route_text(route)}
   // a fault in the handler is isolated: 500 (std/rt's isolateHandler,
   // decision 0085). task.isolate's own argument, h(q) on local names: the
   // native backends call h with q moved in, no closure holding q (which
@@ -4451,7 +4462,7 @@ fn head_request(rd: http1.Reader, q: http1.Req) -> Request {
   let tls = th != 0
   let scheme = if q.scheme.is_empty() && tls { "https" } else { q.scheme }
   let url = http.Url{scheme: scheme, host: q.host, port: port, path: upath, query: query}
-  Request{method: q.method, path: q.path, url: url, headers: headers, body: rd.body(), remote_ip: hconn.remote_ip(rd.conn()), raw_query: q.rawquery, fields: q.fields, raw_path: target_path(q.target), raw_host: q.rawhost, over_tls: tls, tls_neg: tls_neg_of(th)}
+  Request{ver_major: q.major, ver_minor: q.minor, method: q.method, path: q.path, url: url, headers: headers, body: rd.body(), remote_ip: hconn.remote_ip(rd.conn()), raw_query: q.rawquery, fields: q.fields, raw_path: target_path(q.target), raw_host: q.rawhost, over_tls: tls, tls_neg: tls_neg_of(th)}
 }
 
 /// The request of an HTTP/2 stream (std/rt's serve).
@@ -4485,7 +4496,7 @@ fn stream_request(q: h2srv.H2Req) -> Request {
   let th = hconn.tls_of(q.conn)
   let scheme = if q.scheme.is_empty() { if th != 0 { "https" } else { "http" } } else { q.scheme }
   let url = http.Url{scheme: scheme, host: http1.host_name(q.host), port: port, path: upath, query: query}
-  let req = Request{over_tls: th != 0, tls_neg: tls_neg_of(th), raw_host: q.host, ext_protocol: q.protocol, method: q.method, path: q.path, url: url, headers: headers, body: q.body, remote_ip: hconn.remote_ip(q.conn), raw_query: q.rawquery, fields: q.fields, values: gone_values(q.conn), raw_path: q.rawpath}
+  let req = Request{ver_major: 2, ver_minor: 0, over_tls: th != 0, tls_neg: tls_neg_of(th), raw_host: q.host, ext_protocol: q.protocol, method: q.method, path: q.path, url: url, headers: headers, body: q.body, remote_ip: hconn.remote_ip(q.conn), raw_query: q.rawquery, fields: q.fields, values: gone_values(q.conn), raw_path: q.rawpath}
   if !q.streamed {
     return req
   }
@@ -4734,6 +4745,23 @@ fn (c: Client) with_dial_addr(addr: Str) -> Client { c with {dial_addr: addr} }
 /// The request sent with Host (HTTP/1.1) and :authority (HTTP/2) host in place of the URL's (Go's Request.Host); the
 /// connection and the TLS name stay the URL's. "" is the URL's host.
 fn (r: Request) with_host(host: Str) -> Request { r with {host_over: host} }
+
+fn (r: Request) proto() -> Str { "HTTP/${r.ver_major}.${r.ver_minor}" }
+
+fn (r: Request) proto_major() -> Int { r.ver_major }
+
+fn (r: Request) proto_minor() -> Int { r.ver_minor }
+
+fn (r: Request) pattern() -> Str { r.route_pattern }
+
+fn response_proto(r: http.Response) -> Str {
+  let n = rt.cast[http.Response, Response](r)
+  "HTTP/${n.ver_major}.${n.ver_minor}"
+}
+
+fn response_proto_major(r: http.Response) -> Int { rt.cast[http.Response, Response](r).ver_major }
+
+fn response_proto_minor(r: http.Response) -> Int { rt.cast[http.Response, Response](r).ver_minor }
 
 /// The request with its own time limit in place of the client's (decision
 /// 0404): the whole exchange, the body included, as Go's Client.Timeout.
@@ -6038,7 +6066,7 @@ fn (c: Client) send(req0: Request) -> http.Response ! http.ClientErr uses net.di
   // each received field; the Map joins a repeated name, Set-Cookie
   // excepted (decision 0288)
   let (h, fs) = fields_in(r.headers)
-  rt.cast[Response, http.Response](Response{status: r.status, headers: h, body: r.body, fields: fs, tls_neg: r.neg})
+  rt.cast[Response, http.Response](Response{status: r.status, headers: h, body: r.body, fields: fs, tls_neg: r.neg, ver_major: r.major, ver_minor: r.minor})
 }
 
 // ---------------------------------------------------------------------------

@@ -2413,6 +2413,10 @@ fn (r: Request) with_basic_auth(user: Str, password: Str) -> Request  // SetBasi
 fn (r: Request) header_values(name: Str) -> List[Str]
 fn (r: Request) host() -> Str                 // Go's Request.Host: the Host header as sent (HTTP/2's :authority)
 fn (r: Request) protocol() -> Str             // RFC 8441's :protocol of an HTTP/2 extended CONNECT (Go's r.Header[":protocol"]); "" otherwise
+fn (r: Request) proto() -> Str                // Go's r.Proto: the version the request came over, "HTTP/1.1", "HTTP/1.0", "HTTP/2.0"; "HTTP/1.1" for one the program built
+fn (r: Request) proto_major() -> Int          // Go's r.ProtoMajor
+fn (r: Request) proto_minor() -> Int          // Go's r.ProtoMinor
+fn (r: Request) pattern() -> Str              // Go's r.Pattern: the Router pattern that matched, as registered (a mounted route's with its prefix); "" outside a Router's handler
 fn (r: Request) tls() -> Bool                 // Go's r.TLS != nil; url.scheme is then "https"
 fn (r: Request) tls_state() -> TlsState?      // Go's r.TLS: what the handshake negotiated; None for a plain connection
 struct TlsState {                             // Go's tls.ConnectionState
@@ -2526,6 +2530,9 @@ fn (p: StreamPart) header_values(name: Str) -> List[Str]   // every value of a p
 fn (r: Response) with_header(name: Str, value: Str) -> Response
 fn (r: Response) without_header(name: Str) -> Response            // Header.Del
 fn (r: Response) tls_state() -> TlsState?   // Go's resp.TLS: a client's response over TLS, what its handshake negotiated (the server's certificates, verified chains); None over a plain connection and for a Response built by hand
+fn (r: Response) proto() -> Str              // Go's resp.Proto: a client's response's version, "HTTP/2.0" over HTTP/2, else the status line's; "HTTP/1.1" for one the program built
+fn (r: Response) proto_major() -> Int        // Go's resp.ProtoMajor
+fn (r: Response) proto_minor() -> Int        // Go's resp.ProtoMinor
 fn (r: Response) header(name: Str) -> Str?          // case insensitive for a token name; any other name matches only exactly
 fn (r: Response) header_values(name: Str) -> List[Str]   // every field of name, in order (decision 0288); found the way header is
 fn (r: Response) add_header(name: Str, value: Str) -> Response   // one more field of name
