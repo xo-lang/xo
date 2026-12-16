@@ -2241,7 +2241,9 @@ pub fn parse_csr(der: Bytes) -> Csr {
       }
       vs.push(cbyte.bytes(v.whole))
     }
-    if !read_all {
+    // and one with no values (Go's parseCSRExtensions: len(attr.Values)
+    // == 0 is skipped; release-eval 36 csr 7785, task #2326)
+    if !read_all || vs.is_empty() {
       continue
     }
     out.push((id, vs))

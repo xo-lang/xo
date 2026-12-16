@@ -1221,7 +1221,9 @@ func ctCSRAttrs(q *x509.CertificateRequest) string {
 	atvs := 0
 	for _, r := range t.RawAttributes {
 		var a attr
-		if rest, err := asn1.Unmarshal(r.FullBytes, &a); err != nil || len(rest) != 0 {
+		// as parseCSRExtensions (x509.go): no rest and at least one value
+		// (an empty SET was kept here, and std/x509 with it: task #2326)
+		if rest, err := asn1.Unmarshal(r.FullBytes, &a); err != nil || len(rest) != 0 || len(a.Values) == 0 {
 			continue
 		}
 		var vs []string

@@ -922,3 +922,11 @@ test "a Signer wrapping a key signs certificates for every key kind" uses (rand,
     expect(c.check_signature_from(c).is_ok()) == true
   }
 }
+
+test "a request attribute with an empty SET of values is skipped, as Go 1.27.4's parseCSRExtensions (release-eval 36 csr 7785, task #2326)" {
+  // [0] holds challengePassword with SET {} and unstructuredName with one
+  // value; Go keeps only the attribute that has a value
+  let q = x509.parse_request(Bytes.from_hex("3081bb306f0201003010310e300c060355040313056174747273302a300506032b65700321000da6d58d4d5889531dbe805a3dbec9c028e55faf3d18e33166ddee1b81d97870a02c300d06092a864886f70d0109073100301b06092a864886f70d010902310e0c0c756e73747275637475726564300506032b6570034100224bc299b1baf0e390e56a7ae12c66a480a62a77654922817686dd75b288de16f5b898edcca44a24cee054ceaa8aeb0485ba146152d4087ba22e5f1155e3db05") ?? b"").or_fault("parse")
+  expect(q.attributes.map(fn(a) { a.oid })) == ["1.2.840.113549.1.9.2"]
+  expect(q.attributes[0].values.len()) == 1
+}
