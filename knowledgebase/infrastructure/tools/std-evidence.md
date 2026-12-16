@@ -59,15 +59,20 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
   without -short of a chunk of tests that skip under -short: at most
   six, at most 8 minutes by scripts/stdproven/testdata/longtimes.tsv,
   80 s if unmeasured; `go run ./scripts/stdproven longtimes LOG...`
-  rebuilds it).
+  rebuilds it; a test still running at a timeout counts the timeout less
+  the unit's finished tests, task #2369). A chunk over 8 minutes gets
+  three times its time as its go test timeout, at most 50 minutes past
+  RACELONG_TIMEOUT (task #1983).
 - One plain lease, hosts 2 and 3 in turn, via `stdproven units`: no
   unit starts after RACELONG_MIN (40 minutes); RACELONG_TIMEOUT (25
   minutes) per command. `racelong.sh --amd64`: daily slice of 4 units,
   15 minutes, inside the amd64 host's 45 minute lease.
 - A failing unit reruns at a fresh origin/main on the same host; a
   second failure (or no rerun) files a bug task (long:internal/llvm,
-  arm64, selfhost, cmd/xo to xo-lang-1; race:std:* to xo-lang-2; the
-  rest to the lead; lead copied by xw msg; `RACELONG_OWNER_LEAD=1`
+  arm64, selfhost, cmd/xo, race:compiler:* to xo-1; race:std:* to ds-1;
+  RACELONG_OWNER_COMPILER and RACELONG_OWNER_STD override; the rest, and
+  an owner `xw agent list` shows RETIRED or whose task add is refused,
+  to the lead, task #2369; lead copied by xw msg; `RACELONG_OWNER_LEAD=1`
   sends all to the lead). A skipped unit runs first next time; state
   in `~/xo-lead/xw/sched/racelong.state`, `racelong-amd64.state`.
   Repro: `stdproven-offload.sh WT NAME -- units UNIT`.
@@ -81,7 +86,7 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
   CTIER_RELEASE_RACE=0 skips); a failure fails the run.
 - Results go to xw as `racelong.unit` events and `racelong.units`
   lists; `xw racecov` names units never run per arch. racelong_test.sh
-  covers it. Last verified: 2026-12-10.
+  covers it. Last verified: 2026-12-16.
 
 ### Scheduled ctier stop rules
 

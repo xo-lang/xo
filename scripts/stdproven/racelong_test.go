@@ -112,6 +112,25 @@ func TestParseLongTimes(t *testing.T) {
 	}
 }
 
+// TestParseLongTimesTimeout: a test still running when its unit's go test
+// timed out (its parallel subtests in go's "running tests" list) took at
+// least the timeout less the tests that finished in that unit (task
+// #2369: TestDebugInfoSameOutputLLVM read 0 s, so its chunk kept 25m and
+// timed out on every run).
+func TestParseLongTimesTimeout(t *testing.T) {
+	log := "racelong: long:internal/llvm:0: test -count=1 -v -timeout=25m -run ^(TestA|TestD|TestE)$ ./internal/llvm (17:09Z)\n" +
+		"--- PASS: TestA (30.00s)\n--- PASS: TestE (70.00s)\n" +
+		"panic: test timed out after 25m0s\n\trunning tests:\n\t\tTestD/aead_diff (1m10s)\n\t\tTestD/grpc_calls (30s)\n\n" +
+		"goroutine 1 [running]:\nFAIL\tgithub.com/xo-lang/xo/internal/llvm\t1500.257s\n" +
+		"racelong: long:internal/llvm:0: exit status 1\n"
+	lt := map[string]map[string]float64{"internal/llvm": {"TestD": 0}}
+	parseLongTimes(log, lt)
+	want := map[string]map[string]float64{"internal/llvm": {"TestA": 30, "TestD": 1400, "TestE": 70}}
+	if !reflect.DeepEqual(lt, want) {
+		t.Errorf("got %v, want %v", lt, want)
+	}
+}
+
 // TestChunkTimeout: a chunk past longBudget gets three times its time, at
 // most longOver (50 minutes) over the rotation's timeout (task #1983).
 func TestChunkTimeout(t *testing.T) {

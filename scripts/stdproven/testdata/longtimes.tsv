@@ -8,7 +8,7 @@ internal/llvm	TestCheckFlagPlantsLLVM	13.3
 internal/llvm	TestConstantTimeLLVM	60.6
 internal/llvm	TestCryptoXoDiff	10.4
 internal/llvm	TestDeadlock	9.2
-internal/llvm	TestDebugInfoSameOutputLLVM	0.0
+internal/llvm	TestDebugInfoSameOutputLLVM	1500.0
 internal/llvm	TestDebugLinesLLVM	8.6
 internal/llvm	TestDeferredWakeBound	43.9
 internal/llvm	TestDigestDiff	13.8

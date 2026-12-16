@@ -366,6 +366,9 @@ var (
 	testTimeRe = regexp.MustCompile(`^--- (?:PASS|FAIL|SKIP): (Test\S*) \(([0-9.]+)s\)$`)
 	// go test's package line: the run's wall time
 	pkgTimeRe = regexp.MustCompile(`^(?:ok|FAIL)\s+\S+\s+([0-9.]+)s$`)
+	// go test -timeout's panic, then the tests still running, one a line
+	timeoutRe = regexp.MustCompile(`^panic: test timed out after (\S+)$`)
+	runningRe = regexp.MustCompile(`^\t\t(Test[^/\s]*)\S* \(`)
 )
 
 // parseLongTimes reads racelong logs' long units (go test -v): each
@@ -373,9 +376,14 @@ var (
 // the map (task #1983). A test cut off by a timeout prints no line; it keeps
 // what an earlier log had. A unit that ran one test also counts go test's
 // wall time for it: a test whose work is in parallel subtests (the golden
-// suites) reports about 0 s for itself.
+// suites) reports about 0 s for itself. A test still running at a timeout
+// (go's "running tests" list, its subtests' names) counts the timeout less
+// the tests that finished in the unit (task #2369).
 func parseLongTimes(log string, into map[string]map[string]float64) {
 	pkg, only := "", ""
+	// done: the seconds of the unit's finished top-level tests; left: the
+	// seconds a test still running at the timeout gets, else -1
+	done, left := 0.0, -1.0
 	put := func(name, secs string) {
 		s, err := strconv.ParseFloat(secs, 64)
 		if err != nil {
@@ -391,6 +399,7 @@ func parseLongTimes(log string, into map[string]map[string]float64) {
 	for _, line := range strings.Split(log, "\n") {
 		if m := longUnitRe.FindStringSubmatch(line); m != nil {
 			pkg, only = m[1], ""
+			done, left = 0, -1
 			if !strings.Contains(m[2], "|") {
 				only = m[2]
 			}
@@ -403,8 +412,21 @@ func parseLongTimes(log string, into map[string]map[string]float64) {
 		if pkg == "" {
 			continue
 		}
+		if m := timeoutRe.FindStringSubmatch(line); m != nil {
+			if d, err := time.ParseDuration(m[1]); err == nil {
+				left = d.Seconds() - done
+			}
+			continue
+		}
+		if m := runningRe.FindStringSubmatch(line); m != nil && left > 0 {
+			put(m[1], strconv.FormatFloat(left, 'f', 1, 64))
+			continue
+		}
 		if m := testTimeRe.FindStringSubmatch(line); m != nil {
 			put(m[1], m[2])
+			if s, err := strconv.ParseFloat(m[2], 64); err == nil {
+				done += s
+			}
 		} else if m := pkgTimeRe.FindStringSubmatch(line); m != nil && only != "" {
 			put(only, m[1])
 		}
