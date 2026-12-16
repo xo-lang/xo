@@ -8251,6 +8251,10 @@ enum Security { StartTls, Tls, None } derive Display
 fn send(net: Net, addr: Str, from: Str, to: List[Str], msg: Bytes,
         auth: Auth = Auth.None, security: Security = Security.StartTls,
         roots: Bytes = b"", hello: Str = "localhost") -> () ! SmtpErr uses net.dial
+
+fn check(net: Net, addr: Str,
+         auth: Auth = Auth.None, security: Security = Security.StartTls,
+         roots: Bytes = b"", hello: Str = "localhost") -> () ! SmtpErr uses net.dial
 ```
 
 - The steps are SendMail's: the greeting, EHLO (HELO when refused),
@@ -8269,6 +8273,10 @@ fn send(net: Net, addr: Str, from: Str, to: List[Str], msg: Bytes,
   `smtp: A line must not contain CR or LF`; PLAIN over plain text to a
   host that is not loopback is `unencrypted connection`; AUTH to a server
   that does not offer it is `smtp: server doesn't support AUTH`.
+- `check` runs the same checks without sending a message: the greeting,
+  EHLO (HELO when refused), STARTTLS, AUTH when auth is not None, and
+  QUIT; its arguments and errors are `send`'s, and no MAIL, RCPT or DATA
+  is sent.
 - Tests: golden test_smtp (a fake server on FakeNet, every backend),
   with CRAM-MD5 checked against net/smtp's auth_test vector.
 ## 30. std/template

@@ -69,20 +69,45 @@ pub fn send(net: Net, addr: Str, from: Str, to: List[Str], msg: Bytes, auth: Aut
   for r in to {
     validate_line(r)?
   }
+  let (host, rs) = prepare(addr, security, roots, hello)?
+  var c = dial_client(net, addr, host, security, rs)?
+  let r = run(c, from, to, msg, auth, security, rs, hello)
+  c.link.close()
+  r
+}
+
+/// Checks what `send` checks about the server at addr without sending a
+/// message: the greeting, EHLO (HELO when refused), STARTTLS (with the
+/// host name verified as in send), AUTH when auth is not None, and QUIT.
+/// The arguments and their checks are send's; no MAIL, RCPT or DATA is
+/// sent. (Go's net/smtp Client.Auth then Quit, without a Mail call.)
+pub fn check(net: Net, addr: Str, auth: Auth = Auth.None, security: Security = Security.StartTls, roots: Bytes = b"", hello: Str = "localhost") -> () ! SmtpErr uses net.dial {
+  let (host, rs) = prepare(addr, security, roots, hello)?
+  var c = dial_client(net, addr, host, security, rs)?
+  let r = check_session(c, auth, security, rs, hello)
+  c.link.close()
+  r
+}
+
+/// send and check's checks before the dial: the hello line, plain text
+/// only to a loopback host, and roots parsed.
+fn prepare(addr: Str, security: Security, roots: Bytes, hello: Str) -> (Str, tls.Roots?) ! SmtpErr {
   validate_line(hello)?
   let host = host_of(addr)
   if security is None && !is_loopback_host(host) {
     return Err(fail(0, "smtp: plain text only to a loopback host (Security.None); use StartTls or Tls"))
   }
   let rs = if roots.is_empty() { None } else { Some(tls.roots(roots).map_err(fn(e) { fail(0, "${e}") })?) }
+  (host, rs)
+}
+
+/// The connection: dialed, and TLS from the first byte when security is Tls.
+fn dial_client(net: Net, addr: Str, host: Str, security: Security, rs: tls.Roots?) -> Client ! SmtpErr uses net.dial {
   let conn = net.dial(addr).map_err(net_fail)?
-  var c = match security {
+  match security {
     Tls => Client{link: Link.Tls(tls.client(conn, host, roots: rs).map_err(net_fail)?), is_tls: true, host: host}
     StartTls | None => Client{link: Link.Plain(conn), host: host}
   }
-  let r = run(c, from, to, msg, auth, security, rs, hello)
-  c.link.close()
-  r
 }
 
 fn fail(code: Int, msg: Str) -> SmtpErr { SmtpErr{code: code, msg: msg} }
@@ -367,7 +392,9 @@ fn (var c: Client) auth(a: Auth) -> () ! SmtpErr uses net.dial {
   Ok(())
 }
 
-fn run(var c: Client, from: Str, to: List[Str], msg: Bytes, auth: Auth, security: Security, rs: tls.Roots?, hello: Str) -> () ! SmtpErr uses net.dial {
+/// The steps send and check share before MAIL: the greeting, EHLO (HELO
+/// when refused), STARTTLS when required, and AUTH.
+fn (var c: Client) handshake(auth: Auth, security: Security, rs: tls.Roots?, hello: Str) -> () ! SmtpErr uses net.dial {
   let _ = c.reply(220)?
   c.hello(hello)?
   if security is StartTls {
@@ -391,6 +418,18 @@ fn run(var c: Client, from: Str, to: List[Str], msg: Bytes, auth: Auth, security
     }
     c.auth(auth)?
   }
+  Ok(())
+}
+
+/// check's session after the handshake: the steps up to AUTH, then QUIT.
+fn check_session(var c: Client, auth: Auth, security: Security, rs: tls.Roots?, hello: Str) -> () ! SmtpErr uses net.dial {
+  c.handshake(auth, security, rs, hello)?
+  let _ = c.cmd(221, "QUIT")?
+  Ok(())
+}
+
+fn run(var c: Client, from: Str, to: List[Str], msg: Bytes, auth: Auth, security: Security, rs: tls.Roots?, hello: Str) -> () ! SmtpErr uses net.dial {
+  c.handshake(auth, security, rs, hello)?
   var mail = "MAIL FROM:<${from}>"
   if c.has_ext && c.ext.contains("8BITMIME") {
     mail = mail + " BODY=8BITMIME"

@@ -13,6 +13,8 @@
 // go: TestHello, TestSendMailWithAuth
 use std/base64
 use std/testing
+use std/tls
+use std/x509
 
 /// How the scripted server answers.
 struct Script {
@@ -52,6 +54,7 @@ fn answer(s: Script, line: Str) -> Str {
   if line.starts_with("MAIL FROM:") { return "250 ok" }
   if line.starts_with("RCPT TO:") { return s.rcpt }
   if line == "DATA" { return "354 go ahead" }
+  if line == "STARTTLS" { return "220 go ahead" }
   if line == "QUIT" { return "221 bye" }
   if line == "*" { return "501 cancelled" }
   if !s.auth_next.is_empty() { return s.auth_next }
@@ -111,6 +114,164 @@ fn session(n: Net, s: Script, from: Str, to: List[Str], msg: Bytes, auth: Auth =
     l.close()
     (r, lines)
   }
+}
+
+/// One check against a plaintext scripted server; its result and the
+/// lines the server read.
+fn check_with(n: Net, s: Script, auth: Auth = Auth.None) -> (Result[(), SmtpErr], List[Str]) uses (net.dial, net.listen) {
+  let l = n.listen("127.0.0.1:0").or_fault("listen")
+  scope sc {
+    let srv = sc.spawn(fn() -> List[Str] { serve(l, s) })
+    let r = check(n, l.addr(), auth: auth, security: Security.None)
+    let lines = srv.await
+    l.close()
+    (r, lines)
+  }
+}
+
+/// A server connection, plaintext or after TLS.
+enum SrvLink {
+  Plain(c: ServerConn)
+  Tls(c: tls.TlsServerConn)
+}
+
+fn (l: SrvLink) read(max: Int) -> Bytes? ! NetErr uses net.listen {
+  match l {
+    Plain(c) => c.read(max)
+    Tls(t) => t.read(max)
+  }
+}
+
+fn (l: SrvLink) write(data: Bytes) -> () ! NetErr uses net.listen {
+  match l {
+    Plain(c) => c.write(data)
+    Tls(t) => t.write(data)
+  }
+}
+
+fn (l: SrvLink) close() {
+  match l {
+    Plain(c) => c.close()
+    Tls(t) => t.close()
+  }
+}
+
+/// Serves one session scripted by s over TLS: implicit when implicit,
+/// else plaintext until STARTTLS (when offered) upgrades it. Returns the
+/// lines the server read.
+fn serve_tls(l: Listener, s: Script, crt: tls.TlsCert, implicit: Bool) -> List[Str] uses (net.listen, clock) {
+  let c0 = l.accept().or_fault("accept")
+  var link = if implicit {
+    let t = tls.server(c0, tls.ServerConfig{certificates: [crt]})
+    t.handshake().or_fault("server handshake")
+    SrvLink.Tls(t)
+  } else {
+    SrvLink.Plain(c0)
+  }
+  link.write("${s.greeting}\r\n".bytes()).or_fault("greeting")
+  var got: List[Str] = []
+  var buf = b""
+  var open = true
+  while open {
+    match buf.find(b"\r\n") {
+      None => match link.read(4096) {
+        Ok(Some(b)) => buf = buf + b
+        _ => open = false
+      }
+      Some(i) => {
+        let line = buf[0..i].to_str_lossy()
+        buf = buf[i + 2..]
+        got.push(line)
+        if line == "STARTTLS" && !implicit {
+          link.write("220 go ahead\r\n".bytes()).or_fault("reply")
+          let plain = match link {
+            Plain(c) => c
+            Tls(_) => fault("STARTTLS over TLS")
+          }
+          let t = tls.server(plain, tls.ServerConfig{certificates: [crt]})
+          t.handshake().or_fault("server handshake")
+          link = SrvLink.Tls(t)
+          continue
+        }
+        let reply = answer(s, line)
+        if !reply.is_empty() {
+          link.write("${reply}\r\n".bytes()).ignore_err("the client closed")
+        }
+        if line == "QUIT" {
+          open = false
+        }
+      }
+    }
+  }
+  link.close()
+  got
+}
+
+test "check does greeting, EHLO, AUTH and QUIT and sends no MAIL" {
+  let pw: Secret[Str] = Secret.new("pw")
+  let (r, lines) = check_with(os.net, Script{exts: ["AUTH PLAIN"]}, auth: Auth.Plain(user: "u", password: pw))
+  r.or_fault("check")
+  expect(lines) == ["EHLO localhost", "AUTH PLAIN ${base64.encode(b"\x00u\x00pw")}", "QUIT"]
+}
+
+test "check with a refused AUTH is the server's reply, after * and QUIT" {
+  let pw: Secret[Str] = Secret.new("pw")
+  let (r, lines) = check_with(os.net, Script{exts: ["AUTH PLAIN"], auth: "535 5.7.8 bad credentials"}, auth: Auth.Plain(user: "u", password: pw))
+  match r {
+    Ok(_) => fault("check passed with a refused AUTH")
+    Err(e) => {
+      expect(e.code) == 535
+      expect(e.msg) == "5.7.8 bad credentials"
+    }
+  }
+  expect(lines) == ["EHLO localhost", "AUTH PLAIN ${base64.encode(b"\x00u\x00pw")}", "*", "QUIT"]
+}
+
+test "check with no AUTH sends QUIT after EHLO" {
+  let (r, lines) = check_with(os.net, Script{exts: ["8BITMIME"]})
+  r.or_fault("check")
+  expect(lines) == ["EHLO localhost", "QUIT"]
+}
+
+test "check refuses a bad hello name and plain text to a non-loopback host before dialing" {
+  match check(os.net, "192.0.2.1:25", security: Security.None) {
+    Ok(_) => fault("checked plain text to a non-loopback host")
+    Err(e) => expect(e.display()) == "smtp: plain text only to a loopback host (Security.None); use StartTls or Tls"
+  }
+  match check(os.net, "127.0.0.1:1", security: Security.None, hello: "h\rx") {
+    Ok(_) => fault("checked a hello name with CR")
+    Err(e) => expect(e.display()) == "smtp: A line must not contain CR or LF"
+  }
+}
+
+test "check over STARTTLS upgrades, runs AUTH over TLS, then QUIT" uses (net, clock, rand) {
+  let (cp, kp) = x509.self_signed(os.rand, ["127.0.0.1"], os.clock.now()).or_fault("cert")
+  let crt = tls.cert(cp, kp).or_fault("pair")
+  let pw: Secret[Str] = Secret.new("pw")
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope sc {
+    let srv = sc.spawn(fn() -> List[Str] { serve_tls(l, Script{exts: ["STARTTLS", "AUTH PLAIN"]}, crt, false) })
+    let r = check(os.net, l.addr(), auth: Auth.Plain(user: "u", password: pw), security: Security.StartTls, roots: cp)
+    r.or_fault("check")
+    let lines = srv.await
+    expect(lines) == ["EHLO localhost", "STARTTLS", "EHLO localhost", "AUTH PLAIN ${base64.encode(b"\x00u\x00pw")}", "QUIT"]
+  }
+  l.close()
+}
+
+test "check over implicit TLS runs greeting and AUTH over TLS, then QUIT" uses (net, clock, rand) {
+  let (cp, kp) = x509.self_signed(os.rand, ["127.0.0.1"], os.clock.now()).or_fault("cert")
+  let crt = tls.cert(cp, kp).or_fault("pair")
+  let pw: Secret[Str] = Secret.new("pw")
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope sc {
+    let srv = sc.spawn(fn() -> List[Str] { serve_tls(l, Script{exts: ["AUTH PLAIN"]}, crt, true) })
+    let r = check(os.net, l.addr(), auth: Auth.Plain(user: "u", password: pw), security: Security.Tls, roots: cp)
+    r.or_fault("check")
+    let lines = srv.await
+    expect(lines) == ["EHLO localhost", "AUTH PLAIN ${base64.encode(b"\x00u\x00pw")}", "QUIT"]
+  }
+  l.close()
 }
 
 test "a message goes out as EHLO, MAIL, RCPT for each address, DATA and QUIT" {

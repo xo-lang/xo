@@ -1,4 +1,18 @@
 # std/smtp changes
+## 2026-12-16: feature: check without sending a message (task #2347)
+
+- Kind: feature
+- Commit: this commit
+- Found by: Crosswalk's pty host (owner decision xw #929)
+- Go reference: net/smtp Client.Auth then Quit (the greeting, EHLO/HELO, STARTTLS and AUTH steps of SendMail, then QUIT, without Mail, Rcpt or Data)
+- Test: std/smtp_test.xo, four check tests (good and refused AUTH, no AUTH, arguments refused before dial, STARTTLS and implicit TLS servers): `xo test --std-module=smtp`
+- Shipped in: not yet released
+
+`std/smtp.check(net, addr, auth, security, roots, hello)` runs the
+handshake send runs and ends with QUIT, sending no message. run's
+greeting, EHLO/HELO, STARTTLS and AUTH steps are factored into
+`handshake`, shared with send; the pre-dial checks are `prepare`, and the
+dial and implicit TLS are `dial_client`.
 ## 2026-12-05: test: the reply bytes and a hang up, and the smtp fuzz harness retired (task #1505)
 
 - Kind: test (decision 0764 stage F)

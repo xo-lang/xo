@@ -66,3 +66,4 @@ testing.expect	the checker's builtin in a test (compiler/check call.xo); every c
 # corpus test has no browser (examples/ui-todo/client calls it).
 ui.client_main  the wasm client's entry, run by the browser runtime
 term.suspend	stops the process with SIGSTOP; cmd/xo TestStdioScreenMode drives it under a pty with a shell that continues it (task #2232)
+smtp.check	tested by std/smtp_test.xo with scripted in-process servers (xo test --std-module=smtp, not a program the sweep checks)
