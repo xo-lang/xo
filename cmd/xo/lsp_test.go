@@ -695,3 +695,90 @@ func TestLSPWorkspaceSymbol(t *testing.T) {
 		t.Errorf("query no-such-name = %v, want none", none)
 	}
 }
+
+// TestLSPImplementation: textDocument/implementation on an interface type
+// answers the types that implement it, and on an interface method the
+// methods of those types, across the workspace (the open file's package
+// and another package that imports it) (task #2316). Before, the request
+// was -32601 method not supported.
+func TestLSPImplementation(t *testing.T) {
+	t.Parallel()
+	lib := `pub interface Shape {
+  fn area(self) -> Int
+}
+
+pub struct Line {
+  n: Int
+}
+
+pub fn (l: Line) area() -> Int {
+  l.n
+}
+
+pub struct Label {
+  text: Str
+}
+`
+	main := `use example.com/lspimpl/lib
+
+struct Rect {
+  w: Int
+  h: Int
+}
+
+pub fn (r: Rect) area() -> Int {
+  r.w * r.h
+}
+
+fn main(os: Os) {
+  let s: lib.Shape = Rect{w: 2, h: 3}
+  os.stdio.println("${s.area()}")
+}
+`
+	dir := writeFiles(t, map[string]string{"xo.mod": "module example.com/lspimpl\nedition preview\n", "main.xo": main, "lib/lib.xo": lib})
+	c := startLSP(t, dir)
+	initRes, _ := c.request("initialize", map[string]any{"processId": nil, "rootUri": fileURL(dir), "capabilities": map[string]any{}}).(map[string]any)
+	caps, _ := initRes["capabilities"].(map[string]any)
+	if caps["implementationProvider"] != true {
+		t.Errorf("implementationProvider = %v, want true", caps["implementationProvider"])
+	}
+	c.notify("initialized", map[string]any{})
+	libURI := fileURL(filepath.Join(dir, "lib", "lib.xo"))
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": libURI, "languageId": "xo", "version": 1, "text": lib}})
+	lineOf := func(src, mark string) int {
+		i := strings.Index(src, mark)
+		if i < 0 {
+			t.Fatalf("no %q in the source", mark)
+		}
+		return strings.Count(src[:i], "\n")
+	}
+	got := func(after string) map[string]bool {
+		t.Helper()
+		l, ch := lspAt(t, lib, after)
+		res, _ := c.request("textDocument/implementation", lspPos(libURI, l, ch)).([]any)
+		out := map[string]bool{}
+		for _, x := range res {
+			m, _ := x.(map[string]any)
+			u, _ := m["uri"].(string)
+			start, _ := m["range"].(map[string]any)["start"].(map[string]any)
+			out[fmt.Sprintf("%s:%v", filepath.Base(u), start["line"])] = true
+		}
+		return out
+	}
+	wantType := map[string]bool{
+		fmt.Sprintf("main.xo:%d", lineOf(main, "struct Rect")):  true,
+		fmt.Sprintf("lib.xo:%d", lineOf(lib, "pub struct Line")): true,
+	}
+	gotType := got("interface Sha")
+	if len(gotType) != len(wantType) || !gotType[fmt.Sprintf("main.xo:%d", lineOf(main, "struct Rect"))] || !gotType[fmt.Sprintf("lib.xo:%d", lineOf(lib, "pub struct Line"))] {
+		t.Errorf("implementation of Shape = %v, want %v", gotType, wantType)
+	}
+	wantMethod := map[string]bool{
+		fmt.Sprintf("main.xo:%d", lineOf(main, "pub fn (r: Rect) area")): true,
+		fmt.Sprintf("lib.xo:%d", lineOf(lib, "pub fn (l: Line) area")): true,
+	}
+	gotMethod := got("fn are")
+	if len(gotMethod) != len(wantMethod) || !gotMethod[fmt.Sprintf("main.xo:%d", lineOf(main, "pub fn (r: Rect) area"))] || !gotMethod[fmt.Sprintf("lib.xo:%d", lineOf(lib, "pub fn (l: Line) area"))] {
+		t.Errorf("implementation of Shape.area = %v, want %v", gotMethod, wantMethod)
+	}
+}

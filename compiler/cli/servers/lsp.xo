@@ -1275,9 +1275,10 @@ fn initialize_result(version: Str) -> J {
     tm.push(jstr(x))
   }
   jobj(["capabilities", "serverInfo"], [
-    jobj(["codeActionProvider", "completionProvider", "definitionProvider", "documentFormattingProvider", "documentSymbolProvider", "hoverProvider", "positionEncoding", "referencesProvider", "renameProvider", "semanticTokensProvider", "signatureHelpProvider", "textDocumentSync", "typeDefinitionProvider", "workspaceSymbolProvider"], [
+    jobj(["codeActionProvider", "completionProvider", "definitionProvider", "documentFormattingProvider", "documentSymbolProvider", "hoverProvider", "implementationProvider", "positionEncoding", "referencesProvider", "renameProvider", "semanticTokensProvider", "signatureHelpProvider", "textDocumentSync", "typeDefinitionProvider", "workspaceSymbolProvider"], [
       jobj(["codeActionKinds"], [jarr([jstr("quickfix")])]),
       jobj(["triggerCharacters"], [jarr([jstr(".")])]),
+      jbool(true),
       jbool(true),
       jbool(true),
       jbool(true),
@@ -1310,7 +1311,7 @@ fn (var s: Session) request(os: Os, method: Str, params: J, has_params: Bool) ->
   if method == "shutdown" {
     return Ok(J.Null)
   }
-  let reads = method is "textDocument/hover" | "textDocument/definition" | "textDocument/typeDefinition" | "textDocument/references" | "textDocument/prepareRename" | "textDocument/rename" | "textDocument/formatting" | "textDocument/codeAction" | "textDocument/documentSymbol" | "textDocument/semanticTokens/full" | "textDocument/completion" | "textDocument/signatureHelp" | "workspace/symbol"
+  let reads = method is "textDocument/hover" | "textDocument/definition" | "textDocument/typeDefinition" | "textDocument/implementation" | "textDocument/references" | "textDocument/prepareRename" | "textDocument/rename" | "textDocument/formatting" | "textDocument/codeAction" | "textDocument/documentSymbol" | "textDocument/semanticTokens/full" | "textDocument/completion" | "textDocument/signatureHelp" | "workspace/symbol"
   if !reads {
     return Err((-32601, "method not supported: ${method}"))
   }
@@ -1335,6 +1336,7 @@ fn (var s: Session) request(os: Os, method: Str, params: J, has_params: Bool) ->
     "textDocument/hover" => s.hover(os, params).map_err(failed)
     "textDocument/definition" => s.definition(os, params).map_err(failed)
     "textDocument/typeDefinition" => s.type_definition(os, params).map_err(failed)
+    "textDocument/implementation" => s.implementation(os, params).map_err(failed)
     "textDocument/references" => s.references(os, params).map_err(failed)
     "textDocument/prepareRename" => s.prepare_rename(os, params)
     "textDocument/rename" => s.rename(os, params)
@@ -1399,7 +1401,7 @@ enum Ev {
 /// The check a request reads: "" for none, ALL, a std module's view
 /// (STD_VIEW + module), or its open directory.
 fn (s: Session) check_key(method: Str, params: J, has_params: Bool) -> Str {
-  let reads = method is "textDocument/hover" | "textDocument/definition" | "textDocument/typeDefinition" | "textDocument/references" | "textDocument/prepareRename" | "textDocument/rename" | "textDocument/codeAction" | "textDocument/semanticTokens/full" | "textDocument/completion" | "textDocument/signatureHelp" | "workspace/symbol"
+  let reads = method is "textDocument/hover" | "textDocument/definition" | "textDocument/typeDefinition" | "textDocument/implementation" | "textDocument/references" | "textDocument/prepareRename" | "textDocument/rename" | "textDocument/codeAction" | "textDocument/semanticTokens/full" | "textDocument/completion" | "textDocument/signatureHelp" | "workspace/symbol"
   if !reads || !has_params {
     return ""
   }

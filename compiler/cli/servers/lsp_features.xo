@@ -375,6 +375,92 @@ fn (var s: Session) type_definition(os: Os, params: J) -> J ! Str uses (stdio, f
   Ok(J.Null)
 }
 
+/// implementation: on an interface type, the declarations of the workspace
+/// types that implement it; on an interface method, the declarations of
+/// the implementing methods of those types (task #2316). The workspace
+/// check is wide_session when the interface is in a user file, else the
+/// open files' check.
+fn (var s: Session) implementation(os: Os, params: J) -> J ! Str uses (stdio, fs, env) {
+  let at = s.at(os, params)?
+  if at.site.is_empty() {
+    return Ok(jarr([]))
+  }
+  let tg = s.resolve(at.f, at.site[0])
+  if let Some((w0, wt)) = s.wide_session(os, tg) {
+    var w = w0
+    return Ok(jarr(w.impl_locations(os, wt)))
+  }
+  Ok(jarr(s.impl_locations(os, tg)))
+}
+
+/// The implementing type or method locations of tg in s's check: user
+/// types (not std, not native implementation modules) that c.implements
+/// the interface satisfies, and for an interface method the method of
+/// each that implements it.
+fn (var s: Session) impl_locations(os: Os, tg: LspTarget) -> List[J] uses fs {
+  if tg.oi < 0 || s.res.is_empty() {
+    return []
+  }
+  let c0 = s.res[0].c
+  let o = c0.objs[tg.oi]
+  var iface = -1
+  var mname = ""
+  var want_method = false
+  if tg.what == "type" && o.kind == check.ObjKind.Type && o.tkind == "interface" {
+    iface = tg.oi
+  } else if tg.what == "func" && o.flags.iface() && o.recv >= 0 {
+    iface = o.recv
+    mname = check.text(o.name)
+    want_method = true
+  } else {
+    return []
+  }
+  var c = c0
+  let iface_ty = c.mk_named(iface, [])
+  let zpos = parser.Pos{offset: 0, line: 0, col: 0}
+  let zspan = parser.Span{start: zpos, end: zpos}
+  var out: List[J] = []
+  for oi in 0..c.objs.len() {
+    let co = c.objs[oi]
+    if co.kind != check.ObjKind.Type || co.tkind == "interface" || co.decl_file < 0 || co.module < 0 {
+      continue
+    }
+    let mo = c.mods[co.module]
+    if mo.is_std || mo.native || mo.std_tree {
+      continue
+    }
+    if c.files[co.decl_file].generated {
+      continue
+    }
+    let ty = c.mk_named(oi, [])
+    if !c.implements(ty, iface_ty, zspan) {
+      continue
+    }
+    var target = -1
+    if want_method {
+      let (m, _) = c.find_method(ty, mname)
+      target = m
+    } else {
+      target = oi
+    }
+    if target < 0 {
+      continue
+    }
+    let tt = if want_method {
+      s.res[0].obj_target(target)
+    } else {
+      s.res[0].type_target(target)
+    }
+    if tt.def_file.is_empty() {
+      continue
+    }
+    if let Some(loc) = s.span_location(os, tt.def_file, tt.def_start, tt.def_end) {
+      out.push(loc)
+    }
+  }
+  out
+}
+
 /// refs: every identifier of the user files that names what tg names, by
 /// file key, in walk order.
 fn (var s: Session) refs(tg: LspTarget, with_std: Bool) -> List[(Int, Site)] { s.refs_in(tg, with_std) }

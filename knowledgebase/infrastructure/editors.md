@@ -123,7 +123,7 @@ runs.
 | File | Purpose |
 |---|---|
 | `lsp.xo` | JSON-RPC framing, session loop, document sync, recheck with overlay (debounced 150 ms), diagnostics, code actions, document symbols, workspace symbols (workspace/symbol over the initialize roots' declarations, task #2315), request dispatch. A failed hover, definition, or references answers error -32803 with the load error (a bad `xo.mod`, for example), also sent once as `window/logMessage`. |
-| `lsp_features.xo` | Hover, definition, references, rename, formatting, semantic tokens. References and rename of a declaration named across packages check the modules under the working directory (wide_session, as `xo refs`: only bodies that spell the name), so importers of the open package are found (task #2313). |
+| `lsp_features.xo` | Hover, definition, type definition, implementation (on an interface type its implementing types, on an interface method their implementing methods, task #2316), references, rename, formatting, semantic tokens. References and rename of a declaration named across packages check the modules under the working directory (wide_session, as `xo refs`: only bodies that spell the name), so importers of the open package are found (task #2313). |
 | `lsp_complete.xo` | Completion (trigger `.`: fields, methods, variants, statics, package members; else locals in scope, module names, imports, prelude names, keywords; ranked by the expected type) and signature help (trigger `(` and `,`), over a check of the text patched at the cursor (decision 0219). |
 | `resolve.xo` | Every identifier of a file and what it names, and the scope ranges completion reads. |
 
@@ -134,10 +134,11 @@ module) and checks initialize's capabilities, completion after `p.`,
 ranking, signature help in an open call, and hover and definition into
 std. TestLSPWorkspaceSymbol (task #2315) checks workspace/symbol's
 capability and SymbolInformation results from the workspace roots'
-declarations; TestLSPStdFilePositionQueries (task #2314) opens
-std/sse.xo from the repository root. Run one with
-`go test -run TestLSPCompletion ./cmd/xo` (`XO_CLI` to skip the
-rebuild). Last verified: 2026-12-16.
+declarations; TestLSPImplementation (task #2316) checks interface types
+and interface methods' implementations across packages;
+TestLSPStdFilePositionQueries (task #2314) opens std/sse.xo from the
+repository root. Run one with `go test -run TestLSPCompletion ./cmd/xo`
+(`XO_CLI` to skip the rebuild). Last verified: 2026-12-16.
 
 workspace/symbol answers SymbolInformation (name, kind, location,
 containerName) from a declarations-only check of the workspace roots
