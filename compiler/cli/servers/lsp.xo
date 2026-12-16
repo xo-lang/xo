@@ -943,27 +943,7 @@ fn (var s: Session) notification(os: Os, method: Str, params: J) -> Str uses fs.
     s.changed(dir_of(path))
     return "later"
   } else if method == "textDocument/didClose" {
-    let path = uri_to_path(uri_of(params))
-    s.docs.remove(path)
-    s.std_docs.remove(path)
-    let d = dir_of(path)
-    if !s.groups().contains(d) {
-      s.views.remove(d)
-      s.need.remove(d)
-    }
-    let sg = s.std_groups()
-    var gone: List[Str] = []
-    for (k, _) in s.views {
-      if k.starts_with(STD_VIEW) && !sg.contains(k) {
-        gone.push(k)
-      }
-    }
-    for k in gone {
-      s.views.remove(k)
-      s.need.remove(k)
-    }
-    // the file is read from disk again
-    s.changed(d)
+    s.close_doc(uri_to_path(uri_of(params)))
     return "now"
   } else if method == "workspace/didChangeWatchedFiles" {
     // a file on disk changed: any check may have read it
@@ -1402,6 +1382,48 @@ enum Ev {
   End(err: Str)
 }
 
+/// close_doc: forgets the open document path (didClose): its text, and
+/// the views no open document needs any more.
+fn (var s: Session) close_doc(path: Str) {
+  s.docs.remove(path)
+  s.std_docs.remove(path)
+  let d = dir_of(path)
+  if !s.groups().contains(d) {
+    s.views.remove(d)
+    s.need.remove(d)
+  }
+  let sg = s.std_groups()
+  var gone: List[Str] = []
+  for (k, _) in s.views {
+    if k.starts_with(STD_VIEW) && !sg.contains(k) {
+      gone.push(k)
+    }
+  }
+  for k in gone {
+    s.views.remove(k)
+    s.need.remove(k)
+  }
+  // the file is read from disk again
+  s.changed(d)
+}
+
+/// forget_vanished: closes every open document whose directory no longer
+/// exists. A client may delete a file's directory without didClose
+/// (Claude Code does), and every check over the open directories (ALL:
+/// references, rename, call hierarchy) then failed with `stat DIR: no
+/// such file or directory` for any file (task #2342).
+fn (var s: Session) forget_vanished(os: Os) uses fs {
+  var gone: List[Str] = []
+  for (p, _) in s.docs {
+    if !(os.fs.exists(dir_of(p)).ok() ?? true) {
+      gone.push(p)
+    }
+  }
+  for p in gone {
+    s.close_doc(p)
+  }
+}
+
 /// The check a request reads: "" for none, ALL, a std module's view
 /// (STD_VIEW + module), or its open directory.
 fn (s: Session) check_key(method: Str, params: J, has_params: Bool) -> Str {
@@ -1732,6 +1754,7 @@ pub fn run_lsp(os: Os, ex: Exec, version: Str, args: List[Str], chk: (Str, Str))
             }
             let id = m.id ?? continue
             let has_params = m.params.is_some()
+            s.forget_vanished(os)
             let key = s.check_key(method, params, has_params)
             if !key.is_empty() {
               s.waiting.push(Waiting{id: id, method: method, params: params, key: key, gen: s.need_of(key)})

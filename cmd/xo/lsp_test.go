@@ -851,6 +851,49 @@ fn main(os: Os) {
 // references reach them, task #2313); outgoingCalls lists the functions
 // it calls (task #2317, decision 917: Claude Code's LSP tool asks for
 // both, and the server answered "method not supported").
+// TestLSPVanishedDocumentDir: an open document whose directory is
+// deleted without didClose (Claude Code sends none) no longer breaks the
+// checks over the open directories: prepareCallHierarchy, references and
+// rename on another file answer. Before, each failed with `stat DIR: no
+// such file or directory` until the server restarted (task #2342).
+func TestLSPVanishedDocumentDir(t *testing.T) {
+	t.Parallel()
+	lib := "pub fn twice(x: Int) -> Int {\n  x + x\n}\n"
+	main := "use example.com/lspgone/lib\n\nfn main(os: Os) uses stdio {\n  os.stdio.println(\"${lib.twice(21)}\")\n}\n"
+	dir := writeFiles(t, map[string]string{"xo.mod": "module example.com/lspgone\n", "main.xo": main, "lib/lib.xo": lib})
+	scratch := "fn main(os: Os) uses stdio {\n  os.stdio.println(\"x\")\n}\n"
+	gone := writeFiles(t, map[string]string{"main.xo": scratch})
+	c := startLSP(t, dir)
+	c.request("initialize", map[string]any{"processId": nil, "rootUri": fileURL(dir), "capabilities": map[string]any{}})
+	c.notify("initialized", map[string]any{})
+	goneURI := fileURL(filepath.Join(gone, "main.xo"))
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": goneURI, "languageId": "xo", "version": 1, "text": scratch}})
+	libURI := fileURL(filepath.Join(dir, "lib", "lib.xo"))
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": libURI, "languageId": "xo", "version": 1, "text": lib}})
+	line, ch := lspAt(t, lib, "pub fn tw")
+	// both directories exist: the open files check
+	c.request("textDocument/hover", lspPos(libURI, line, ch))
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+	items, _ := c.request("textDocument/prepareCallHierarchy", lspPos(libURI, line, ch)).([]any)
+	if len(items) != 1 {
+		t.Fatalf("prepareCallHierarchy at twice after deleting %s: %v, want one item", gone, items)
+	}
+	res, _ := c.request("callHierarchy/incomingCalls", map[string]any{"item": items[0]}).([]any)
+	if len(res) != 1 {
+		t.Errorf("incomingCalls of twice: %v, want main", res)
+	}
+	refs, _ := c.request("textDocument/references", map[string]any{
+		"textDocument": map[string]any{"uri": libURI},
+		"position":     map[string]any{"line": line, "character": ch},
+		"context":      map[string]any{"includeDeclaration": true},
+	}).([]any)
+	if len(refs) != 2 {
+		t.Errorf("references of twice: %v, want the declaration and main's call", refs)
+	}
+}
+
 func TestLSPCallHierarchy(t *testing.T) {
 	t.Parallel()
 	lib := "pub fn twice(x: Int) -> Int {\n  add(x, x)\n}\n\nfn add(a: Int, b: Int) -> Int {\n  a + b\n}\n\npub fn four() -> Int {\n  twice(2) + twice(0)\n}\n"
