@@ -5,6 +5,7 @@ Edition: preview (the only edition before 1.0)
 Companion: `spec/std.md` (prelude methods and standard library surface)
 Changes: `spec/changes.md` (what each draft changed)
 Toolchain: `spec/toolchain.md` (sections 10 to 12: the xo command, diagnostics, debugging, targets)
+Versions: Appendix B (the language changes of each draft)
 
 Xo is a small, statically typed, garbage collected language for backends and
 web services. It keeps what makes Go productive (few keywords, one obvious way,
@@ -3700,3 +3701,179 @@ test "missing user is 404" {
   expect(resp.status) == 404
 }
 ```
+
+## Appendix B: Language versions
+
+This appendix lists, for each draft of this specification, the changes to
+the language itself: syntax, types, effects, modules, concurrency, faults,
+contracts and editions. Changes to the toolchain, the standard library and
+the runtime are in `spec/changes.md`. A draft not listed changed no
+language rule. A language change updates the section it changes and adds
+its line here.
+
+**0.60**
+
+- `Float16` and `BFloat16` have arithmetic (`+`, `-`, `*`, `/`, `%`,
+  compound assignment, unary `-`), each rounded once, and typed float
+  literals (2.1).
+- `uses caller` marks a function that receives its call site, which
+  `CallSite.caller()` reads; a marked wrapper passes the outer site on
+  (6.6).
+- `@shape` checks the static and symbolic shapes of `std/ndarray` values
+  (4.6).
+- GPU kernel signature checking covers GLSL (`.comp`) and SPIR-V (`.spv`)
+  compute shaders as well as Metal (4.6).
+
+**0.57**
+
+- `use c` gives each struct a header defines `TAG_size()` and a getter and
+  setter per number, Bool or char array field over a `Bytes` buffer (4.5).
+- `use c` lines take `in "F"... N...` clauses, binding a pointer parameter
+  C only reads as if it were const, and `nullable "F"... N...` clauses,
+  making such pointers optional (4.5).
+
+**0.56**
+
+- `Float16` and `BFloat16`, 16 bit float storage types with explicit
+  conversions to and from `Float32` and `Float` (2.1).
+- `View[T]`, `NumBuf[T]` and the `Packed` bound (2.1); a `(const T *, n)`
+  pair in `use c` binds as a `View[T]`, and a returned non-const byte
+  pointer and length as `MutBytes` (4.5).
+- Every target is little endian; packed `Float32` memory keeps every value
+  exactly except a signaling NaN, which comes back quiet (2.1).
+- Outside its package, a `match` on an open enum without a `_` or binding
+  arm is an error (2.3).
+- An interface with a generic method is a generic bound only (2.4).
+- `derive Proto` takes `name=NAME` (2.9).
+- `use go` is removed (4.4).
+- GPU kernel calls are checked against the embedded kernel source through
+  `@kernel_*` doc comment markers (4.6).
+- Property tests replay their corpus in `testdata/fuzz/NAME/` (9.2).
+
+**0.53**
+
+- `derive Cbor(tag: N, tag_rule: ...)` writes a type as a CBOR tag; a
+  derive argument may be an unsigned integer literal (2.9).
+
+**0.52**
+
+- `pub open enum` (2.3, 3.5, 15); a new variant of an open enum is not a
+  breaking change (13).
+- `derive Asn1` (2.9).
+
+**0.46**
+
+- An interface value's covariant effect argument widens: `Cred[fs.read]`
+  is usable as `Cred[(fs.read, proc)]` (6.2).
+- An `Os` literal may leave out `fs`, `net`, `env`, `proc` and `stdio`
+  (6.3).
+
+**0.44**
+
+- `derive Json(match: fold)` matches keys as Go's encoding/json does
+  (2.2).
+
+**0.43**
+
+- Destructuring assignment to existing places: tuples
+  `(a, b) = (b, a)`, struct targets `P{x, y} = p` and list targets by the
+  rules of `let` (5.2).
+
+**0.10 to 0.39**
+
+- Raw multi-line strings `r"""..."""` (1.6).
+- Debug interpolation `${x:?}` and format specs such as `${x:>8.2f}`
+  (1.6).
+- Embedded files: `const X: Str = embed("path")`, also `Bytes` and
+  `embed.Dir` (3.1).
+- Dropping the value of a call that only computes it is an error (2.6).
+- `for b in bytes` (3.5) and `while let` (3.5).
+- Loop bounds: `for x in xs bound N` and `while cond bound N` (3.5).
+- `uses realtime` functions (6.5).
+- Logging is the effect `log` (6.1); capabilities narrow with `only`
+  (6.3).
+- A required module's `use c` lines count only when the consuming module
+  vouches for that version (4.2); xo.lock records each dependency's
+  effects and a widening fails until accepted (4.3).
+- `edition preview` is the only edition before 1.0 (4.2, 13).
+- An assignment computes its value before it reads the binding it stores
+  into, and a by value receiver is read after the call's arguments (5.2).
+- A move on a path that ends does not reach the code after it (5.3).
+- A fault inside `Mutex.with` poisons the mutex (5.4).
+- Builds neither declare nor check `test` blocks (9.2).
+
+**0.9**
+
+- One variable passed to two `var` parameters of a call is an error
+  (5.2).
+- A value holding a handle or a function value is not comparable (2.9).
+- `use c` calls C (4.5).
+
+**0.8**
+
+- Modules: `require` with minimal version selection, xo.lock, workspaces,
+  effect ceilings on requirements, `deny` import rules, `/vN` major
+  versions and modules in subdirectories (4.1 to 4.3).
+- Newtypes: `e.0` reads and assigns the underlying value, and `Email(p)`
+  matches it (2.8).
+- A closure whose body never completes has result type `Never` when
+  nothing else determines it (3.3).
+- `xo build --release` compiles out `requires(debug)` and
+  `ensures(debug)` (8).
+
+**0.7**
+
+- `Mutex.with_read` (5.4); a closure parameter declared `var` where the
+  expected type takes it by value is an error.
+- `BytesBuilder` (5.3).
+- A rune literal where an integer type is expected is its code point
+  (1.6); `Int(r)`, `Rune(n)` and `Rune.try(n)` convert (2.1).
+- `XO0305` is not reported for a `_` arm that hides at least 8 variants
+  and more than half of the enum (3.5).
+- `clock.sleep_or_cancel(d)` returns `ClockErr.Canceled`; reading
+  standard input is a cancellation point (7.2, 7.5).
+
+**0.6**
+
+- Reading a `Map` by index is an error; `m[k] = v` stays (3.6).
+- Warning on a `_` arm that hides variants of an enum of the same module
+  (3.5), and on a value from one `Mutex.with` used in a later `with` on
+  the same mutex (5.4).
+- `for x in ch` over channels (3.5, 7.3).
+- Two phase shutdown: a stop request, then cancellation after a grace
+  period (7.5).
+
+**0.5**
+
+- `is` combines with `&&` and `||` (3.5, 15).
+- Each arm of a tail `if` or `match` is in return position (2.6).
+- A mutated copy of a collection element must be stored again; reading
+  it afterwards does not count (5.2).
+
+**0.4**
+
+- Task groups can be stored in structs; `os.tasks` for program lifetime
+  work (7.1).
+- Discarding a `Result` with `let _ =` is an error (2.6).
+- Effect arguments of generic types may be omitted (6.2).
+- `x is Pattern` (3.5); all compound assignments, tuple fields `t.0`,
+  local `const`, and doc comments on fields and variants.
+
+**0.3**
+
+- String interpolation is `${expr}`; raw strings `r#"..."#` may contain
+  quotes (1.6).
+- `defer` blocks are shielded from cancellation (3.5, 7.2).
+- `?` works on `Option` in a function returning an optional (2.6).
+- A line starting with `.` continues the previous line (1.3).
+- There are three implicit conversions (2.10).
+
+**0.2**
+
+- `return Err(e)` and tail `Err(e)`; the `Never` type (2.1, 2.6).
+- `Ok`, `Err`, `Some` and `None`; `result` and `old` are contextual in
+  `ensures` only (1.4, 2.5, 2.6).
+- Full pattern syntax (3.5).
+- Effect variables and effect subsumption (6.2).
+- Cancellation is a `Canceled` error from fallible blocking calls (7.2).
+- Test blocks get an implicit `os: TestOs` (9.2).
