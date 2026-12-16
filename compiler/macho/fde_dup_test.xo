@@ -118,3 +118,56 @@ test "two FDEs with different rules at an address no code is at: dead functions'
   expect(l.err) == ""
   expect(m.get(0x2040)) == Some(60)
 }
+
+/// The pc begins of a linked arm64 executable's FDEs.
+fn fd_exe_fde_pcs(exe: Bytes) -> List[Int] {
+  let (eh, eh_off, eh_size) = exe_sect(exe, "__TEXT", "__eh_frame")
+  var out: List[Int] = []
+  if eh < 0 {
+    return out
+  }
+  let b = exe[eh_off..eh_off + eh_size]
+  var encs: Map[Int, Int] = {}
+  var off = 0
+  while off + 8 <= b.len() {
+    let len = rd32(b, off)
+    if len == 0 || len == 0xffffffff {
+      break
+    }
+    let id = rd32(b, off + 4)
+    if id == 0 {
+      encs.put(off, cie_fde_encoding(b, off + 8))
+    } else {
+      let field = off + 8
+      let enc = encs.get(off + 4 - id) ?? 0x10
+      out.push(if enc == 0x1b { eh + field + sext32(rd32(b, field)) } else { eh + field + rd64(b, field) })
+    }
+    off += 4 + len
+  }
+  out
+}
+
+test "dead code removal drops the FDE of a dead function that points into its atom, not at its symbol (task #2373)" {
+  // _inner has no symbol of its own (a temp label), so its FDE's pc begin
+  // is _dead's symbol plus 4; nothing reaches _dead, so its atom goes and
+  // _inner's FDE with it. It stayed, its pc the bare offset 4 (std's facts
+  // build at 1d9fea4956: two of them on one offset failed the link)
+  let src = "\t.subsections_via_symbols\n\t.text\n\t.globl _main\n\t.p2align 2\n_main:\n\t.cfi_startproc\n\tstp x29, x30, [sp, #-16]!\n\t.cfi_def_cfa_offset 16\n\tmov x0, #0\n\tldp x29, x30, [sp], #16\n\tret\n\t.cfi_endproc\n\t.globl _dead\n\t.p2align 2\n_dead:\n\t.cfi_startproc\n\tret\n\t.cfi_endproc\nLinner:\n\t.cfi_startproc\n\tstp x29, x30, [sp, #-16]!\n\t.cfi_def_cfa_offset 16\n\tldp x29, x30, [sp], #16\n\tret\n\t.cfi_endproc\n"
+  let ob = match assemble(src.bytes()) {
+    Ok(x) => x
+    Err(e) => fault(e)
+  }
+  let exe = match link([LinkInput{path: "d.o", data: ob}], LinkOpts{name: "d", embed_dwarf: false}) {
+    Ok(x) => x
+    Err(e) => fault(e)
+  }
+  let (text, _, text_size) = exe_sect(exe, "__TEXT", "__text")
+  let pcs = fd_exe_fde_pcs(exe)
+  // _main's FDE alone (a DWARF mode frame, as _inner's; _dead's is
+  // frameless, a compact entry)
+  expect(pcs.len()) == 1
+  for pc in pcs {
+    expect(pc >= text && pc < text + text_size) == true
+  }
+  expect(exe.find("_dead".bytes()) == None) == true
+}

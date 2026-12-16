@@ -390,11 +390,12 @@ fn (var l: Linker) dead_strip() {
 /// Object o's __eh_frame without the FDEs of dead functions (decision
 /// 0388: a store link's std kept about 3300 of them, pointing at 0, and
 /// __eh_frame was 4 times a whole program's). An FDE whose pc begin names
-/// a function's own symbol (no offset into it) goes with that function's
-/// atom; the records after it move back, so each moved field's addend
-/// (an offset from the section's start, cfi.xo: the SUBTRACTOR's ltmp)
-/// and each FDE's CIE pointer are written again. Left whole when a symbol
-/// other than the start's is in it (the assembler makes none).
+/// a symbol (at its start, or an offset into its atom: task #2373) goes
+/// with that symbol's atom; the records after it move back, so each
+/// moved field's addend (an offset from the section's start, cfi.xo: the
+/// SUBTRACTOR's ltmp) and each FDE's CIE pointer are written again. Left
+/// whole when a symbol other than the start's is in it (the assembler
+/// makes none).
 fn (l: Linker) eh_live(o: Int, s: ISect, live: List[List[Bool]]) -> ISect {
   let d = s.data
   var recs: List[Int] = []
@@ -440,10 +441,14 @@ fn (l: Linker) eh_live(o: Int, s: ISect, live: List[List[Bool]]) -> ISect {
     var k = true
     if rec + 16 <= d.len() && rd32(d, rec + 4) != 0 {
       if let Some(r) = fn_rel.get(rec + 8) {
-        if sub_at.contains(rec + 8) && rd64(d, rec + 8) + rec + 8 == 0 {
-          // the function's own atom in this object (an FDE describes
-          // this object's code; the name may resolve to another
-          // object's copy of a weak definition)
+        if sub_at.contains(rec + 8) {
+          // the atom of the symbol the pc begin names, at any offset: a
+          // function with no symbol of its own (a temp label) is that
+          // symbol plus an offset, and when the atom is dead the pc
+          // resolves to the offset alone (sym_addr is 0), an address no
+          // code is at (task #2373). The function's own atom in this
+          // object (an FDE describes this object's code; the name may
+          // resolve to another object's copy of a weak definition)
           let y = l.objs[o].syms[r.sym()]
           let (t, j) = if (y.typ & N_TYPE) == 0x0e && y.sect >= 1 { (o, y.sect - 1) } else { l.reloc_sect(o, s, r) }
           k = t < 0 || j < 0 || live[t][j]

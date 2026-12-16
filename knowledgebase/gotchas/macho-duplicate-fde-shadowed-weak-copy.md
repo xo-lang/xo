@@ -40,3 +40,15 @@ atom is dead its pc is the offset alone, an address no code is at. A std
 edit moved two such FDEs, with different rules, onto one offset. Fix:
 `fde_offsets` skips the check when no code is at the address (no unwind
 can use either FDE).
+
+## Root cause fixed (2026-12-16, task #2373)
+
+`eh_live` (compiler/macho/strip.xo) now decides an FDE by the liveness of
+the atom of the symbol its pc begin names, at any offset, as the ELF
+linker's `eh_live` (elfstrip.xo) already did: the pc resolves through that
+symbol (`sym_addr`, 0 for a stripped atom), so a dead atom's FDE never
+names code. Test: "dead code removal drops the FDE of a dead function that
+points into its atom" in compiler/macho/fde_dup_test.xo (two FDEs in the
+output before, one after). The `own < 0` skip in `fde_offsets` stays for
+x86_64 objects, whose `__eh_frame` is never rewritten (dead functions'
+FDEs point to 0); two differing FDEs of live code still fail the link.

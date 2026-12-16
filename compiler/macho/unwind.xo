@@ -103,10 +103,11 @@ fn (var l: Linker) fde_offsets() -> Map[Int, Int] {
             let fo = l.chunk_owner(l.s_eh, first)
             let no = l.chunk_owner(l.s_eh, off)
             if own < 0 {
-              // no code at pc: dead functions' FDEs whose pc begin
-              // pointed into their atom, not at its symbol (strip.xo
-              // eh_live keeps those), the offset alone; no unwind uses
-              // either (task #2302)
+              // no code at pc: dead functions' FDEs, which no unwind
+              // uses (task #2302). arm64's go in strip.xo eh_live (since
+              // task #2373 also those whose pc begin points into their
+              // atom); an x86_64 object's __eh_frame stays whole, its
+              // dead functions' FDEs at 0. Live code stays strict.
             } else if no == own && fo != own {
               out.put(pc, off)
             } else if fo != own {
