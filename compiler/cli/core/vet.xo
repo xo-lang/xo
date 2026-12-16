@@ -8,7 +8,7 @@ use github.com/xo-lang/xo/compiler/lexer
 use github.com/xo-lang/xo/compiler/parser
 
 fn run_vet(os: Os, ctx: Ctx, args: List[Str], extra: List[Diag]) -> Int {
-  var fl = new_flags("vet")
+  var fl = new_flags_anywhere("vet")
   fl.bool_flag("json", "print the findings as JSON")
   // the driver computes these notes and passes them in (extra)
   fl.bool_flag("cost", "also note costs the compiled program has in loops that its source does not show (decision 0327)")

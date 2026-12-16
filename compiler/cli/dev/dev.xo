@@ -75,6 +75,12 @@ pub fn run(os: Os, h: Host, args: List[Str]) -> Int uses (clock, env, fs.read, f
     "size" => size_cmd(os, h, args[1..])
     "repeat" => repeat_cmd(os, h, args[1..])
     "spills" => spills_cmd(os, args[1..])
+    // dev's own help (task #2299: `xo dev -h` was an unknown command
+    // "-h" while `xo dev X -h` printed X's), on standard output, exit 0
+    "-h" | "-help" | "--help" | "help" => {
+      os.stdio.println(usage())
+      0
+    }
     _ => {
       os.stdio.eprintln("xo dev: unknown command ${args[0].quote()}\n${usage()}")
       2

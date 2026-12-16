@@ -2,8 +2,9 @@
 // build`, `xo run`, and `xo test` (cmd/xo build.go) with Go's flag
 // package rules, so the same command lines work with both drivers:
 // `-name` or `--name`, `--name=value` or `--name value` for a flag with
-// a value, `--name` or `--name=false` for a boolean; parsing stops at the
-// first argument that is not a flag or after `--`. xo1's own flags
+// a value, `--name` or `--name=false` for a boolean; flags may follow the
+// directories (task #2299), except in `xo run`, whose parsing stops at
+// its directory; `--` ends the flags. xo1's own flags
 // (--std, --wd, --cc, --asm, --phase-times, --target) are
 // parsed the same way.
 
@@ -568,6 +569,11 @@ fn parse_args(os: Os, args: List[Str]) -> Opts {
   o.std = check.std_dir(os.env, os.fs)
   let vals = value_flags()
   let bools = bool_flags()
+  // the directories and files, which may come before, between or after
+  // the flags (task #2299: `xo build . -o X` read -o and X as
+  // directories); `xo run`'s end at its directory, whose arguments after
+  // it are the program's, and a lone -- ends the flags of every command
+  var rest: List[Str] = []
   var i = 1
   while i < args.len() {
     let a = args[i]
@@ -576,7 +582,12 @@ fn parse_args(os: Os, args: List[Str]) -> Opts {
       break
     }
     if !a.starts_with("-") || a == "-" {
-      break
+      if o.cmd == "run" {
+        break
+      }
+      rest.push(a)
+      i += 1
+      continue
     }
     var name = a.trim_prefix("-")
     name = name.trim_prefix("-")
@@ -627,7 +638,6 @@ fn parse_args(os: Os, args: List[Str]) -> Opts {
     }
     i += 1
   }
-  var rest: List[Str] = []
   while i < args.len() {
     rest.push(args[i])
     i += 1

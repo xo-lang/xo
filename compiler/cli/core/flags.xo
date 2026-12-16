@@ -2,7 +2,8 @@
 // ContinueOnError and its output on standard error), so the commands take
 // the same flags and print the same errors as cmd/xo: `-name` or
 // `--name`, `=value` or the next argument for a non boolean flag, parsing
-// stops at the first argument that is not a flag or after `--`.
+// stops at the first argument that is not a flag or after `--` (a set
+// from new_flags_anywhere reads flags after its arguments too, #2299).
 
 use github.com/xo-lang/xo/compiler/cli/core/format
 use github.com/xo-lang/xo/compiler/cli/cmdhelp
@@ -30,10 +31,20 @@ pub struct Flags {
   vals: Map[Str, Str] = {}
   /// The arguments after the flags.
   pub args: List[Str] = []
+  /// Flags may follow the arguments (`xo check . --json`, task #2299),
+  /// as xo query and the agent lookups take them; `--` still ends the
+  /// flags. Off for commands whose later arguments are another
+  /// program's.
+  pub interspersed: Bool = false
 }
 
 pub fn new_flags(name: Str) -> Flags {
   Flags{name: name}
+}
+
+/// A set whose flags may come before, between or after its arguments.
+pub fn new_flags_anywhere(name: Str) -> Flags {
+  Flags{name: name, interspersed: true}
 }
 
 pub fn (var f: Flags) bool_flag(name: Str, usage: Str) {
@@ -92,11 +103,17 @@ fn (f: Flags) find(name: Str) -> FlagDef? {
 /// and the usage to standard error, as Go does, and returns false: the
 /// command then exits 2.
 pub fn (var f: Flags) parse(os: Os, args: List[Str]) -> Bool uses stdio {
+  var rest: List[Str] = []
   var i = 0
   while i < args.len() {
     let s = args[i]
     if s.len() < 2 || !s.starts_with("-") {
-      break
+      if !f.interspersed {
+        break
+      }
+      rest.push(s)
+      i += 1
+      continue
     }
     var minuses = 1
     if s.starts_with("--") {
@@ -168,7 +185,6 @@ pub fn (var f: Flags) parse(os: Os, args: List[Str]) -> Bool uses stdio {
       }
     }
   }
-  var rest: List[Str] = []
   while i < args.len() {
     rest.push(args[i])
     i += 1

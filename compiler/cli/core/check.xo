@@ -9,7 +9,7 @@ use github.com/xo-lang/xo/compiler/ssa
 // parse
 
 fn run_parse(os: Os, ctx: Ctx, args: List[Str]) -> Int {
-  var fl = new_flags("parse")
+  var fl = new_flags_anywhere("parse")
   fl.bool_flag("json", "print diagnostics (and the AST with --ast) as JSON")
   fl.bool_flag("ast", "dump the syntax tree as JSON")
   fl.bool_flag("sig", "allow function declarations without bodies")
@@ -617,7 +617,7 @@ fn store_check_entries(os: Os, c: check.Checker) uses fs, rand {
 }
 
 fn run_check(os: Os, ctx: Ctx, args: List[Str], support_fn: fn(check.Checker) -> List[Diag] uses (clock, env, fs, proc, rand, stdio)) -> Int {
-  var fl = new_flags("check")
+  var fl = new_flags_anywhere("check")
   fl.bool_flag("json", "print diagnostics as JSON")
   fl.str_flag("backend", "", "the build backend whose rules to check by (default the native backends', as xo build builds)")
   fl.opt_bool_flag("support", "the native backends' support check (XO1201: what they cannot build yet), which lowers every function of the checked modules: on by default, except for a walk (DIR/...), about 10 times the plain check there; --support turns it on for every walked module, --support=false skips it (decision 0523)")
