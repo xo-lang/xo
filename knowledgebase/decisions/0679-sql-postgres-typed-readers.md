@@ -1,6 +1,6 @@
 # 0679: Typed readers for Postgres types in std/sql (task #113)
 
-Status: Superseded by 0830 in its array representation (2026-12-16, owner decision #934: flat elements with dimensions and lower bounds); the other typed readers remain Accepted. Was: Accepted (lead for the owner, 2026-11-16; proposed by Xo Lang 3, 2026-11-16). The item list is #110's
+Status: Superseded by 0831 in its array representation (2026-12-16, owner decision #934: flat elements with dimensions and lower bounds); the other typed readers remain Accepted. Was: Accepted (lead for the owner, 2026-11-16; proposed by Xo Lang 3, 2026-11-16). The item list is #110's
 backlog, which the owner approved as task #113 (2026-11-16: "port sql's
 real Postgres types first"); this records the API shapes.
 

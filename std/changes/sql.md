@@ -20,7 +20,7 @@
 - Test: std/native/llrt/pg_test.xo "connection strings: min_protocol_version and max_protocol_version as pgconn parses them", "protocol version negotiation: 3.2 is requested, accepted, and refused below min_protocol_version" (before: max_protocol_version negotiated 3.0 only)
 - Shipped in: not yet released
 
-## 2026-12-16: feature: multi-dimensional Postgres arrays and explicit bounds keep their dimensions (task #2356, decision #934, ADR 0830)
+## 2026-12-16: feature: multi-dimensional Postgres arrays and explicit bounds keep their dimensions (task #2356, decision #934, ADR 0831)
 
 - Kind: feature (breaking for SqlValue.Array patterns and constructors)
 - Commit: this commit

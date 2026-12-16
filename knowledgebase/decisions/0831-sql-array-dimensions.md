@@ -1,4 +1,4 @@
-# 0830: Postgres arrays keep their dimensions and lower bounds (std/sql)
+# 0831: Postgres arrays keep their dimensions and lower bounds (std/sql)
 
 Status: Accepted 2026-12-16 (owner, xw decision #934; ds-1, task #2356).
 Supersedes 0679 in its array representation (0679's other typed
