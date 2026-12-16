@@ -576,20 +576,217 @@ test "is_normalized matches x/text's TestIsNormalString" {
   }
 }
 
-// The 8 x/text unicode/norm parity tests with no row, one reason each
-// (task #1773). std/norm's exported API is Form, normalize, is_normalized
-// and unicode_version (xo symbols --dir=std in the split note): there is
-// no iterator, boundary, Form properties or streaming transform API.
+// The 5 x/text unicode/norm parity tests with no row, one reason each
+// (task #1773; NextBoundary, Span and Properties now have tests in the
+// 2026-12-16 property/boundary/span block, task #2359). There is no
+// iterator or streaming transform API.
 //   // go: TestAppendString  appends a normalization to a byte slice
 //   (norm.AppendString); normalize returns a new Str, and Xo strings
 //   concatenate with +
 //   // go: TestIterNext  the Iter type's Next and boundary positions; no
 //   iterator API
 //   // go: TestIterSegmentation  Iter.Segment/First/Last; no iterator API
-//   // go: TestNextBoundary  NextBoundary's byte offsets; no boundary API
-//   // go: TestSpan  Span's first and last segment indexes; no segment API
-//   // go: TestProperties  Form's BoundaryBefore/BoundaryAfter/Info
-//   properties; std exposes normalize and is_normalized only
 //   // go: TestTransform  a transform.Transformer over a reader; no
 //   streaming or reader API
 //   // go: TestTransformNorm  the same through transform.String; none
+
+// Form properties, boundaries and span (task #2359): x/text's
+// TestProperties, TestFirstBoundary, TestNextBoundary, TestLastBoundary
+// and TestSpan vectors, credit golang.org/x/text/unicode/norm.
+
+fn gv(n: Int) -> Str {
+  var b = StrBuilder.new()
+  for _ in 0..n {
+    b.write("\u{300}")
+  }
+  b.freeze()
+}
+
+test "properties of runes: class, decomposition, boundaries and size (x/text TestProperties)" {
+  let p1 = Form.Nfc.properties("\u{e9}".bytes())
+  expect((p1.size(), p1.ccc(), p1.lead_ccc(), p1.trail_ccc(), p1.boundary_before(), p1.boundary_after(), p1.decomposition())) ==
+    (2, 0, 0, 230, true, false, "e\u{301}".bytes())
+  let p2 = Form.Nfkc.properties("\u{fb01}".bytes())
+  expect((p2.size(), p2.ccc(), p2.lead_ccc(), p2.trail_ccc(), p2.boundary_before(), p2.boundary_after(), p2.decomposition())) ==
+    (3, 0, 0, 0, true, false, b"fi")
+  let p3 = Form.Nfc.properties("\u{fb01}".bytes())
+  expect((p3.boundary_before(), p3.boundary_after(), p3.decomposition())) == (true, true, b"")
+  let p4 = Form.Nfkc.properties("ﾞ".bytes())
+  expect((p4.ccc(), p4.lead_ccc(), p4.trail_ccc(), p4.boundary_before(), p4.boundary_after(), p4.decomposition())) ==
+    (0, 8, 8, false, false, "\u{3099}".bytes())
+  let p5 = Form.Nfc.properties("\u{301}".bytes())
+  expect((p5.size(), p5.ccc(), p5.lead_ccc(), p5.trail_ccc(), p5.boundary_before(), p5.boundary_after(), p5.decomposition())) ==
+    (2, 230, 230, 230, false, false, b"")
+  let p6 = Form.Nfc.properties("\u{ac00}".bytes())
+  expect((p6.size(), p6.boundary_before(), p6.boundary_after(), p6.decomposition())) == (3, true, false, b"")
+  let p7 = Form.Nfkc.properties("\u{fdfa}".bytes())
+  expect(p7.decomposition()) == "\u{635}\u{644}\u{649} \u{627}\u{644}\u{644}\u{647} \u{639}\u{644}\u{64a}\u{647} \u{648}\u{633}\u{644}\u{645}".bytes()
+  let pi = Form.Nfc.properties(b"\xff")
+  expect((pi.size(), pi.boundary_before(), pi.boundary_after(), pi.decomposition())) == (1, true, true, b"")
+  let pe = Form.Nfc.properties(b"")
+  expect((pe.size(), pe.boundary_before(), pe.boundary_after())) == (1, true, true)
+  // PropertiesString is the same as Properties
+  expect(Form.Nfkc.properties_string("\u{fb01}").decomposition()) == b"fi"
+}
+
+test "first_boundary as x/text's TestFirstBoundary (NFC)" {
+  let cases: List[(Str, Int)] = [
+    ("", -1),
+    ("\u{300}", -1),
+    ("a", 0),
+    ("\u{300}a", 2),
+    ("\u{1103}\u{1161}", 0),
+    ("\u{110b}\u{1173}\u{11b7}", 0),
+    ("\u{1161}\u{110b}\u{1173}\u{11b7}", 3),
+    ("\u{1173}\u{11b7}\u{1103}\u{1161}", 6),
+    (gv(29), -1),
+    (gv(30), 60),
+    (gv(31), 60),
+  ]
+  for (s, want) in cases {
+    expect((s, Form.Nfc.first_boundary(s.bytes()), Form.Nfc.first_boundary_in_string(s))) == (s, want, want)
+  }
+  expect(Form.Nfc.first_boundary(b"\x80\x80")) == -1
+  expect(Form.Nfc.first_boundary(b"\xff")) == 0
+  expect(Form.Nfc.first_boundary("\u{300}".bytes() + b"\xff")) == 2
+  expect(Form.Nfc.first_boundary("\u{300}".bytes() + b"\xc0\x80\x80")) == 2
+}
+
+test "next_boundary as x/text's TestNextBoundary (NFC)" {
+  let cases: List[(Bytes, Bool, Int)] = [
+    (b"", true, 0),
+    (b"", false, -1),
+    ("\u{300}".bytes(), true, 2),
+    ("\u{300}".bytes(), false, -1),
+    (b"\x80\x80", true, 1),
+    (b"\x80\x80", false, 1),
+    (b"\xff", false, 1),
+    ("\u{300}".bytes() + b"\xff", false, 2),
+    ("\u{300}".bytes() + b"\xc0\x80\x80", false, 2),
+    (b"\xc2\x80\x80", false, 2),
+    (b"\xc2", false, -1),
+    (b"\xc2", true, 1),
+    ("a\u{300}".bytes() + b"\xc2", false, -1),
+    ("a\u{300}".bytes() + b"\xc2", true, 3),
+    (b"a", true, 1),
+    (b"a", false, -1),
+    (b"aa", false, 1),
+    ("\u{300}a".bytes(), false, 2),
+    ("\u{1103}\u{1161}".bytes(), true, 6),
+    ("\u{1103}\u{1161}".bytes(), false, -1),
+    ("\u{110b}\u{1173}\u{11b7}".bytes(), false, -1),
+    ("\u{110b}\u{1173}\u{11b7}\u{110b}\u{1173}\u{11b7}".bytes(), false, 9),
+    ("\u{1161}\u{110b}\u{1173}\u{11b7}".bytes(), false, 3),
+    ("\u{1173}\u{11b7}\u{1103}\u{1161}".bytes(), false, 6),
+    (gv(29).bytes(), false, -1),
+    (gv(30).bytes(), false, 60),
+    (gv(31).bytes(), false, 60),
+  ]
+  for (b, at_eof, want) in cases {
+    expect((Form.Nfc.next_boundary(b, at_eof), want)) == (want, want)
+  }
+  expect(Form.Nfc.next_boundary_in_string("\u{1173}\u{11b7}\u{1103}\u{1161}", false)) == 6
+  expect(Form.Nfc.next_boundary_in_string("\u{1161}\u{110b}\u{1173}\u{11b7}", false)) == 3
+}
+
+test "last_boundary as x/text's TestLastBoundary (NFC)" {
+  let cases: List[(Bytes, Int)] = [
+    (b"Hello!", 6),
+    ("\u{632}".bytes(), 2),
+    (b"a", 0),
+    (b"\xff", 1),
+    (b"aa\xff", 3),
+    ("a".bytes() + b"\xff" + "\u{300}".bytes(), 1),
+    (b"\xc0\x80\x80", 3),
+    (b"\xc0\x80\x80" + "\u{300}".bytes(), 3),
+    (b"\xcc", -1),
+    (b"\xe0\x80", -1),
+    (b"\xf0\x80\x80", -1),
+    (b"a\xcc", 0),
+    (b"\x80\xcc", 1),
+    (b"\xcc\xcc", 1),
+    ("a\u{300}\u{301}".bytes(), 0),
+    ("aaaa\u{300}\u{301}".bytes(), 3),
+    ("\u{300}a\u{300}\u{301}".bytes(), 2),
+    ("\u{c2}".bytes(), 0),
+    ("a\u{c2}".bytes(), 1),
+    ("\u{226}".bytes(), 0),
+    (b"", -1),
+    ("\u{300}\u{301}".bytes(), -1),
+    ("\u{300}".bytes(), -1),
+    (b"\x80\x80", -1),
+    (b"\x80\x80" + "\u{301}".bytes(), -1),
+    ("\u{b2e4}\u{c74c}".bytes(), 3),
+    ("\u{b2e4}".bytes(), 0),
+    ("\u{1103}\u{1161}\u{110b}\u{1173}\u{11b7}".bytes(), 6),
+    ("\u{110b}\u{1173}\u{11b7}\u{1103}\u{1161}".bytes(), 9),
+    (gv(29).bytes(), -1),
+    (gv(30).bytes(), -1),
+    (gv(31).bytes(), 2),
+    (gv(32).bytes(), 4),
+    ("a".bytes() + gv(29).bytes(), 0),
+    ("a".bytes() + gv(30).bytes(), 0),
+    ("a".bytes() + gv(31).bytes(), 3),
+    ("a".bytes() + gv(32).bytes(), 5),
+  ]
+  for (b, want) in cases {
+    expect((b, Form.Nfc.last_boundary(b), want)) == (b, want, want)
+  }
+}
+
+fn sp_show(r: (Int, SpanEnd?)) -> (Int, Str) {
+  let (n, e) = r
+  match e {
+    None => (n, "")
+    Some(SpanEnd.EndOfSpan) => (n, "end")
+    Some(SpanEnd.ShortSrc) => (n, "short")
+  }
+}
+
+test "span and quick_span as x/text's TestSpan (NFC and NFD)" {
+  let nfd: List[(Str, Bool, Int, Str)] = [
+    ("", true, 0, ""),
+    ("a", true, 1, ""),
+    ("abc", true, 3, ""),
+    ("\u{43e}b", true, 3, ""),
+    ("\u{300}\u{316}", true, 0, "end"),
+    ("\u{300}\u{316}", false, 0, "end"),
+    ("\u{c0}", true, 0, "end"),
+    ("abc\u{c0}", true, 3, "end"),
+    ("\u{300}", true, 2, ""),
+    ("\u{301}", true, 2, ""),
+    ("\u{301}\u{300}", true, 4, ""),
+    ("ab\u{301}\u{300}\u{c0}", true, 6, "end"),
+    ("\u{b0b9}\u{c740}", true, 0, "end"),
+  ]
+  for (s, at_eof, want_n, want_e) in nfd {
+    let b = s.bytes()
+    expect((s, sp_show(Form.Nfd.span(b, at_eof)), sp_show(Form.Nfd.span_string(s, at_eof)))) == (s, (want_n, want_e), (want_n, want_e))
+  }
+  let nfc: List[(Str, Bool, Int, Str)] = [
+    ("\u{c0}", true, 2, ""),
+    ("abc\u{c0}", true, 5, ""),
+    ("ab\u{300}", true, 1, "end"),
+    ("\u{c0}\u{35d}", true, 4, ""),
+    ("\u{300}cd", true, 0, "end"),
+    ("\u{300}", true, 0, "end"),
+    ("\u{316}\u{300}", true, 0, "end"),
+    ("\u{b0b9}\u{c740}", true, 6, ""),
+    ("\u{b0b9}\u{c740}", false, 3, "short"),
+    (gv(30) + "ﾞ", true, 0, "end"),
+    (gv(30), true, 0, "end"),
+  ]
+  for (s, at_eof, want_n, want_e) in nfc {
+    let b = s.bytes()
+    expect((s, sp_show(Form.Nfc.span(b, at_eof)), sp_show(Form.Nfc.span_string(s, at_eof)))) == (s, (want_n, want_e), (want_n, want_e))
+  }
+  // the raw bytes x/text's quickSpanTests calls \xCC (not U+00CC)
+  expect(sp_show(Form.Nfd.span(b"\xcc", true))) == (1, "")
+  expect(sp_show(Form.Nfd.span(b"\xcc", false))) == (0, "short")
+  expect(sp_show(Form.Nfd.span(b"a\xcc", true))) == (2, "")
+  expect(sp_show(Form.Nfd.span(b"a\xcc", false))) == (0, "short")
+  expect(Form.Nfc.quick_span("\u{c0}".bytes())) == 2
+  expect(Form.Nfd.quick_span_string("\u{c0}")) == 0
+  expect(Form.Nfc.quick_span(b"abc")) == 3
+  expect(Form.Nfd.quick_span(b"\xcc")) == 1
+}

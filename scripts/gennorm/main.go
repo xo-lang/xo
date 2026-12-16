@@ -320,6 +320,75 @@ func main() {
 	}
 	w.WriteString("/// Stream-safe counts (UAX #15 section 13, x/text's nLeadingNonStarters and nTrailingNonStarters) of the runes from U+A0 that have any, but Hangul syllables and Jamo V and T, as 5 byte records ascending: the first rune (3 bytes), the length minus one, and the leading count times 16 plus the trailing count.\nconst STREAM_SAFE: Bytes = " + lit(ssb) + "\n\n")
 	w.WriteString("/// Per block of 256 runes up to U+20000 (and one more), 2 bytes: the first record of STREAM_SAFE that ends at or after the block's first rune.\nconst SS_IDX: Bytes = " + lit(ssIdx) + "\n\n")
+	// property records: runes whose x/text Properties differ from an inert
+	// starter (flags: 1 BoundaryBefore, 2 BoundaryAfter, 4 NFC/NFKC quick
+	// check yes, 8 NFD/NFKD quick check yes; default 15), 7 bytes each:
+	// the rune (3 bytes), flags, CCC, LeadCCC, TrailCCC
+	props := func(compat bool) ([]byte, []byte) {
+		var recs []byte
+		for r := rune(0); r <= 0x10FFFF; r++ {
+			if r >= 0xD800 && r <= 0xDFFF {
+				continue
+			}
+			s := string(r)
+			var p norm.Properties
+			if compat {
+				p = norm.NFKC.PropertiesString(s)
+			} else {
+				p = norm.NFC.PropertiesString(s)
+			}
+			yesC := false
+			yesD := false
+			if compat {
+				yesC = norm.NFKC.QuickSpan([]byte(s)) == len(s)
+				yesD = norm.NFKD.QuickSpan([]byte(s)) == len(s)
+			} else {
+				yesC = norm.NFC.QuickSpan([]byte(s)) == len(s)
+				yesD = norm.NFD.QuickSpan([]byte(s)) == len(s)
+			}
+			flags := 0
+			if p.BoundaryBefore() {
+				flags |= 1
+			}
+			if p.BoundaryAfter() {
+				flags |= 2
+			}
+			if yesC {
+				flags |= 4
+			}
+			if yesD {
+				flags |= 8
+			}
+			// a rune that can be its own first rune's decomposition has
+			// Len(Decomposition)>0; check the raw table byte through the
+			// public method (Hangul returns nil there)
+			hasDecomp := len(p.Decomposition()) > 0
+			if flags == 15 && p.CCC() == 0 && p.LeadCCC() == 0 && p.TrailCCC() == 0 && !hasDecomp && p.Size() == utf8.RuneLen(r) {
+				continue
+			}
+			recs = append(recs, byte(r), byte(r>>8), byte(r>>16), byte(flags), p.CCC(), p.LeadCCC(), p.TrailCCC())
+		}
+		var idx []byte
+		n := len(recs) / 7
+		for blk := 0; blk <= 0x1100; blk++ {
+			first := n
+			for i := 0; i < n; i++ {
+				r := int(recs[7*i]) | int(recs[7*i+1])<<8 | int(recs[7*i+2])<<16
+				if r >= blk<<8 {
+					first = i
+					break
+				}
+			}
+			idx = append(idx, idx16(first)...)
+		}
+		return recs, idx
+	}
+	nrc, nridx := props(false)
+	krc, kridx := props(true)
+	w.WriteString("/// Properties of runes whose canonical-data Properties differ from an inert starter: 7 byte records ascending: the rune (3 bytes), flags (1 BoundaryBefore, 2 BoundaryAfter, 4 quick check NFC yes, 8 quick check NFD yes; 15 for an inert starter), CCC, LeadCCC, TrailCCC (scripts/gennorm).\nconst PROPS_NFC: Bytes = " + lit(nrc) + "\n\n")
+	w.WriteString("/// Per block of 256 runes up to U+110000, 2 bytes: the first record of PROPS_NFC with its rune at or after the block's first rune.\nconst PROPS_NFC_IDX: Bytes = " + lit(nridx) + "\n\n")
+	w.WriteString("/// Properties of runes whose compatibility-data Properties differ from an inert starter, as PROPS_NFC (quick check NFKC and NFKD).\nconst PROPS_NFKC: Bytes = " + lit(krc) + "\n\n")
+	w.WriteString("/// The same index for PROPS_NFKC.\nconst PROPS_NFKC_IDX: Bytes = " + lit(kridx) + "\n\n")
 	b, err := os.ReadFile(path)
 	if err != nil {
 		panic(err)

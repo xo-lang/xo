@@ -1,5 +1,23 @@
 # std/norm changes
 
+## 2026-12-16: api: Form properties, boundaries and span (task #2359)
+
+- Kind: api
+- Commit: this commit
+- Go reference: golang.org/x/text v0.43.0 unicode/norm (Form.Properties, PropertiesString and Properties methods; FirstBoundary, FirstBoundaryInString, NextBoundary, NextBoundaryInString, LastBoundary; QuickSpan, QuickSpanString, Span, SpanString)
+- Test: std/norm_test.xo tests "properties of runes", "first_boundary", "next_boundary", "last_boundary", "span and quick_span" (x/text's TestProperties, TestFirstBoundary, TestNextBoundary, TestLastBoundary, TestSpan vectors)
+- Shipped in: not yet released
+
+`Form.properties(b)` and `properties_string(s)` return a `Properties` with
+`size()`, `ccc()`, `lead_ccc()`, `trail_ccc()`, `decomposition()`,
+`boundary_before()` and `boundary_after()`. `first_boundary`,
+`first_boundary_in_string`, `next_boundary`, `next_boundary_in_string`
+and `last_boundary` give the boundary offsets; `quick_span`,
+`quick_span_string`, `span` and `span_string` the normalized prefix,
+`Span` naming `SpanEnd.EndOfSpan` or `SpanEnd.ShortSrc` (Go's
+transform errors). `scripts/gennorm` now also emits the two property
+tables and their block indexes (about 248 KB).
+
 ## 2026-12-08: test: decomposition and is_normalized rows, 8 tests cited (task #1773)
 
 - Kind: test

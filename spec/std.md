@@ -11744,14 +11744,36 @@ Status: implemented on every backend (2026-11-03, decision 0476, std/norm accept
 
 ```xo
 enum Form { Nfc, Nfd, Nfkc, Nfkd }
+enum SpanEnd { EndOfSpan, ShortSrc }           // why span stopped
+struct Properties {}                           // one rune's properties (Go's norm.Properties)
 fn unicode_version() -> Str                    // "15.0.0"
 fn normalize(s: Str, f: Form) -> Str
 fn is_normalized(s: Str, f: Form) -> Bool
+fn (f: Form) quick_span(b: Bytes) -> Int
+fn (f: Form) quick_span_string(s: Str) -> Int
+fn (f: Form) span(b: Bytes, at_eof: Bool) -> (Int, SpanEnd?)
+fn (f: Form) span_string(s: Str, at_eof: Bool) -> (Int, SpanEnd?)
+fn (f: Form) first_boundary(b: Bytes) -> Int
+fn (f: Form) first_boundary_in_string(s: Str) -> Int
+fn (f: Form) next_boundary(b: Bytes, at_eof: Bool) -> Int
+fn (f: Form) next_boundary_in_string(s: Str, at_eof: Bool) -> Int
+fn (f: Form) last_boundary(b: Bytes) -> Int
+fn (f: Form) properties(b: Bytes) -> Properties
+fn (f: Form) properties_string(s: Str) -> Properties
+fn (p: Properties) size() -> Int
+fn (p: Properties) ccc() -> Int
+fn (p: Properties) lead_ccc() -> Int
+fn (p: Properties) trail_ccc() -> Int
+fn (p: Properties) decomposition() -> Bytes
+fn (p: Properties) boundary_before() -> Bool
+fn (p: Properties) boundary_after() -> Bool
 ```
 
 - `normalize` decomposes every rune (canonically, or by compatibility for Nfkc and Nfkd; Hangul syllables by arithmetic), puts each run of combining marks in canonical order (stable by combining class) and, for Nfc and Nfkc, composes (the primary composites, none of the full composition exclusions; a mark blocked by one of an equal or higher class stays separate), as UAX #15. Pure ASCII is returned as it is.
 - `is_normalized(s, f)` is `normalize(s, f) == s` (x/text's quick check avoids building the result; here it does not yet).
-- The tables are 61 KB of read only byte records (decompositions as runs, combining classes, composition pairs and small block indexes) and importing the module adds 66 KB to a program, 34 percent less than x/text/unicode/norm does to a Go program (bench/results/std-idna-size-2026-11-03.md); a program that does not import it pays nothing. Not included: `Form.Append`, the streaming `Reader` and `Writer`, `Iter`, `FirstBoundary` and `Properties` (a later change if a user needs them), and IDNA (decision 0476, waits for the owner).
+- `quick_span` returns the length of the longest prefix already in the form, and `span` returns that length and why it stopped: `None` at the end, `EndOfSpan` when the following bytes are not normalized (Go's `transform.ErrEndOfSpan`), or `ShortSrc` when more input could change the prefix (Go's `ErrShortSrc`). `first_boundary`, `next_boundary` and `last_boundary` return normalization boundary offsets (Go's `Form.FirstBoundary`, `NextBoundary`, `LastBoundary`; invalid bytes and truncated sequences behave as in x/text); the Bytes forms take `Bytes` and the `_string` forms take `Str`.
+- `properties` and `properties_string` return the `Properties` of the first rune (`Form.Properties`, `Form.PropertiesString`; an empty or truncated input gives the invalid properties). `size`, `ccc`, `lead_ccc` and `trail_ccc` are Go's `Size`, `CCC`, `LeadCCC` and `TrailCCC`; `decomposition` is Go's `Decomposition` (canonical for Nfc and Nfd, compatibility for Nfkc and Nfkd, empty for Hangul); `boundary_before` and `boundary_after` are Go's methods of those names. The properties are a generated table of 14,654 (NFC data) and 18,276 (NFKC data) non-inert runes.
+- The tables are about 330 KB of read only byte records (decompositions as runs, combining classes, composition pairs, stream-safe counts, property records and small block indexes); the 2026-11-03 size comparison (61 KB of tables, 66 KB added to a program, 34 percent less than x/text/unicode/norm, bench/results/std-idna-size-2026-11-03.md) predates the property tables (task #2359); a program that does not import the module pays nothing. Not included: `Form.Append`, the streaming `Reader` and `Writer`, `Iter`, and IDNA (decision 0476, waits for the owner).
 
 
 ## 61. std/idna
