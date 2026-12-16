@@ -416,7 +416,8 @@ pub fn rows_affected(tag: Str) -> Int {
 }
 
 // ---------------------------------------------------------------------------
-// SCRAM-SHA-256 (pgconn auth_scram.go, without channel binding)
+// SCRAM-SHA-256 and SCRAM-SHA-256-PLUS (pgconn auth_scram.go), with
+// tls-server-end-point channel binding (RFC 5929)
 
 pub struct Scram {
   password: Str
@@ -425,6 +426,9 @@ pub struct Scram {
   server_first: Str
   salted: Bytes
   auth_message: Str
+  /// the mechanism chosen and the channel binding input c= encodes
+  mechanism: Str = "SCRAM-SHA-256"
+  cbind: Bytes = b""
 }
 
 pub enum ScramErr {
@@ -441,8 +445,18 @@ fn (e: ScramErr) display() -> Str {
 
 /// Postgres sends an empty user name (n=); the startup message names the user.
 pub fn start(user: Str, password: Str, nonce: Str) -> (Scram, Str) {
+  start_with(user, password, nonce, "SCRAM-SHA-256", "n,,", b"")
+}
+
+/// start with the GS2 header and, for SCRAM-SHA-256-PLUS, the
+/// tls-server-end-point certificate hash (pgconn auth_scram.go).
+pub fn start_with(user: Str, password: Str, nonce: Str, mechanism: Str, gs2: Str, binding: Bytes) -> (Scram, Str) {
   let bare = "n=${user},r=${nonce}"
-  (Scram{password: password, nonce: nonce, first_bare: bare, server_first: "", salted: b"", auth_message: ""}, "n,,${bare}")
+  var cbind = gs2.bytes()
+  if mechanism == "SCRAM-SHA-256-PLUS" {
+    cbind = cbind + binding
+  }
+  (Scram{password: password, nonce: nonce, first_bare: bare, server_first: "", salted: b"", auth_message: "", mechanism: mechanism, cbind: cbind}, gs2 + bare)
 }
 
 fn xor(a: Bytes, b: Bytes) -> Bytes {
@@ -479,7 +493,7 @@ pub fn (var s: Scram) answer(server_first: Str) -> Str ! ScramErr {
   if iters <= 0 { return Err(ScramErr.Bad(msg: "invalid iteration count")) }
   s.server_first = server_first
   s.salted = hi(s.password.bytes(), salt, iters)
-  let without_proof = "c=biws,r=${r}"
+  let without_proof = "c=${s.cbind.to_base64()},r=${r}"
   s.auth_message = "${s.first_bare},${server_first},${without_proof}"
   let client_key = crypto.hmac_sha256(s.salted, b"Client Key")
   let stored = crypto.sha256(client_key)

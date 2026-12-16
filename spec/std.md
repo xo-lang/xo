@@ -4298,7 +4298,11 @@ pub fn open(net: Net, driver: Str, dsn: Str,
             max_idle_time: Duration = 0s,                     // Go's DB.SetMaxIdleTime
             roots: Bytes = b"", loc: time.Zone = time.utc(),   // roots: 10.8, 10.10; loc: 10.10
             server_pub_key: Bytes = b"",                      // 10.10
-            on_notice: (fn(Notice) uses sync)? = None)                  // 10.12
+            on_notice: (fn(Notice) uses sync)? = None,                  // 10.12
+            on_trace: (fn(TraceRecord) uses sync)? = None,              // 10.13
+            allowed_keys: List[Str]? = None,                   // Postgres connection string allow list; 10.8
+            max_lifetime_jitter: Duration = 0s,                // random 0..this added to max_lifetime
+            min_conns: Int = 0, min_idle_conns: Int = 0)       // pool minimums; pgxpool's
     -> Db ! SqlErr uses net.dial
 pub fn memory(schema: Str = "") -> Db ! SqlErr         // no capability, no effect
 // std/testing: fake_db(schema: Str) -> Db ! SqlErr    // same as memory(schema)
@@ -4313,8 +4317,19 @@ Pooling: `max_open` bounds the operations and open transactions in flight on a
 `Db`; a task over the limit waits (a cancellation point, it gets `Canceled`).
 `max_idle` and `max_lifetime` are passed to the driver (the in memory driver
 ignores them); a connection idle longer than `max_idle_time` (0 for none) is
-closed instead of reused, as Go's `DB.SetMaxIdleTime`. `max_open` below 1 is
-`Param`.
+closed instead of reused, as Go's `DB.SetMaxIdleTime`. `max_open` below 1 or a
+negative `min_conns` or `min_idle_conns` is `Param`. `max_lifetime_jitter` adds
+a random duration in 0 to it to each connection's `max_lifetime`, so a pool's
+connections do not all close at once (pgxpool's `MaxConnLifetimeJitter`).
+`min_conns` and `min_idle_conns` are the minimum open and idle connections the
+pool opens at once and keeps (`pgxpool.Config.MinConns` and `MinIdleConns`).
+`allowed_keys` restricts the keys a Postgres connection string may set: `None`
+allows every key, `Some(keys)` refuses any key not listed as `Param`
+(`connection string key "k" is not in ConnStringAllowedKeys`) before any setting
+is used, with `dbname` and `database` interchangeable, the URI `ssl=true` alias
+accepted as `ssl` or `sslmode`, and an implied multi-host port list exempt
+(pgconn's `ParseConfigOptions.ConnStringAllowedKeys`); another driver refuses
+it as `Param`.
 
 Every operation on a `Db` or `Tx` declares `uses net.dial`, because the `Db`
 may be network backed. Declaring more than the in memory driver performs is
@@ -4831,12 +4846,16 @@ outside the lists fails with `Conn("dial ...: denied by Net.only")`).
 
 ```
 pub fn open(net: Net, driver: Str, dsn: Str, max_open: Int = 10, max_idle: Int = 2,
-            max_lifetime: Duration = 30m, roots: Bytes = b"") -> Db ! SqlErr uses net.dial
+            max_lifetime: Duration = 30m, max_idle_time: Duration = 0s,
+            roots: Bytes = b"", on_notice: ..., on_trace: ...,
+            allowed_keys: List[Str]? = None, max_lifetime_jitter: Duration = 0s,
+            min_conns: Int = 0, min_idle_conns: Int = 0) -> Db ! SqlErr uses net.dial
 ```
 
 `roots` is PEM: the certificates trusted instead of the system's for
 `verify-ca` and `verify-full` (a managed database's CA bundle, read by
-the caller with `Fs`). `open` connects once and checks the server
+the caller with `Fs`). `allowed_keys` (10.1) and the pool arguments apply to
+this driver. `open` connects once and checks the server
 (`ping`) before it returns, so a wrong password or host fails at `open`.
 
 **Connection strings** (pgx's `ParseConfig`): a URL
@@ -4848,13 +4867,18 @@ port=5432 user=app password='x y' dbname=app sslmode=require`. Keys:
 `/var/run/postgresql` dials `unix:/var/run/postgresql/.s.PGSQL.5432`),
 `port` (5432), `user` (required: no environment is read), `password`,
 `dbname` (the user name), `sslmode`, `connect_timeout` (seconds, 0 for
-none), `application_name`, `search_path`, `timezone`, and
+none), `sslnegotiation`, `channel_binding`, `require_auth`, `application_name`, `search_path`, `timezone`, and
 `options`, and any other key are sent as startup parameters (run time
 settings, as pgx does: `statement_timeout=5s`). `sslrootcert`, `sslcert`,
 `sslkey`, `sslpassword`, `sslcrl`, `passfile`, `service`, and
 `servicefile` name files or secrets kept elsewhere and are `Param`. The
 driver also sends `client_encoding=UTF8`, `TimeZone=UTC`, and
-`DateStyle=ISO`.
+`DateStyle=ISO`. `channel_binding` is `disable`, `prefer` (default) or
+`require`; `require_auth` is libpq's list of accepted authentication
+methods (`password`, `md5`, `gss`, `sspi`, `scram-sha-256`, `oauth`,
+`none`, comma separated, or negated with `!`); `sslnegotiation=direct`
+starts TLS at once with no SSLRequest (PostgreSQL 17), offering ALPN
+`postgresql`.
 Nothing comes from `PG*` variables or `~/.pgpass`: configuration is the
 string and the arguments (read variables with `Env` and build the
 string). The password never appears in errors, logs, or `Debug` of a
@@ -4873,9 +4897,17 @@ handshake on the same connection), by `sslmode`:
 | `verify-full` (default) | always | the chain and the host name |
 
 A Unix socket never uses TLS, whatever `sslmode` says (pgx). Authentication: trust, cleartext password, MD5, and
-SCRAM-SHA-256; a server that asks for another method (GSSAPI, SSPI,
-SCRAM-SHA-256-PLUS only) is `Conn("unsupported authentication method
-...")`.
+SCRAM-SHA-256, and over TLS SCRAM-SHA-256-PLUS with the
+`tls-server-end-point` channel binding (RFC 5929: the hash of the
+server's leaf certificate under its signature algorithm, SHA-256 for
+MD5 or SHA-1 signatures): `channel_binding=require` refuses plaintext,
+a method other than SCRAM-PLUS, or a certificate whose signature
+algorithm has no hash, and `prefer` upgrades to SCRAM-PLUS when the
+server offers it; `disable` sends ordinary SCRAM-SHA-256. `require_auth`
+refuses any method not on its list before credentials are sent and
+requires an authentication exchange unless `none` is allowed; a server
+that asks for another method (GSSAPI, SSPI, OAUTHBEARER) is
+`Conn("unsupported authentication method ...")`.
 
 **Statements.** `$1`, `$2`, ... are Postgres's own placeholders. A
 statement without arguments runs with the simple query protocol, so
@@ -4896,8 +4928,11 @@ held from `begin` to its end; a statement that fails inside a
 Postgres transaction aborts it (later statements are
 `Server("25P02", ...)` until `rollback`), unlike the in memory driver.
 
-**Pool.** `max_open` connections at most, `max_idle` kept open when
-unused, each closed after `max_lifetime`. A connection that fails at
+**Pool.** `max_open` operations in flight at most, `max_idle` kept open when
+unused, each closed after `max_lifetime` plus a random `max_lifetime_jitter`,
+with at least `min_conns` open and `min_idle_conns` idle opened at start and
+after closures (pgxpool's `MinConns`, `MinIdleConns`, `MaxConnLifetimeJitter`).
+A connection that fails at
 the socket or protocol level is dropped, and the operation fails with
 `Conn`; operations are not retried (a write may have run).
 

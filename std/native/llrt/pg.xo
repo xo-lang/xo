@@ -11,6 +11,7 @@
 // the connection. NotificationResponse and NoticeResponse are kept on the
 // connection for wait_notification and notices (decision 0648 item 14,
 // pgconn v5.12.0's WaitForNotification and OnNotice). Not yet: binary COPY.
+use std/crypto
 use std/sql
 use std/tls
 use native/llrt/fxrec
@@ -63,6 +64,115 @@ fn elem_of(oid: Int) -> Int {
 // ---------------------------------------------------------------------------
 // Configuration
 
+/// require_auth (pgconn's ParseConfigOptions.RequireAuth policy, from
+/// libpq's require_auth): a comma-separated list of method names, or a
+/// negated list with every entry prefixed by "!".
+struct RequireAuth {
+  raw: Str = ""
+  /// the server must complete an authentication exchange before
+  /// AuthenticationOk (false when unset, fully negated, or "none" allowed)
+  auth_required: Bool = false
+  /// bitmask of permitted methods (bits 0..6)
+  allowed: Int = 127
+}
+
+const AUTH_PASSWORD: Int = 0
+const AUTH_MD5: Int = 1
+const AUTH_GSS: Int = 2
+const AUTH_SSPI: Int = 3
+const AUTH_SCRAM: Int = 4
+const AUTH_OAUTH: Int = 5
+const AUTH_NONE: Int = 6
+const AUTH_ALL: Int = 127
+
+fn auth_method_of(name: Str) -> Int? {
+  if name == "password" { return Some(AUTH_PASSWORD) }
+  if name == "md5" { return Some(AUTH_MD5) }
+  if name == "gss" { return Some(AUTH_GSS) }
+  if name == "sspi" { return Some(AUTH_SSPI) }
+  if name == "scram-sha-256" { return Some(AUTH_SCRAM) }
+  if name == "oauth" { return Some(AUTH_OAUTH) }
+  if name == "none" { return Some(AUTH_NONE) }
+  None
+}
+
+fn auth_method_name(m: Int) -> Str {
+  if m == AUTH_PASSWORD { return "password" }
+  if m == AUTH_MD5 { return "md5" }
+  if m == AUTH_GSS { return "gss" }
+  if m == AUTH_SSPI { return "sspi" }
+  if m == AUTH_SCRAM { return "scram-sha-256" }
+  if m == AUTH_OAUTH { return "oauth" }
+  "none"
+}
+
+/// pgconn's parseRequireAuth.
+fn parse_require_auth(s: Str) -> RequireAuth ! Str {
+  var ra = RequireAuth{raw: s, allowed: 0}
+  if s.is_empty() {
+    ra.allowed = AUTH_ALL
+    return ra
+  }
+  var first = true
+  var negated = false
+  for part in s.split(",") {
+    let method = part.trim()
+    let neg = method.starts_with("!")
+    let mname = if neg { method[1..] } else { method }
+    if first {
+      negated = neg
+      if negated {
+        ra.allowed = AUTH_ALL
+      } else {
+        ra.auth_required = true
+      }
+      first = false
+    } else if neg != negated {
+      if neg {
+        return Err("negative require_auth method ${mname.quote()} cannot be mixed with non-negative methods")
+      }
+      return Err("require_auth method ${mname.quote()} cannot be mixed with negative methods")
+    }
+    let m = match auth_method_of(mname) {
+      Some(x) => x
+      None => return Err("invalid require_auth method: ${mname.quote()}")
+    }
+    let bit = 1 << m
+    if negated {
+      if (ra.allowed & bit) == 0 {
+        return Err("require_auth method ${part.quote()} is specified more than once")
+      }
+      ra.allowed = ra.allowed & (AUTH_ALL ^ bit)
+      if m == AUTH_NONE {
+        ra.auth_required = true
+      }
+    } else {
+      if (ra.allowed & bit) != 0 {
+        return Err("require_auth method ${part.quote()} is specified more than once")
+      }
+      ra.allowed = ra.allowed | bit
+      if m == AUTH_NONE {
+        ra.auth_required = false
+      }
+    }
+  }
+  ra
+}
+
+/// The reason method m is refused by ra, or None when it is allowed
+/// (pgconn requireAuth.check).
+fn require_auth_check(ra: RequireAuth, m: Int) -> Str? {
+  if (ra.allowed & (1 << m)) != 0 {
+    return None
+  }
+  let reason = if m == AUTH_NONE {
+    "server did not complete authentication"
+  } else {
+    "server requested ${auth_method_name(m)} authentication"
+  }
+  Some("authentication method requirement ${ra.raw.quote()} failed: ${reason}")
+}
+
 /// A connection's settings, from the connection string (pgconn Config).
 struct Config {
   hosts: List[Str]
@@ -77,6 +187,12 @@ struct Config {
   /// Startup parameters: application_name, search_path, options, and any
   /// other key pgconn passes as a runtime parameter.
   params: List[(Str, Str)]
+  /// channel_binding: "disable", "prefer" (default) or "require".
+  channel_binding: Str = "prefer"
+  /// require_auth: the parsed method allow list.
+  require_auth: RequireAuth = RequireAuth{}
+  /// sslnegotiation: "postgres" (default) or "direct".
+  ssl_negotiation: Str = ""
 }
 
 /// Keys that name files or services: configuration must come from the
@@ -88,7 +204,7 @@ fn file_key(k: Str) -> Bool {
 /// Keys the driver reads itself (pgconn's notRuntimeParams, less what it
 /// does not support).
 fn config_key(k: Str) -> Bool {
-  k is "host" | "port" | "user" | "password" | "database" | "sslmode" | "connect_timeout" | "target_session_attrs" | "sslnegotiation" | "sslsni" | "channel_binding" | "min_read_buffer_size"
+  k is "host" | "port" | "user" | "password" | "database" | "sslmode" | "connect_timeout" | "target_session_attrs" | "sslnegotiation" | "sslsni" | "channel_binding" | "min_read_buffer_size" | "require_auth" | "sslcertmode" | "min_protocol_version" | "max_protocol_version" | "krbspn" | "krbsrvname"
 }
 
 fn param_err(msg: Str) -> sql.SqlErr { sql.SqlErr.Param(msg: msg) }
@@ -180,8 +296,110 @@ fn redact_kv(conn: Str, msg: Str) -> Str {
   out
 }
 
-pub fn config(dsn: Str) -> Config ! sql.SqlErr {
+pub fn config(dsn: Str) -> Config ! sql.SqlErr { config_with(dsn, None) }
+
+/// What a URI wrote for ssl and sslmode and whether it implied an empty
+/// port list (pgconn parseURLMeta), for ConnStringAllowedKeys.
+struct AllowedMeta {
+  implied_port: Bool = false
+  saw_raw_ssl: Bool = false
+  saw_ssl_true: Bool = false
+  saw_sslmode: Bool = false
+}
+
+fn allowed_meta(dsn: Str, settings: Map[Str, Str]) -> AllowedMeta {
+  var m = AllowedMeta{}
+  let uri = dsn.starts_with("postgres://") || dsn.starts_with("postgresql://")
+  if uri {
+    if let Some(q) = dsn.find("?") {
+      var saw_port = false
+      for pair in dsn[q + 1..].split("&") {
+        if let Some(eq) = pair.find("=") {
+          let k0 = pgwire.uri_decode(pair[0..eq], "").ok() ?? pair[0..eq]
+          let v = pgwire.uri_decode(pair[eq + 1..], "").ok() ?? pair[eq + 1..]
+          let k = if k0 == "dbname" { "database" } else { k0 }
+          if k == "port" {
+            saw_port = true
+          } else if k == "ssl" {
+            if v == "true" {
+              m.saw_ssl_true = true
+            } else {
+              m.saw_raw_ssl = true
+            }
+          } else if k == "sslmode" {
+            m.saw_sslmode = true
+          }
+        }
+      }
+      m.implied_port = !saw_port
+    }
+    var rest = if dsn.starts_with("postgresql://") { dsn.trim_prefix("postgresql://") } else { dsn.trim_prefix("postgres://") }
+    let cut = rest.find_any("/?#") ?? rest.len()
+    var hp = rest[0..cut]
+    if let Some(at) = hp.rfind("@") {
+      hp = hp[at + 1..]
+    }
+    var raw_port = false
+    for seg in hp.split(",") {
+      var in_br = false
+      for c in seg.bytes() {
+        if c == 91 {
+          in_br = true
+        } else if c == 93 {
+          in_br = false
+        } else if c == 58 && !in_br {
+          raw_port = true
+        }
+      }
+    }
+    let pv = settings.get("port") ?? ""
+    m.implied_port = m.implied_port && !raw_port && !pv.is_empty() && pv.trim_chars(",").is_empty()
+  }
+  m
+}
+
+fn check_allowed_keys(dsn: Str, settings: Map[Str, Str], keys: List[Str]) -> () ! sql.SqlErr {
+  var allowed: List[Str] = []
+  for k in keys {
+    allowed.push(if k == "dbname" { "database" } else { k })
+  }
+  let ssl_ok = allowed.contains("ssl")
+  let sslmode_ok = allowed.contains("sslmode")
+  let meta = allowed_meta(dsn, settings)
+  let fail = fn(k: Str) -> sql.SqlErr {
+    param_err("connection string key ${k.quote()} is not in ConnStringAllowedKeys")
+  }
+  if meta.saw_raw_ssl && !ssl_ok {
+    return Err(fail("ssl"))
+  }
+  if meta.saw_sslmode && !sslmode_ok {
+    return Err(fail("sslmode"))
+  }
+  if meta.saw_ssl_true && !ssl_ok && !sslmode_ok {
+    return Err(fail("ssl"))
+  }
+  for k in settings.keys() {
+    if allowed.contains(k) {
+      continue
+    }
+    if k == "port" && meta.implied_port {
+      continue
+    }
+    if k == "ssl" && meta.saw_raw_ssl {
+      continue
+    }
+    if k == "sslmode" && (meta.saw_ssl_true || meta.saw_sslmode) {
+      continue
+    }
+    return Err(fail(k))
+  }
+}
+
+pub fn config_with(dsn: Str, allowed_keys: List[Str]?) -> Config ! sql.SqlErr {
   let s = pgwire.parse_dsn(dsn).map_err(fn(e) { param_err("cannot parse the connection string: ${redact(dsn, e)}") })?
+  if let Some(keys) = allowed_keys {
+    check_allowed_keys(dsn, s, keys)?
+  }
   for k in s.keys() {
     if file_key(k) {
       return Err(param_err("${k}: pass certificates with open's roots argument and secrets in the connection string; no file is read"))
@@ -211,15 +429,15 @@ pub fn config(dsn: Str) -> Config ! sql.SqlErr {
   if !(sslmode is "disable" | "allow" | "prefer" | "require" | "verify-ca" | "verify-full") {
     return Err(param_err("sslmode is invalid: ${sslmode.quote()}"))
   }
-  // channel binding: disable and prefer are satisfied without it, but
-  // require must fail closed: SCRAM-SHA-256-PLUS is not implemented, and
-  // silently connecting without it would break the promise the DSN makes
+  // channel binding: disable, prefer (default) and require
   let cb = s.get("channel_binding") ?? "prefer"
-  if cb == "require" {
-    return Err(param_err("channel_binding=require: SCRAM-SHA-256-PLUS channel binding is not implemented; use disable or prefer"))
-  }
-  if !(cb is "disable" | "prefer") {
+  if !(cb is "disable" | "prefer" | "require") {
     return Err(param_err("channel_binding is invalid: ${cb.quote()}"))
+  }
+  let sslnegotiation = s.get("sslnegotiation") ?? ""
+  let ra = match parse_require_auth(s.get("require_auth") ?? "") {
+    Ok(x) => x
+    Err(e) => return Err(param_err("invalid require_auth: ${e}"))
   }
   // connect_timeout: a non negative number of seconds, 0 for none
   // (pgconn's parseConnectTimeoutSetting); pgconn bounds the dial with it
@@ -239,7 +457,7 @@ pub fn config(dsn: Str) -> Config ! sql.SqlErr {
   }
   // no database in the string: pgconn's Config.Database is empty, and the
   // server names the user's database when the startup packet omits it
-  Config{hosts: hosts, ports: ports, user: user, password: s.get("password") ?? "", database: s.get("database") ?? "", sslmode: sslmode, connect_timeout: timeout, params: params}
+  Config{hosts: hosts, ports: ports, user: user, password: s.get("password") ?? "", database: s.get("database") ?? "", sslmode: sslmode, connect_timeout: timeout, params: params, channel_binding: cb, require_auth: ra, ssl_negotiation: sslnegotiation}
 }
 
 // ---------------------------------------------------------------------------
@@ -248,6 +466,8 @@ pub fn config(dsn: Str) -> Config ! sql.SqlErr {
 pub struct PgDriver {
   /// PEM roots for verify-ca and verify-full (open's roots argument).
   pub roots: Bytes
+  /// open's allowed_keys: the connection string keys it may set.
+  pub allowed_keys: List[Str]? = None
 }
 
 /// A connection to the server: plain, or upgraded to TLS after
@@ -307,7 +527,7 @@ pub struct PgConn {
 fn conn_err(msg: Str) -> sql.SqlErr { sql.SqlErr.Conn(msg: msg) }
 
 fn (d: PgDriver) connect(net: Net, dsn: Str) -> sql.DriverConn ! sql.SqlErr uses net.dial {
-  let cfg = config(dsn)?
+  let cfg = config_with(dsn, d.allowed_keys)?
   var last = conn_err("no host to connect to")
   for (i, h) in cfg.hosts.indexed() {
     let port = if cfg.ports.len() == 1 { cfg.ports[0] } else { cfg.ports[i] }
@@ -333,7 +553,11 @@ fn connect_one(net: Net, cfg: Config, roots: Bytes, host: Str, port: Int) -> PgC
   // a Unix socket never uses TLS (pgconn configTLS gives none for one)
   let unix = host.starts_with("/")
   let addr = if unix { "unix:${host}/.s.PGSQL.${port}" } else if host.contains(":") { "[${host}]:${port}" } else { "${host}:${port}" }
-  let mode = if unix { "disable" } else { cfg.sslmode }
+  var mode = if unix { "disable" } else { cfg.sslmode }
+  // pgconn configTLS: sslnegotiation=direct with sslmode=prefer means require
+  if cfg.ssl_negotiation == "direct" && mode == "prefer" {
+    mode = "require"
+  }
   if mode == "allow" {
     // pgconn's order for allow: plain first, then TLS without checks
     return match connect_link(net, cfg, roots, host, addr, "disable") {
@@ -357,22 +581,39 @@ fn connect_link(net: Net, cfg: Config, roots: Bytes, host: Str, addr: Str, mode:
   })?
   var link = Link.Plain(c: c)
   if mode != "disable" {
-    match c.write(pgwire.ssl_request()) {
-      Ok(_) => ()
-      Err(e) => {
+    // sslnegotiation=direct (PostgreSQL 17): TLS starts at once, with no
+    // SSLRequest (pgconn configTLS adds ALPN "postgresql" then)
+    let direct = cfg.ssl_negotiation == "direct"
+    var do_tls = direct
+    if !direct {
+      match c.write(pgwire.ssl_request()) {
+        Ok(_) => ()
+        Err(e) => {
+          c.close()
+          return Err(net_err(e))
+        }
+      }
+      let answer = match c.read(1) {
+        Ok(Some(b)) => b
+        Ok(None) => b""
+        Err(e) => {
+          c.close()
+          return Err(net_err(e))
+        }
+      }
+      if answer == b"S" {
+        do_tls = true
+      } else if answer == b"N" {
+        if mode != "prefer" {
+          c.close()
+          return Err(conn_err("server refused TLS connection"))
+        }
+      } else {
         c.close()
-        return Err(net_err(e))
+        return Err(conn_err("server responded to SSLRequest with ${answer.quote()}"))
       }
     }
-    let answer = match c.read(1) {
-      Ok(Some(b)) => b
-      Ok(None) => b""
-      Err(e) => {
-        c.close()
-        return Err(net_err(e))
-      }
-    }
-    if answer == b"S" {
+    if do_tls {
       // libpq's rule, which pgx follows: require with root certificates
       // given checks the chain, as verify-ca
       let verify = match mode {
@@ -391,16 +632,8 @@ fn connect_link(net: Net, cfg: Config, roots: Bytes, host: Str, addr: Str, mode:
           }
         }
       }
-      let t = tls.client(c, host, roots: rs, verify: verify).map_err(net_err)?
+      let t = tls.client(c, host, roots: rs, verify: verify, alpn: if direct { ["postgresql"] } else { [] }).map_err(net_err)?
       link = Link.Tls(t: t)
-    } else if answer == b"N" {
-      if mode != "prefer" {
-        c.close()
-        return Err(conn_err("server refused TLS connection"))
-      }
-    } else {
-      c.close()
-      return Err(conn_err("server responded to SSLRequest with ${answer.quote()}"))
     }
   }
   let p = PgConn{c: link, buf: Mutex.new(b""), broken: Atomic.new(false), pid: Atomic.new(0), secret: Mutex.new(b""), net: net, addr: addr, stmt_n: Atomic.new(0), notifs: Mutex.new([]), notes: Mutex.new([]), tx_status: Mutex.new("I"), cursors: Atomic.new(0)}
@@ -597,19 +830,100 @@ fn handshake(p: PgConn, cfg: Config) -> () ! sql.SqlErr uses net.dial {
     params.push(kv)
   }
   p.send(pgwire.startup(params))?
+  let auth_policy = cfg.require_auth
+  let require_auth_fail = fn(err: Str) -> sql.SqlErr {
+    conn_err("require_auth check failed: ${err}")
+  }
+  let channel_binding_fail = fn() -> sql.SqlErr {
+    conn_err("channel binding check failed: channel binding required but server did not authenticate using channel binding")
+  }
   var scram: pgwire.Scram? = None
+  var scram_plus = false
+  var client_finished_auth = false
+  var auth_accepted = false
+  var channel_bound = false
   while {
-    match p.recv()? {
-      AuthOk => {}
-      AuthCleartext => p.send(pgwire.password(cfg.password))?
-      AuthMd5(salt) => p.send(pgwire.password(pgwire.md5_password(cfg.user, cfg.password, salt)))?
+    let msg = p.recv()?
+    // with channel_binding=require, a password or MD5 request is refused
+    // before any credentials are sent (pgconn)
+    if cfg.channel_binding == "require" {
+      match msg {
+        AuthCleartext | AuthMd5(_) => return Err(channel_binding_fail())
+        _ => {}
+      }
+    }
+    match msg {
+      AuthOk => {
+        if cfg.channel_binding == "require" && !channel_bound {
+          return Err(channel_binding_fail())
+        }
+        if auth_policy.auth_required && !client_finished_auth {
+          return Err(require_auth_fail(require_auth_check(auth_policy, AUTH_NONE) ?? ""))
+        }
+        auth_accepted = true
+      }
+      AuthCleartext => {
+        if let Some(err) = require_auth_check(auth_policy, AUTH_PASSWORD) {
+          return Err(require_auth_fail(err))
+        }
+        p.send(pgwire.password(cfg.password))?
+        client_finished_auth = true
+      }
+      AuthMd5(salt) => {
+        if let Some(err) = require_auth_check(auth_policy, AUTH_MD5) {
+          return Err(require_auth_fail(err))
+        }
+        p.send(pgwire.password(pgwire.md5_password(cfg.user, cfg.password, salt)))?
+        client_finished_auth = true
+      }
       AuthSasl(mechs) => {
         if !mechs.contains("SCRAM-SHA-256") {
           return Err(conn_err("server offers no supported SASL mechanism (${mechs.join(", ")})"))
         }
-        let (s, first) = pgwire.start("", cfg.password, nonce())
+        if let Some(err) = require_auth_check(auth_policy, AUTH_SCRAM) {
+          return Err(require_auth_fail(err))
+        }
+        let server_has_plus = mechs.contains("SCRAM-SHA-256-PLUS")
+        if cfg.channel_binding == "require" && !server_has_plus {
+          return Err(conn_err("channel binding required but server does not support SCRAM-SHA-256-PLUS"))
+        }
+        var mechanism = "SCRAM-SHA-256"
+        var gs2 = "n,,"
+        var binding = b""
+        var has_tls = false
+        var binding_ok = false
+        // on a TLS connection and unless disabled, hash the server's leaf
+        // certificate for tls-server-end-point channel binding
+        match p.c {
+          Tls(t) => {
+            if cfg.channel_binding != "disable" {
+              has_tls = true
+              let (h, herr) = tls_cert_hash(t)
+              if h.is_none() && cfg.channel_binding == "require" {
+                return Err(conn_err("channel binding required but failed to get server certificate hash: ${herr}"))
+              }
+              if let Some(x) = h {
+                binding = x
+                binding_ok = true
+              }
+            }
+          }
+          Plain(_) => {}
+        }
+        if binding_ok && server_has_plus {
+          mechanism = "SCRAM-SHA-256-PLUS"
+        }
+        if cfg.channel_binding == "require" && !binding_ok {
+          return Err(conn_err("channel binding required but channel binding data is not available"))
+        }
+        if has_tls {
+          gs2 = if mechanism == "SCRAM-SHA-256-PLUS" { "p=tls-server-end-point,," } else { "y,," }
+        }
+        scram_plus = mechanism == "SCRAM-SHA-256-PLUS"
+        let (s, first) = pgwire.start_with("", cfg.password, nonce(), mechanism, gs2, binding)
         scram = Some(s)
-        p.send(pgwire.sasl_initial("SCRAM-SHA-256", first.bytes()))?
+        p.send(pgwire.sasl_initial(mechanism, first.bytes()))?
+        client_finished_auth = true
       }
       AuthSaslContinue(data) => {
         var s = scram.or_err(conn_err("unexpected SASL continue"))?
@@ -620,6 +934,9 @@ fn handshake(p: PgConn, cfg: Config) -> () ! sql.SqlErr uses net.dial {
       AuthSaslFinal(data) => {
         let s = scram.or_err(conn_err("unexpected SASL final"))?
         s.finish(data.to_str() ?? "").map_err(fn(e) { conn_err("${e}") })?
+        if scram_plus {
+          channel_bound = true
+        }
       }
       AuthOther(code) => return Err(conn_err("unsupported authentication method ${code}"))
       KeyData(pid, secret) => {
@@ -627,11 +944,38 @@ fn handshake(p: PgConn, cfg: Config) -> () ! sql.SqlErr uses net.dial {
         p.secret.with(fn(var s) { s = secret })
       }
       Error(f) => return Err(server_err(f))
-      Ready(_) => return Ok(())
+      Ready(_) => {
+        if !auth_accepted {
+          return Err(conn_err("protocol error: received ReadyForQuery before AuthenticationOk"))
+        }
+        return Ok(())
+      }
       _ => {}
     }
   }
   Ok(())
+}
+
+/// RFC 5929 section 4.1's tls-server-end-point hash of the server's leaf
+/// certificate (pgconn getTLSCertificateHash): SHA-256 for MD5 or SHA-1
+/// signatures, else the signature's own hash. None and why when no
+/// certificate or an algorithm without a hash.
+fn tls_cert_hash(t: tls.TlsConn) -> (Bytes?, Str) {
+  let certs = t.peer_certificates()
+  if certs.is_empty() {
+    return (None, "no peer certificates for channel binding")
+  }
+  let alg = certs[0].signature_algorithm
+  if alg is "MD5-RSA" | "SHA1-RSA" | "ECDSA-SHA1" | "SHA256-RSA" | "SHA256-RSAPSS" | "ECDSA-SHA256" {
+    return (Some(crypto.digest(crypto.Hash.Sha256, certs[0].raw)), "")
+  }
+  if alg is "SHA384-RSA" | "SHA384-RSAPSS" | "ECDSA-SHA384" {
+    return (Some(crypto.digest(crypto.Hash.Sha384, certs[0].raw)), "")
+  }
+  if alg is "SHA512-RSA" | "SHA512-RSAPSS" | "ECDSA-SHA512" {
+    return (Some(crypto.digest(crypto.Hash.Sha512, certs[0].raw)), "")
+  }
+  (None, "tls-server-end-point channel binding is undefined for certificate signature algorithm ${alg}")
 }
 
 // ---------------------------------------------------------------------------

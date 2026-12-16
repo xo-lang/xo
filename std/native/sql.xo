@@ -21,6 +21,7 @@ use native/rt
 use native/rtsql
 use native/llrt/raw
 use native/llrt/sysio
+use native/llrt/fxrec
 use native/llrt/mysql
 use native/llrt/pg
 
@@ -73,6 +74,13 @@ struct Pool[fx: Effects] {
   /// Nanoseconds a connection may sit idle before it is closed, as Go's
   /// DB.SetMaxIdleTime; 0 for none.
   max_idle_time: Int
+  /// Random nanoseconds up to this added to max_lifetime (pgxpool's
+  /// MaxConnLifetimeJitter), 0 for none.
+  max_lifetime_jitter: Int = 0
+  /// Minimum open and idle connections kept (pgxpool's MinConns and
+  /// MinIdleConns), 0 for none.
+  min_conns: Int = 0
+  min_idle_conns: Int = 0
   /// open's on_notice: each new connection is a Noticed then.
   on_notice: (fn(sql.Notice) uses sync)? = None
   /// open's on_trace (decision 0648 item 16): each new connection is a
@@ -146,6 +154,8 @@ struct Idle[fx: Effects] {
   /// When it went idle (pool_now): max_idle_time counts from here.
   since: Int
   stmts: Mutex[List[Cached[fx]]]
+  /// When max_lifetime plus jitter expires it (pool_now); 0 for none.
+  expires: Int = 0
 }
 
 /// A connection taken from the pool, with when it was connected and the
@@ -158,6 +168,8 @@ struct Taken[fx: Effects] {
   /// connection, "" after a failure: what left it not idle when the pool
   /// releases it in a transaction or with a cursor's rows unread (#1847).
   last: Mutex[Str]
+  /// When max_lifetime plus jitter expires it; 0 for none.
+  expires: Int = 0
 }
 
 /// The last statement that finished without an error on t: what left it
@@ -190,6 +202,71 @@ fn give_permit(c: Chan[Bool]) {
   }
 }
 
+/// When a connection made at at expires: max_lifetime plus a random
+/// duration in 0..max_lifetime_jitter (pgxpool's isExpired).
+fn (p: Pool) expires_at(at: Int) -> Int {
+  if p.max_lifetime <= 0 {
+    return 0
+  }
+  var extra = 0
+  if p.max_lifetime_jitter > 0 {
+    let b = fxrec.rand_bytes(7)
+    var r = 0
+    for k in 0..7 {
+      r = r * 256 + Int(b[k])
+    }
+    extra = r % (p.max_lifetime_jitter + 1)
+  }
+  at + p.max_lifetime + extra
+}
+
+/// Creates one new connection and puts it idle (fill_min); false and
+/// stops on a connection error, as pgxpool's background create ignores it.
+fn (p: Pool) add_idle() -> Bool uses net.dial {
+  p.n.with(fn(var c) { c.connecting += 1 })
+  let cs = started()
+  let r = p.drv.connect(p.net, p.dsn)
+  p.n.with(fn(var c) { c.connecting += -1 })
+  match r {
+    Ok(c) => {
+      p.n.with(fn(var c) { c.new_conns += 1; c.open += 1 })
+      p.trace(cs, sql.TraceOp.Connect, None)
+      let now = pool_now()
+      p.idle.with(fn(var xs) {
+        xs.push(Idle{c: noticed(p, traced(p, c)), born: now, since: now, stmts: Mutex.new([]), expires: p.expires_at(now)})
+      })
+      true
+    }
+    Err(e) => {
+      p.trace(cs, sql.TraceOp.Connect, Some(e))
+      false
+    }
+  }
+}
+
+/// pgxpool's checkMinConns: brings the pool up to min_conns open and
+/// min_idle_conns idle connections.
+fn (p: Pool) fill_min() uses net.dial {
+  let target = p.min_conns.max(p.min_idle_conns)
+  if target <= 0 {
+    return
+  }
+  var n = 0
+  while n < target {
+    let c = p.n.with_read(fn(c) { c })
+    let idle = p.idle.with_read(fn(xs) { xs.len() })
+    let total = c.open + c.connecting
+    let need = (p.min_conns - total).max(p.min_idle_conns - idle)
+    if need <= 0 {
+      break
+    }
+    if !p.add_idle() {
+      break
+    }
+    n += 1
+  }
+}
+
 fn (p: Pool) take() -> Taken ! sql.SqlErr uses net.dial {
   let s = started()
   // waiting for a permit is a cancellation point
@@ -205,7 +282,7 @@ fn (p: Pool) take() -> Taken ! sql.SqlErr uses net.dial {
     let got = p.idle.with(fn(var xs) { xs.pop() })
     match got {
       Some(x) => {
-        if p.max_lifetime > 0 && now - x.born >= p.max_lifetime {
+        if x.expires > 0 && now >= x.expires {
           x.c.close()
           p.n.with(fn(var c) { c.open += -1 })
           p.n.with(fn(var c) { c.life_closed += 1 })
@@ -227,7 +304,7 @@ fn (p: Pool) take() -> Taken ! sql.SqlErr uses net.dial {
           p.n.with(fn(var c) { c.open += -1 })
           continue
         }
-        let t = Taken{c: x.c, born: x.born, stmts: x.stmts, last: Mutex.new("")}
+        let t = Taken{c: x.c, born: x.born, stmts: x.stmts, last: Mutex.new(""), expires: x.expires}
         sweep(t.stmts)
         p.acquired(s, None)
         return t
@@ -245,7 +322,7 @@ fn (p: Pool) take() -> Taken ! sql.SqlErr uses net.dial {
       p.n.with(fn(var c) { c.open += 1 })
       p.trace(cs, sql.TraceOp.Connect, None)
       p.acquired(s, None)
-      Taken{c: noticed(p, traced(p, c)), born: now, stmts: Mutex.new([]), last: Mutex.new("")}
+      Taken{c: noticed(p, traced(p, c)), born: now, stmts: Mutex.new([]), last: Mutex.new(""), expires: p.expires_at(now)}
     }
     Err(e) => {
       p.trace(cs, sql.TraceOp.Connect, Some(e))
@@ -296,7 +373,7 @@ fn (p: Pool) stats() -> sql.PoolStats {
 /// else closed; then the permit.
 fn give[fx: Effects](p: Pool[fx], t: Taken[fx]) uses (net.dial, fx) {
   let s = started()
-  let young = p.max_lifetime == 0 || pool_now() - t.born < p.max_lifetime
+  let young = t.expires == 0 || pool_now() < t.expires
   let keep = !t.c.is_broken() && young
   if keep {
     sweep(t.stmts)
@@ -305,7 +382,7 @@ fn give[fx: Effects](p: Pool[fx], t: Taken[fx]) uses (net.dial, fx) {
     if xs.len() >= p.max_idle {
       return false
     }
-    xs.push(Idle{c: t.c, born: t.born, since: pool_now(), stmts: t.stmts})
+    xs.push(Idle{c: t.c, born: t.born, since: pool_now(), stmts: t.stmts, expires: t.expires})
     true
   })
   // a connection the driver calls not idle (a transaction open or a
@@ -713,20 +790,25 @@ fn (t: TracedCursor[fx]) close() uses (net.dial, fx) {
   t.end(None)
 }
 
-fn open_driver(net: Net, d: sql.Driver, dsn: Str, max_open: Int = 10, max_idle: Int = 2, max_lifetime: Duration = 30m, max_idle_time: Duration = 0s, on_notice: (fn(sql.Notice) uses sync)? = None, on_trace: (fn(sql.TraceRecord) uses sync)? = None) -> Db ! sql.SqlErr uses net.dial {
+fn open_driver(net: Net, d: sql.Driver, dsn: Str, max_open: Int = 10, max_idle: Int = 2, max_lifetime: Duration = 30m, max_idle_time: Duration = 0s, on_notice: (fn(sql.Notice) uses sync)? = None, on_trace: (fn(sql.TraceRecord) uses sync)? = None, max_lifetime_jitter: Duration = 0s, min_conns: Int = 0, min_idle_conns: Int = 0) -> Db ! sql.SqlErr uses net.dial {
   if task.is_canceled() {
     return Err(sql.SqlErr.Canceled)
   }
   if max_open < 1 {
     return Err(sql.SqlErr.Param(msg: "max_open must be at least 1"))
   }
+  if min_conns < 0 || min_idle_conns < 0 {
+    return Err(sql.SqlErr.Param(msg: "min_conns and min_idle_conns must not be negative"))
+  }
   let permits: Chan[Bool] = Chan.new(cap: max_open)
   for _ in 0..max_open {
     permits.send(true)
   }
-  let p = Pool{net: net, drv: d, dsn: dsn, permits: permits, idle: Mutex.new([]), max_idle: max_idle.max(0), max_lifetime: max_lifetime.nanos().max(0), max_idle_time: max_idle_time.nanos().max(0), on_notice: on_notice, on_trace: on_trace, max_open: max_open, n: Mutex.new(Counts{})}
+  let p = Pool{net: net, drv: d, dsn: dsn, permits: permits, idle: Mutex.new([]), max_idle: max_idle.max(0), max_lifetime: max_lifetime.nanos().max(0), max_idle_time: max_idle_time.nanos().max(0), max_lifetime_jitter: max_lifetime_jitter.nanos().max(0), min_conns: min_conns, min_idle_conns: min_idle_conns, on_notice: on_notice, on_trace: on_trace, max_open: max_open, n: Mutex.new(Counts{})}
   // connect once now, so a wrong password or host fails at open
   p.ping()?
+  // pgxpool opens its minimum size (MinConns and MinIdleConns) at once
+  p.fill_min()
   let db = new_db({})
   db with {pool: Some(p)}
 }
@@ -894,9 +976,12 @@ fn memory(schema: Str = "") -> Db ! sql.SqlErr {
   new_db(tables)
 }
 
-fn open(net: Net, driver: Str, dsn: Str, max_open: Int = 10, max_idle: Int = 2, max_lifetime: Duration = 30m, max_idle_time: Duration = 0s, roots: Bytes = b"", loc: time.Zone = time.utc(), server_pub_key: Bytes = b"", on_notice: (fn(sql.Notice) uses sync)? = None, on_trace: (fn(sql.TraceRecord) uses sync)? = None) -> Db ! sql.SqlErr uses net.dial {
+fn open(net: Net, driver: Str, dsn: Str, max_open: Int = 10, max_idle: Int = 2, max_lifetime: Duration = 30m, max_idle_time: Duration = 0s, roots: Bytes = b"", loc: time.Zone = time.utc(), server_pub_key: Bytes = b"", on_notice: (fn(sql.Notice) uses sync)? = None, on_trace: (fn(sql.TraceRecord) uses sync)? = None, allowed_keys: List[Str]? = None, max_lifetime_jitter: Duration = 0s, min_conns: Int = 0, min_idle_conns: Int = 0) -> Db ! sql.SqlErr uses net.dial {
   if task.is_canceled() {
     return Err(sql.SqlErr.Canceled)
+  }
+  if allowed_keys.is_some() && driver != "postgres" && driver != "postgresql" {
+    return Err(sql.SqlErr.Param(msg: "allowed_keys: only the postgres driver checks a connection string allow list (driver ${driver.quote()})"))
   }
   if driver != "mysql" && loc.name() != "UTC" {
     // pgx has no Loc: timestamptz is an instant, timestamp's wall clock
@@ -908,11 +993,11 @@ fn open(net: Net, driver: Str, dsn: Str, max_open: Int = 10, max_idle: Int = 2, 
   }
   if driver is "postgres" | "postgresql" {
     // the driver is Xo and dials through net, so Net.only applies (decision 0278)
-    return open_driver(net, pg.PgDriver{roots: roots}, dsn, max_open: max_open, max_idle: max_idle, max_lifetime: max_lifetime, max_idle_time: max_idle_time, on_notice: on_notice, on_trace: on_trace)
+    return open_driver(net, pg.PgDriver{roots: roots, allowed_keys: allowed_keys}, dsn, max_open: max_open, max_idle: max_idle, max_lifetime: max_lifetime, max_idle_time: max_idle_time, on_notice: on_notice, on_trace: on_trace, max_lifetime_jitter: max_lifetime_jitter, min_conns: min_conns, min_idle_conns: min_idle_conns)
   }
   if driver == "mysql" {
     // the driver is Xo and dials through net, as Postgres's (decision 0648)
-    return open_driver(net, mysql.MysqlDriver{roots: roots, zone: loc, pub_key: server_pub_key}, dsn, max_open: max_open, max_idle: max_idle, max_lifetime: max_lifetime, max_idle_time: max_idle_time, on_notice: on_notice, on_trace: on_trace)
+    return open_driver(net, mysql.MysqlDriver{roots: roots, zone: loc, pub_key: server_pub_key}, dsn, max_open: max_open, max_idle: max_idle, max_lifetime: max_lifetime, max_idle_time: max_idle_time, on_notice: on_notice, on_trace: on_trace, max_lifetime_jitter: max_lifetime_jitter, min_conns: min_conns, min_idle_conns: min_idle_conns)
   }
   if !rt.net_lists(net).is_empty() {
     // the driver dials by itself, so an allowlist cannot be enforced:

@@ -378,8 +378,16 @@ struct TraceRecord {
 /// received it (pgconn's OnNotice; a driver's `DriverConn.notices`).
 /// `on_trace` is called with a TraceRecord as each traced operation ends
 /// (pgx's tracers; decision 0648 item 16); like on_notice it is pure and
-/// keeps records through a Mutex or a Chan.
-fn open(net: Net, driver: Str, dsn: Str, max_open: Int = 10, max_idle: Int = 2, max_lifetime: Duration = 30m, max_idle_time: Duration = 0s, roots: Bytes = b"", loc: time.Zone = time.utc(), server_pub_key: Bytes = b"", on_notice: (fn(Notice) uses sync)? = None, on_trace: (fn(TraceRecord) uses sync)? = None) -> Db ! SqlErr uses net.dial
+/// keeps records through a Mutex or a Chan. `allowed_keys` (Postgres
+/// only) restricts the keys the connection string may set, rejecting any
+/// other key before any setting is used (pgconn's
+/// ParseConfigOptions.ConnStringAllowedKeys); None allows every key, and
+/// Some([]) refuses every key. `max_lifetime_jitter` adds a random
+/// duration up to it to each connection's max_lifetime; `min_conns` and
+/// `min_idle_conns` are the minimum total and idle connections the pool
+/// keeps (pgxpool's MinConns and MinIdleConns; opened eagerly and after a
+/// connection closes).
+fn open(net: Net, driver: Str, dsn: Str, max_open: Int = 10, max_idle: Int = 2, max_lifetime: Duration = 30m, max_idle_time: Duration = 0s, roots: Bytes = b"", loc: time.Zone = time.utc(), server_pub_key: Bytes = b"", on_notice: (fn(Notice) uses sync)? = None, on_trace: (fn(TraceRecord) uses sync)? = None, allowed_keys: List[Str]? = None, max_lifetime_jitter: Duration = 0s, min_conns: Int = 0, min_idle_conns: Int = 0) -> Db ! SqlErr uses net.dial
 /// An in memory database, optionally created with `schema` (`;` separated
 /// statements). Needs no capability.
 fn memory(schema: Str = "") -> Db ! SqlErr
@@ -844,6 +852,8 @@ interface DriverCursor[fx: Effects] {
 
 /// A Db over d: `max_open` connections at most (operations and open
 /// transactions; waiting is a cancellation point), `max_idle` kept open
-/// when unused, each closed after `max_lifetime`. Connects once before it
-/// returns, so a wrong password or host fails here. `on_notice` as open's.
-fn open_driver[fx: Effects](net: Net, d: Driver[fx], dsn: Str, max_open: Int = 10, max_idle: Int = 2, max_lifetime: Duration = 30m, max_idle_time: Duration = 0s, on_notice: (fn(Notice) uses sync)? = None, on_trace: (fn(TraceRecord) uses sync)? = None) -> Db[fx] ! SqlErr uses (net.dial, fx)
+/// when unused, each closed after `max_lifetime` plus a random
+/// `max_lifetime_jitter`; at least `min_conns` open and `min_idle_conns`
+/// idle (`pgxpool.Config`). Connects once before it returns, so a wrong
+/// password or host fails here. `on_notice` as open's.
+fn open_driver[fx: Effects](net: Net, d: Driver[fx], dsn: Str, max_open: Int = 10, max_idle: Int = 2, max_lifetime: Duration = 30m, max_idle_time: Duration = 0s, on_notice: (fn(Notice) uses sync)? = None, on_trace: (fn(TraceRecord) uses sync)? = None, max_lifetime_jitter: Duration = 0s, min_conns: Int = 0, min_idle_conns: Int = 0) -> Db[fx] ! SqlErr uses (net.dial, fx)

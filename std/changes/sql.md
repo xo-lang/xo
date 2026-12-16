@@ -1,5 +1,15 @@
 # std/sql changes
 
+## 2026-12-16: feature: Postgres channel binding, require_auth, sslnegotiation=direct, allowed_keys and pgxpool minimums and jitter (task #2356)
+
+- Kind: feature
+- Commit: this commit
+- Found by: decision 931's field audit of std/sql (27 gap rows; gap-rows-2343.tsv)
+- Go reference: github.com/jackc/pgx/v5 v5.12.0 pgconn (auth_scram.go, require_auth.go, config.go, config_allowedkeys_test.go) and pgxpool (pool.go, pool_test.go)
+- Added: `channel_binding` `require` and `prefer` over TLS use SCRAM-SHA-256-PLUS with the RFC 5929 `tls-server-end-point` certificate hash (SHA-256, SHA-384 or SHA-512 from the leaf certificate's signature algorithm, SHA-256 for MD5/SHA-1); `require` refuses plaintext, other methods and certificates with no hash. `require_auth` parses libpq's list (including `!` negations, `none`, trimming, and the duplicate/mixed/invalid errors) and refuses disallowed methods before credentials or an authentication-less AuthOk. `sslnegotiation=direct` starts TLS at once with ALPN `postgresql` and no SSLRequest, and `sslmode=prefer` behaves as `require` with it. `sql.open(..., allowed_keys: Some([...]))` refuses any connection string key outside the list before any setting is used, with pgconn's `dbname`/`database` and `ssl`/`sslmode` alias rules and the implied multi-host port exemption. `sql.open`/`open_driver` take `max_lifetime_jitter` (a random duration up to it added to each connection's lifetime), `min_conns` and `min_idle_conns` (opened at start, pgxpool's MinConns and MinIdleConns).
+- Test: std/native/llrt/pg_test.xo "require_auth parses...", "require_auth refuses...", "require_auth=none...", "channel_binding: ... parse", "channel_binding=require over a plain connection...", "channel_binding: TLS require/prefer use SCRAM-SHA-256-PLUS..." (real TLS loopback, --real), "allowed_keys rejects...", "pgxpool MinConns and MinIdleConns..." (before: require_auth unknown key, channel binding require a Param error, allowed_keys/min_conns/... no such argument)
+- Timing: none
+- Shipped in: not yet released
 ## 2026-12-11: fix: a Postgres timestamp with a comma before its fraction reads as text, as pgtype refuses it (task #2044)
 
 - Kind: fix
