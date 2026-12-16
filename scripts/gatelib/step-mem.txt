@@ -19,14 +19,14 @@
 # sets each line to the 7 day maximum plus 10% and never lowers one:
 #   ~/xo-lead/xw/bin/xw gates --since 7d | bash scripts/gatelib/step-mem-update.sh
 codegen 1800
-wasm 5200
+wasm 5600
 stdobj 7800
 cross 2500
 targetbr 1900
 pubtree 1900
-stdfast 4000
+stdfast 4100
 clihelp 100
-after 5500
+after 6100
 sepcomp 4200
 riscv64 2700
 short 11800
@@ -35,14 +35,16 @@ cmd 15600
 arm64 15600
 devllvm 19000
 llvm 30300
-corpora 10100 since 20261214-1740 test 1300 base 1400
+corpora 10400 since 20261214-1740 test 1300 base 1400
 staleref 6600 since 20261214-2025 test 2000 base 400
 goldenasm 1200
 evidence 100
 tsanmaps 9200
 checkall 3700
 vetcost 3200
-tracebacks 1900
+tracebacks 2000
 inputs 100
 stdwasmnew 100
-darwin 0
+darwin 100
+record 5200
+xounitoff 1100
