@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Docs (decision 0830, task #2377): `spec/core.md` states the current language only. What each draft changed (the "Changes in 0.N" sections) is now `spec/changes.md`; sections 10 to 12 (the xo command, diagnostics, debugging, targets) are now `spec/toolchain.md`, numbered as before; the open questions of Appendix B are `knowledgebase/spec-open-questions.md`. `xo explain`, vet and help text cite `toolchain 10.x` to `12.x` where they cited `core`.
 - Fixed (arm64, task #2367): `task.isolate` (and any catching landing) missed a fault raised in an inlined callee that never returns, such as `fn boom() -> Int { fault("boom") }`; the program ended with an uncaught fault where LLVM caught it.
 - Fixed (xo vet, task #2370): `xo vet std/term` and `xo vet std/term/vt.xo` vet the nested std module std/term/vt; they exited 2 with "std modules are the files of std, std/native, and std/native/llrt". xo vet and xo lsp name std files with one helper (check.std_module_name).
 - Added (std/protodesc, std/protoparse, task #2354): `protodesc.build_report(src, name, deps)` returns a `Report` with every error and the warnings, as protocompile's reporter (decision #933): the unused import, deprecated custom feature, proto2 JSON name conflict and enum JSON name warnings, and each stage's errors; `protoparse.parse_report` is its parser stage. `parse` and `build` are unchanged, except that an option name may now set a custom feature (`features.(ext).field`) and an enum value's `feature_support` stays in its descriptor.
