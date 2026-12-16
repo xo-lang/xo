@@ -409,9 +409,13 @@ func TestChecksumLogRefresh(t *testing.T) {
 	xo(t, "mod", "sumdb", "serve", "--key="+key, "--refresh=1s", logData).want(2)
 	xo(t, "mod", "sumdb", "serve", "--key="+key, fill, "--refresh=10ms", logData).want(2)
 	// the refresh interval's 1s minimum is a test knob (task #2319): the
-	// refresh loop runs every 10ms here
+	// second phase's refresh loop runs every 10ms
 	setenv(t, "XO_SUMDB_REFRESH_MIN", "10ms")
-	logURL, stopLog := startHTTPServe(t, "mod", "sumdb", "serve", "--key="+key, "--fetch", fill, "--refresh=10ms", logData)
+	// no --refresh in this phase: the interval refresh loop would race
+	// the explicit /refresh below for the new tag (it rewrites money's
+	// list first, leaving /refresh answering "unchanged"); the interval
+	// is tested in the second phase, which starts a log with it
+	logURL, stopLog := startHTTPServe(t, "mod", "sumdb", "serve", "--key="+key, "--fetch", fill, logData)
 	setenv(t, "XO_SUMDB", verifier+" "+logURL)
 	emptyCache(t)
 	xo(t, "mod", "tidy", "--dir", app).want(0) // the log adds billing and money
