@@ -1761,3 +1761,17 @@ started before the run was queued.
 
 Analysis: notes/xo-lang-1/t1811/ctier-0601-timing.md. Last verified:
 2026-12-09.
+
+## racelong's long compiler units take a memory lease (task #2366, 2026-12-16)
+
+Alert 657508 (2026-12-16): racelong's lease
+sp-units-long-internal-llvm-7-racelong-r59 on host 2 peaked at 18033 MB
+against a 7509 MB slot share, in a plain one-slot lease beside other
+leases that could have been OOM-killed. racelong.sh `lease_mem` now makes
+any lease holding a long unit of internal/llvm, internal/arm64,
+internal/selfhost or cmd/xo a memory lease (`OFF_MEM=1`: the lane alone,
+its peak checked against the lane's memory), as offload-gate's
+memory-heavy steps; std race units stay in a plain lease.
+
+Test: racelong_test.sh (the "mem:" checks; the stub offload records
+OFF_MEM). Last verified: 2026-12-16.
