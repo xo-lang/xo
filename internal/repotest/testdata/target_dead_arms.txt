@@ -1,14 +1,17 @@
 # Dead target branches by target: arms a build for the target builds in
 # functions no build for it can link (TestTargetBranchesExercised, task
 # #1117). A count above its line fails (a new dead arm), and one below asks
-# for the lower count. XO_TARGETBR_DEAD=1 lists them.
+# for the lower count. XO_TARGETBR_DEAD=1 lists them. Task #2331 (2026-12-16): consts.xo slow
+# leaves and re-enters a heap region window, which reaches heapos's
+# region_reserve, region_rel_begin and advise_run from every lazy
+# constant; their arms run only while xo's front end holds a region.
 linux/arm64 2
 linux/amd64 2
-linux/riscv64 13
-darwin/arm64 4
-darwin/amd64 22
-windows/amd64 18
-windows/arm64 28
-freebsd/amd64 18
-freebsd/arm64 17
-wasi/wasm32 127
+linux/riscv64 16
+darwin/arm64 3
+darwin/amd64 25
+windows/amd64 21
+windows/arm64 31
+freebsd/amd64 21
+freebsd/arm64 20
+wasi/wasm32 130

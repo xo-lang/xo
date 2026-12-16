@@ -16,6 +16,7 @@
 use native/llrt/ctx
 use native/llrt/fault
 use native/llrt/heapblk
+use native/llrt/heapos
 use native/llrt/pool
 use native/llrt/raw
 use native/llrt/sanhook
@@ -97,6 +98,29 @@ pub fn once(f: Int, drop: Int, id: Int) -> Int {
 /// that finds it running parks on the wait list (no spinning: the runner
 /// is ordinary preemptible code, decision 0318) until the runner is done.
 fn slow(t: Int, f: Int, drop: Int, id: Int) -> Int {
+  // out of a heap region window (decision 0633) for the wait and the
+  // build, in again after: the wait parks, and a park inside the window
+  // breaks it (the window counts as a runtime lock; region mode is the
+  // thread's, and the task may resume on another: XO_LOCKCHECK=1 stopped
+  // xo's parse_prefetch, which met the lexer's KEYWORDS table while
+  // another parse task built it, task #2331); and a constant built in the
+  // window would live in the region's memory, which its release gives
+  // back while the slot keeps it. Entered again on whatever thread runs
+  // the rest of the window, as compiler/xo bcache.xo's parses do. A fault
+  // raised here leaves it off: its window's region_off then does nothing
+  // (memory, not correctness: gotchas/region-mode-preempted.md).
+  let rg = heapos.region_now()
+  if rg {
+    heapos.region_off()
+  }
+  let v = slow0(t, f, drop, id)
+  if rg {
+    let _o = heapos.region_on()
+  }
+  v
+}
+
+fn slow0(t: Int, f: Int, drop: Int, id: Int) -> Int {
   let c = ctx.cur()
   let mu = t + 8 * LOCK
   pool.lock_k(mu, pool.ST_LOCK_TASK)

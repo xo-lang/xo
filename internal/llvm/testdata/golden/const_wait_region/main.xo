@@ -1,0 +1,53 @@
+// const_wait_region (task #2331): a task that reads a lazy constant while
+// another task builds it parks until the build is done (consts.xo slow).
+// Inside a heap region window (decision 0633: the window counts as a
+// runtime lock, and region mode is the thread's) the park stopped the
+// process under XO_LOCKCHECK=1 with "a fiber parks or waits for a child
+// inside a heap region window": xo's parse_prefetch parsed a file in its
+// window and the lexer's KEYWORDS table was still being built by another
+// parse task (v0.63.2 darwin verify, cmd/xo TestLockcheckBuild). The wait
+// leaves region mode and enters it again after, and the build runs outside
+// it, so the constant does not live in the region's memory.
+
+use std/internal
+
+const SLOW: List[Int] = build()
+
+/// About a quarter of a second of work, so the second reader comes while
+/// it runs.
+fn build() -> List[Int] {
+  var acc = 0
+  for i in 0..200000000 {
+    acc = acc.wrapping_add(i % 13)
+  }
+  [acc % 1000, 7]
+}
+
+fn main(os: Os) {
+  let sum = scope s {
+    let builder = s.spawn(fn() -> Int { SLOW.len() })
+    let reader = s.spawn(fn() -> Int uses clock {
+      // after the builder starts, then in a region window for the read
+      os.clock.sleep(20ms)
+      let rg = internal.heap_region(1)
+      let n = SLOW[1]
+      if rg == 1 {
+        let _o = internal.heap_region(2)
+      }
+      n
+    })
+    builder.await + reader.await
+  }
+  os.stdio.println("sum ${sum}")
+  // a window that builds a constant: the build is outside the region
+  let rg = internal.heap_region(1)
+  let n = LATE.len()
+  if rg == 1 {
+    let _o = internal.heap_region(2)
+  }
+  os.stdio.println("late ${n} ${LATE[0]}")
+}
+
+const LATE: List[Int] = late()
+
+fn late() -> List[Int] { [41 + 1] }

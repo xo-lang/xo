@@ -59,3 +59,9 @@ not, so a new window that awaits fails its first lockcheck run
 (cmd/xo TestLockcheckBuild). To find which call switches, a temporary
 fault in sched.xo fiber_park when W_LOCKS is not 0, run with
 XO_TRACEBACK=1, gives the parking stack.
+
+A lazy constant's wait is such a block (2026-12-16, task #2331): a parse in
+parse_prefetch's window met the lexer's KEYWORDS table while another
+parse task built it and parked inside the window. std/native/llrt
+consts.xo slow now leaves region mode for the wait and the build and
+enters it again after (golden const_wait_region).

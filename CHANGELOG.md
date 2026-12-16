@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (task #2331): a task that read a lazy constant inside a heap region window while another task built it parked there, which `XO_LOCKCHECK=1` stops (exit 70; seen once in xo's own build, the lexer's keyword table in parse_prefetch); and a constant first built inside a window lived in the region's memory. The wait and the build now leave region mode.
 - New (std/term/vt, decision 0827, tasks #2324 and #2323): a terminal emulator, ported from charmbracelet/x/vt v0.1.0: `new(rows, cols)`, `write` (raw PTY output, including controls, SGR and OSC sequences, split across calls), `replies` (answers to device attribute, cursor position, mode and color queries), `events` (bell, title, icon name, working directory, alternate screen, cursor visibility and shape, colors and modes), `text` and `render` (trailing spaces dropped; styles and OSC 8 links as SGR/OSC), `cell`, `cursor`, `alt_screen`, `title`, scrollback (`set_scrollback`, `scrollback_len`, `scrollback_text`, `scrollback_render`, `scrollback_cell`, `clear_scrollback`), `send` (a `term.Key` encoded as the modes ask, into `replies`), `send_text`, `set_default_colors`, `set_palette` (OSC 4) and `draw` (onto a `term.Screen`). It matches charmbracelet/x/vt v0.1.0's output byte for byte on six synthetic PTY captures, including vt's differences from xterm.
 
 ## v0.63.2 (2026-12-16)
