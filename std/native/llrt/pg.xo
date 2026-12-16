@@ -2226,9 +2226,15 @@ fn (p: PgConn) prepare(q: Str) -> sql.DriverStmt? ! sql.SqlErr uses net.dial {
   p.send(pgwire.parse(name, q, []) + pgwire.describe("S", name) + pgwire.sync())?
   var failed: sql.SqlErr? = None
   var params = 0
+  var param_oids: List[Int] = []
+  var fields: List[sql.ColumnType] = []
   while {
     match p.recv()? {
-      ParamDescription(oids) => params = oids.len()
+      ParamDescription(oids) => {
+        params = oids.len()
+        param_oids = oids
+      }
+      RowDesc(fs) => fields = column_types(fs)
       Error(f) => {
         if failed.is_none() {
           failed = Some(server_err(f))
@@ -2238,7 +2244,7 @@ fn (p: PgConn) prepare(q: Str) -> sql.DriverStmt? ! sql.SqlErr uses net.dial {
         if let Some(e) = failed {
           return Err(e)
         }
-        return Some(PgStmt{p: p, name: name, params: params})
+        return Some(PgStmt{p: p, name: name, params: params, param_oids: param_oids, fields: fields})
       }
       _ => {}
     }
@@ -2247,11 +2253,18 @@ fn (p: PgConn) prepare(q: Str) -> sql.DriverStmt? ! sql.SqlErr uses net.dial {
 }
 
 /// A named statement of one connection: Bind and Execute of it on each
-/// run, Close at the end.
+/// run, Close at the end. param_oids are the statement's parameter type
+/// OIDs and fields its result columns, as Describe Statement gave them.
 pub struct PgStmt {
   p: PgConn
   name: Str
   params: Int
+  param_oids: List[Int]
+  fields: List[sql.ColumnType]
+}
+
+fn (s: PgStmt) describe() -> sql.StatementDescription {
+  sql.StatementDescription{fields: s.fields, param_oids: s.param_oids}
 }
 
 fn (s: PgStmt) check(args: List[sql.SqlValue]) -> () ! sql.SqlErr {

@@ -736,6 +736,10 @@ fn (t: TracedStmt[fx]) exec(args: List[sql.SqlValue]) -> sql.ExecResult ! sql.Sq
   r
 }
 
+fn (t: TracedStmt[fx]) describe() -> sql.StatementDescription {
+  t.s.describe()
+}
+
 fn (t: TracedStmt[fx]) close() uses (net.dial, fx) {
   t.s.close()
 }
@@ -1694,6 +1698,16 @@ fn stmt_exec[fx: Effects](t: Taken[fx], s: Stmt[fx], args: List[sql.SqlValue]) -
   }
 }
 
+/// The statement's description from the connection's prepared statement;
+/// a driver with no server statement (prepare returned None) gives empty
+/// lists.
+fn stmt_describe[fx: Effects](t: Taken[fx], s: Stmt[fx]) -> sql.StatementDescription ! sql.SqlErr uses (net.dial, fx) {
+  match stmt_on(t, s)? {
+    Some(ds) => Ok(ds.describe())
+    None => Ok(sql.StatementDescription{})
+  }
+}
+
 /// Marks the statements a transaction prepared on t closed, at its end:
 /// the give that follows closes them.
 fn close_tx_stmts[fx: Effects](t: Taken[fx]) {
@@ -1735,6 +1749,31 @@ fn (t: Tx) prepare(q: Str) -> Stmt ! sql.SqlErr uses net.dial {
 }
 
 fn (s: Stmt) text() -> Str { s.q }
+
+/// The statement's description from the server's Describe, preparing the
+/// statement on a connection when it is not prepared there yet; the in
+/// memory database has no server statement and gives empty lists.
+fn (s: Stmt) describe() -> sql.StatementDescription ! sql.SqlErr uses net.dial {
+  s.ready()?
+  if let Some(tx) = s.tx {
+    if let Some(tc) = tx.conn {
+      return tx.st.with(fn(var ts) -> sql.StatementDescription ! sql.SqlErr {
+        if let Some(e) = ended(tx, ts) {
+          return Err(e)
+        }
+        stmt_describe(tc, s)?
+      })
+    }
+    return sql.StatementDescription{}
+  }
+  if let Some(p) = s.db.pool {
+    let t = p.take()?
+    let r = stmt_describe(t, s)
+    give(p, t)
+    return r?
+  }
+  sql.StatementDescription{}
+}
 
 /// A Tx's statement: Canceled, TxDone after the transaction ended, then
 /// Closed after close; a Db's: Closed after close, then Db.ready (std/rt

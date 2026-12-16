@@ -4446,8 +4446,20 @@ fn (t: Tx) prepare(q: Str) -> Stmt ! SqlErr uses net.dial
 fn (s: Stmt) query(args: List[SqlValue] = []) -> List[Row] ! SqlErr uses net.dial   // also query_one, exec, rows
 fn (s: Stmt) query_as[T: SqlRow](args: List[SqlValue] = []) -> List[T] ! SqlErr uses net.dial  // and query_one_as
 fn (s: Stmt) text() -> Str
+fn (s: Stmt) describe() -> StatementDescription ! SqlErr uses net.dial   // pgconn's StatementDescription
 fn (s: Stmt) close() uses net.dial                 // idempotent
+
+struct StatementDescription {
+  fields: List[ColumnType] = []   // the result columns a query returns, before it runs
+  param_oids: List[Int] = []      // the Postgres type OIDs of $1, $2, ..., in order
+}
 ```
+
+`describe` gives the statement's result columns and parameter types from
+the server's Describe (Postgres's ParameterDescription and RowDescription,
+`pgconn`'s `StatementDescription`), preparing the statement on a pool
+connection when it is not prepared there yet; a driver with no server
+statement (the in memory database, std/sqlite) returns empty lists.
 
 `Db.prepare` prepares `q` on one pool connection at once, so an error
 in it is the call's; a `Stmt` then runs on any connection, preparing
@@ -4774,6 +4786,7 @@ interface DriverConn[fx: Effects] {
 interface DriverStmt[fx: Effects] {               // a statement prepared on one connection (decision 0648 item 6)
   fn query(self, args: List[SqlValue]) -> DriverRows[fx] ! SqlErr uses (net.dial, fx)
   fn exec(self, args: List[SqlValue]) -> ExecResult ! SqlErr uses (net.dial, fx)
+  fn describe(self) -> StatementDescription      // result columns and parameter types from the server's Describe
   fn close(self) uses (net.dial, fx)             // frees it on the server; the connection stays usable
 }
 struct DriverRows[fx: Effects] {

@@ -1,5 +1,15 @@
 # std/sql changes
 
+## 2026-12-16: feature: Stmt.describe gives a prepared statement's result columns and parameter type OIDs (task #2356, decision #934)
+
+- Kind: feature
+- Commit: this commit
+- Found by: decision 931's field audit of std/sql (decision #934)
+- Go reference: github.com/jackc/pgx/v5 v5.12.0 pgconn (StatementDescription, ParamOIDs, Fields) and PostgreSQL's ParameterDescription and RowDescription
+- Change: `Stmt.describe() -> StatementDescription{fields: List[ColumnType], param_oids: List[Int]}` returns the statement's result columns and parameter type OIDs from the server's Describe before the statement runs. Postgres fills both from Describe Statement (the ParameterDescription's OIDs and the RowDescription's fields); MySQL fills `fields` from COM_STMT_PREPARE's column definitions and leaves `param_oids` empty; the in memory database and SQLite return empty lists. `DriverStmt` gains `describe(self) -> StatementDescription` (drivers written in Xo update their prepared statements).
+- Test: std/native/llrt/pg_test.xo "a fake server: a named statement is parsed once, bound per run, and closed; a script's first set, and query_all's every set" (statements describe), std/native/llrt/mysql_test.xo "a fake server: a Stmt prepares once per connection, runs, and closes; query_all reads every result set" (before: Stmt had its text only)
+- Shipped in: not yet released
+
 ## 2026-12-16: feature: SqlErr.Server carries Go's PgError fields in a PgError record (task #2356, decision #934)
 
 - Kind: feature

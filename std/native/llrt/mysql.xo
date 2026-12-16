@@ -1570,18 +1570,26 @@ fn prepare_on(p: MyConn, q: Str) -> MyStmt ! sql.SqlErr uses net.dial {
     return Err(server_err(w.err_packet(first, true).map_err(fn(x) { wire_err(p, x) })?))
   }
   let ok = w.prepare_ok(first).map_err(fn(e) { wire_err(p, e) })?
-  let _ = read_defs(p, ok.params)?
-  let _ = read_defs(p, ok.columns)?
-  MyStmt{p: p, id: ok.id, params: ok.params}
+  let _param_defs = read_defs(p, ok.params)?
+  let col_defs = read_defs(p, ok.columns)?
+  MyStmt{p: p, id: ok.id, params: ok.params, fields: column_types(col_defs, p.cfg.parse_time)}
 }
 
 /// A statement prepared on the server (decision 0648 item 6, go-sql-driver's
 /// mysqlStmt): run with COM_STMT_EXECUTE, its rows in the binary protocol,
-/// freed with COM_STMT_CLOSE.
+/// freed with COM_STMT_CLOSE. fields are its result columns, as
+/// COM_STMT_PREPARE's column definitions gave them.
 pub struct MyStmt {
   p: MyConn
   id: Int
   params: Int
+  fields: List[sql.ColumnType]
+}
+
+/// MySQL has no parameter type OIDs; its result columns are the
+/// COM_STMT_PREPARE definitions.
+fn (s: MyStmt) describe() -> sql.StatementDescription {
+  sql.StatementDescription{fields: s.fields}
 }
 
 /// Every result of one COM_STMT_EXECUTE of s with args; a count of

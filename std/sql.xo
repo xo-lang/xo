@@ -273,6 +273,17 @@ struct Rows[fx: Effects] {}
 /// A Db's statement prepares again on each pool connection it runs on.
 struct Stmt[fx: Effects] {}
 
+/// What a prepared statement returns and takes, from the server's Describe
+/// (pgconn's StatementDescription): `fields` are the columns a query
+/// returns (empty when it returns no rows), in order, and `param_oids`
+/// are the Postgres type OIDs of the statement's parameters (`$1`, `$2`,
+/// ...), in order (empty for a driver whose protocol has no OIDs, and
+/// for a statement without parameters).
+struct StatementDescription {
+  fields: List[ColumnType] = []
+  param_oids: List[Int] = []
+}
+
 /// One result set of `query_all` (Go's Rows.NextResultSet), or one
 /// query's result in a `batch` or `pipeline`.
 struct ResultSet {}
@@ -614,6 +625,11 @@ fn (s: Stmt) query_as[T: SqlRow](args: List[SqlValue] = []) -> List[T] ! SqlErr 
 fn (s: Stmt) query_one_as[T: SqlRow](args: List[SqlValue] = []) -> T ! SqlErr uses net.dial
 /// The statement's text.
 fn (s: Stmt) text() -> Str
+/// The statement's result columns and parameter types from the server's
+/// Describe, before it is run (pgconn's StatementDescription). A driver
+/// with no server statement (the in memory database, SQLite) returns
+/// empty lists.
+fn (s: Stmt) describe() -> StatementDescription ! SqlErr uses net.dial
 /// Closes the statement on every connection (on an idle one now, on one in
 /// use when it comes back to the pool); later runs return Closed.
 /// Idempotent.
@@ -842,6 +858,9 @@ struct DriverResult {
 interface DriverStmt[fx: Effects] {
   fn query(self, args: List[SqlValue]) -> DriverRows[fx] ! SqlErr uses (net.dial, fx)
   fn exec(self, args: List[SqlValue]) -> ExecResult ! SqlErr uses (net.dial, fx)
+  /// The statement's result columns and parameter types, as the server's
+  /// Describe gave them (pgconn's StatementDescription).
+  fn describe(self) -> StatementDescription
   /// Frees the statement on the server; the connection stays usable.
   fn close(self) uses (net.dial, fx)
 }

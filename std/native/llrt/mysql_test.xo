@@ -618,6 +618,9 @@ test "a fake server: a Stmt prepares once per connection, runs, and closes; quer
     s.spawn_background(fn() { fk_serve(l, fk_caps(true), "caching_sha2_password", fk_sha2_fast, fk_stmt_server(log)).ignore_err("the server stops when the test ends") })
     let db = sql.open(os.net, "mysql", "app:pw@tcp(db.test:3306)/app?tls=false&multiStatements=true", max_open: 1)?
     let st = db.prepare("SELECT name, n FROM t WHERE id = ?")?
+    let desc = st.describe()?
+    expect(desc.param_oids) == []
+    expect(desc.fields.map(fn(f) { f.name })) == ["name", "n"]
     expect(st.query([sql.int(1)])?.len()) == 2
     expect(st.query_one([sql.int(1)])?.str("name")) == Ok("a")
     // a count mismatch is refused before COM_STMT_EXECUTE
