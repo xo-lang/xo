@@ -584,6 +584,68 @@ func TestLSPStdFilePositionQueries(t *testing.T) {
 	}
 }
 
+// TestLSPStdNestedModuleQueries: a file of a nested std module
+// (std/term/vt.xo, module std/term/vt), open from the repository root,
+// answers hover, definition and references from its module's check, as a
+// top-level std file does (TestLSPStdFilePositionQueries). Before,
+// std_module_of gave "" for a std path with a "/" outside native/, so the
+// file was never checked and every position query answered null while
+// documentSymbol worked (task #2341).
+func TestLSPStdNestedModuleQueries(t *testing.T) {
+	t.Parallel()
+	std := xoStdDir(t)
+	path := filepath.Join(std, "term", "vt.xo")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	lineOf := func(mark string) int {
+		i := strings.Index(src, mark)
+		if i < 0 {
+			t.Fatalf("no %q in vt.xo", mark)
+		}
+		return strings.Count(src[:i], "\n")
+	}
+	uri := fileURL(path)
+	c := startLSP(t, repoRoot)
+	c.request("initialize", map[string]any{"processId": nil, "rootUri": fileURL(repoRoot), "capabilities": map[string]any{}})
+	c.notify("initialized", map[string]any{})
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "xo", "version": 1, "text": src}})
+
+	// the use in flush_grapheme and the declaration
+	ul, uc := lspAt(t, src, "let end = vt_cluster_e")
+	decl := lineOf("fn vt_cluster_end(")
+	hov, _ := c.request("textDocument/hover", lspPos(uri, ul, uc)).(map[string]any)
+	if h := fmt.Sprint(hov["contents"]); hov == nil || !strings.Contains(h, "vt_cluster_end(rs: List[Rune]") {
+		t.Errorf("hover on vt_cluster_end = %v, want its signature", hov)
+	}
+	loc, _ := c.request("textDocument/definition", lspPos(uri, ul, uc)).(map[string]any)
+	u, _ := loc["uri"].(string)
+	rng, _ := loc["range"].(map[string]any)
+	start, _ := rng["start"].(map[string]any)
+	l, _ := start["line"].(float64)
+	if !strings.HasSuffix(u, "/term/vt.xo") || int(l) != decl {
+		t.Errorf("definition of vt_cluster_end = %v, want term/vt.xo:%d", loc, decl)
+	}
+	res, _ := c.request("textDocument/references", map[string]any{
+		"textDocument": map[string]any{"uri": uri},
+		"position":     map[string]any{"line": ul, "character": uc},
+		"context":      map[string]any{"includeDeclaration": true},
+	}).([]any)
+	got := map[int]bool{}
+	for _, x := range res {
+		loc, _ := x.(map[string]any)
+		rng, _ := loc["range"].(map[string]any)
+		start, _ := rng["start"].(map[string]any)
+		l, _ := start["line"].(float64)
+		got[int(l)] = true
+	}
+	if !got[decl] || !got[ul] {
+		t.Errorf("references of vt_cluster_end = %v, want lines %d and %d of term/vt.xo", res, decl, ul)
+	}
+}
+
 // TestLSPRefsImporters: references and rename of a declaration reach the
 // packages that import its package, though only its own file is open.
 // The session checked the open files' packages and what they import, so

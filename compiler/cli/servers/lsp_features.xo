@@ -73,7 +73,8 @@ fn (s: Session) toolchain_std_key(path: Str) -> Str {
 
 /// The std module an open file of the checker's std belongs to, named as
 /// `xo test --std-module` names it (check.Checker.std_test): `std/NAME`
-/// for std/NAME.xo and NAME_test.xo, `native/...` for an implementation
+/// for std/NAME.xo and NAME_test.xo, `std/DIR/NAME` for a nested module's
+/// std/DIR/NAME.xo and NAME_test.xo, `native/...` for an implementation
 /// file; "" for any other file, the prelude, or a headless session
 /// (toolchain_std_key). xo lsp checks such a file as that module and
 /// publishes its diagnostics (task #898).
@@ -85,8 +86,16 @@ fn (s: Session) std_module_of(path: Str) -> Str {
   var n = k.trim_prefix("std/").trim_suffix(".xo").trim_suffix("_test")
   if n.starts_with("native/llrt/") {
     n = n.trim_suffix("_c")
-  } else if n.contains("/") && !n.starts_with("native/") || n.ends_with("/") {
+  } else if n.ends_with("/") {
     return ""
+  } else if n.contains("/") && !n.starts_with("native/") {
+    // a nested module, std/A/B.xo beside its B_test.xo, is std/A/B, as xo
+    // test --std-module names it (opts.xo std_tested_modules): one level,
+    // never a testdata file (task #2341)
+    let parts = n.split("/")
+    if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() || parts[0] == "testdata" {
+      return ""
+    }
   }
   if n == "prelude" || n == "native/prelude" {
     return ""
