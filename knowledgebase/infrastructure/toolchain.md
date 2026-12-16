@@ -399,8 +399,11 @@ and runs `gh release create`. The order:
    24). Last verified: 2026-11-20 (both paths exist).
    The release agent runs this step, not the owner. On the Mac it
    goes through heavy.sh (`HEAVY_CLASS=bulk HEAVY_DARWIN=1
-   HEAVY_MAX_GB=20 ~/xo-lead/agents/heavy.sh release scripts/release.sh
-   VERSION`). It builds cold: XO_BACKEND_CACHE, XO_FE_CACHE, XO_CHK_CACHE
+   HEAVY_MAX_GB=32 ~/xo-lead/agents/heavy.sh release scripts/release.sh
+   VERSION`). The parallel compiler builds peak near 18 GB resident on the
+   Mac (17,876 MB measured, 2026-12-16), so a release run must not share
+   the Mac with another job expected over 10 GB; HEAVY_MAX_GB=32 admits it.
+   It builds cold: XO_BACKEND_CACHE, XO_FE_CACHE, XO_CHK_CACHE
    and XO_BIN_CACHE off and an empty XO_CHECKOUT_CACHE, so xobuild's host
    xo comes from the seed (lead, 2026-11-12; XO_RELEASE_WARM=1 keeps the
    caches for a rehearsal). Since task #2320 (2026-12-16) the compiler
