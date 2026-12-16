@@ -577,6 +577,11 @@ fn (s: Server) with_read_header_timeout(d: Duration) -> Server
 /// Go's Server.IdleTimeout: how long a kept alive connection waits for
 /// its next request's first byte (the read timeout when 0).
 fn (s: Server) with_idle_timeout(d: Duration) -> Server
+/// The longest a response may take to write once its request's head is
+/// read (Go's Server.WriteTimeout, task #2349): set anew for each request
+/// on the connection; a write past it fails and the connection closes.
+/// Zero or less: none (the default). HTTP/1.1.
+fn (s: Server) with_write_timeout(d: Duration) -> Server
 /// A handle that stops servers from another task (decision 0802 item 5;
 /// grpc-go's GracefulStop, Go's Server.Shutdown): `stop()` stops each
 /// server given it with `with_stopper` as a process stop request does

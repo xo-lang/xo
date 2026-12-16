@@ -2675,6 +2675,7 @@ fn (s: Server) with_tls(certs: List[TlsCert]) -> Server   // HTTPS (4.6)
 fn (s: Server) with_read_timeout(d: Duration) -> Server          // Go's ReadTimeout: a request's head and body, from its first byte
 fn (s: Server) with_read_header_timeout(d: Duration) -> Server   // Go's ReadHeaderTimeout
 fn (s: Server) with_idle_timeout(d: Duration) -> Server          // Go's IdleTimeout: the wait for a kept alive connection's next request
+fn (s: Server) with_write_timeout(d: Duration) -> Server     // Go's WriteTimeout: a response's writes from its request's head on, each request anew; HTTP/1.1; <= 0 none
 fn stopper() -> Stopper                                             // decision 0802 item 5: stops servers from another task
 fn (s: Stopper) stop()                                              // as a process stop request (core 7.5) for its servers: no new connections, GOAWAY, in flight finish; again: nothing
 fn (s: Stopper) stopped() -> Bool

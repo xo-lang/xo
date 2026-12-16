@@ -113,7 +113,11 @@ pub const HC_DRAINED = 200
 /// one reference, made by hserve.xo hc_new, dropped by hc_free; 0 for a
 /// stream's connection (its handlers' tasks take their spawner's)
 pub const HC_RING = 208
-pub const HC_SIZE = 216
+/// The response's write deadline (monotonic ns, 0 none): Server's
+/// with_write_timeout from the request's head on (Go's WriteTimeout,
+/// task #2349); send_at waits no longer.
+pub const HC_WDL = 216
+pub const HC_SIZE = 224
 
 /// The longest address text kept (INET6_ADDRSTRLEN less its zero byte).
 const IP_MAX = 45
@@ -638,8 +642,15 @@ pub fn past(dl: Int, write: Bool) -> Bool {
   p
 }
 
+/// Sets the connection's write deadline (HC_WDL; 0 none).
+pub fn set_write_deadline(h: rthttp.HConn, dl: Int) { st(rec(h), HC_WDL, dl) }
+
 /// Sends the n bytes at p: false when the connection broke.
 pub fn send_at(h: rthttp.HConn, p: Int, n: Int) -> Bool {
+  let wdl = ld(rec(h), HC_WDL)
+  if wdl != 0 {
+    return send_until(h, p, n, wdl) == 0
+  }
   // the write's outcome is recorded (`hc.write`, the byte count its
   // argument); a replay writes nothing
   let plain = ld(rec(h), HC_TLS) == 0

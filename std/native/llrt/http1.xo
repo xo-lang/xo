@@ -1550,7 +1550,9 @@ const X_HDR_DEADLINE = 216
 const X_HSCAN_OFF = 224
 const X_HSCAN_N = 232
 const X_HPARSED = 240
-const X_SIZE = 248
+/// with_write_timeout in ns (0 none; task #2349)
+const X_WRITE_NS = 248
+const X_SIZE = 256
 
 /// The modes of a streamed body: none (read before the handler), a
 /// Content-Length body, a chunked one, read to its end, failed, closed
@@ -1864,6 +1866,7 @@ pub struct Limits {
   pub idle_ns: Int = 0
   pub max_head: Int = 0
   pub max_body: Int = 0
+  pub write_ns: Int = 0
 }
 
 /// Stores the server's limits on the connection's record.
@@ -1874,6 +1877,7 @@ pub fn set_limits(h: rthttp.HConn, lim: Limits) {
   xs(x, X_IDLE_NS, lim.idle_ns)
   xs(x, X_HEAD_NS, lim.head_ns)
   xs(x, X_READ_NS, lim.read_ns)
+  xs(x, X_WRITE_NS, lim.write_ns)
 }
 
 /// The head bytes cap of the connection: with_max_header_bytes plus
@@ -1986,6 +1990,11 @@ pub fn (r: Reader) body() -> Bytes {
 /// connection is done.
 fn (var r: Reader) read_one() -> Int {
   let h = r.h
+  // a write deadline is the request's: none while the next is read (an
+  // error answer to it is written without the last one's)
+  if xl(r.x, X_WRITE_NS) > 0 {
+    hconn.set_write_deadline(h, 0)
+  }
   let x = r.x
   xs(x, X_BODY_N, 0)
   xs(x, X_FLAGS, 0)
@@ -2068,6 +2077,11 @@ fn (var r: Reader) read_one() -> Int {
   // the head is complete: the head deadline is done, the request's stays
   // for the body
   xs(x, X_HDR_DEADLINE, 0)
+  // the response's writes from here (net/http's readRequest sets the
+  // write deadline once the head is read, each request anew)
+  if xl(x, X_WRITE_NS) > 0 {
+    hconn.set_write_deadline(r.h, hconn.deadline(xl(x, X_WRITE_NS)))
+  }
   let q = p.head
   r.head = q
   xs(x, X_LAST_POST, if q.method == "POST" { 1 } else { 0 })

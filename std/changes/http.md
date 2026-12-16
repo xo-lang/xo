@@ -3890,3 +3890,13 @@ Three new `TraceEvent` variants on HTTP/1.1: `Got1xxResponse(code, headers)` for
 - Shipped in: unreleased (task #2349)
 
 `Client.with_idle_conn_timeout(d)`: a pooled connection idle longer than d is closed instead of serving this client's next request. The pool's own 90 s limit still ends every idle connection, so a longer d acts as 90 s.
+
+## 2026-12-16: feature: Server.with_write_timeout
+
+- Kind: feature
+- Commit: this commit
+- Go reference: net/http go1.26.11 Server.WriteTimeout
+- Test: corpus httptail4 TestServerWriteTimeout, TestWriteDeadlineExtendedOnNewRequest
+- Shipped in: unreleased (task #2349)
+
+`Server.with_write_timeout(d)` bounds the writes of each response from its request's head on (HTTP/1.1): a write past it fails and the connection closes. Each request on a kept-alive connection starts its own limit; a connection handed off (a WebSocket upgrade) leaves it.

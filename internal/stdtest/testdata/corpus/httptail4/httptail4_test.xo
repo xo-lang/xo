@@ -61,10 +61,10 @@
 //   TestServerRequestContextCancel_ServeHTTPDone,
 //   TestTimeoutHandlerContextCanceled: no ConnState hook or context values;
 //   a call's lifetime is its scope (Request.gone is the h2 cancel signal).
-//   TestServerReadTimeout, TestServerWriteTimeout, TestServerNoWriteTimeout,
+//   TestServerReadTimeout, TestServerNoWriteTimeout,
 //   TestNoWriteTimeout,
 //   TestOnlyWriteTimeout, TestNoWriteDeadline,
-//   TestWriteDeadlineEnforcedPerStream, TestWriteDeadlineExtendedOnNewRequest,
+//   TestWriteDeadlineEnforcedPerStream,
 //   TestServerCancelsReadHeaderTimeoutWhenIdle,
 //   TestServerCancelsReadTimeoutWhenIdle,
 //   TestServerUnencryptedHTTP2HeaderTimeout, TestServerAllowsBlockingRemoteAddr:
@@ -169,7 +169,7 @@ test "max_body answers an over-limit body with 413" uses (net) {
 
 /// with_read_timeout closes a connection that sends nothing, and the
 /// server keeps serving, as serve_test.go's TestServerTimeouts (its
-/// WriteTimeout half has no std counterpart).
+/// WriteTimeout half is TestServerWriteTimeout's port below).
 // go: TestServerTimeouts
 test "a silent connection is closed by with_read_timeout" uses (net, clock) {
   var rt = http.router()
@@ -430,6 +430,72 @@ test "mux redirect rows answer 307 to the slash and 200 there" uses (net, clock)
         expect(r.headers.get("Location")) == Some(loc)
       }
     }
+    l.close()
+    s.cancel()
+  }
+}
+
+/// with_write_timeout ends a response its client does not read: the
+/// server's write waits for room no longer, and the connection closes
+/// with the body short, as serve_test.go's TestServerWriteTimeout (its
+/// handler's endless body: here one far larger than the socket buffers)
+/// (task #2349).
+// go: TestServerWriteTimeout
+test "a response not written within with_write_timeout closes its connection" uses (net, clock) {
+  let big = "a".repeat(32 * 1024 * 1024)
+  var rt = http.router()
+  rt.handle("GET /big", fn(_req) { http.text(200, big) })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, rt).with_write_timeout(200ms)
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let c = os.net.dial(srv.addr()).or_fault("dial")
+    c.write(b"GET /big HTTP/1.1\r\nHost: x\r\n\r\n").or_fault("write")
+    // not reading: the server's writes fill the buffers and wait
+    os.clock.sleep(800ms)
+    var n = 0
+    while {
+      match c.read(1 << 20) {
+        Ok(Some(b)) => n += b.len()
+        _ => break
+      }
+    }
+    c.close()
+    expect(n > 0 && n < big.len()) == true
+    l.close()
+    s.cancel()
+  }
+}
+
+/// with_write_timeout starts anew with each request on a kept-alive
+/// connection: a second request after a pause longer than the limit is
+/// answered, as serve_test.go's TestWriteDeadlineExtendedOnNewRequest
+/// (task #2349).
+// go: TestWriteDeadlineExtendedOnNewRequest
+test "with_write_timeout is each request's own" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /ok", fn(_req) { http.text(200, "ok") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, rt).with_write_timeout(200ms)
+  let c = http.client(os.net, timeout: 10s)
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let base = "http://${srv.addr()}"
+    var reused: List[Bool] = []
+    for i in 0..2 {
+      if i == 1 {
+        os.clock.sleep(500ms)
+      }
+      let events = Mutex[List[http.TraceEvent]].new([])
+      let r = c.send(http.new_request("GET", "${base}/ok").with_trace(fn(e) { events.with(fn(var l) { l.push(e) }) })).or_fault("get")
+      expect(r.body) == b"ok"
+      for e in events.with_read(fn(l) { l }) {
+        if let http.TraceEvent.GotConn(reused: u, ..) = e {
+          reused.push(u)
+        }
+      }
+    }
+    expect(reused) == [false, true]
     l.close()
     s.cancel()
   }

@@ -165,6 +165,8 @@ struct Server {
   /// 0 none), with_max_header_bytes and with_max_body (bytes, 0 the
   /// defaults): http1.Limits of each connection's reader.
   read_ns: Int = 0
+  /// with_write_timeout (ns, 0 none)
+  write_ns: Int = 0
   head_ns: Int = 0
   idle_ns: Int = 0
   max_head: Int = 0
@@ -3776,6 +3778,7 @@ fn (s: Server) addr() -> Str { s.l.addr() }
 fn (s: Server) with_read_timeout(d: Duration) -> Server { s with {read_ns: if d.nanos() > 0 { d.nanos() } else { 0 }} }
 fn (s: Server) with_read_header_timeout(d: Duration) -> Server { s with {head_ns: if d.nanos() > 0 { d.nanos() } else { 0 }} }
 fn (s: Server) with_idle_timeout(d: Duration) -> Server { s with {idle_ns: if d.nanos() > 0 { d.nanos() } else { 0 }} }
+fn (s: Server) with_write_timeout(d: Duration) -> Server { s with {write_ns: if d.nanos() > 0 { d.nanos() } else { 0 }} }
 fn (s: Server) with_max_header_bytes(n: Int) -> Server { s with {max_head: if n > 0 { n } else { 0 }} }
 fn (s: Server) with_max_body(n: Int) -> Server { s with {max_body: if n > 0 { n } else { 0 }} }
 
@@ -4061,7 +4064,7 @@ fn (s: Server) serve() -> () ! http.HttpErr uses net.listen {
   // only the test world makes in memory listeners (folded elsewhere,
   // decision 0246)
   if testworld.on() && twrun.mem_listener(s.l) {
-    serve_mem(s.l, s.r, s.h2, http1.Limits{read_ns: s.read_ns, head_ns: s.head_ns, idle_ns: s.idle_ns, max_head: s.max_head, max_body: s.max_body})
+    serve_mem(s.l, s.r, s.h2, http1.Limits{read_ns: s.read_ns, head_ns: s.head_ns, idle_ns: s.idle_ns, max_head: s.max_head, max_body: s.max_body, write_ns: s.write_ns})
     return Ok(())
   }
   if let Some(st) = s.stopper {
@@ -4097,7 +4100,7 @@ fn (s: Server) serve() -> () ! http.HttpErr uses net.listen {
   let l = s.l
   let r = s.r
   let h2 = s.h2
-  let lim = http1.Limits{read_ns: s.read_ns, head_ns: s.head_ns, idle_ns: s.idle_ns, max_head: s.max_head, max_body: s.max_body}
+  let lim = http1.Limits{read_ns: s.read_ns, head_ns: s.head_ns, idle_ns: s.idle_ns, max_head: s.max_head, max_body: s.max_body, write_ns: s.write_ns}
   var failed = ""
   // on wasm the connections are foreground tasks of a scope around the
   // accept loop's, so a stop ends accepting while the requests in flight
@@ -4394,6 +4397,9 @@ fn respond(hc: rthttp.HConn, req: Request, r: Router) -> (Bool, Response?) {
     let fs = hserve.stream_get(id, true)
     if !fs.is_empty() {
       if let Some(f) = rt.any_get[fn(rthttp.HConn) -> ()](fs[0]) {
+        // the new owner's writes keep their own deadlines (Go's Hijack
+        // clears the server's)
+        hconn.set_write_deadline(hc, 0)
         f(hc)
         return (false, None)
       }
