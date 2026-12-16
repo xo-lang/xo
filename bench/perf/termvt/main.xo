@@ -1,0 +1,74 @@
+// term/vt: std/term/vt against charmbracelet/x/vt v0.1.0's Emulator
+// (twin.go.txt), decision 0827. A 100x30 emulator (scrollback 2000)
+// fed a deterministic stream in 4096 byte slices: paint redraws 400
+// styled frames with wide text and cursor moves; scroll writes 12,000
+// styled lines with wide text. none is the setup alone. Prints
+// `<workload> <lines> <text bytes> <render bytes> <scrollback lines> <checksum>`;
+// the twin prints the same.
+use std/term/vt
+
+fn make_input(work: Str) -> Bytes {
+  var b = BytesBuilder.new()
+  if work == "paint" {
+    var f = 0
+    while f < 400 {
+      var row = 0
+      while row < 30 {
+        b.write_str("\u{1b}[${row + 1};1H\u{1b}[0m\u{1b}[3${(row + f) % 8}m")
+        b.write_str("frame ${f} row ${row} 世界 with a few words and more text on the line\u{1b}[K")
+        row += 1
+      }
+      f += 1
+    }
+  } else if work == "scroll" {
+    var i = 0
+    while i < 12000 {
+      b.write_str("\u{1b}[0m\u{1b}[3${i % 8}mline ${i} 世界 wide and styled text for the scrollback\u{1b}[0m\r\n")
+      i += 1
+    }
+  }
+  b.freeze()
+}
+
+fn sum_str(s: Str, sum0: Int) -> Int {
+  var sum = sum0
+  for x in s.bytes() {
+    sum = (sum * 31 + Int(x)) % 1000000007
+  }
+  sum
+}
+
+fn main(os: Os) uses stdio, env {
+  let work = os.env.args().get(0) ?? "none"
+  if work == "none" {
+    os.stdio.println("none 0 0 0 0 0")
+    return
+  }
+  let data = make_input(work)
+  let reps = if os.env.args().len() > 1 { Int.parse(os.env.args().get(1) ?? "1") ?? 1 } else { 1 }
+  var em = vt.new(30, 100)
+  em.set_scrollback(2000)
+  var r = 0
+  while r < reps {
+    var at = 0
+    while at < data.len() {
+      let end = if at + 4096 < data.len() { at + 4096 } else { data.len() }
+      em.write(data[at..end])
+      at = end
+    }
+    r += 1
+  }
+  let text = em.text()
+  let render = em.render()
+  let sb_len = em.scrollback_len()
+  var sum = 0
+  sum = sum_str(text, sum)
+  sum = sum_str(render, sum)
+  var i = 0
+  while i < sb_len {
+    sum = sum_str(em.scrollback_text(i), sum)
+    sum = sum_str(em.scrollback_render(i), sum)
+    i += 1
+  }
+  os.stdio.println("${work} ${em.rows()} ${text.len()} ${render.len()} ${sb_len} ${sum}")
+}

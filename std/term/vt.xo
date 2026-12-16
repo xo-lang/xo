@@ -6,12 +6,28 @@
 ///
 /// A port of github.com/charmbracelet/x/vt v0.1.0 (MIT) behind Xo's own
 /// names (decision 0827). Its oracle is that library's output on
-/// six recorded programs (std/testdata/term_vt/), matched byte for byte,
+/// six recorded programs (std/term/testdata/term_vt/), matched byte for byte,
 /// its differences from xterm included.
 ///
-/// Not implemented yet: every function faults. The signatures are the
-/// decision's API for review.
+/// Ported from github.com/charmbracelet/x/vt v0.1.0 (Emulator, Screen,
+/// Scrollback, parser handlers), with the ANSI parser and SGR/color
+/// tables of github.com/charmbracelet/x/ansi v0.11.7 and the cell
+/// buffer, styles, links and line rendering of
+/// github.com/charmbracelet/ultraviolet
+/// v0.0.0-20260303162955-0b88c25f3fff. Copyright (c) 2020-2026
+/// Charmbracelet, Inc. and the Go authors; MIT License. Text widths come
+/// from std/grapheme instead of uniseg/runewidth.
+///
+/// Where vt differs from xterm the port keeps vt's behavior: lines
+/// scrolled out of a region that does not start at row 0 go into
+/// scrollback, CSI s saves the cursor and CSI u restores it only after a
+/// restore, CSI S and CSI T move rows as vt does.
+// Origin: charm-vt
+// Origin: charm-ansi
+// Origin: charm-uv
+
 use std/term
+use std/grapheme
 
 /// How a cell's text is underlined (SGR 4 and 4:N).
 pub enum Underline {
@@ -42,7 +58,9 @@ pub struct CellStyle {
 
 /// The term.Style closest to s, for drawing on a term.Screen: an
 /// underline of any kind is `underline`, blink and conceal drop.
-pub fn (s: CellStyle) term_style() -> term.Style { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (s: CellStyle) term_style() -> term.Style {
+  term.Style{fg: s.fg, bg: s.bg, bold: s.bold, dim: s.dim, italic: s.italic, underline: s.underline != Underline.None, reverse: s.reverse, strike: s.strike}
+}
 
 /// An OSC 8 hyperlink; an empty url is none.
 pub struct Link {
@@ -108,75 +126,149 @@ pub const DEFAULT_SCROLLBACK: Int = 10000
 /// modes, a scrollback, and the bytes it has to send back. A value: one
 /// task owns it (vt's SafeEmulator, a mutex around it, has no port).
 pub struct Emulator {
-  rows: Int
-  cols: Int
+  main: Screen = Screen{}
+  alt: Screen = Screen{}
+  active: Int = 0
+  p_state: Int = 0
+  p_params: List[Int] = []
+  p_params_len: Int = 0
+  p_data: List[UInt8] = []
+  p_cmd: Int = 0
+  p_table: List[Int] = []
+  p_utf8: List[UInt8] = []
+  modes: Map[Int, Int] = {}
+  charsets: List[Map[Int, Str]] = []
+  tabstops: TabStops = TabStops{}
+  grapheme: List[Rune] = []
+  autowrap: Bool = true
+  last_char: Int = 0
+  gl: Int = 0
+  gr: Int = 0
+  gsingle: Int = 0
+  at_phantom: Bool = false
+  reply_buf: List[UInt8] = []
+  events_q: List[Event] = []
+  palette: Map[Int, VColor] = {}
+  default_fg: VColor = VColor.Rgb(r: 255, g: 255, b: 255)
+  default_bg: VColor = VColor.Rgb(r: 0, g: 0, b: 0)
+  default_cur: VColor = VColor.Rgb(r: 255, g: 255, b: 255)
+  fg_color: VColor? = None
+  bg_color: VColor? = None
+  cur_color: VColor? = None
+  icon_name: Str = ""
+  title: Str = ""
+  cwd: Str = ""
 }
 
 /// A blank terminal of rows by cols (each at least 1), with
 /// DEFAULT_SCROLLBACK lines of scrollback. vt.NewEmulator(w, h): the
 /// arguments are rows first, as term.new_screen.
-pub fn new(rows: Int, cols: Int) -> Emulator { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn new(rows: Int, cols: Int) -> Emulator {
+  let r = if rows < 1 { 1 } else { rows }
+  let c = if cols < 1 { 1 } else { cols }
+  make_emulator(c, r)
+}
 
 /// Interpret b, the program's output: text, controls, and escape
 /// sequences, any of them split across calls. A grapheme cluster at b's
 /// end is drawn when b ends, as vt's Write does.
-pub fn (var e: Emulator) write(b: Bytes) { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (var e: Emulator) write(b: Bytes) { e.write_impl(b) }
 
 /// The bytes the terminal sends to the program since the last call, in
 /// order: replies to queries (device attributes, cursor position, colors,
 /// modes) and what `send` encoded. vt's Read, without blocking: empty
 /// when there is nothing.
-pub fn (var e: Emulator) replies() -> Bytes { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (var e: Emulator) replies() -> Bytes {
+  let out = Bytes.from_list(e.reply_buf)
+  e.reply_buf.clear()
+  out
+}
 
 /// The events since the last call, oldest first.
-pub fn (var e: Emulator) events() -> List[Event] { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (var e: Emulator) events() -> List[Event] {
+  let out = e.events_q.clone()
+  e.events_q.clear()
+  out
+}
 
 /// Change the size to rows by cols (each at least 1). Lines are not
 /// reflowed (vt's Resize); rows that leave the top of the main screen go
 /// to the scrollback.
-pub fn (var e: Emulator) resize(rows: Int, cols: Int) { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (var e: Emulator) resize(rows: Int, cols: Int) {
+  let r = if rows < 1 { 1 } else { rows }
+  let c = if cols < 1 { 1 } else { cols }
+  e.resize_wh(c, r)
+}
 
-pub fn (e: Emulator) rows() -> Int { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (e: Emulator) rows() -> Int { e.height() }
 
-pub fn (e: Emulator) cols() -> Int { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (e: Emulator) cols() -> Int { e.width() }
 
 /// The screen as text: one line per row, joined by \n, trailing spaces of
 /// each line and trailing empty lines dropped (vt's String).
-pub fn (e: Emulator) text() -> Str { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (e: Emulator) text() -> Str { e.screen_text() }
 
 /// The screen as text with its styles and links as escape sequences (SGR
 /// and OSC 8), one line per row (vt's Render).
-pub fn (e: Emulator) render() -> Str { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (e: Emulator) render() -> Str { e.screen_render() }
 
 /// The cell at row and col (from 0); None outside the screen.
-pub fn (e: Emulator) cell(row: Int, col: Int) -> Cell? { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (e: Emulator) cell(row: Int, col: Int) -> Cell? {
+  match e.cell_at(col, row) {
+    Some(c) => Some(vcell_to_cell(c))
+    None => None
+  }
+}
 
-pub fn (e: Emulator) cursor() -> Cursor { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (e: Emulator) cursor() -> Cursor {
+  let (x, y) = e.cursor_position()
+  let (sty, blink) = e.cursor_style()
+  Cursor{row: y, col: x, hidden: e.cursor_hidden(), shape: cursor_shape_of(sty), blink: blink}
+}
 
 /// Whether the alternate screen is showing.
-pub fn (e: Emulator) alt_screen() -> Bool { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (e: Emulator) alt_screen() -> Bool { e.active == 1 }
 
 /// The last title the program set (OSC 0 or 2); "" before any.
-pub fn (e: Emulator) title() -> Str { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (e: Emulator) title() -> Str { e.title }
 
 /// Keep at most lines lines of scrollback (lines <= 0 is
 /// DEFAULT_SCROLLBACK, as vt), dropping the oldest beyond it.
-pub fn (var e: Emulator) set_scrollback(lines: Int) { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (var e: Emulator) set_scrollback(lines: Int) {
+  if lines > 0 {
+    e.set_scrollback_size_impl(lines)
+  }
+}
 
 /// The scrollback's lines, oldest first.
-pub fn (e: Emulator) scrollback_len() -> Int { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (e: Emulator) scrollback_len() -> Int { e.sb_len() }
 
 /// Scrollback line i (from 0, the oldest) as text, trailing spaces
 /// dropped; "" outside.
-pub fn (e: Emulator) scrollback_text(i: Int) -> Str { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (e: Emulator) scrollback_text(i: Int) -> Str {
+  match e.main.scrollback.line(i) {
+    Some(l) => l.text()
+    None => ""
+  }
+}
 
 /// Scrollback line i with its styles and links as escape sequences.
-pub fn (e: Emulator) scrollback_render(i: Int) -> Str { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (e: Emulator) scrollback_render(i: Int) -> Str {
+  match e.main.scrollback.line(i) {
+    Some(l) => l.render()
+    None => ""
+  }
+}
 
 /// The cell at col of scrollback line i; None outside.
-pub fn (e: Emulator) scrollback_cell(i: Int, col: Int) -> Cell? { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (e: Emulator) scrollback_cell(i: Int, col: Int) -> Cell? {
+  match e.main.scrollback.cell_at(col, i) {
+    Some(c) => Some(vcell_to_cell(c))
+    None => None
+  }
+}
 
-pub fn (var e: Emulator) clear_scrollback() { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (var e: Emulator) clear_scrollback() { e.main.scrollback.clear() }
 
 /// Send k to the program, encoded as this terminal's modes ask (cursor
 /// keys mode, keypad mode, bracketed paste for Key.Paste, the mouse
@@ -184,19 +276,3592 @@ pub fn (var e: Emulator) clear_scrollback() { fault("std/term/vt: not implemente
 /// bytes go to `replies`. decode_key's inverse; nothing for a key the
 /// modes do not report. vt's SendKey, SendText, Paste, SendMouse, Focus
 /// and Blur.
-pub fn (var e: Emulator) send(k: term.Key) { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (var e: Emulator) send(k: term.Key) { e.send_key(k) }
 
 /// Send text as typed, unbracketed (vt's SendText).
-pub fn (var e: Emulator) send_text(text: Str) { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (var e: Emulator) send_text(text: Str) { e.write_reply(text) }
 
 /// The default foreground, background and cursor colors, which OSC 10,
 /// 11 and 12 queries answer and their resets restore.
-pub fn (var e: Emulator) set_default_colors(fg: term.Color, bg: term.Color, cursor: term.Color) { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (var e: Emulator) set_default_colors(fg: term.Color, bg: term.Color, cursor: term.Color) {
+  e.default_fg = term_color_to_v(fg, VColor.Rgb(r: 255, g: 255, b: 255))
+  e.default_bg = term_color_to_v(bg, VColor.Rgb(r: 0, g: 0, b: 0))
+  e.default_cur = term_color_to_v(cursor, VColor.Rgb(r: 255, g: 255, b: 255))
+}
 
 /// Palette entry n (0 to 255), which OSC 4 queries answer.
-pub fn (var e: Emulator) set_palette(n: Int, c: term.Color) { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (var e: Emulator) set_palette(n: Int, c: term.Color) {
+  if n >= 0 && n <= 255 {
+    e.palette.put(n, term_color_to_v(c, VColor.Indexed(n)))
+  }
+}
 
 /// s with the emulator's screen drawn at row top and col left, clipped to
 /// s (vt's Draw onto a std/term cell buffer): each cell's text and
 /// term_style.
-pub fn (e: Emulator) draw(s: term.Screen, top: Int, left: Int) -> term.Screen { fault("std/term/vt: not implemented (decision 0827)") }
+pub fn (e: Emulator) draw(s: term.Screen, top: Int, left: Int) -> term.Screen { e.draw_screen(s, top, left) }
+
+// std/term/vt (spec/std.md 15.6, decision 0827): a virtual terminal
+// emulator for the input side of a terminal: raw PTY output to a screen
+// grid with scrollback, cursor, attributes and modes.
+//
+// Ported faithfully from github.com/charmbracelet/x/vt v0.1.0 (Emulator,
+// Screen, Scrollback, parser handlers), with the ANSI parser and SGR/color
+// tables of github.com/charmbracelet/x/ansi v0.11.7 and the cell buffer,
+// styles, links and line rendering of
+// github.com/charmbracelet/ultraviolet v0.0.0-20260303162955-0b88c25f3fff.
+// Copyright (c) 2020-2026 Charmbracelet, Inc. and the Go authors; MIT
+// License. Text widths come from std/grapheme instead of
+// uniseg/runewidth.
+//
+// Where vt differs from xterm the port keeps vt's behavior (Crosswalk's
+// internal/screen/testdata/README.md): lines scrolled out of a region
+// that does not start at row 0 go into scrollback, CSI s saves the
+// cursor and CSI u restores it only after a restore, CSI S and CSI T
+// move rows as vt does.
+
+// ---------------------------------------------------------------------------
+// Colors, styles, links, cells
+
+enum VColor {
+  Basic(n: Int)
+  Indexed(n: Int)
+  Rgb(r: Int, g: Int, b: Int)
+  Rgba(r: Int, g: Int, b: Int, a: Int)
+}
+
+const ATTR_BOLD: Int = 1
+const ATTR_FAINT: Int = 2
+const ATTR_ITALIC: Int = 4
+const ATTR_BLINK: Int = 8
+const ATTR_RAPID_BLINK: Int = 16
+const ATTR_REVERSE: Int = 32
+const ATTR_CONCEAL: Int = 64
+const ATTR_STRIKETHROUGH: Int = 128
+
+const UNDERLINE_NONE: Int = 0
+const UNDERLINE_SINGLE: Int = 1
+const UNDERLINE_DOUBLE: Int = 2
+const UNDERLINE_CURLY: Int = 3
+const UNDERLINE_DOTTED: Int = 4
+const UNDERLINE_DASHED: Int = 5
+
+/// One cell's style, ultraviolet's VStyle: optional colors, an underline
+/// style, and the attribute bit mask (ATTR_*).
+struct VStyle {
+  fg: VColor? = None
+  bg: VColor? = None
+  underline_color: VColor? = None
+  underline: Int = 0
+  attrs: Int = 0
+}
+
+/// One cell: a grapheme cluster, its columns (width 2 for a wide cluster,
+/// whose next cell is zero), style and link.
+struct VCell {
+  content: Str = ""
+  width: Int = 0
+  style: VStyle = VStyle{}
+  link: Link = Link{}
+}
+
+/// A rectangle [min_x, max_x) x [min_y, max_y), ultraviolet's Rectangle.
+struct Rect {
+  min_x: Int = 0
+  min_y: Int = 0
+  max_x: Int = 0
+  max_y: Int = 0
+}
+
+fn rect(x: Int, y: Int, w: Int, h: Int) -> Rect {
+  Rect{min_x: x, min_y: y, max_x: x + w, max_y: y + h}
+}
+
+fn (r: Rect) dx() -> Int { r.max_x - r.min_x }
+fn (r: Rect) dy() -> Int { r.max_y - r.min_y }
+fn (r: Rect) contains(x: Int, y: Int) -> Bool {
+  x >= r.min_x && x < r.max_x && y >= r.min_y && y < r.max_y
+}
+
+struct VCursor {
+  pen: VStyle = VStyle{}
+  link: Link = Link{}
+  x: Int = 0
+  y: Int = 0
+  style: Int = 0
+  steady: Bool = false
+  hidden: Bool = false
+}
+
+fn empty_cell() -> VCell { VCell{content: " ", width: 1} }
+
+fn cell_is_zero(c: VCell) -> Bool {
+  c.content == "" && c.width == 0 && style_is_zero(c.style) && link_is_zero(c.link)
+}
+
+fn cell_equal(a: VCell, b: VCell) -> Bool {
+  a.width == b.width && a.content == b.content && style_equal(a.style, b.style) && link_equal(a.link, b.link)
+}
+
+fn cell_is_empty(c: VCell) -> Bool {
+  c.content == " " && c.width == 1 && style_is_zero(c.style) && link_is_zero(c.link)
+}
+
+fn empty_cell_style(c: VCell) -> VCell {
+  VCell{content: " ", width: 1, style: c.style, link: c.link}
+}
+
+fn link_is_zero(l: Link) -> Bool { l.url == "" && l.params == "" }
+
+fn link_equal(a: Link, b: Link) -> Bool { a.url == b.url && a.params == b.params }
+
+fn style_is_zero(s: VStyle) -> Bool {
+  s.fg == None && s.bg == None && s.underline_color == None && s.underline == 0 && s.attrs == 0
+}
+
+/// The xterm 256-color palette entry n as 8-bit RGB (ansi's ansiHex).
+fn palette_rgb(n0: Int) -> (Int, Int, Int) {
+  let n = n0 & 255
+  if n < 16 {
+    return match n {
+      0 => (0, 0, 0)
+      1 => (128, 0, 0)
+      2 => (0, 128, 0)
+      3 => (128, 128, 0)
+      4 => (0, 0, 128)
+      5 => (128, 0, 128)
+      6 => (0, 128, 128)
+      7 => (192, 192, 192)
+      8 => (128, 128, 128)
+      9 => (255, 0, 0)
+      10 => (0, 255, 0)
+      11 => (255, 255, 0)
+      12 => (0, 0, 255)
+      13 => (255, 0, 255)
+      14 => (0, 255, 255)
+      _ => (255, 255, 255)
+    }
+  }
+  if n >= 232 {
+    let v = 8 + 10 * (n - 232)
+    return (v, v, v)
+  }
+  let c = n - 16
+  let qr = c / 36
+  let qg = c / 6 % 6
+  let qb = c % 6
+  let level = fn(i: Int) -> Int { if i == 0 { 0 } else { 55 + 40 * i } }
+  (level(qr), level(qg), level(qb))
+}
+
+/// c's RGBA components as 8-bit values (alpha 255 opaque).
+fn color_rgba(c: VColor) -> (Int, Int, Int, Int) {
+  match c {
+    VColor.Basic(n) => {
+      let k = n & 255
+      if k > 15 {
+        return (0, 0, 0, 255)
+      }
+      let (r, g, b) = palette_rgb(k)
+      (r, g, b, 255)
+    }
+    VColor.Indexed(n) => {
+      let (r, g, b) = palette_rgb(n & 255)
+      (r, g, b, 255)
+    }
+    VColor.Rgb(r, g, b) => (r & 255, g & 255, b & 255, 255)
+    VColor.Rgba(r, g, b, a) => (r & 255, g & 255, b & 255, a & 255)
+  }
+}
+
+fn color_equal(a: VColor?, b: VColor?) -> Bool {
+  match (a, b) {
+    (None, None) => true
+    (None, _) => false
+    (_, None) => false
+    (Some(x), Some(y)) => {
+      let (r1, g1, b1, a1) = color_rgba(x)
+      let (r2, g2, b2, a2) = color_rgba(y)
+      r1 == r2 && g1 == g2 && b1 == b2 && a1 == a2
+    }
+  }
+}
+
+fn style_equal(a: VStyle, b: VStyle) -> Bool {
+  a.attrs == b.attrs && a.underline == b.underline && color_equal(a.fg, b.fg) && color_equal(a.bg, b.bg) && color_equal(a.underline_color, b.underline_color)
+}
+
+fn color_fg_part(c: VColor?) -> Str {
+  match c {
+    None => "39"
+    Some(col) => {
+      match col {
+        VColor.Basic(k0) => {
+          let k = k0 & 255
+          if k < 8 {
+            "${30 + k}"
+          } else if k < 16 {
+            "${90 + k - 8}"
+          } else {
+            "39"
+          }
+        }
+        VColor.Indexed(k) => "38;5;${k & 255}"
+        VColor.Rgb(r, g, b) => "38;2;${r & 255};${g & 255};${b & 255}"
+        VColor.Rgba(r, g, b, _a) => "38;2;${r & 255};${g & 255};${b & 255}"
+      }
+    }
+  }
+}
+
+fn color_bg_part(c: VColor?) -> Str {
+  match c {
+    None => "49"
+    Some(col) => {
+      match col {
+        VColor.Basic(k0) => {
+          let k = k0 & 255
+          if k < 8 {
+            "${40 + k}"
+          } else if k < 16 {
+            "${100 + k - 8}"
+          } else {
+            "49"
+          }
+        }
+        VColor.Indexed(k) => "48;5;${k & 255}"
+        VColor.Rgb(r, g, b) => "48;2;${r & 255};${g & 255};${b & 255}"
+        VColor.Rgba(r, g, b, _a) => "48;2;${r & 255};${g & 255};${b & 255}"
+      }
+    }
+  }
+}
+
+fn color_underline_part(c: VColor?) -> Str {
+  match c {
+    None => "59"
+    Some(col) => {
+      match col {
+        VColor.Basic(k) => "58;5;${k & 255}"
+        VColor.Indexed(k) => "58;5;${k & 255}"
+        VColor.Rgb(r, g, b) => "58;2;${r & 255};${g & 255};${b & 255}"
+        VColor.Rgba(r, g, b, _a) => "58;2;${r & 255};${g & 255};${b & 255}"
+      }
+    }
+  }
+}
+
+fn sgr_sequence(parts: List[Str]) -> Str {
+  if parts.is_empty() {
+    return "\u{1b}[m"
+  }
+  "\u{1b}[${parts.join(";")}m"
+}
+
+/// VStyle.String(): the SGR sequence for a style from reset.
+fn (s: VStyle) sgr() -> Str {
+  if style_is_zero(s) {
+    return "\u{1b}[m"
+  }
+  var b: List[Str] = []
+  if s.attrs & ATTR_BOLD != 0 { b.push("1") }
+  if s.attrs & ATTR_FAINT != 0 { b.push("2") }
+  if s.attrs & ATTR_ITALIC != 0 { b.push("3") }
+  if s.attrs & ATTR_BLINK != 0 { b.push("5") }
+  if s.attrs & ATTR_RAPID_BLINK != 0 { b.push("6") }
+  if s.attrs & ATTR_REVERSE != 0 { b.push("7") }
+  if s.attrs & ATTR_CONCEAL != 0 { b.push("8") }
+  if s.attrs & ATTR_STRIKETHROUGH != 0 { b.push("9") }
+  match s.underline {
+    1 => b.push("4")
+    2 => b.push("4:2")
+    3 => b.push("4:3")
+    4 => b.push("4:4")
+    5 => b.push("4:5")
+    _ => ()
+  }
+  if s.fg != None { b.push(color_fg_part(s.fg)) }
+  if s.bg != None { b.push(color_bg_part(s.bg)) }
+  if s.underline_color != None { b.push(color_underline_part(s.underline_color)) }
+  sgr_sequence(b)
+}
+
+/// StyleDiff(from, to): the SGR sequence that moves a pen from one style
+/// to another (ultraviolet's StyleDiff, in its exact order).
+fn style_diff(from: VStyle, to: VStyle) -> Str {
+  if style_equal(from, to) {
+    return ""
+  }
+  if style_is_zero(to) {
+    return "\u{1b}[m"
+  }
+  var b: List[Str] = []
+  if !color_equal(from.fg, to.fg) {
+    b.push(color_fg_part(to.fg))
+  }
+  if !color_equal(from.bg, to.bg) {
+    b.push(color_bg_part(to.bg))
+  }
+  if !color_equal(from.underline_color, to.underline_color) {
+    b.push(color_underline_part(to.underline_color))
+  }
+  var from_bold = from.attrs & ATTR_BOLD != 0
+  var from_faint = from.attrs & ATTR_FAINT != 0
+  let from_italic = from.attrs & ATTR_ITALIC != 0
+  let from_underline = from.underline != 0
+  var from_blink = from.attrs & ATTR_BLINK != 0
+  var from_rapid = from.attrs & ATTR_RAPID_BLINK != 0
+  let from_reverse = from.attrs & ATTR_REVERSE != 0
+  let from_conceal = from.attrs & ATTR_CONCEAL != 0
+  let from_strike = from.attrs & ATTR_STRIKETHROUGH != 0
+  let to_bold = to.attrs & ATTR_BOLD != 0
+  let to_faint = to.attrs & ATTR_FAINT != 0
+  let to_italic = to.attrs & ATTR_ITALIC != 0
+  let to_underline = to.underline != 0
+  let to_blink = to.attrs & ATTR_BLINK != 0
+  let to_rapid = to.attrs & ATTR_RAPID_BLINK != 0
+  let to_reverse = to.attrs & ATTR_REVERSE != 0
+  let to_conceal = to.attrs & ATTR_CONCEAL != 0
+  let to_strike = to.attrs & ATTR_STRIKETHROUGH != 0
+
+  var bold_changed = from_bold != to_bold
+  var faint_changed = from_faint != to_faint
+  if bold_changed || faint_changed {
+    if (from_bold && !to_bold) || (from_faint && !to_faint) {
+      b.push("22")
+      bold_changed = true
+      faint_changed = true
+    }
+  }
+  let italic_changed = from_italic != to_italic
+  if italic_changed && !to_italic {
+    b.push("23")
+  }
+  let underline_changed = from_underline != to_underline || from.underline != to.underline
+  if underline_changed && !to_underline {
+    b.push("24")
+  }
+  var blink_changed = from_blink != to_blink
+  var rapid_changed = from_rapid != to_rapid
+  if blink_changed || rapid_changed {
+    if (from_blink && !to_blink) || (from_rapid && !to_rapid) {
+      b.push("25")
+      blink_changed = true
+      rapid_changed = true
+    }
+  }
+  let reverse_changed = from_reverse != to_reverse
+  if reverse_changed && !to_reverse {
+    b.push("27")
+  }
+  let conceal_changed = from_conceal != to_conceal
+  if conceal_changed && !to_conceal {
+    b.push("28")
+  }
+  let strike_changed = from_strike != to_strike
+  if strike_changed && !to_strike {
+    b.push("29")
+  }
+  if bold_changed && to_bold { b.push("1") }
+  if faint_changed && to_faint { b.push("2") }
+  if italic_changed && to_italic { b.push("3") }
+  if underline_changed && to_underline && to.underline == UNDERLINE_SINGLE {
+    b.push("4")
+  }
+  if blink_changed && to_blink { b.push("5") }
+  if rapid_changed && to_rapid { b.push("6") }
+  if reverse_changed && to_reverse { b.push("7") }
+  if conceal_changed && to_conceal { b.push("8") }
+  if strike_changed && to_strike { b.push("9") }
+  if underline_changed && to_underline && to.underline > UNDERLINE_SINGLE {
+    match to.underline {
+      2 => b.push("4:2")
+      3 => b.push("4:3")
+      4 => b.push("4:4")
+      5 => b.push("4:5")
+      _ => ()
+    }
+  }
+  sgr_sequence(b)
+}
+
+// ---------------------------------------------------------------------------
+// SGR parameters and ReadStyle (ansi's Params and ultraviolet's ReadStyle)
+
+const HAS_MORE_FLAG: Int = 2147483648
+const PARAM_MASK: Int = 2147483647
+const MISSING_PARAM: Int = 2147483647
+
+fn param_val(p: Int, def: Int) -> Int {
+  let v = p & PARAM_MASK
+  if v == MISSING_PARAM { def } else { v }
+}
+
+fn param_has_more(p: Int) -> Bool { (p & HAS_MORE_FLAG) != 0 }
+
+fn param_at(ps: List[Int], i: Int, def: Int) -> (Int, Bool, Bool) {
+  if i < 0 || i >= ps.len() {
+    return (def, false, false)
+  }
+  let p = ps[i]
+  (param_val(p, def), param_has_more(p), true)
+}
+
+/// ansi.ReadStyleColor over ps[from..]: how many parameters it read and the
+/// color (None for type 0, transparent for type 1).
+fn read_style_color(ps: List[Int], from: Int) -> (Int, VColor?) {
+  let plen = ps.len() - from
+  if plen < 2 {
+    return (0, None)
+  }
+  let s = ps[from]
+  let p = ps[from + 1]
+  let color_type = param_val(p, 0)
+  var n = 2
+  var p1 = -1
+  var p2 = -1
+  var p3 = -1
+  var p4 = -1
+  let s_more = param_has_more(s)
+  let p_more = param_has_more(p)
+  let hm2 = plen > 2 && param_has_more(ps[from + 2])
+  let hm3 = plen > 3 && param_has_more(ps[from + 3])
+  let hm4 = plen > 4 && param_has_more(ps[from + 4])
+  let hm5 = plen > 5 && param_has_more(ps[from + 5])
+  let hm6 = plen > 6 && param_has_more(ps[from + 6])
+  let hm7 = plen > 7 && param_has_more(ps[from + 7])
+  if s_more && p_more && plen > 8 && hm2 && hm3 && hm4 && hm5 && hm6 && hm7 {
+    n += 7
+    p1 = param_val(ps[from + 3], 0)
+    p2 = param_val(ps[from + 4], 0)
+    p3 = param_val(ps[from + 5], 0)
+    p4 = param_val(ps[from + 6], 0)
+  } else if s_more && p_more && plen > 7 && hm2 && hm3 && hm4 && hm5 && hm6 {
+    n += 6
+    p1 = param_val(ps[from + 3], 0)
+    p2 = param_val(ps[from + 4], 0)
+    p3 = param_val(ps[from + 5], 0)
+    p4 = param_val(ps[from + 6], 0)
+  } else if s_more && p_more && plen > 6 && hm2 && hm3 && hm4 && hm5 {
+    n += 5
+    p1 = param_val(ps[from + 3], 0)
+    p2 = param_val(ps[from + 4], 0)
+    p3 = param_val(ps[from + 5], 0)
+    p4 = param_val(ps[from + 6], 0)
+  } else if s_more && p_more && plen > 5 && hm2 && hm3 && hm4 && !hm5 {
+    n += 4
+    p1 = param_val(ps[from + 3], 0)
+    p2 = param_val(ps[from + 4], 0)
+    p3 = param_val(ps[from + 5], 0)
+  } else if ((s_more && p_more && color_type == 2 && hm2 && hm3 && !hm4) ||
+    (!s_more && !p_more && color_type == 2 && plen > 4 && !hm2 && !hm3 && !hm4)) &&
+    plen >= 5 {
+    n += 3
+    p1 = param_val(ps[from + 2], 0)
+    p2 = param_val(ps[from + 3], 0)
+    p3 = param_val(ps[from + 4], 0)
+  }
+  match color_type {
+    0 => (2, None)
+    1 => (2, Some(VColor.Rgba(r: 0, g: 0, b: 0, a: 0)))
+    2 => {
+      if plen < 5 || p1 == -1 || p2 == -1 || p3 == -1 {
+        return (0, None)
+      }
+      (n, Some(VColor.Rgb(r: p1 & 255, g: p2 & 255, b: p3 & 255)))
+    }
+    3 => {
+      if plen < 5 || p1 == -1 || p2 == -1 || p3 == -1 {
+        return (0, None)
+      }
+      (n, Some(VColor.Rgb(r: (255 - p1) & 255, g: (255 - p2) & 255, b: (255 - p3) & 255)))
+    }
+    4 => {
+      if plen < 6 || p1 == -1 || p2 == -1 || p3 == -1 || p4 == -1 {
+        return (0, None)
+      }
+      let w = 255 - (p4 & 255)
+      (n, Some(VColor.Rgb(r: ((255 - p1) * w / 255) & 255, g: ((255 - p2) * w / 255) & 255, b: ((255 - p3) * w / 255) & 255)))
+    }
+    5 => {
+      if plen < 3 {
+        return (0, None)
+      }
+      if s_more && p_more && !hm2 {
+        // colon separated
+      } else if !s_more && !p_more && !hm2 {
+        // legacy semicolon
+      } else {
+        return (0, None)
+      }
+      (3, Some(VColor.Indexed(n: param_val(ps[from + 2], 0) & 255)))
+    }
+    6 => {
+      if plen < 6 || p1 == -1 || p2 == -1 || p3 == -1 || p4 == -1 {
+        return (0, None)
+      }
+      (n, Some(VColor.Rgba(r: p1 & 255, g: p2 & 255, b: p3 & 255, a: p4 & 255)))
+    }
+    _ => (0, None)
+  }
+}
+
+/// ultraviolet's ReadStyle: applies SGR parameters to a pen.
+fn read_style(params: List[Int], pen: VStyle) -> VStyle {
+  var p = pen
+  if params.is_empty() {
+    return VStyle{}
+  }
+  var i = 0
+  while i < params.len() {
+    let param = param_val(params[i], 0)
+    let more = param_has_more(params[i])
+    match param {
+      0 => p = VStyle{}
+      1 => p.attrs = p.attrs | ATTR_BOLD
+      2 => p.attrs = p.attrs | ATTR_FAINT
+      3 => p.attrs = p.attrs | ATTR_ITALIC
+      4 => {
+        if more && i + 1 < params.len() {
+          let next = param_val(params[i + 1], 0)
+          if next >= 0 && next <= 5 {
+            i += 1
+            p.underline = next
+          }
+        } else {
+          p.underline = UNDERLINE_SINGLE
+        }
+      }
+      5 => p.attrs = p.attrs | ATTR_BLINK
+      6 => p.attrs = p.attrs | ATTR_RAPID_BLINK
+      7 => p.attrs = p.attrs | ATTR_REVERSE
+      8 => p.attrs = p.attrs | ATTR_CONCEAL
+      9 => p.attrs = p.attrs | ATTR_STRIKETHROUGH
+      22 => p.attrs = p.attrs & 252
+      23 => p.attrs = p.attrs & 251
+      24 => p.underline = UNDERLINE_NONE
+      25 => p.attrs = p.attrs & 231
+      27 => p.attrs = p.attrs & 223
+      28 => p.attrs = p.attrs & 191
+      29 => p.attrs = p.attrs & 127
+      30 | 31 | 32 | 33 | 34 | 35 | 36 | 37 => p.fg = Some(VColor.Basic(n: param - 30))
+      38 => {
+        let (used, c) = read_style_color(params, i)
+        if used > 0 {
+          p.fg = c
+          i += used - 1
+        }
+      }
+      39 => p.fg = None
+      40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 => p.bg = Some(VColor.Basic(n: param - 40))
+      48 => {
+        let (used, c) = read_style_color(params, i)
+        if used > 0 {
+          p.bg = c
+          i += used - 1
+        }
+      }
+      49 => p.bg = None
+      58 => {
+        let (used, c) = read_style_color(params, i)
+        if used > 0 {
+          p.underline_color = c
+          i += used - 1
+        }
+      }
+      59 => p.underline_color = None
+      90 | 91 | 92 | 93 | 94 | 95 | 96 | 97 => p.fg = Some(VColor.Basic(n: 8 + param - 90))
+      100 | 101 | 102 | 103 | 104 | 105 | 106 | 107 => p.bg = Some(VColor.Basic(n: 8 + param - 100))
+      _ => ()
+    }
+    i += 1
+  }
+  p
+}
+
+// ---------------------------------------------------------------------------
+// Lines, the cell buffer, scrollback and tab stops
+
+struct Line {
+  cells: List[VCell] = []
+}
+
+fn (l: Line) text() -> Str {
+  var b = StrBuilder.new()
+  var pending = 0
+  for c in l.cells {
+    if cell_is_zero(c) {
+      continue
+    }
+    if cell_is_empty(c) {
+      pending += 1
+      continue
+    }
+    if pending > 0 {
+      var k = 0
+      while k < pending {
+        b.write(" ")
+        k += 1
+      }
+      pending = 0
+    }
+    b.write(c.content)
+  }
+  b.freeze()
+}
+
+fn (l: Line) render() -> Str {
+  var b = StrBuilder.new()
+  render_line(b, l.cells)
+  b.freeze()
+}
+
+fn render_line(var b: StrBuilder, cells: List[VCell]) {
+  var pen = VStyle{}
+  var link = Link{}
+  var pending = 0
+  for c in cells {
+    if cell_is_zero(c) {
+      continue
+    }
+    if cell_is_empty(c) {
+      if !style_is_zero(pen) {
+        b.write("\u{1b}[m")
+        pen = VStyle{}
+      }
+      if !link_is_zero(link) {
+        b.write("\u{1b}]8;;\u{7}")
+        link = Link{}
+      }
+      pending += 1
+      continue
+    }
+    if pending > 0 {
+      var k = 0
+      while k < pending {
+        b.write(" ")
+        k += 1
+      }
+      pending = 0
+    }
+    if style_is_zero(c.style) && !style_is_zero(pen) {
+      b.write("\u{1b}[m")
+      pen = VStyle{}
+    }
+    if !style_equal(c.style, pen) {
+      b.write(style_diff(pen, c.style))
+      pen = c.style
+    }
+    if !link_equal(c.link, link) && link.url != "" {
+      b.write("\u{1b}]8;;\u{7}")
+      link = Link{}
+    }
+    if !link_equal(c.link, link) {
+      b.write("\u{1b}]8;${c.link.params};${c.link.url}\u{7}")
+      link = c.link
+    }
+    b.write(c.content)
+  }
+  if link.url != "" {
+    b.write("\u{1b}]8;;\u{7}")
+  }
+  if !style_is_zero(pen) {
+    b.write("\u{1b}[m")
+  }
+}
+
+fn (l: Line) len() -> Int { l.cells.len() }
+
+fn (l: Line) cell(x: Int) -> VCell? {
+  if x < 0 || x >= l.cells.len() {
+    return None
+  }
+  Some(l.cells[x])
+}
+
+fn clone_cells_range(cells: List[VCell], from: Int, to: Int) -> List[VCell] {
+  var out: List[VCell] = []
+  var i = from
+  while i < to {
+    out.push(cells[i])
+    i += 1
+  }
+  out
+}
+
+fn trim_space(s: Str) -> Str {
+  let lines = s.split("\n")
+  var out: List[Str] = []
+  for line in lines {
+    let has_cr = line.ends_with("\r")
+    var l = if has_cr { line.trim_suffix("\r") } else { line }
+    l = l.trim_end_chars(" ")
+    if has_cr {
+      l = l + "\r"
+    }
+    out.push(l)
+  }
+  out.join("\n")
+}
+
+struct CellBuffer {
+  width: Int = 0
+  height: Int = 0
+  rows: List[Line] = []
+}
+
+fn new_cell_buffer(width: Int, height: Int) -> CellBuffer {
+  let w = if width < 0 { 0 } else { width }
+  let h = if height < 0 { 0 } else { height }
+  var rows: List[Line] = []
+  var y = 0
+  while y < h {
+    rows.push(Line{cells: List[VCell].filled(w, empty_cell())})
+    y += 1
+  }
+  CellBuffer{width: w, height: h, rows: rows}
+}
+
+fn (b: CellBuffer) bounds() -> Rect { Rect{min_x: 0, min_y: 0, max_x: b.width, max_y: b.height} }
+
+fn (b: CellBuffer) cell_at(x: Int, y: Int) -> VCell? {
+  if y < 0 || y >= b.height || x < 0 || x >= b.width {
+    return None
+  }
+  Some(b.rows[y].cells[x])
+}
+
+fn filled_row(width: Int, c: VCell?) -> List[VCell] {
+  match c {
+    None => List[VCell].filled(width, empty_cell())
+    Some(cc) => List[VCell].filled(width, cc)
+  }
+}
+
+// Line.Set's clearing of a wide cell that a write at x cuts (and of a
+// placeholder's wide cell).
+fn clear_target_wide(var b: CellBuffer, y: Int, x: Int) {
+  let prev = b.rows[y].cells[x]
+  if prev.width > 1 {
+    var j = 0
+    while j < prev.width && x + j < b.width {
+      b.rows[y].cells.set(x + j, empty_cell_style(prev))
+      j += 1
+    }
+  } else if prev.width == 0 {
+    var j = 1
+    var found = false
+    while x - j >= 0 && !found {
+      let wide = b.rows[y].cells[x - j]
+      if wide.width > 1 && j < wide.width {
+        var k = 0
+        while k < wide.width {
+          if x - j + k >= 0 && x - j + k < b.width {
+            b.rows[y].cells.set(x - j + k, empty_cell_style(wide))
+          }
+          k += 1
+        }
+        found = true
+      }
+      j += 1
+    }
+  }
+}
+
+// Line.Set's part after the clearing: writes c (None: EmptyCell) at x.
+fn write_cell_prepared(var b: CellBuffer, y: Int, x: Int, c: VCell?) {
+  match c {
+    None => {
+      b.rows[y].cells.set(x, empty_cell())
+    }
+    Some(cc) => {
+      b.rows[y].cells.set(x, cc)
+      let cw = cc.width
+      if x + cw > b.width {
+        var i = 0
+        while i < cw && x + i < b.width {
+          b.rows[y].cells.set(x + i, empty_cell_style(cc))
+          i += 1
+        }
+        return
+      }
+      if cw > 1 {
+        var j = 1
+        while j < cw && x + j < b.width {
+          b.rows[y].cells.set(x + j, VCell{})
+          j += 1
+        }
+      }
+    }
+  }
+}
+
+fn (var b: CellBuffer) set_cell(x: Int, y: Int, c: VCell?) {
+  if y < 0 || y >= b.height || x < 0 || x >= b.width {
+    return
+  }
+  match c {
+    Some(cc) => {
+      if cc.width == 1 && b.rows[y].cells[x].width == 1 {
+        b.rows[y].cells.set(x, cc)
+        return
+      }
+    }
+    None => {
+      if b.rows[y].cells[x].width == 1 {
+        b.rows[y].cells.set(x, empty_cell())
+        return
+      }
+    }
+  }
+  clear_target_wide(b, y, x)
+  write_cell_prepared(b, y, x, c)
+}
+
+fn (var b: CellBuffer) set_cell_from(x: Int, y: Int, src_x: Int, src_y: Int) {
+  if y < 0 || y >= b.height || x < 0 || x >= b.width {
+    return
+  }
+  clear_target_wide(b, y, x)
+  var c: VCell? = None
+  if src_y >= 0 && src_y < b.height && src_x >= 0 && src_x < b.width {
+    c = Some(b.rows[src_y].cells[src_x])
+  }
+  write_cell_prepared(b, y, x, c)
+}
+
+fn (var b: CellBuffer) clear_all() {
+  var y = 0
+  while y < b.height {
+    b.rows.set(y, Line{cells: List[VCell].filled(b.width, empty_cell())})
+    y += 1
+  }
+}
+
+fn (var b: CellBuffer) fill_area(c: VCell?, area: Rect) {
+  var cell_width = 1
+  match c {
+    Some(cc) => if cc.width > 1 { cell_width = cc.width }
+    None => ()
+  }
+  var y = area.min_y
+  while y < area.max_y {
+    if y >= 0 && y < b.height {
+      var x = area.min_x
+      while x < area.max_x {
+        b.set_cell(x, y, c)
+        x += cell_width
+      }
+    }
+    y += 1
+  }
+}
+
+fn (var b: CellBuffer) insert_line_area(y: Int, n0: Int, c: VCell?, area: Rect) {
+  var n = n0
+  if n <= 0 || y < area.min_y || y >= area.max_y || y >= b.height {
+    return
+  }
+  if y + n > area.max_y {
+    n = area.max_y - y
+  }
+  if area.min_x == 0 && area.max_x == b.width {
+    var i = area.max_y - 1
+    while i >= y + n {
+      if i >= 0 && i < b.height && i - n >= 0 && i - n < b.height {
+        b.rows.set(i, b.rows[i - n])
+      }
+      i -= 1
+    }
+    i = y
+    while i < y + n {
+      if i >= 0 && i < b.height {
+        b.rows.set(i, Line{cells: filled_row(b.width, c)})
+      }
+      i += 1
+    }
+    return
+  }
+  var i = area.max_y - 1
+  while i >= y + n {
+    if i >= 0 && i < b.height && i - n >= 0 && i - n < b.height {
+      var x = area.min_x
+      while x < area.max_x {
+        if x >= 0 && x < b.width {
+          b.rows[i].cells.set(x, b.rows[i - n].cells[x])
+        }
+        x += 1
+      }
+    }
+    i -= 1
+  }
+  i = y
+  while i < y + n {
+    var x = area.min_x
+    while x < area.max_x {
+      b.set_cell(x, i, c)
+      x += 1
+    }
+    i += 1
+  }
+}
+
+fn (var b: CellBuffer) delete_line_area(y: Int, n0: Int, c: VCell?, area: Rect) {
+  var n = n0
+  if n <= 0 || y < area.min_y || y >= area.max_y || y >= b.height {
+    return
+  }
+  if n > area.max_y - y {
+    n = area.max_y - y
+  }
+  if area.min_x == 0 && area.max_x == b.width {
+    var dst = y
+    while dst < area.max_y - n {
+      if dst >= 0 && dst < b.height && dst + n >= 0 && dst + n < b.height {
+        b.rows.set(dst, b.rows[dst + n])
+      }
+      dst += 1
+    }
+    var i = area.max_y - n
+    while i < area.max_y {
+      if i >= 0 && i < b.height {
+        b.rows.set(i, Line{cells: filled_row(b.width, c)})
+      }
+      i += 1
+    }
+    return
+  }
+  var dst = y
+  while dst < area.max_y - n {
+    if dst >= 0 && dst < b.height && dst + n >= 0 && dst + n < b.height {
+      var x = area.min_x
+      while x < area.max_x {
+        if x >= 0 && x < b.width {
+          b.rows[dst].cells.set(x, b.rows[dst + n].cells[x])
+        }
+        x += 1
+      }
+    }
+    dst += 1
+  }
+  var i = area.max_y - n
+  while i < area.max_y {
+    var x = area.min_x
+    while x < area.max_x {
+      b.set_cell(x, i, c)
+      x += 1
+    }
+    i += 1
+  }
+}
+
+fn (var b: CellBuffer) insert_cell_area(x: Int, y: Int, n0: Int, c: VCell?, area: Rect) {
+  var n = n0
+  if n <= 0 || y < area.min_y || y >= area.max_y || y >= b.height || x < area.min_x || x >= area.max_x || x >= b.width {
+    return
+  }
+  if x + n > area.max_x {
+    n = area.max_x - x
+  }
+  var i = area.max_x - 1
+  while i >= x + n && i - n >= area.min_x {
+    if i >= 0 && i < b.width && i - n >= 0 && i - n < b.width {
+      b.rows[y].cells.set(i, b.rows[y].cells[i - n])
+    }
+    i -= 1
+  }
+  i = x
+  while i < x + n && i < area.max_x {
+    b.set_cell(i, y, c)
+    i += 1
+  }
+}
+
+fn (var b: CellBuffer) delete_cell_area(x: Int, y: Int, n0: Int, c: VCell?, area: Rect) {
+  var n = n0
+  if n <= 0 || y < area.min_y || y >= area.max_y || y >= b.height || x < area.min_x || x >= area.max_x || x >= b.width {
+    return
+  }
+  let remaining = area.max_x - x
+  if n > remaining {
+    n = remaining
+  }
+  var i = x
+  while i < area.max_x - n {
+    if i + n < area.max_x {
+      b.set_cell_from(i, y, i + n, y)
+    }
+    i += 1
+  }
+  i = area.max_x - n
+  while i < area.max_x {
+    b.set_cell(i, y, c)
+    i += 1
+  }
+}
+
+fn (var b: CellBuffer) resize(width: Int, height: Int) {
+  let w = if width < 0 { 0 } else { width }
+  let h = if height < 0 { 0 } else { height }
+  if b.width == w && b.height == h {
+    return
+  }
+  let cw = if w < b.width { w } else { b.width }
+  var rows: List[Line] = []
+  var y = 0
+  while y < h {
+    if y < b.height && w == b.width {
+      rows.push(b.rows[y])
+    } else {
+      var cells = List[VCell].filled(w, empty_cell())
+      if y < b.height {
+        var x = 0
+        while x < cw {
+          cells.set(x, b.rows[y].cells[x])
+          x += 1
+        }
+      }
+      rows.push(Line{cells: cells})
+    }
+    y += 1
+  }
+  b.width = w
+  b.height = h
+  b.rows = rows
+}
+
+fn (b: CellBuffer) line_copy(y: Int) -> Line? {
+  if y < 0 || y >= b.height {
+    return None
+  }
+  Some(Line{cells: clone_cells_range(b.rows[y].cells, 0, b.width)})
+}
+
+fn (b: CellBuffer) text() -> Str {
+  var out = StrBuilder.new()
+  var y = 0
+  while y < b.height {
+    if y > 0 {
+      out.write("\n")
+    }
+    out.write(Line{cells: b.rows[y].cells}.text())
+    y += 1
+  }
+  out.freeze()
+}
+
+fn (b: CellBuffer) render() -> Str {
+  var out = StrBuilder.new()
+  var y = 0
+  while y < b.height {
+    if y > 0 {
+      out.write("\n")
+    }
+    render_line(out, b.rows[y].cells)
+    y += 1
+  }
+  out.freeze()
+}
+
+struct Scrollback {
+  lines: List[Line] = []
+  /// the oldest line's slot once the ring is full
+  start: Int = 0
+  count: Int = 0
+  max_lines: Int = 0
+}
+
+const DEFAULT_SCROLLBACK_SIZE: Int = 10000
+
+fn new_scrollback(max_lines: Int) -> Scrollback {
+  let m = if max_lines <= 0 { DEFAULT_SCROLLBACK_SIZE } else { max_lines }
+  Scrollback{lines: [], start: 0, count: 0, max_lines: m}
+}
+
+fn (var s: Scrollback) push(line: Line) {
+  if s.max_lines <= 0 {
+    return
+  }
+  var last_non_empty = -1
+  var i = line.cells.len() - 1
+  while i >= 0 {
+    let c = line.cells[i]
+    if !cell_is_zero(c) && !cell_is_empty(c) {
+      last_non_empty = i
+      break
+    }
+    i -= 1
+  }
+  var cloned: List[VCell] = []
+  var k = 0
+  while k <= last_non_empty {
+    cloned.push(line.cells[k])
+    k += 1
+  }
+  let l = Line{cells: cloned}
+  if s.lines.len() < s.max_lines {
+    s.lines.push(l)
+    s.count += 1
+  } else {
+    s.lines.set(s.start, l)
+    s.start = (s.start + 1) % s.max_lines
+  }
+}
+
+fn (var s: Scrollback) push_n(buf: CellBuffer, y: Int, n: Int) {
+  if n <= 0 {
+    return
+  }
+  var lim = buf.height - y
+  if n < lim {
+    lim = n
+  }
+  var i = 0
+  while i < lim {
+    match buf.line_copy(y + i) {
+      Some(line) => s.push(line)
+      None => ()
+    }
+    i += 1
+  }
+}
+
+fn (s: Scrollback) len() -> Int { s.count }
+
+fn (s: Scrollback) max_lines() -> Int { s.max_lines }
+
+fn (var s: Scrollback) set_max_lines(max_lines: Int) {
+  if max_lines <= 0 {
+    return
+  }
+  var out: List[Line] = []
+  let n = if s.count < max_lines { s.count } else { max_lines }
+  let drop = s.count - n
+  var i = drop
+  while i < s.count {
+    match s.line(i) {
+      Some(l) => out.push(l)
+      None => ()
+    }
+    i += 1
+  }
+  s.lines = out
+  s.start = 0
+  s.count = n
+  s.max_lines = max_lines
+}
+
+fn (s: Scrollback) line(index: Int) -> Line? {
+  if index < 0 || index >= s.count {
+    return None
+  }
+  if s.count == s.max_lines && s.lines.len() == s.max_lines && s.start != 0 {
+    return Some(s.lines[(s.start + index) % s.max_lines])
+  }
+  Some(s.lines[index])
+}
+
+fn (var s: Scrollback) clear() {
+  s.lines.clear()
+  s.start = 0
+  s.count = 0
+}
+
+fn (s: Scrollback) cell_at(x: Int, y: Int) -> VCell? {
+  match s.line(y) {
+    None => None
+    Some(l) => l.cell(x)
+  }
+}
+
+struct TabStops {
+  width: Int = 0
+  interval: Int = 8
+  stops: List[Int] = []
+}
+
+fn new_tabstops(width: Int, interval: Int) -> TabStops {
+  var ts = TabStops{width: width, interval: interval, stops: List[Int].filled((width + interval - 1) / interval, 0)}
+  ts.init_range(0, width)
+  ts
+}
+
+fn default_tabstops(cols: Int) -> TabStops { new_tabstops(cols, 8) }
+
+fn (ts: TabStops) mask(col: Int) -> Int { 1 << (col & (ts.interval - 1)) }
+
+fn (var ts: TabStops) init_range(col: Int, width: Int) {
+  var x = col
+  while x < width {
+    if x % ts.interval == 0 {
+      ts.set_stop(x)
+    } else {
+      ts.reset_stop(x)
+    }
+    x += 1
+  }
+}
+
+fn (var ts: TabStops) set_stop(col: Int) {
+  let i = col >> 3
+  if i >= 0 && i < ts.stops.len() {
+    ts.stops.set(i, ts.stops[i] | ts.mask(col))
+  }
+}
+
+fn (var ts: TabStops) reset_stop(col: Int) {
+  let i = col >> 3
+  if i >= 0 && i < ts.stops.len() {
+    ts.stops.set(i, ts.stops[i] & (255 - ts.mask(col)))
+  }
+}
+
+fn (ts: TabStops) is_stop(col: Int) -> Bool {
+  let mask = ts.mask(col)
+  let i = col >> 3
+  if i < 0 || i >= ts.stops.len() {
+    return false
+  }
+  (ts.stops[i] & mask) != 0
+}
+
+fn (ts: TabStops) find(col0: Int, delta: Int) -> Int {
+  if delta == 0 {
+    return col0
+  }
+  var col = col0
+  var prev = false
+  var count = delta
+  if count < 0 {
+    count = -count
+    prev = true
+  }
+  while count > 0 {
+    if !prev {
+      if col >= ts.width - 1 {
+        return col
+      }
+      col += 1
+    } else {
+      if col < 1 {
+        return col
+      }
+      col -= 1
+    }
+    if ts.is_stop(col) {
+      count -= 1
+    }
+  }
+  col
+}
+
+fn (ts: TabStops) next(col: Int) -> Int { ts.find(col, 1) }
+fn (ts: TabStops) prev(col: Int) -> Int { ts.find(col, -1) }
+
+fn (var ts: TabStops) clear() {
+  var i = 0
+  while i < ts.stops.len() {
+    ts.stops.set(i, 0)
+    i += 1
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Screen: one screen buffer with its cursor, saved cursor, scroll region
+// and scrollback (vt.Screen over ultraviolet's RenderBuffer)
+
+struct Screen {
+  buf: CellBuffer = CellBuffer{}
+  cur: VCursor = VCursor{}
+  saved: VCursor = VCursor{}
+  scroll: Rect = Rect{}
+  scrollback: Scrollback = Scrollback{}
+}
+
+fn new_screen(width: Int, height: Int) -> Screen {
+  let buf = new_cell_buffer(width, height)
+  Screen{buf: buf, cur: VCursor{}, saved: VCursor{}, scroll: buf.bounds(), scrollback: new_scrollback(DEFAULT_SCROLLBACK_SIZE)}
+}
+
+fn (var s: Screen) reset() {
+  s.buf.clear_all()
+  s.cur = VCursor{}
+  s.saved = VCursor{}
+  s.scroll = s.buf.bounds()
+}
+
+fn (s: Screen) bounds() -> Rect { s.buf.bounds() }
+fn (s: Screen) width() -> Int { s.buf.width }
+fn (s: Screen) height() -> Int { s.buf.height }
+fn (s: Screen) cursor_position() -> (Int, Int) { (s.cur.x, s.cur.y) }
+fn (s: Screen) scroll_region() -> Rect { s.scroll }
+
+fn (s: Screen) cell_at(x: Int, y: Int) -> VCell? { s.buf.cell_at(x, y) }
+
+fn (var s: Screen) set_cell(x: Int, y: Int, c: VCell?) { s.buf.set_cell(x, y, c) }
+
+fn clamp_int(v: Int, lo: Int, hi: Int) -> Int {
+  if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+fn (var s: Screen) set_cursor(x0: Int, y0: Int, margins: Bool) {
+  var x = x0
+  var y = y0
+  if !margins {
+    y = clamp_int(y, 0, s.buf.height - 1)
+    x = clamp_int(x, 0, s.buf.width - 1)
+  } else {
+    y = clamp_int(s.scroll.min_y + y, s.scroll.min_y, s.scroll.max_y - 1)
+    x = clamp_int(s.scroll.min_x + x, s.scroll.min_x, s.scroll.max_x - 1)
+  }
+  s.cur.x = x
+  s.cur.y = y
+}
+
+fn (var s: Screen) set_cursor_x(x: Int, margins: Bool) {
+  s.set_cursor(x, s.cur.y, margins)
+}
+
+fn (var s: Screen) move_cursor(dx: Int, dy: Int) {
+  var scroll = s.scroll
+  let old_x = s.cur.x
+  let old_y = s.cur.y
+  if old_x < scroll.min_x {
+    scroll.min_x = 0
+  }
+  if old_x >= scroll.max_x {
+    scroll.max_x = s.buf.width
+  }
+  let px = old_x + dx
+  let py = old_y + dy
+  var x = 0
+  var y = 0
+  if old_x >= scroll.min_x && old_x < scroll.max_x && old_y >= scroll.min_y && old_y < scroll.max_y {
+    y = clamp_int(py, scroll.min_y, scroll.max_y - 1)
+    x = clamp_int(px, scroll.min_x, scroll.max_x - 1)
+  } else {
+    y = clamp_int(py, 0, s.buf.height - 1)
+    x = clamp_int(px, 0, s.buf.width - 1)
+  }
+  s.cur.x = x
+  s.cur.y = y
+}
+
+fn (var s: Screen) save_cursor() { s.saved = s.cur }
+fn (var s: Screen) restore_cursor() { s.cur = s.saved }
+
+fn (var s: Screen) set_cursor_hidden(hidden: Bool) { s.cur.hidden = hidden }
+
+fn (var s: Screen) set_cursor_style(style: Int, blink: Bool) {
+  s.cur.style = style
+  s.cur.steady = !blink
+}
+
+fn (var s: Screen) show_cursor() { s.set_cursor_hidden(false) }
+fn (var s: Screen) hide_cursor() { s.set_cursor_hidden(true) }
+
+fn (s: Screen) cursor_pen() -> VStyle { s.cur.pen }
+fn (s: Screen) cursor_link() -> Link { s.cur.link }
+
+fn (s: Screen) blank_cell() -> VCell? {
+  match s.cur.pen.bg {
+    None => None
+    Some(_) => Some(VCell{content: " ", width: 1, style: VStyle{bg: s.cur.pen.bg}})
+  }
+}
+
+fn (var s: Screen) clear_area(area: Rect) {
+  s.buf.fill_area(None, area)
+}
+
+fn (var s: Screen) fill_area(c: VCell?, area: Rect) {
+  s.buf.fill_area(c, area)
+}
+
+fn (var s: Screen) clear() {
+  s.clear_area(s.bounds())
+}
+
+fn (s: Screen) is_line_empty(line: Line) -> Bool {
+  for c in line.cells {
+    if c.content != "" && c.content != " " {
+      return false
+    }
+  }
+  true
+}
+
+fn (var s: Screen) clear_with_scrollback() {
+  var y = 0
+  while y < s.buf.height {
+    match s.buf.line_copy(y) {
+      Some(line) => {
+        if !s.is_line_empty(line) {
+          s.scrollback.push(line)
+        }
+      }
+      None => ()
+    }
+    y += 1
+  }
+  s.clear()
+}
+
+fn (var s: Screen) set_horizontal_margins(left: Int, right: Int) {
+  var r = s.scroll
+  r.min_x = left
+  r.max_x = right
+  s.scroll = r
+}
+
+fn (var s: Screen) set_vertical_margins(top: Int, bottom: Int) {
+  var r = s.scroll
+  r.min_y = top
+  r.max_y = bottom
+  s.scroll = r
+}
+
+fn (var s: Screen) insert_cell(n: Int) {
+  if n <= 0 {
+    return
+  }
+  s.buf.insert_cell_area(s.cur.x, s.cur.y, n, s.blank_cell(), s.scroll)
+}
+
+fn (var s: Screen) delete_cell(n: Int) {
+  if n <= 0 {
+    return
+  }
+  s.buf.delete_cell_area(s.cur.x, s.cur.y, n, s.blank_cell(), s.scroll)
+}
+
+fn (var s: Screen) scroll_up(n: Int) {
+  let x = s.cur.x
+  let y = s.cur.y
+  s.set_cursor(s.cur.x, 0, true)
+  let _ok = s.delete_line(n)
+  s.set_cursor(x, y, false)
+}
+
+fn (var s: Screen) scroll_down(n: Int) {
+  let x = s.cur.x
+  let y = s.cur.y
+  s.set_cursor(s.cur.x, 0, true)
+  let _ok = s.insert_line(n)
+  s.set_cursor(x, y, false)
+}
+
+fn (var s: Screen) insert_line(n: Int) -> Bool {
+  if n <= 0 {
+    return false
+  }
+  let x = s.cur.x
+  let y = s.cur.y
+  if y < s.scroll.min_y || y >= s.scroll.max_y || x < s.scroll.min_x || x >= s.scroll.max_x {
+    return false
+  }
+  s.buf.insert_line_area(y, n, s.blank_cell(), s.scroll)
+  true
+}
+
+fn (var s: Screen) delete_line(n: Int) -> Bool {
+  if n <= 0 {
+    return false
+  }
+  let scroll = s.scroll
+  let x = s.cur.x
+  let y = s.cur.y
+  if y < scroll.min_y || y >= scroll.max_y || x < scroll.min_x || x >= scroll.max_x {
+    return false
+  }
+  if y == scroll.min_y && scroll.min_x == 0 && scroll.max_x == s.buf.width {
+    var lines_to_save = n
+    let avail = scroll.max_y - y
+    if lines_to_save > avail {
+      lines_to_save = avail
+    }
+    s.scrollback.push_n(s.buf, y, lines_to_save)
+  }
+  s.buf.delete_line_area(y, n, s.blank_cell(), scroll)
+  true
+}
+
+fn (var s: Screen) resize(width: Int, height: Int) {
+  s.buf.resize(width, height)
+  s.scroll = s.buf.bounds()
+}
+
+fn (var s: Screen) set_scrollback_size(max_lines: Int) {
+  s.scrollback.set_max_lines(max_lines)
+}
+
+// ---------------------------------------------------------------------------
+// Emulator: the screens, modes, parser state and replies
+
+const MODE_NOT_RECOGNIZED: Int = 0
+const MODE_SET: Int = 1
+const MODE_RESET: Int = 2
+const MODE_PERMANENT_SET: Int = 3
+const MODE_PERMANENT_RESET: Int = 4
+
+fn mode_is_set(v: Int) -> Bool { v == MODE_SET || v == MODE_PERMANENT_SET }
+fn mode_is_reset(v: Int) -> Bool { v == MODE_RESET || v == MODE_PERMANENT_RESET }
+
+// mode keys: DEC modes are the number, ANSI modes -(number + 1)
+fn ansi_mode_key(n: Int) -> Int { -(n + 1) }
+
+/// A terminal emulator of width columns and height rows (vt.NewEmulator).
+fn make_emulator(width: Int, height: Int) -> Emulator {
+  var e = Emulator{
+    main: new_screen(width, height),
+    alt: new_screen(width, height),
+    active: 0,
+    p_state: 0,
+    p_params: List[Int].filled(32, 0),
+    p_params_len: 0,
+    p_data: [],
+    p_cmd: 0,
+    p_table: build_transition_table(),
+    p_utf8: [],
+    modes: {},
+    charsets: [empty_charset_map(), empty_charset_map(), empty_charset_map(), empty_charset_map()],
+    tabstops: default_tabstops(width),
+    grapheme: [],
+    last_char: 0,
+    gl: 0,
+    gr: 0,
+    gsingle: 0,
+    at_phantom: false,
+    reply_buf: [],
+    events_q: [],
+    palette: {},
+  }
+  e.reset_modes(false)
+  e
+}
+
+fn empty_charset_map() -> Map[Int, Str] {
+  var m: Map[Int, Str] = {}
+  m
+}
+
+fn uk_charset() -> Map[Int, Str] {
+  var m: Map[Int, Str] = {}
+  m.put(36, "£")
+  m
+}
+
+fn special_drawing_charset() -> Map[Int, Str] {
+  var m: Map[Int, Str] = {}
+  m.put(96, "◆")
+  m.put(97, "▒")
+  m.put(98, "␉")
+  m.put(99, "␌")
+  m.put(100, "␍")
+  m.put(101, "␊")
+  m.put(102, "°")
+  m.put(103, "±")
+  m.put(104, "␤")
+  m.put(105, "␋")
+  m.put(106, "┘")
+  m.put(107, "┐")
+  m.put(108, "┌")
+  m.put(109, "└")
+  m.put(110, "┼")
+  m.put(111, "⎺")
+  m.put(112, "⎻")
+  m.put(113, "─")
+  m.put(114, "⎼")
+  m.put(115, "⎽")
+  m.put(116, "├")
+  m.put(117, "┤")
+  m.put(118, "┴")
+  m.put(119, "┬")
+  m.put(120, "│")
+  m.put(121, "⩽")
+  m.put(122, "⩾")
+  m.put(123, "π")
+  m.put(124, "≠")
+  m.put(125, "£")
+  m.put(126, "·")
+  m
+}
+
+fn (var e: Emulator) write_reply(s: Str) {
+  for b in s.bytes() {
+    e.reply_buf.push(b)
+  }
+}
+
+fn (var e: Emulator) emit(ev: Event) {
+  e.events_q.push(ev)
+}
+
+/// The bytes the emulator wrote back for the program (device attribute
+/// and cursor position reports, mode reports, color queries and in-band
+/// resizes) since the last call, removed from the queue: the program's
+/// input side of the PTY.
+fn (var e: Emulator) reset_tab_stops() {
+  e.tabstops = default_tabstops(e.width())
+}
+
+fn (var e: Emulator) set_mode_key(key: Int, setting: Int) {
+  e.set_mode_key_e(key, setting, true)
+}
+
+fn (var e: Emulator) set_mode_key_e(key: Int, setting: Int, emit: Bool) {
+  e.modes.put(key, setting)
+  match key {
+    7 => e.autowrap = mode_is_set(setting)
+    25 => {
+      // ModeTextCursorEnable
+      let hidden = !mode_is_set(setting)
+      let old = if e.active == 0 { e.main.cur.hidden } else { e.alt.cur.hidden }
+      if e.active == 0 { e.main.set_cursor_hidden(hidden) } else { e.alt.set_cursor_hidden(hidden) }
+      if emit && old != hidden { e.emit(Event.CursorVisible(on: !hidden)) }
+    }
+    1047 => e.set_alt_screen_mode_e(mode_is_set(setting), emit)
+    1048 => {
+      if mode_is_set(setting) { e.save_cursor() } else { e.restore_cursor() }
+    }
+    1049 => {
+      if mode_is_set(setting) { e.save_cursor() }
+      e.set_alt_screen_mode_e(mode_is_set(setting), emit)
+    }
+    2048 => {
+      if mode_is_set(setting) {
+        e.write_reply(in_band_resize(e.height(), e.width(), 0, 0))
+      }
+    }
+    _ => ()
+  }
+  if emit {
+    let n = if key >= 0 { key } else { -(key + 1) }
+    let priv = key >= 0
+    if mode_is_set(setting) {
+      e.emit(Event.Mode(n: n, private: priv, on: true))
+    } else if mode_is_reset(setting) {
+      e.emit(Event.Mode(n: n, private: priv, on: false))
+    }
+  }
+}
+
+fn (var e: Emulator) reset_modes(emit: Bool) {
+  // the recognized DEC/ANSI modes and their default settings (vt.resetModes)
+  let defaults: List[(Int, Int)] = [
+    (1, MODE_RESET),
+    (6, MODE_RESET),
+    (7, MODE_SET),
+    (9, MODE_RESET),
+    (ansi_mode_key(20), MODE_RESET),
+    (25, MODE_SET),
+    (66, MODE_RESET),
+    (69, MODE_RESET),
+    (1000, MODE_RESET),
+    (1001, MODE_RESET),
+    (1002, MODE_RESET),
+    (1003, MODE_RESET),
+    (1004, MODE_RESET),
+    (1006, MODE_RESET),
+    (1047, MODE_RESET),
+    (1048, MODE_RESET),
+    (1049, MODE_RESET),
+    (2004, MODE_RESET),
+  ]
+  for pair in defaults {
+    let (k, v) = pair
+    e.set_mode_key_e(k, v, emit)
+  }
+}
+
+fn (e: Emulator) mode_set_dec(n: Int) -> Bool {
+  let v = match e.modes.get(n) {
+    Some(x) => x
+    None => 0
+  }
+  mode_is_set(v)
+}
+
+fn (var e: Emulator) set_alt_screen_mode_e(on: Bool, emit: Bool) {
+  if (on && e.active == 1) || (!on && e.active == 0) {
+    return
+  }
+  if on {
+    e.active = 1
+    e.alt.cur = e.main.cur
+    e.alt.clear()
+    e.set_cursor(0, 0)
+  } else {
+    e.active = 0
+  }
+  if emit {
+    e.emit(Event.AltScreen(on: on))
+    let hidden = if e.active == 0 { e.main.cur.hidden } else { e.alt.cur.hidden }
+    e.emit(Event.CursorVisible(on: !hidden))
+  }
+}
+
+fn (var e: Emulator) save_cursor() {
+  if e.active == 0 { e.main.save_cursor() } else { e.alt.save_cursor() }
+}
+
+fn (var e: Emulator) restore_cursor() {
+  if e.active == 0 { e.main.restore_cursor() } else { e.alt.restore_cursor() }
+}
+
+fn (var e: Emulator) set_cursor_style_e(sty: Int, blink: Bool) {
+  let old_style = if e.active == 0 { e.main.cur.style } else { e.alt.cur.style }
+  let old_steady = if e.active == 0 { e.main.cur.steady } else { e.alt.cur.steady }
+  if e.active == 0 { e.main.set_cursor_style(sty, blink) } else { e.alt.set_cursor_style(sty, blink) }
+  if old_style != sty || old_steady != !blink {
+    e.emit(Event.CursorShape(shape: cursor_shape_of(sty), blink: blink))
+  }
+}
+
+fn (e: Emulator) width() -> Int {
+  if e.active == 0 { e.main.width() } else { e.alt.width() }
+}
+
+fn (e: Emulator) height() -> Int {
+  if e.active == 0 { e.main.height() } else { e.alt.height() }
+}
+
+/// The active screen's text: trailing spaces trimmed from every line.
+fn (e: Emulator) screen_text() -> Str {
+  let s = if e.active == 0 { e.main.buf.text() } else { e.alt.buf.text() }
+  trim_space(s)
+}
+
+/// The active screen rendered with SGR styles and hyperlinks.
+fn (e: Emulator) screen_render() -> Str {
+  if e.active == 0 { e.main.buf.render() } else { e.alt.buf.render() }
+}
+
+/// Paste text to the program: bracketed with ESC [200~ and ESC [201~
+/// when bracketed paste mode (?2004) is set (vt's Paste).
+fn (var e: Emulator) paste(text: Str) {
+  if e.mode_set_dec(2004) {
+    e.write_reply("\u{1b}[200~")
+    e.write_reply(text)
+    e.write_reply("\u{1b}[201~")
+  } else {
+    e.write_reply(text)
+  }
+}
+
+/// Send a focus change to the program when focus events (?1004) are on.
+fn (var e: Emulator) focus(gained: Bool) {
+  if e.mode_set_dec(1004) {
+    if gained { e.write_reply("\u{1b}[I") } else { e.write_reply("\u{1b}[O") }
+  }
+}
+
+fn (e: Emulator) cell_at(x: Int, y: Int) -> VCell? {
+  if e.active == 0 { e.main.cell_at(x, y) } else { e.alt.cell_at(x, y) }
+}
+
+fn (var e: Emulator) set_cell(x: Int, y: Int, c: VCell) {
+  if e.active == 0 { e.main.set_cell(x, y, Some(c)) } else { e.alt.set_cell(x, y, Some(c)) }
+}
+
+fn (e: Emulator) cursor_position() -> (Int, Int) {
+  if e.active == 0 { e.main.cursor_position() } else { e.alt.cursor_position() }
+}
+
+fn (e: Emulator) cursor_hidden() -> Bool {
+  if e.active == 0 { e.main.cur.hidden } else { e.alt.cur.hidden }
+}
+
+/// The cursor style (0 block, 1 underline, 2 bar) and whether it blinks.
+fn (e: Emulator) cursor_style() -> (Int, Bool) {
+  let sty = if e.active == 0 { e.main.cur.style } else { e.alt.cur.style }
+  let steady = if e.active == 0 { e.main.cur.steady } else { e.alt.cur.steady }
+  (sty, !steady)
+}
+
+fn (e: Emulator) sb_len() -> Int { e.main.scrollback.len() }
+
+fn (var e: Emulator) set_scrollback_size_impl(max_lines: Int) {
+  e.main.set_scrollback_size(max_lines)
+}
+
+/// The emulator's foreground color (its default white until set).
+fn (e: Emulator) foreground_color() -> VColor {
+  match e.fg_color {
+    Some(c) => c
+    None => e.default_fg
+  }
+}
+
+fn (e: Emulator) background_color() -> VColor {
+  match e.bg_color {
+    Some(c) => c
+    None => e.default_bg
+  }
+}
+
+fn (e: Emulator) cursor_color() -> VColor {
+  match e.cur_color {
+    Some(c) => c
+    None => e.default_cur
+  }
+}
+
+fn (var e: Emulator) set_cursor(x: Int, y: Int) {
+  if e.active == 0 { e.main.set_cursor(x, y, false) } else { e.alt.set_cursor(x, y, false) }
+  e.at_phantom = false
+}
+
+fn (var e: Emulator) set_cursor_position(x: Int, y: Int) {
+  let margins = e.mode_set_dec(6)
+  if e.active == 0 { e.main.set_cursor(x, y, margins) } else { e.alt.set_cursor(x, y, margins) }
+  e.at_phantom = false
+}
+
+fn (var e: Emulator) move_cursor(dx: Int, dy: Int) {
+  if e.active == 0 { e.main.move_cursor(dx, dy) } else { e.alt.move_cursor(dx, dy) }
+  e.at_phantom = false
+}
+
+fn (var e: Emulator) carriage_return() {
+  let margins = e.mode_set_dec(6)
+  let (x, y) = e.cursor_position()
+  if margins {
+    if e.active == 0 { e.main.set_cursor(0, y, true) } else { e.alt.set_cursor(0, y, true) }
+  } else {
+    let region = if e.active == 0 { e.main.scroll } else { e.alt.scroll }
+    if region.contains(x, y) {
+      if e.active == 0 { e.main.set_cursor(region.min_x, y, false) } else { e.alt.set_cursor(region.min_x, y, false) }
+    } else {
+      if e.active == 0 { e.main.set_cursor(0, y, false) } else { e.alt.set_cursor(0, y, false) }
+    }
+  }
+  e.at_phantom = false
+}
+
+fn (var e: Emulator) index() {
+  let (x, y) = e.cursor_position()
+  let scroll = if e.active == 0 { e.main.scroll } else { e.alt.scroll }
+  if y == scroll.max_y - 1 && x >= scroll.min_x && x < scroll.max_x {
+    if e.active == 0 { e.main.scroll_up(1) } else { e.alt.scroll_up(1) }
+  } else if y < scroll.max_y - 1 || !scroll.contains(x, y) {
+    if e.active == 0 { e.main.move_cursor(0, 1) } else { e.alt.move_cursor(0, 1) }
+  }
+  e.at_phantom = false
+}
+
+fn (var e: Emulator) reverse_index() {
+  let (x, y) = e.cursor_position()
+  let scroll = if e.active == 0 { e.main.scroll } else { e.alt.scroll }
+  if y == scroll.min_y && x >= scroll.min_x && x < scroll.max_x {
+    if e.active == 0 { e.main.scroll_down(1) } else { e.alt.scroll_down(1) }
+  } else {
+    if e.active == 0 { e.main.move_cursor(0, -1) } else { e.alt.move_cursor(0, -1) }
+  }
+}
+
+fn (var e: Emulator) linefeed() {
+  e.index()
+  if e.mode_set_dec(ansi_mode_key(20)) {
+    e.carriage_return()
+  }
+}
+
+fn (var e: Emulator) horizontal_tab_set() {
+  let (x, _y) = e.cursor_position()
+  e.tabstops.set_stop(x)
+}
+
+fn (var e: Emulator) backspace() {
+  e.move_cursor(-1, 0)
+}
+
+fn (var e: Emulator) erase_character(n0: Int) {
+  var n = n0
+  if n <= 0 {
+    n = 1
+  }
+  let (x, y) = e.cursor_position()
+  let area = rect(x, y, n, 1)
+  let blank = if e.active == 0 { e.main.blank_cell() } else { e.alt.blank_cell() }
+  if e.active == 0 { e.main.fill_area(blank, area) } else { e.alt.fill_area(blank, area) }
+  e.at_phantom = false
+}
+
+fn (var e: Emulator) next_tab(n: Int) {
+  let (x0, y) = e.cursor_position()
+  var x = x0
+  let scroll = if e.active == 0 { e.main.scroll } else { e.alt.scroll }
+  var k = 0
+  while k < n {
+    let ts = e.tabstops.next(x)
+    if ts < x {
+      break
+    }
+    x = ts
+    k += 1
+  }
+  if x >= scroll.max_x {
+    let m = if scroll.max_x - 1 < e.width() - 1 { scroll.max_x - 1 } else { e.width() - 1 }
+    x = m
+  }
+  if e.active == 0 { e.main.set_cursor(x, y, false) } else { e.alt.set_cursor(x, y, false) }
+}
+
+fn (var e: Emulator) prev_tab(n: Int) {
+  let (x0, _y) = e.cursor_position()
+  var x = x0
+  var leftmargin = 0
+  let scroll = if e.active == 0 { e.main.scroll } else { e.alt.scroll }
+  if e.mode_set_dec(6) {
+    leftmargin = scroll.min_x
+  }
+  var k = 0
+  while k < n {
+    let ts = e.tabstops.prev(x)
+    if ts > x {
+      break
+    }
+    x = ts
+    k += 1
+  }
+  if x < leftmargin {
+    x = leftmargin
+  }
+  if e.active == 0 { e.main.set_cursor_x(x, false) } else { e.alt.set_cursor_x(x, false) }
+}
+
+fn (var e: Emulator) repeat_previous_character(n: Int) {
+  if e.last_char == 0 {
+    return
+  }
+  let r = Rune(e.last_char)
+  var k = 0
+  while k < n {
+    e.handle_print(r)
+    k += 1
+  }
+}
+
+fn (var e: Emulator) resize_wh(width: Int, height: Int) {
+  let (x0, y0) = e.cursor_position()
+  var x = x0
+  var y = y0
+  if e.at_phantom {
+    if x < width - 1 {
+      e.at_phantom = false
+      x += 1
+    }
+  }
+  if y < 0 {
+    y = 0
+  }
+  if y >= height {
+    y = height - 1
+  }
+  if x < 0 {
+    x = 0
+  }
+  if x >= width {
+    x = width - 1
+  }
+  e.main.resize(width, height)
+  e.alt.resize(width, height)
+  e.tabstops = default_tabstops(width)
+  e.set_cursor(x, y)
+  if e.mode_set_dec(2048) {
+    e.write_reply(in_band_resize(e.height(), e.width(), 0, 0))
+  }
+}
+
+fn (var e: Emulator) full_reset() {
+  e.main.reset()
+  e.alt.reset()
+  e.reset_tab_stops()
+  e.reset_modes(true)
+  e.gl = 0
+  e.gr = 1
+  e.gsingle = 0
+  e.charsets = [empty_charset_map(), empty_charset_map(), empty_charset_map(), empty_charset_map()]
+  e.at_phantom = false
+  e.grapheme.clear()
+  e.last_char = 0
+}
+
+// ---------------------------------------------------------------------------
+// The DEC ANSI parser (ansi/parser: transition_table.go and parser.go)
+
+const P_NONE: Int = 0
+const P_CLEAR: Int = 1
+const P_COLLECT: Int = 2
+const P_PREFIX: Int = 3
+const P_DISPATCH: Int = 4
+const P_EXECUTE: Int = 5
+const P_START: Int = 6
+const P_PUT: Int = 7
+const P_PARAM: Int = 8
+const P_PRINT: Int = 9
+
+const S_GROUND: Int = 0
+const S_CSI_ENTRY: Int = 1
+const S_CSI_INTER: Int = 2
+const S_CSI_PARAM: Int = 3
+const S_DCS_ENTRY: Int = 4
+const S_DCS_INTER: Int = 5
+const S_DCS_PARAM: Int = 6
+const S_DCS_STRING: Int = 7
+const S_ESCAPE: Int = 8
+const S_ESCAPE_INTER: Int = 9
+const S_OSC_STRING: Int = 10
+const S_SOS_STRING: Int = 11
+const S_PM_STRING: Int = 12
+const S_APC_STRING: Int = 13
+const S_UTF8: Int = 14
+
+const MISSING_COMMAND: Int = 2147483647
+
+fn tt_set(var t: List[Int], code: Int, state: Int, action: Int, next: Int) {
+  t.set((state << 8) | code, (action << 4) | next)
+}
+
+fn tt_range(var t: List[Int], a: Int, b: Int, state: Int, action: Int, next: Int) {
+  var i = a
+  while i <= b {
+    tt_set(t, i, state, action, next)
+    i += 1
+  }
+}
+
+fn tt_many(var t: List[Int], codes: List[Int], state: Int, action: Int, next: Int) {
+  for c in codes {
+    tt_set(t, c, state, action, next)
+  }
+}
+
+fn build_transition_table() -> List[Int] {
+  var t = List[Int].filled(4096, 0)
+  // Anywhere
+  var st = 0
+  while st <= S_UTF8 {
+    tt_many(t, [0x18, 0x1a, 0x99, 0x9a], st, P_EXECUTE, S_GROUND)
+    tt_range(t, 0x80, 0x8f, st, P_EXECUTE, S_GROUND)
+    tt_range(t, 0x90, 0x97, st, P_EXECUTE, S_GROUND)
+    tt_set(t, 0x9c, st, P_EXECUTE, S_GROUND)
+    tt_set(t, 0x1b, st, P_CLEAR, S_ESCAPE)
+    tt_set(t, 0x98, st, P_START, S_SOS_STRING)
+    tt_set(t, 0x9e, st, P_START, S_PM_STRING)
+    tt_set(t, 0x9f, st, P_START, S_APC_STRING)
+    tt_set(t, 0x9b, st, P_CLEAR, S_CSI_ENTRY)
+    tt_set(t, 0x90, st, P_CLEAR, S_DCS_ENTRY)
+    tt_set(t, 0x9d, st, P_START, S_OSC_STRING)
+    tt_range(t, 0xc2, 0xdf, st, P_COLLECT, S_UTF8)
+    tt_range(t, 0xe0, 0xef, st, P_COLLECT, S_UTF8)
+    tt_range(t, 0xf0, 0xf4, st, P_COLLECT, S_UTF8)
+    st += 1
+  }
+  // Ground
+  tt_range(t, 0x00, 0x17, S_GROUND, P_EXECUTE, S_GROUND)
+  tt_set(t, 0x19, S_GROUND, P_EXECUTE, S_GROUND)
+  tt_range(t, 0x1c, 0x1f, S_GROUND, P_EXECUTE, S_GROUND)
+  tt_range(t, 0x20, 0x7e, S_GROUND, P_PRINT, S_GROUND)
+  tt_set(t, 0x7f, S_GROUND, P_EXECUTE, S_GROUND)
+  // EscapeIntermediate
+  tt_range(t, 0x00, 0x17, S_ESCAPE_INTER, P_EXECUTE, S_ESCAPE_INTER)
+  tt_set(t, 0x19, S_ESCAPE_INTER, P_EXECUTE, S_ESCAPE_INTER)
+  tt_range(t, 0x1c, 0x1f, S_ESCAPE_INTER, P_EXECUTE, S_ESCAPE_INTER)
+  tt_range(t, 0x20, 0x2f, S_ESCAPE_INTER, P_COLLECT, S_ESCAPE_INTER)
+  tt_set(t, 0x7f, S_ESCAPE_INTER, P_NONE, S_ESCAPE_INTER)
+  tt_range(t, 0x30, 0x7e, S_ESCAPE_INTER, P_DISPATCH, S_GROUND)
+  // Escape
+  tt_range(t, 0x00, 0x17, S_ESCAPE, P_EXECUTE, S_ESCAPE)
+  tt_set(t, 0x19, S_ESCAPE, P_EXECUTE, S_ESCAPE)
+  tt_range(t, 0x1c, 0x1f, S_ESCAPE, P_EXECUTE, S_ESCAPE)
+  tt_set(t, 0x7f, S_ESCAPE, P_NONE, S_ESCAPE)
+  tt_range(t, 0x30, 0x4f, S_ESCAPE, P_DISPATCH, S_GROUND)
+  tt_range(t, 0x51, 0x57, S_ESCAPE, P_DISPATCH, S_GROUND)
+  tt_set(t, 0x59, S_ESCAPE, P_DISPATCH, S_GROUND)
+  tt_set(t, 0x5a, S_ESCAPE, P_DISPATCH, S_GROUND)
+  tt_set(t, 0x5c, S_ESCAPE, P_DISPATCH, S_GROUND)
+  tt_range(t, 0x60, 0x7e, S_ESCAPE, P_DISPATCH, S_GROUND)
+  tt_range(t, 0x20, 0x2f, S_ESCAPE, P_COLLECT, S_ESCAPE_INTER)
+  tt_set(t, 0x58, S_ESCAPE, P_START, S_SOS_STRING)
+  tt_set(t, 0x5e, S_ESCAPE, P_START, S_PM_STRING)
+  tt_set(t, 0x5f, S_ESCAPE, P_START, S_APC_STRING)
+  tt_set(t, 0x50, S_ESCAPE, P_CLEAR, S_DCS_ENTRY)
+  tt_set(t, 0x5b, S_ESCAPE, P_CLEAR, S_CSI_ENTRY)
+  tt_set(t, 0x5d, S_ESCAPE, P_START, S_OSC_STRING)
+  // Sos_pm_apc_string
+  st = S_SOS_STRING
+  while st <= S_APC_STRING {
+    tt_range(t, 0x00, 0x17, st, P_PUT, st)
+    tt_set(t, 0x19, st, P_PUT, st)
+    tt_range(t, 0x1c, 0x1f, st, P_PUT, st)
+    tt_range(t, 0x20, 0x7f, st, P_PUT, st)
+    tt_set(t, 0x1b, st, P_DISPATCH, S_ESCAPE)
+    tt_set(t, 0x9c, st, P_DISPATCH, S_GROUND)
+    tt_many(t, [0x18, 0x1a], st, P_NONE, S_GROUND)
+    st += 1
+  }
+  // Dcs_entry
+  tt_range(t, 0x00, 0x07, S_DCS_ENTRY, P_NONE, S_DCS_ENTRY)
+  tt_range(t, 0x0e, 0x17, S_DCS_ENTRY, P_NONE, S_DCS_ENTRY)
+  tt_set(t, 0x19, S_DCS_ENTRY, P_NONE, S_DCS_ENTRY)
+  tt_range(t, 0x1c, 0x1f, S_DCS_ENTRY, P_NONE, S_DCS_ENTRY)
+  tt_set(t, 0x7f, S_DCS_ENTRY, P_NONE, S_DCS_ENTRY)
+  tt_range(t, 0x20, 0x2f, S_DCS_ENTRY, P_COLLECT, S_DCS_INTER)
+  tt_range(t, 0x30, 0x3b, S_DCS_ENTRY, P_PARAM, S_DCS_PARAM)
+  tt_range(t, 0x3c, 0x3f, S_DCS_ENTRY, P_PREFIX, S_DCS_PARAM)
+  tt_range(t, 0x08, 0x0d, S_DCS_ENTRY, P_PUT, S_DCS_STRING)
+  tt_set(t, 0x1b, S_DCS_ENTRY, P_PUT, S_DCS_STRING)
+  tt_range(t, 0x40, 0x7e, S_DCS_ENTRY, P_START, S_DCS_STRING)
+  // Dcs_intermediate
+  tt_range(t, 0x00, 0x17, S_DCS_INTER, P_NONE, S_DCS_INTER)
+  tt_set(t, 0x19, S_DCS_INTER, P_NONE, S_DCS_INTER)
+  tt_range(t, 0x1c, 0x1f, S_DCS_INTER, P_NONE, S_DCS_INTER)
+  tt_range(t, 0x20, 0x2f, S_DCS_INTER, P_COLLECT, S_DCS_INTER)
+  tt_set(t, 0x7f, S_DCS_INTER, P_NONE, S_DCS_INTER)
+  tt_range(t, 0x30, 0x3f, S_DCS_INTER, P_START, S_DCS_STRING)
+  tt_range(t, 0x40, 0x7e, S_DCS_INTER, P_START, S_DCS_STRING)
+  // Dcs_param
+  tt_range(t, 0x00, 0x17, S_DCS_PARAM, P_NONE, S_DCS_PARAM)
+  tt_set(t, 0x19, S_DCS_PARAM, P_NONE, S_DCS_PARAM)
+  tt_range(t, 0x1c, 0x1f, S_DCS_PARAM, P_NONE, S_DCS_PARAM)
+  tt_range(t, 0x30, 0x3b, S_DCS_PARAM, P_PARAM, S_DCS_PARAM)
+  tt_set(t, 0x7f, S_DCS_PARAM, P_NONE, S_DCS_PARAM)
+  tt_range(t, 0x3c, 0x3f, S_DCS_PARAM, P_NONE, S_DCS_PARAM)
+  tt_range(t, 0x20, 0x2f, S_DCS_PARAM, P_COLLECT, S_DCS_INTER)
+  tt_range(t, 0x40, 0x7e, S_DCS_PARAM, P_START, S_DCS_STRING)
+  // Dcs_passthrough
+  tt_range(t, 0x00, 0x17, S_DCS_STRING, P_PUT, S_DCS_STRING)
+  tt_set(t, 0x19, S_DCS_STRING, P_PUT, S_DCS_STRING)
+  tt_range(t, 0x1c, 0x1f, S_DCS_STRING, P_PUT, S_DCS_STRING)
+  tt_range(t, 0x20, 0x7e, S_DCS_STRING, P_PUT, S_DCS_STRING)
+  tt_set(t, 0x7f, S_DCS_STRING, P_PUT, S_DCS_STRING)
+  tt_range(t, 0x80, 0xff, S_DCS_STRING, P_PUT, S_DCS_STRING)
+  tt_set(t, 0x1b, S_DCS_STRING, P_DISPATCH, S_ESCAPE)
+  tt_set(t, 0x9c, S_DCS_STRING, P_DISPATCH, S_GROUND)
+  tt_many(t, [0x18, 0x1a], S_DCS_STRING, P_NONE, S_GROUND)
+  // Csi_param
+  tt_range(t, 0x00, 0x17, S_CSI_PARAM, P_EXECUTE, S_CSI_PARAM)
+  tt_set(t, 0x19, S_CSI_PARAM, P_EXECUTE, S_CSI_PARAM)
+  tt_range(t, 0x1c, 0x1f, S_CSI_PARAM, P_EXECUTE, S_CSI_PARAM)
+  tt_range(t, 0x30, 0x3b, S_CSI_PARAM, P_PARAM, S_CSI_PARAM)
+  tt_set(t, 0x7f, S_CSI_PARAM, P_NONE, S_CSI_PARAM)
+  tt_range(t, 0x3c, 0x3f, S_CSI_PARAM, P_NONE, S_CSI_PARAM)
+  tt_range(t, 0x40, 0x7e, S_CSI_PARAM, P_DISPATCH, S_GROUND)
+  tt_range(t, 0x20, 0x2f, S_CSI_PARAM, P_COLLECT, S_CSI_INTER)
+  // Csi_intermediate
+  tt_range(t, 0x00, 0x17, S_CSI_INTER, P_EXECUTE, S_CSI_INTER)
+  tt_set(t, 0x19, S_CSI_INTER, P_EXECUTE, S_CSI_INTER)
+  tt_range(t, 0x1c, 0x1f, S_CSI_INTER, P_EXECUTE, S_CSI_INTER)
+  tt_range(t, 0x20, 0x2f, S_CSI_INTER, P_COLLECT, S_CSI_INTER)
+  tt_set(t, 0x7f, S_CSI_INTER, P_NONE, S_CSI_INTER)
+  tt_range(t, 0x40, 0x7e, S_CSI_INTER, P_DISPATCH, S_GROUND)
+  tt_range(t, 0x30, 0x3f, S_CSI_INTER, P_NONE, S_GROUND)
+  // Csi_entry
+  tt_range(t, 0x00, 0x17, S_CSI_ENTRY, P_EXECUTE, S_CSI_ENTRY)
+  tt_set(t, 0x19, S_CSI_ENTRY, P_EXECUTE, S_CSI_ENTRY)
+  tt_range(t, 0x1c, 0x1f, S_CSI_ENTRY, P_EXECUTE, S_CSI_ENTRY)
+  tt_set(t, 0x7f, S_CSI_ENTRY, P_NONE, S_CSI_ENTRY)
+  tt_range(t, 0x40, 0x7e, S_CSI_ENTRY, P_DISPATCH, S_GROUND)
+  tt_range(t, 0x20, 0x2f, S_CSI_ENTRY, P_COLLECT, S_CSI_INTER)
+  tt_range(t, 0x30, 0x3b, S_CSI_ENTRY, P_PARAM, S_CSI_PARAM)
+  tt_range(t, 0x3c, 0x3f, S_CSI_ENTRY, P_PREFIX, S_CSI_PARAM)
+  // Osc_string
+  tt_range(t, 0x00, 0x06, S_OSC_STRING, P_NONE, S_OSC_STRING)
+  tt_range(t, 0x08, 0x17, S_OSC_STRING, P_NONE, S_OSC_STRING)
+  tt_set(t, 0x19, S_OSC_STRING, P_NONE, S_OSC_STRING)
+  tt_range(t, 0x1c, 0x1f, S_OSC_STRING, P_NONE, S_OSC_STRING)
+  tt_range(t, 0x20, 0xff, S_OSC_STRING, P_PUT, S_OSC_STRING)
+  tt_set(t, 0x1b, S_OSC_STRING, P_DISPATCH, S_ESCAPE)
+  tt_set(t, 0x07, S_OSC_STRING, P_DISPATCH, S_GROUND)
+  tt_set(t, 0x9c, S_OSC_STRING, P_DISPATCH, S_GROUND)
+  tt_many(t, [0x18, 0x1a], S_OSC_STRING, P_NONE, S_GROUND)
+  t
+}
+
+fn utf8_byte_len(b: Int) -> Int {
+  if b <= 0x7f {
+    1
+  } else if b >= 0xc0 && b <= 0xdf {
+    2
+  } else if b >= 0xe0 && b <= 0xef {
+    3
+  } else if b >= 0xf0 && b <= 0xf7 {
+    4
+  } else {
+    -1
+  }
+}
+
+fn (e: Emulator) transition(state: Int, code: Int) -> (Int, Int) {
+  let v = e.p_table[(state << 8) | code]
+  (v & 15, v >> 4)
+}
+
+fn (var e: Emulator) parse_clear() {
+  if e.p_params.len() > 0 {
+    e.p_params.set(0, MISSING_PARAM)
+  }
+  e.p_params_len = 0
+  e.p_cmd = 0
+}
+
+fn (var e: Emulator) parse_string_cmd() {
+  var i = 0
+  while i < e.p_data.len() {
+    let d = Int(e.p_data[i])
+    if d < 48 || d > 57 {
+      break
+    }
+    if e.p_cmd == MISSING_COMMAND {
+      e.p_cmd = 0
+    }
+    e.p_cmd = e.p_cmd * 10 + (d - 48)
+    i += 1
+  }
+}
+
+fn (var e: Emulator) parse_advance_utf8(b: Int) -> Int {
+  if e.p_params_len < 4 {
+    e.p_utf8.push(UInt8(b & 255))
+    e.p_params_len += 1
+  }
+  let rw = utf8_byte_len(Int(e.p_utf8[0]))
+  if rw == -1 {
+    let mut_r = Rune(0xFFFD)
+    e.handle_print(mut_r)
+    e.p_state = S_GROUND
+    e.p_params_len = 0
+    e.p_utf8.clear()
+    return P_PRINT
+  }
+  if e.p_params_len < rw {
+    return P_COLLECT
+  }
+  let (r, _sz) = Bytes.from_list(e.p_utf8).decode_rune(0)
+  e.handle_print(r)
+  e.p_state = S_GROUND
+  e.p_params_len = 0
+  e.p_utf8.clear()
+  P_PRINT
+}
+
+fn (var e: Emulator) parse_advance(b0: UInt8) -> Int {
+  let b = Int(b0)
+  if e.p_state == S_UTF8 {
+    return e.parse_advance_utf8(b)
+  }
+  let old_state = e.p_state
+  let (new_state, action) = e.transition(old_state, b)
+  if old_state != new_state {
+    if old_state == S_ESCAPE {
+      e.parse_perform_action(P_CLEAR, new_state, b)
+    }
+    if action == P_PUT && old_state == S_DCS_ENTRY && new_state == S_DCS_STRING {
+      e.parse_perform_action(P_START, new_state, 0)
+    }
+  }
+  if b == 0x1b && old_state == S_ESCAPE {
+    e.parse_perform_action(P_EXECUTE, new_state, b)
+  } else {
+    e.parse_perform_action(action, new_state, b)
+  }
+  e.p_state = new_state
+  action
+}
+
+fn (var e: Emulator) parse_perform_action(action: Int, state: Int, b: Int) {
+  match action {
+    P_NONE => ()
+    P_CLEAR => e.parse_clear()
+    P_PRINT => {
+      e.p_cmd = b
+      e.handle_print(Rune(b))
+    }
+    P_EXECUTE => {
+      e.p_cmd = b
+      e.handle_control(UInt8(b & 255))
+    }
+    P_PREFIX => {
+      e.p_cmd = (e.p_cmd & 0xffff00ff) | (b << 8)
+    }
+    P_COLLECT => {
+      if state == S_UTF8 {
+        e.p_params_len = 0
+        e.p_utf8.clear()
+        e.p_utf8.push(UInt8(b & 255))
+        e.p_params_len = 1
+      } else {
+        e.p_cmd = (e.p_cmd & 0x0000ffff) | (b << 16)
+      }
+    }
+    P_PARAM => {
+      if e.p_params_len >= e.p_params.len() {
+        return
+      }
+      if b >= 48 && b <= 57 {
+        if e.p_params[e.p_params_len] == MISSING_PARAM {
+          e.p_params.set(e.p_params_len, 0)
+        }
+        let cur = e.p_params[e.p_params_len]
+        e.p_params.set(e.p_params_len, cur * 10 + (b - 48))
+      }
+      if b == 58 {
+        e.p_params.set(e.p_params_len, e.p_params[e.p_params_len] | HAS_MORE_FLAG)
+      }
+      if b == 59 || b == 58 {
+        e.p_params_len += 1
+        if e.p_params_len < e.p_params.len() {
+          e.p_params.set(e.p_params_len, MISSING_PARAM)
+        }
+      }
+    }
+    P_START => {
+      e.p_data.clear()
+      if e.p_state >= S_DCS_ENTRY && e.p_state <= S_DCS_STRING {
+        e.p_cmd = e.p_cmd | (b & 255)
+      } else {
+        e.p_cmd = MISSING_COMMAND
+      }
+    }
+    P_PUT => {
+      if e.p_state == S_OSC_STRING && e.p_cmd == MISSING_COMMAND && b == 59 {
+        e.parse_string_cmd()
+      }
+      if e.p_data.len() < 4 * 1024 * 1024 {
+        e.p_data.push(UInt8(b & 255))
+      }
+    }
+    P_DISPATCH => {
+      if (e.p_params_len > 0 && e.p_params_len < e.p_params.len() - 1) || (e.p_params_len == 0 && e.p_params.len() > 0 && e.p_params[0] != MISSING_PARAM) {
+        e.p_params_len += 1
+      }
+      if e.p_state == S_OSC_STRING && e.p_cmd == MISSING_COMMAND {
+        e.parse_string_cmd()
+      }
+      let old = e.p_state
+      if old == S_CSI_ENTRY || old == S_CSI_PARAM || old == S_CSI_INTER {
+        e.p_cmd = e.p_cmd | (b & 255)
+        let ps = e.p_params[0..e.p_params_len]
+        e.handle_csi(e.p_cmd, ps)
+      } else if old == S_ESCAPE || old == S_ESCAPE_INTER {
+        e.p_cmd = e.p_cmd | (b & 255)
+        e.handle_esc(e.p_cmd)
+      } else if old == S_DCS_ENTRY || old == S_DCS_PARAM || old == S_DCS_INTER || old == S_DCS_STRING {
+        let ps = e.p_params[0..e.p_params_len]
+        e.handle_dcs(e.p_cmd, ps)
+      } else if old == S_OSC_STRING {
+        e.handle_osc(e.p_cmd, e.p_data)
+      } else if old == S_SOS_STRING {
+        e.handle_other()
+      } else if old == S_PM_STRING {
+        e.handle_other()
+      } else if old == S_APC_STRING {
+        e.handle_other()
+      }
+    }
+    _ => ()
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Printing, graphemes and the write path
+
+fn rune_to_str(r: Rune) -> Str {
+  var b = BytesBuilder.with_capacity(4)
+  b.write_rune(r)
+  b.freeze().to_str_lossy()
+}
+
+// printable ASCII 0x20 to 0x7e in order: slicing it gives a one byte Str
+// view with no allocation.
+const ASCII_PRINT: Str = "\u{20}\u{21}\u{22}\u{23}\u{24}\u{25}\u{26}\u{27}\u{28}\u{29}\u{2a}\u{2b}\u{2c}\u{2d}\u{2e}\u{2f}\u{30}\u{31}\u{32}\u{33}\u{34}\u{35}\u{36}\u{37}\u{38}\u{39}\u{3a}\u{3b}\u{3c}\u{3d}\u{3e}\u{3f}\u{40}\u{41}\u{42}\u{43}\u{44}\u{45}\u{46}\u{47}\u{48}\u{49}\u{4a}\u{4b}\u{4c}\u{4d}\u{4e}\u{4f}\u{50}\u{51}\u{52}\u{53}\u{54}\u{55}\u{56}\u{57}\u{58}\u{59}\u{5a}\u{5b}\u{5c}\u{5d}\u{5e}\u{5f}\u{60}\u{61}\u{62}\u{63}\u{64}\u{65}\u{66}\u{67}\u{68}\u{69}\u{6a}\u{6b}\u{6c}\u{6d}\u{6e}\u{6f}\u{70}\u{71}\u{72}\u{73}\u{74}\u{75}\u{76}\u{77}\u{78}\u{79}\u{7a}\u{7b}\u{7c}\u{7d}\u{7e}"
+
+fn ascii_char(code: Int) -> Str {
+  let i = code - 0x20
+  ASCII_PRINT[i..i + 1]
+}
+
+fn printable_ascii(r: Int) -> Bool { r >= 0x20 && r < 0x7f }
+
+fn (var e: Emulator) handle_print(r: Rune) {
+  let code = Int(r)
+  if printable_ascii(code) {
+    if e.grapheme.len() == 1 && printable_ascii(Int(e.grapheme[0])) {
+      let code0 = Int(e.grapheme[0])
+      e.handle_grapheme_code(ascii_char(code0), 1, code0)
+      e.grapheme.clear()
+      e.grapheme.push(r)
+      return
+    }
+    e.flush_grapheme()
+  }
+  e.grapheme.push(r)
+}
+
+fn (var e: Emulator) flush_grapheme() {
+  if e.grapheme.is_empty() {
+    return
+  }
+  if e.grapheme.len() == 1 && printable_ascii(Int(e.grapheme[0])) {
+    let code = Int(e.grapheme[0])
+    e.grapheme.clear()
+    e.handle_grapheme_code(ascii_char(code), 1, code)
+    return
+  }
+  var sb = BytesBuilder.with_capacity(e.grapheme.len() * 4)
+  for r in e.grapheme {
+    sb.write_rune(r)
+  }
+  let s = sb.freeze().to_str_lossy()
+  for c in grapheme.clusters(s) {
+    let w = grapheme.cluster_width(c)
+    e.handle_grapheme(c, w)
+  }
+  e.grapheme.clear()
+}
+
+fn (var e: Emulator) handle_grapheme(content: Str, width0: Int) {
+  var code = -1
+  if content.len() == 1 {
+    code = Int(content.bytes()[0])
+  }
+  e.handle_grapheme_code(content, width0, code)
+}
+
+// code is the single ASCII byte of content, or -1 when content is not
+// one ASCII byte (vt's handleGrapheme; the ASCII case is the hot path).
+fn (var e: Emulator) handle_grapheme_code(content: Str, width0: Int, code: Int) {
+  let awm = e.autowrap
+  var cell = VCell{content: content, width: width0}
+  var x = if e.active == 0 { e.main.cur.x } else { e.alt.cur.x }
+  var y = if e.active == 0 { e.main.cur.y } else { e.alt.cur.y }
+  cell.style = if e.active == 0 { e.main.cur.pen } else { e.alt.cur.pen }
+  cell.link = if e.active == 0 { e.main.cur.link } else { e.alt.cur.link }
+  if e.at_phantom && awm {
+    e.index()
+    y = if e.active == 0 { e.main.cur.y } else { e.alt.cur.y }
+    x = 0
+  }
+  let single = e.gsingle
+  e.gsingle = 0
+  if code >= 0 {
+    if single > 1 && single < 4 {
+      match e.charsets[single].get(code) {
+        Some(r) => {
+          cell.content = r
+          cell.width = 1
+        }
+        None => ()
+      }
+    } else if code < 128 {
+      let cs = e.charsets[e.gl]
+      if !cs.is_empty() {
+        match cs.get(code) {
+          Some(r) => {
+            cell.content = r
+            cell.width = 1
+          }
+          None => ()
+        }
+      }
+    } else {
+      let cs = e.charsets[e.gr]
+      if !cs.is_empty() {
+        match cs.get(code) {
+          Some(r) => {
+            cell.content = r
+            cell.width = 1
+          }
+          None => ()
+        }
+      }
+    }
+  }
+  if cell.width == 1 && code >= 0 {
+    e.last_char = code
+  }
+  if e.active == 0 {
+    e.main.buf.set_cell(x, y, Some(cell))
+    e.at_phantom = awm && x >= e.main.buf.width - 1
+    var nx = x
+    if !e.at_phantom {
+      nx += cell.width
+    }
+    e.main.set_cursor(nx, y, false)
+  } else {
+    e.alt.buf.set_cell(x, y, Some(cell))
+    e.at_phantom = awm && x >= e.alt.buf.width - 1
+    var nx = x
+    if !e.at_phantom {
+      nx += cell.width
+    }
+    e.alt.set_cursor(nx, y, false)
+  }
+}
+
+/// Write the bytes a program wrote to the terminal (vt's Write). A
+/// pending grapheme cluster is flushed at the end of each call.
+fn (var e: Emulator) write_impl(data: Bytes) {
+  var i = 0
+  let n = data.len()
+  while i < n {
+    let _a = e.parse_advance(data[i])
+    if e.grapheme.len() > 0 && i == n - 1 {
+      e.flush_grapheme()
+    }
+    i += 1
+  }
+}
+
+fn (var e: Emulator) write_str(s: Str) { e.write_impl(s.bytes()) }
+
+// ---------------------------------------------------------------------------
+// Control characters, ESC, CSI, OSC and mode handlers (vt handlers.go,
+// csi*.go, osc.go, esc.go, cc.go)
+
+fn cmd_prefix(cmd: Int) -> Int { (cmd >> 8) & 255 }
+fn cmd_inter(cmd: Int) -> Int { (cmd >> 16) & 255 }
+fn cmd_final(cmd: Int) -> Int { cmd & 255 }
+fn make_cmd(prefix: Int, inter: Int, final: Int) -> Int { final | (prefix << 8) | (inter << 16) }
+
+fn in_band_resize(height_cells: Int, width_cells: Int, height_pixels: Int, width_pixels: Int) -> Str {
+  let h = if height_cells < 0 { 0 } else { height_cells }
+  let w = if width_cells < 0 { 0 } else { width_cells }
+  let hp = if height_pixels < 0 { 0 } else { height_pixels }
+  let wp = if width_pixels < 0 { 0 } else { width_pixels }
+  "\u{1b}[48;${h};${w};${hp};${wp}t"
+}
+
+fn (var e: Emulator) handle_control(r: UInt8) {
+  e.flush_grapheme()
+  let c = Int(r)
+  if c == 7 {
+    e.emit(Event.Bell)
+  } else if c == 8 {
+    e.backspace()
+  } else if c == 9 {
+    e.next_tab(1)
+  } else if c == 10 || c == 11 || c == 12 {
+    e.linefeed()
+  } else if c == 13 {
+    e.carriage_return()
+  } else if c == 0x88 {
+    e.horizontal_tab_set()
+  } else if c == 0x8d {
+    e.reverse_index()
+  } else if c == 0x0e {
+    e.gl = 1
+  } else if c == 0x0f {
+    e.gl = 0
+  } else if c == 0x84 {
+    e.index()
+  } else if c == 0x8e {
+    e.gsingle = 2
+  } else if c == 0x8f {
+    e.gsingle = 3
+  }
+}
+
+fn (var e: Emulator) handle_esc(cmd: Int) {
+  e.flush_grapheme()
+  let prefix = cmd_prefix(cmd)
+  let inter = cmd_inter(cmd)
+  let final = cmd_final(cmd)
+  if prefix != 0 {
+    return
+  }
+  if inter != 0 {
+    if inter >= 40 && inter <= 43 && (final == 65 || final == 66 || final == 48) {
+      let set = inter - 40
+      if final == 65 {
+        e.charsets.set(set, uk_charset())
+      } else if final == 66 {
+        e.charsets.set(set, empty_charset_map())
+      } else {
+        e.charsets.set(set, special_drawing_charset())
+      }
+    }
+    return
+  }
+  if final == 68 {
+    e.index()
+  } else if final == 72 {
+    e.horizontal_tab_set()
+  } else if final == 77 {
+    e.reverse_index()
+  } else if final == 99 {
+    e.full_reset()
+  } else if final == 110 {
+    e.gl = 2
+  } else if final == 111 {
+    e.gl = 3
+  } else if final == 124 {
+    e.gr = 3
+  } else if final == 125 {
+    e.gr = 2
+  } else if final == 126 {
+    e.gr = 1
+  } else if final == 61 {
+    e.set_mode_key(66, MODE_SET)
+  } else if final == 62 {
+    e.set_mode_key(66, MODE_RESET)
+  } else if final == 55 {
+    e.save_cursor()
+  } else if final == 56 {
+    e.restore_cursor()
+  }
+}
+
+fn (var e: Emulator) handle_mode(params: List[Int], set: Bool, is_ansi: Bool) {
+  for p in params {
+    let param = param_val(p, -1)
+    if param == -1 {
+      continue
+    }
+    let key = if is_ansi { ansi_mode_key(param) } else { param }
+    let setting = match e.modes.get(key) {
+      Some(x) => x
+      None => 0
+    }
+    if setting == MODE_PERMANENT_RESET || setting == MODE_PERMANENT_SET {
+      continue
+    }
+    let new_setting = if set { MODE_SET } else { MODE_RESET }
+    e.set_mode_key(key, new_setting)
+  }
+}
+
+fn (var e: Emulator) handle_request_mode(params: List[Int], is_ansi: Bool) {
+  let (n, _hm, ok) = param_at(params, 0, 0)
+  if !ok || n == 0 {
+    return
+  }
+  let key = if is_ansi { ansi_mode_key(n) } else { n }
+  var setting = match e.modes.get(key) {
+    Some(x) => x
+    None => 0
+  }
+  if setting > 4 {
+    setting = 0
+  }
+  if is_ansi {
+    e.write_reply("\u{1b}[${n};${setting}\$y")
+  } else {
+    e.write_reply("\u{1b}[?${n};${setting}\$y")
+  }
+}
+
+fn (var e: Emulator) handle_sgr(params: List[Int]) {
+  if e.active == 0 {
+    e.main.cur.pen = read_style(params, e.main.cur.pen)
+  } else {
+    e.alt.cur.pen = read_style(params, e.alt.cur.pen)
+  }
+}
+
+fn (var e: Emulator) handle_csi(cmd: Int, params: List[Int]) {
+  e.flush_grapheme()
+  let prefix = cmd_prefix(cmd)
+  let inter = cmd_inter(cmd)
+  let final = cmd_final(cmd)
+
+  // Special (prefix/intermediate) commands first
+  if prefix == 63 && inter == 0 && final == 87 {
+    // DECST8C: reset tab stops every 8 columns
+    if params.len() == 1 && params[0] == 5 {
+      e.reset_tab_stops()
+    }
+    return
+  }
+  if prefix == 62 && inter == 0 && final == 99 {
+    // DA2
+    let (n, _hm, _ok) = param_at(params, 0, 0)
+    if n != 0 {
+      return
+    }
+    e.write_reply("\u{1b}[>1;10;0c")
+    return
+  }
+  if prefix == 0 && inter == 36 && final == 112 {
+    e.handle_request_mode(params, true)
+    return
+  }
+  if prefix == 63 && inter == 36 && final == 112 {
+    e.handle_request_mode(params, false)
+    return
+  }
+  if prefix == 0 && inter == 32 && final == 113 {
+    // DECSCUSR
+    var n = 1
+    let (p0, _hm, ok) = param_at(params, 0, 0)
+    if ok && p0 > n {
+      n = p0
+    }
+    let blink = n == 0 || n % 2 == 1
+    var sty = n / 2
+    if !blink {
+      sty -= 1
+    }
+    e.set_cursor_style_e(sty, blink)
+    return
+  }
+  if prefix == 63 && inter == 0 && final == 104 {
+    e.handle_mode(params, true, false)
+    return
+  }
+  if prefix == 63 && inter == 0 && final == 108 {
+    e.handle_mode(params, false, false)
+    return
+  }
+  if prefix == 63 && inter == 0 && final == 110 {
+    // DECXCPR
+    let (n, _hm, ok) = param_at(params, 0, 1)
+    if !ok || n == 0 {
+      return
+    }
+    if n == 6 {
+      let (x, y) = e.cursor_position()
+      var line = y + 1
+      var col = x + 1
+      if line < 1 { line = 1 }
+      if col < 1 { col = 1 }
+      e.write_reply("\u{1b}[?${line};${col}R")
+    }
+    return
+  }
+  if prefix != 0 || inter != 0 {
+    return
+  }
+
+  match final {
+    64 => {
+      // ICH
+      let n = param_at(params, 0, 1).0
+      if e.active == 0 { e.main.insert_cell(n) } else { e.alt.insert_cell(n) }
+    }
+    65 => {
+      let n = param_at(params, 0, 1).0
+      e.move_cursor(0, -n)
+    }
+    66 => {
+      let n = param_at(params, 0, 1).0
+      e.move_cursor(0, n)
+    }
+    67 => {
+      let n = param_at(params, 0, 1).0
+      e.move_cursor(n, 0)
+    }
+    68 => {
+      let n = param_at(params, 0, 1).0
+      e.move_cursor(-n, 0)
+    }
+    69 => {
+      let n = param_at(params, 0, 1).0
+      e.move_cursor(0, n)
+      e.carriage_return()
+    }
+    70 => {
+      let n = param_at(params, 0, 1).0
+      e.move_cursor(0, -n)
+      e.carriage_return()
+    }
+    71 => {
+      let n = param_at(params, 0, 1).0
+      let (_x, y) = e.cursor_position()
+      e.set_cursor(n - 1, y)
+    }
+    72 => {
+      // CUP
+      let width = e.width()
+      let height = e.height()
+      var row = param_at(params, 0, 1).0
+      var col = param_at(params, 1, 1).0
+      if row < 1 { row = 1 }
+      if col < 1 { col = 1 }
+      let y = if height - 1 < row - 1 { height - 1 } else { row - 1 }
+      let x = if width - 1 < col - 1 { width - 1 } else { col - 1 }
+      e.set_cursor_position(x, y)
+    }
+    73 => {
+      let n = param_at(params, 0, 1).0
+      e.next_tab(n)
+    }
+    74 => {
+      // ED
+      let n = param_at(params, 0, 0).0
+      let width = e.width()
+      let height = e.height()
+      let (x, y) = e.cursor_position()
+      let blank = if e.active == 0 { e.main.blank_cell() } else { e.alt.blank_cell() }
+      if n == 0 {
+        let r1 = rect(x, y, width, 1)
+        let r2 = rect(0, y + 1, width, height - y - 1)
+        if e.active == 0 {
+          e.main.fill_area(blank, r1)
+          e.main.fill_area(blank, r2)
+        } else {
+          e.alt.fill_area(blank, r1)
+          e.alt.fill_area(blank, r2)
+        }
+      } else if n == 1 {
+        let r = rect(0, 0, width, y + 1)
+        if e.active == 0 { e.main.fill_area(blank, r) } else { e.alt.fill_area(blank, r) }
+      } else if n == 2 {
+        if e.active == 0 { e.main.clear_with_scrollback() } else { e.alt.clear_with_scrollback() }
+      } else if n == 3 {
+        if e.active == 0 {
+          e.main.clear()
+          e.main.scrollback.clear()
+        } else {
+          e.alt.clear()
+          e.alt.scrollback.clear()
+        }
+      }
+    }
+    75 => {
+      // EL
+      let n = param_at(params, 0, 0).0
+      let (x, y) = e.cursor_position()
+      let w = e.width()
+      if n == 0 {
+        e.erase_character(w - x)
+      } else if n == 1 {
+        let r = rect(0, y, x + 1, 1)
+        let blank = if e.active == 0 { e.main.blank_cell() } else { e.alt.blank_cell() }
+        if e.active == 0 { e.main.fill_area(blank, r) } else { e.alt.fill_area(blank, r) }
+      } else if n == 2 {
+        let r = rect(0, y, w, 1)
+        let blank = if e.active == 0 { e.main.blank_cell() } else { e.alt.blank_cell() }
+        if e.active == 0 { e.main.fill_area(blank, r) } else { e.alt.fill_area(blank, r) }
+      }
+    }
+    76 => {
+      // IL
+      let n = param_at(params, 0, 1).0
+      let ok = if e.active == 0 { e.main.insert_line(n) } else { e.alt.insert_line(n) }
+      if ok {
+        if e.active == 0 { e.main.set_cursor_x(0, true) } else { e.alt.set_cursor_x(0, true) }
+      }
+    }
+    77 => {
+      // DL
+      let n = param_at(params, 0, 1).0
+      let ok = if e.active == 0 { e.main.delete_line(n) } else { e.alt.delete_line(n) }
+      if ok {
+        if e.active == 0 { e.main.set_cursor_x(0, true) } else { e.alt.set_cursor_x(0, true) }
+      }
+    }
+    80 => {
+      let n = param_at(params, 0, 1).0
+      if e.active == 0 { e.main.delete_cell(n) } else { e.alt.delete_cell(n) }
+    }
+    83 => {
+      let n = param_at(params, 0, 1).0
+      if e.active == 0 { e.main.scroll_up(n) } else { e.alt.scroll_up(n) }
+    }
+    84 => {
+      let n = param_at(params, 0, 1).0
+      if e.active == 0 { e.main.scroll_down(n) } else { e.alt.scroll_down(n) }
+    }
+    88 => {
+      let n = param_at(params, 0, 1).0
+      e.erase_character(n)
+    }
+    90 => {
+      let n = param_at(params, 0, 1).0
+      e.prev_tab(n)
+    }
+    96 => {
+      // HPA
+      let n = param_at(params, 0, 1).0
+      let width = e.width()
+      let (_x, y) = e.cursor_position()
+      let nx = if width - 1 < n - 1 { width - 1 } else { n - 1 }
+      e.set_cursor_position(nx, y)
+    }
+    97 => {
+      // HPR
+      let n = param_at(params, 0, 1).0
+      let width = e.width()
+      let (x, y) = e.cursor_position()
+      let nx = if width - 1 < x + n { width - 1 } else { x + n }
+      e.set_cursor_position(nx, y)
+    }
+    98 => {
+      let n = param_at(params, 0, 1).0
+      e.repeat_previous_character(n)
+    }
+    99 => {
+      // DA1
+      let (n, _hm, _ok) = param_at(params, 0, 0)
+      if n != 0 {
+        return
+      }
+      e.write_reply("\u{1b}[?62;1;6;22c")
+    }
+    100 => {
+      // VPA
+      let n = param_at(params, 0, 1).0
+      let height = e.height()
+      let (x, _y) = e.cursor_position()
+      let ny = if height - 1 < n - 1 { height - 1 } else { n - 1 }
+      e.set_cursor_position(x, ny)
+    }
+    101 => {
+      // VPR
+      let n = param_at(params, 0, 1).0
+      let height = e.height()
+      let (x, y) = e.cursor_position()
+      let ny = if height - 1 < y + n { height - 1 } else { y + n }
+      e.set_cursor_position(x, ny)
+    }
+    102 => {
+      // HVP
+      let width = e.width()
+      let height = e.height()
+      let row = param_at(params, 0, 1).0
+      let col = param_at(params, 1, 1).0
+      let y = if height - 1 < row - 1 { height - 1 } else { row - 1 }
+      let x = if width - 1 < col - 1 { width - 1 } else { col - 1 }
+      e.set_cursor(x, y)
+    }
+    103 => {
+      // TBC
+      let value = param_at(params, 0, 0).0
+      if value == 0 {
+        let (x, _y) = e.cursor_position()
+        e.tabstops.reset_stop(x)
+      } else if value == 3 {
+        e.tabstops.clear()
+      }
+    }
+    104 => e.handle_mode(params, true, true)
+    108 => e.handle_mode(params, false, true)
+    109 => e.handle_sgr(params)
+    110 => {
+      // DSR
+      let (n, _hm, ok) = param_at(params, 0, 1)
+      if !ok || n == 0 {
+        return
+      }
+      if n == 5 {
+        e.write_reply("\u{1b}[?0n")
+      } else if n == 6 {
+        let (x, y) = e.cursor_position()
+        var line = y + 1
+        var col = x + 1
+        if line < 1 { line = 1 }
+        if col < 1 { col = 1 }
+        e.write_reply("\u{1b}[${line};${col}R")
+      }
+    }
+    114 => {
+      // DECSTBM
+      var top = param_at(params, 0, 1).0
+      if top < 1 {
+        top = 1
+      }
+      let height = e.height()
+      var bottom = param_at(params, 1, height).0
+      if bottom < 1 {
+        bottom = height
+      }
+      if top >= bottom {
+        return
+      }
+      if e.active == 0 { e.main.set_vertical_margins(top - 1, bottom) } else { e.alt.set_vertical_margins(top - 1, bottom) }
+      e.set_cursor_position(0, 0)
+    }
+    115 => {
+      // DECSLRM / SCOSC
+      if e.mode_set_dec(69) {
+        var left = param_at(params, 0, 1).0
+        if left < 1 {
+          left = 1
+        }
+        let width = e.width()
+        var right = param_at(params, 1, width).0
+        if right < 1 {
+          right = width
+        }
+        if left >= right {
+          return
+        }
+        if e.active == 0 { e.main.set_horizontal_margins(left - 1, right) } else { e.alt.set_horizontal_margins(left - 1, right) }
+        e.set_cursor_position(0, 0)
+      } else {
+        e.save_cursor()
+      }
+    }
+    _ => ()
+  }
+}
+
+fn (var e: Emulator) split_data_semi() -> List[Str] {
+  var parts: List[Str] = []
+  var cur: List[UInt8] = []
+  for b in e.p_data {
+    if Int(b) == 59 {
+      parts.push(Bytes.from_list(cur).to_str_lossy())
+      cur.clear()
+    } else {
+      cur.push(b)
+    }
+  }
+  parts.push(Bytes.from_list(cur).to_str_lossy())
+  parts
+}
+
+fn nibble(n: Int) -> Str {
+  let digs = "0123456789abcdef"
+  let i = n & 15
+  digs[i..i + 1]
+}
+
+fn hex4(n: Int) -> Str {
+  let v = n & 0xffff
+  nibble(v >> 12) + nibble(v >> 8) + nibble(v >> 4) + nibble(v)
+}
+
+fn xrgb_string(c: VColor) -> Str {
+  let (r, g, b, _a) = color_rgba(c)
+  "rgb:${hex4(r * 257)}/${hex4(g * 257)}/${hex4(b * 257)}"
+}
+
+fn hex_digit(c: Int) -> Int {
+  if c >= 48 && c <= 57 { return c - 48 }
+  if c >= 97 && c <= 102 { return c - 97 + 10 }
+  if c >= 65 && c <= 70 { return c - 65 + 10 }
+  -1
+}
+
+fn parse_hex_u(s: Str) -> (Int, Bool) {
+  if s.is_empty() {
+    return (0, false)
+  }
+  var v = 0
+  for ch in s.bytes() {
+    let d = hex_digit(Int(ch))
+    if d < 0 {
+      return (0, false)
+    }
+    v = v * 16 + d
+  }
+  (v, true)
+}
+
+fn shift16(v: Int) -> Int {
+  if v > 255 { (v >> 8) & 255 } else { v & 255 }
+}
+
+fn xparse_color(s: Str) -> VColor? {
+  if s.starts_with("#") {
+    let h = s.trim_prefix("#")
+    let b = h.bytes()
+    if b.len() == 3 {
+      let d0 = hex_digit(Int(b[0]))
+      let d1 = hex_digit(Int(b[1]))
+      let d2 = hex_digit(Int(b[2]))
+      if d0 < 0 || d1 < 0 || d2 < 0 {
+        return None
+      }
+      return Some(VColor.Rgb(r: d0 * 17, g: d1 * 17, b: d2 * 17))
+    }
+    if b.len() == 4 {
+      let d0 = hex_digit(Int(b[0]))
+      let d1 = hex_digit(Int(b[1]))
+      let d2 = hex_digit(Int(b[2]))
+      let d3 = hex_digit(Int(b[3]))
+      if d0 < 0 || d1 < 0 || d2 < 0 || d3 < 0 {
+        return None
+      }
+      return Some(VColor.Rgba(r: d0 * 17, g: d1 * 17, b: d2 * 17, a: d3 * 17))
+    }
+    if b.len() == 6 {
+      let v = parse_hex_u(h)
+      if !v.1 {
+        return None
+      }
+      return Some(VColor.Rgb(r: (v.0 >> 16) & 255, g: (v.0 >> 8) & 255, b: v.0 & 255))
+    }
+    if b.len() == 8 {
+      let v = parse_hex_u(h)
+      if !v.1 {
+        return None
+      }
+      return Some(VColor.Rgba(r: (v.0 >> 24) & 255, g: (v.0 >> 16) & 255, b: (v.0 >> 8) & 255, a: v.0 & 255))
+    }
+    return None
+  }
+  if s.starts_with("rgb:") {
+    let parts = s.trim_prefix("rgb:").split("/")
+    if parts.len() != 3 {
+      return None
+    }
+    let r = parse_hex_u(parts[0]).0
+    let g = parse_hex_u(parts[1]).0
+    let b = parse_hex_u(parts[2]).0
+    return Some(VColor.Rgb(r: shift16(r), g: shift16(g), b: shift16(b)))
+  }
+  if s.starts_with("rgba:") {
+    let parts = s.trim_prefix("rgba:").split("/")
+    if parts.len() != 4 {
+      return None
+    }
+    let r = parse_hex_u(parts[0]).0
+    let g = parse_hex_u(parts[1]).0
+    let b = parse_hex_u(parts[2]).0
+    let a = parse_hex_u(parts[3]).0
+    return Some(VColor.Rgba(r: shift16(r), g: shift16(g), b: shift16(b), a: shift16(a)))
+  }
+  None
+}
+
+fn (var e: Emulator) handle_default_color(cmd: Int) {
+  if cmd != 10 && cmd != 11 && cmd != 12 && cmd != 110 && cmd != 111 && cmd != 112 {
+    return
+  }
+  let parts = e.split_data_semi()
+  if parts.len() == 1 {
+    if cmd == 10 || cmd == 110 {
+      e.fg_color = Some(e.default_fg)
+      e.emit(Event.ForegroundColor(c: Some(vcolor_to_term(e.default_fg))))
+    } else if cmd == 11 || cmd == 111 {
+      e.bg_color = Some(e.default_bg)
+      e.emit(Event.BackgroundColor(c: Some(vcolor_to_term(e.default_bg))))
+    } else {
+      e.cur_color = Some(e.default_cur)
+      e.emit(Event.CursorColor(c: Some(vcolor_to_term(e.default_cur))))
+    }
+    return
+  }
+  if parts.len() == 2 {
+    let arg = parts[1]
+    if arg == "?" {
+      if cmd == 10 {
+        e.write_reply("\u{1b}]10;${xrgb_string(e.foreground_color())}\u{7}")
+      } else if cmd == 11 {
+        e.write_reply("\u{1b}]11;${xrgb_string(e.background_color())}\u{7}")
+      } else if cmd == 12 {
+        e.write_reply("\u{1b}]12;${xrgb_string(e.cursor_color())}\u{7}")
+      }
+      return
+    }
+    match xparse_color(arg) {
+      Some(c) => {
+        if cmd == 10 || cmd == 110 {
+          e.fg_color = Some(c)
+          e.emit(Event.ForegroundColor(c: Some(vcolor_to_term(c))))
+        } else if cmd == 11 || cmd == 111 {
+          e.bg_color = Some(c)
+          e.emit(Event.BackgroundColor(c: Some(vcolor_to_term(c))))
+        } else if cmd == 12 || cmd == 112 {
+          e.cur_color = Some(c)
+          e.emit(Event.CursorColor(c: Some(vcolor_to_term(c))))
+        }
+      }
+      None => ()
+    }
+  }
+}
+
+fn (var e: Emulator) handle_osc(cmd: Int, data: List[UInt8]) {
+  e.flush_grapheme()
+  if cmd == 0 || cmd == 1 || cmd == 2 {
+    let parts = e.split_data_semi()
+    if parts.len() != 2 {
+      return
+    }
+    let name = parts[1]
+    if cmd == 0 {
+      e.icon_name = name
+      e.title = name
+      e.emit(Event.Title(text: name))
+      e.emit(Event.IconName(text: name))
+    } else if cmd == 1 {
+      e.icon_name = name
+      e.emit(Event.IconName(text: name))
+    } else {
+      e.title = name
+      e.emit(Event.Title(text: name))
+    }
+    return
+  }
+  if cmd == 7 {
+    let parts = e.split_data_semi()
+    if parts.len() == 2 {
+      e.cwd = parts[1]
+      e.emit(Event.WorkingDirectory(url: parts[1]))
+    }
+    return
+  }
+  if cmd == 8 {
+    let parts = e.split_data_semi()
+    if parts.len() != 3 {
+      return
+    }
+    let l = Link{url: parts[2], params: parts[1]}
+    if e.active == 0 { e.main.cur.link = l } else { e.alt.cur.link = l }
+    return
+  }
+  if cmd == 4 {
+    e.handle_osc4()
+    return
+  }
+  e.handle_default_color(cmd)
+}
+
+fn (var e: Emulator) handle_dcs(cmd: Int, params: List[Int]) {
+  e.flush_grapheme()
+}
+
+fn (var e: Emulator) handle_other() {
+  e.flush_grapheme()
+}
+
+// ---------------------------------------------------------------------------
+// The public surface's conversions and helpers
+
+fn cursor_shape_of(sty: Int) -> CursorShape {
+  if sty == 0 {
+    CursorShape.Block
+  } else if sty == 1 {
+    CursorShape.Underline
+  } else {
+    CursorShape.Bar
+  }
+}
+
+fn vcolor_to_term(c: VColor) -> term.Color {
+  match c {
+    VColor.Basic(n) => term.Color.Ansi(n)
+    VColor.Indexed(n) => term.Color.Indexed(n)
+    VColor.Rgb(r, g, b) => term.Color.Rgb(r: r, g: g, b: b)
+    VColor.Rgba(r, g, b, _a) => term.Color.Rgb(r: r, g: g, b: b)
+  }
+}
+
+fn vcolor_opt_to_term(c: VColor?) -> term.Color {
+  match c {
+    Some(x) => vcolor_to_term(x)
+    None => term.Color.Default
+  }
+}
+
+fn term_color_to_v(c: term.Color, fallback: VColor) -> VColor {
+  match c {
+    term.Color.Default => fallback
+    term.Color.Ansi(n) => VColor.Basic(n)
+    term.Color.Indexed(n) => VColor.Indexed(n)
+    term.Color.Rgb(r, g, b) => VColor.Rgb(r: r, g: g, b: b)
+  }
+}
+
+fn vstyle_to_cellstyle(s: VStyle) -> CellStyle {
+  let u = match s.underline {
+    0 => Underline.None
+    1 => Underline.Single
+    2 => Underline.Double
+    3 => Underline.Curly
+    4 => Underline.Dotted
+    _ => Underline.Dashed
+  }
+  CellStyle{
+    fg: vcolor_opt_to_term(s.fg),
+    bg: vcolor_opt_to_term(s.bg),
+    underline_color: vcolor_opt_to_term(s.underline_color),
+    underline: u,
+    bold: (s.attrs & 1) != 0,
+    dim: (s.attrs & 2) != 0,
+    italic: (s.attrs & 4) != 0,
+    blink: (s.attrs & 8) != 0,
+    rapid_blink: (s.attrs & 16) != 0,
+    reverse: (s.attrs & 32) != 0,
+    conceal: (s.attrs & 64) != 0,
+    strike: (s.attrs & 128) != 0,
+  }
+}
+
+fn vcell_to_cell(c: VCell) -> Cell {
+  Cell{text: c.content, width: c.width, style: vstyle_to_cellstyle(c.style), link: c.link}
+}
+
+fn (var e: Emulator) write_reply_bytes(b: Bytes) {
+  for x in b {
+    e.reply_buf.push(x)
+  }
+}
+
+// OSC 4: query or set palette entries, "4;n;?;n;color..." (not in vt
+// v0.1.0's own handlers; the API's set_palette and queries use it).
+fn (var e: Emulator) osc4_color(n: Int) -> VColor {
+  match e.palette.get(n) {
+    Some(c) => c
+    None => VColor.Indexed(n)
+  }
+}
+
+fn (var e: Emulator) handle_osc4() {
+  let parts = e.split_data_semi()
+  var i = 1
+  while i + 1 < parts.len() {
+    let idx = Int.parse(parts[i]) ?? -1
+    if idx >= 0 && idx <= 255 {
+      if parts[i + 1] == "?" {
+        e.write_reply("\u{1b}]4;${idx};${xrgb_string(e.osc4_color(idx))}\u{7}")
+      } else {
+        match xparse_color(parts[i + 1]) {
+          Some(c) => e.palette.put(idx, c)
+          None => ()
+        }
+      }
+    }
+    i += 2
+  }
+}
+
+// ---------------------------------------------------------------------------
+// send: decode_key's inverse (vt's SendKey, SendText, Paste, SendMouse,
+// Focus and Blur)
+
+fn mods_shift_ctrl_free(m: term.Mods) -> Bool {
+  !m.shift && !m.ctrl
+}
+
+fn mod_code(m: term.Mods) -> Int {
+  1 + (if m.shift { 1 } else { 0 }) + (if m.alt { 2 } else { 0 }) + (if m.ctrl { 4 } else { 0 })
+}
+
+fn alt_prefix(m: term.Mods) -> Str {
+  if m.alt { "\u{1b}" } else { "" }
+}
+
+fn mods_no_alt(m: term.Mods) -> term.Mods {
+  term.Mods{shift: m.shift, alt: false, ctrl: m.ctrl}
+}
+
+fn (var e: Emulator) send_cursor_key(m: term.Mods, letter: Str) {
+  let ack = e.mode_set_dec(1)
+  if mods_shift_ctrl_free(m) {
+    let base = if ack { "\u{1b}O${letter}" } else { "\u{1b}[${letter}" }
+    e.write_reply(alt_prefix(m) + base)
+  } else {
+    let md = mod_code(mods_no_alt(m))
+    e.write_reply(alt_prefix(m) + "\u{1b}[1;${md}${letter}")
+  }
+}
+
+fn (var e: Emulator) send_ss3_or_csi(m: term.Mods, letter: Str) {
+  if mods_shift_ctrl_free(m) {
+    e.write_reply(alt_prefix(m) + "\u{1b}[${letter}")
+  } else {
+    let md = mod_code(mods_no_alt(m))
+    e.write_reply(alt_prefix(m) + "\u{1b}[1;${md}${letter}")
+  }
+}
+
+fn (var e: Emulator) send_tilde_key(m: term.Mods, num: Int) {
+  if mods_shift_ctrl_free(m) {
+    e.write_reply(alt_prefix(m) + "\u{1b}[${num}~")
+  } else {
+    let md = mod_code(mods_no_alt(m))
+    e.write_reply(alt_prefix(m) + "\u{1b}[${num};${md}~")
+  }
+}
+
+fn key_rune_str(r: Rune) -> Str {
+  var b = BytesBuilder.with_capacity(4)
+  b.write_rune(r)
+  b.freeze().to_str_lossy()
+}
+
+fn (var e: Emulator) send_rune(r: Rune, m: term.Mods) {
+  let code = Int(r)
+  var seq = ""
+  if m.ctrl {
+    if code == 32 || code == 64 {
+      seq = key_rune_str(Rune(0))
+    } else if code >= 97 && code <= 122 {
+      seq = key_rune_str(Rune(code - 96))
+    } else if code >= 65 && code <= 90 {
+      seq = key_rune_str(Rune(code - 64))
+    } else if code == 91 {
+      seq = "\u{1b}"
+    } else if code == 92 {
+      seq = key_rune_str(Rune(28))
+    } else if code == 93 {
+      seq = key_rune_str(Rune(29))
+    } else if code == 94 {
+      seq = key_rune_str(Rune(30))
+    } else if code == 95 {
+      seq = key_rune_str(Rune(31))
+    }
+  } else {
+    seq = key_rune_str(r)
+  }
+  if m.alt {
+    seq = "\u{1b}" + seq
+  }
+  if !seq.is_empty() {
+    e.write_reply(seq)
+  }
+}
+
+fn (var e: Emulator) send_fkey(n: Int, m: term.Mods) {
+  if n >= 1 && n <= 4 {
+    let letters = ["P", "Q", "R", "S"]
+    let letter = letters[n - 1]
+    if mods_shift_ctrl_free(m) {
+      e.write_reply(alt_prefix(m) + "\u{1b}O${letter}")
+    } else {
+      let md = mod_code(mods_no_alt(m))
+      e.write_reply(alt_prefix(m) + "\u{1b}[1;${md}${letter}")
+    }
+  } else if n >= 5 && n <= 12 {
+    let nums = [15, 17, 18, 19, 20, 21, 23, 24]
+    e.send_tilde_key(m, nums[n - 5])
+  } else if n >= 13 && n <= 20 {
+    let nums = [25, 26, 28, 29, 31, 32, 33, 34]
+    e.send_tilde_key(m, nums[n - 13])
+  }
+}
+
+fn (var e: Emulator) send_mouse(m: term.MouseEvent) {
+  var mode_on = false
+  for md in [9, 1000, 1001, 1002, 1003] {
+    if e.mode_set_dec(md) {
+      mode_on = true
+    }
+  }
+  if !mode_on {
+    return
+  }
+  let sgr = e.mode_set_dec(1006)
+  var go_btn = 0
+  match m.action {
+    term.MouseAction.WheelUp => go_btn = 4
+    term.MouseAction.WheelDown => go_btn = 5
+    term.MouseAction.WheelLeft => go_btn = 6
+    term.MouseAction.WheelRight => go_btn = 7
+    _ => {
+      go_btn = match m.button {
+        term.MouseButton.None => 0
+        term.MouseButton.Left => 1
+        term.MouseButton.Middle => 2
+        term.MouseButton.Right => 3
+      }
+    }
+  }
+  var code = 0
+  if go_btn == 0 {
+    code = 3
+  } else if go_btn <= 3 {
+    code = go_btn - 1
+  } else if go_btn <= 7 {
+    code = (go_btn - 4) | 64
+  } else {
+    code = 255
+  }
+  if m.mods.shift { code = code | 4 }
+  if m.mods.alt { code = code | 8 }
+  if m.mods.ctrl { code = code | 16 }
+  let motion = m.action == term.MouseAction.Drag || m.action == term.MouseAction.Move
+  let release = m.action == term.MouseAction.Release
+  if motion { code = code | 32 }
+  if sgr {
+    let tail = if release { "m" } else { "M" }
+    e.write_reply("\u{1b}[<${code};${m.col + 1};${m.row + 1}${tail}")
+  } else {
+    var b = BytesBuilder.with_capacity(6)
+    b.write(b"\x1b[M")
+    b.write_byte(UInt8((code + 32) & 255))
+    b.write_byte(UInt8((m.col + 33) & 255))
+    b.write_byte(UInt8((m.row + 33) & 255))
+    e.write_reply_bytes(b.freeze())
+  }
+}
+
+fn (var e: Emulator) send_key(k: term.Key) {
+  match k {
+    term.Key.Rune(r, m) => e.send_rune(r, m)
+    term.Key.Enter(m) => e.write_reply(alt_prefix(m) + "\r")
+    term.Key.Tab(m) => {
+      if m.shift {
+        e.write_reply(alt_prefix(m) + "\u{1b}[Z")
+      } else {
+        e.write_reply(alt_prefix(m) + "\t")
+      }
+    }
+    term.Key.Backspace(m) => {
+      let b = if m.ctrl { key_rune_str(Rune(8)) } else { key_rune_str(Rune(127)) }
+      e.write_reply(alt_prefix(m) + b)
+    }
+    term.Key.Escape => e.write_reply("\u{1b}")
+    term.Key.Up(m) => e.send_cursor_key(m, "A")
+    term.Key.Down(m) => e.send_cursor_key(m, "B")
+    term.Key.Right(m) => e.send_cursor_key(m, "C")
+    term.Key.Left(m) => e.send_cursor_key(m, "D")
+    term.Key.Home(m) => e.send_ss3_or_csi(m, "H")
+    term.Key.End(m) => e.send_ss3_or_csi(m, "F")
+    term.Key.Insert(m) => e.send_tilde_key(m, 2)
+    term.Key.Delete(m) => e.send_tilde_key(m, 3)
+    term.Key.PageUp(m) => e.send_tilde_key(m, 5)
+    term.Key.PageDown(m) => e.send_tilde_key(m, 6)
+    term.Key.F(n, m) => e.send_fkey(n, m)
+    term.Key.Paste(text) => {
+      if e.mode_set_dec(2004) {
+        e.write_reply("\u{1b}[200~")
+        e.write_reply(text)
+        e.write_reply("\u{1b}[201~")
+      } else {
+        e.write_reply(text)
+      }
+    }
+    term.Key.Mouse(m) => e.send_mouse(m)
+    term.Key.Focus(gained) => {
+      if e.mode_set_dec(1004) {
+        if gained {
+          e.write_reply("\u{1b}[I")
+        } else {
+          e.write_reply("\u{1b}[O")
+        }
+      }
+    }
+    term.Key.Unknown(seq) => e.write_reply_bytes(seq)
+  }
+}
+
+// Draw the active screen onto s at row top and col left, clipped to s.
+fn (e: Emulator) draw_screen(s: term.Screen, top: Int, left: Int) -> term.Screen {
+  var out = s
+  let h = e.height()
+  let w = e.width()
+  var y = 0
+  while y < h {
+    let r = top + y
+    if r >= 0 && r < out.rows() {
+      var x = 0
+      while x < w {
+        let c = match e.cell_at(x, y) {
+          Some(v) => v
+          None => empty_cell()
+        }
+        let cw = c.width
+        let st = vstyle_to_cellstyle(c.style).term_style()
+        let tc = left + x
+        if tc >= 0 && tc < out.cols() {
+          let _n = out.put(r, tc, c.content, st)
+        }
+        if cw > 1 {
+          x += cw
+        } else {
+          x += 1
+        }
+      }
+    }
+    y += 1
+  }
+  out
+}

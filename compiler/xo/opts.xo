@@ -1180,16 +1180,39 @@ fn std_module_exists(os: Os, p: Str) -> Bool {
 }
 
 /// The std modules with tests, as --std-module names them (native/NAME,
-/// NAME for one directly under std): a NAME_test.xo beside NAME.xo, or a
-/// directory holding a _test.xo file.
+/// NAME for one directly under std, and a nested NAME/MODULE under a
+/// directory of std): a NAME_test.xo beside NAME.xo, a directory holding
+/// a _test.xo file, or a nested MODULE.xo with MODULE_test.xo beside it
+/// (std/term/vt.xo, task #2323).
 fn std_tested_modules(os: Os, root: Str) -> List[Str] {
   var out: List[Str] = []
   for (dir, pre) in [(root, ""), ("${root}/native", "native/")] {
     for e in os.fs.read_dir(dir).ok() ?? [] {
       if !e.is_dir && e.name.ends_with("_test.xo") {
-        out.push("${pre}${e.name.trim_suffix("_test.xo")}")
-      } else if e.is_dir && (os.fs.read_dir("${dir}/${e.name}").ok() ?? []).any(fn(f) { !f.is_dir && f.name.ends_with("_test.xo") }) {
-        out.push("${pre}${e.name}")
+        let n = "${pre}${e.name.trim_suffix("_test.xo")}"
+        if !out.contains(n) {
+          out.push(n)
+        }
+      } else if e.is_dir {
+        let subs = os.fs.read_dir("${dir}/${e.name}").ok() ?? []
+        if subs.any(fn(f) { !f.is_dir && f.name.ends_with("_test.xo") }) {
+          let n = "${pre}${e.name}"
+          if !out.contains(n) {
+            out.push(n)
+          }
+          // a nested module: its test file sits beside its source
+          for f in subs {
+            if !f.is_dir && f.name.ends_with("_test.xo") {
+              let m = f.name.trim_suffix("_test.xo")
+              if (os.fs.exists("${dir}/${e.name}/${m}.xo").ok() ?? false) || (os.fs.exists("${dir}/${e.name}/${m}_c.xo").ok() ?? false) {
+                let nm = "${pre}${e.name}/${m}"
+                if !out.contains(nm) {
+                  out.push(nm)
+                }
+              }
+            }
+          }
+        }
       }
     }
   }

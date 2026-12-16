@@ -1,0 +1,36 @@
+{
+ "library": "github.com/charmbracelet/x/vt v0.1.0",
+ "snapshots": [
+  {
+   "cols": 100,
+   "rows": 30,
+   "string": " Processes: 205 total  Load avg: 1.5  size 100x30\n 1002  worker-2        19.5%      2053K\n 1003  worker-3        26.5%      3077K\n 1004  worker-4        33.5%      4101K\n 1005  worker-5        40.5%      5125K\n 1006  worker-6        47.5%      6149K\n 1007  worker-7        54.5%      7173K\n 1008  worker-8        61.5%      8197K\n 1009  worker-9        68.5%      9221K\n 1010  worker-10       75.5%     10245K\n 1011  worker-11       82.5%     11269K\n 1012  worker-12       89.5%     12293K\n 1013  worker-13       96.5%     13317K\n 1014  worker-14        3.5%     14341K\n 1015  worker-15       10.5%     15365K\n 1016  worker-16       17.5%     16389K\n 1017  worker-17       24.5%     17413K\n 1018  worker-18       31.5%     18437K\n 1019  worker-19       38.5%     19461K\n 1020  worker-20       45.5%     20485K\n 1021  worker-21       52.5%     21509K\n 1022  worker-22       59.5%     22533K\n 1023  worker-23       66.5%     23557K\n 1024  worker-24       73.5%     24581K\n 1025  worker-25       80.5%     25605K\n 1026  worker-26       87.5%     26629K\n 1027  worker-27       94.5%     27653K\n 1028  worker-28        1.5%     28677K\n 1029  worker-29        8.5%     29701K\n",
+   "render": "\u001b[7m Processes: 205 total  Load avg: 1.5  size 100x30                                                  \u001b[m\n 1002  worker-2        19.5%      2053K\n 1003  worker-3        26.5%      3077K\n 1004  worker-4        33.5%      4101K\n 1005  worker-5        40.5%      5125K\n 1006  worker-6        47.5%      6149K\n 1007  worker-7        54.5%      7173K\n 1008  worker-8        61.5%      8197K\n 1009  worker-9        68.5%      9221K\n 1010  worker-10       75.5%     10245K\n 1011  worker-11       82.5%     11269K\n 1012  worker-12       89.5%     12293K\n 1013  worker-13       96.5%     13317K\n 1014  worker-14        3.5%     14341K\n 1015  worker-15       10.5%     15365K\n 1016  worker-16       17.5%     16389K\n 1017  worker-17       24.5%     17413K\n 1018  worker-18       31.5%     18437K\n 1019  worker-19       38.5%     19461K\n 1020  worker-20       45.5%     20485K\n 1021  worker-21       52.5%     21509K\n 1022  worker-22       59.5%     22533K\n 1023  worker-23       66.5%     23557K\n 1024  worker-24       73.5%     24581K\n 1025  worker-25       80.5%     25605K\n 1026  worker-26       87.5%     26629K\n 1027  worker-27       94.5%     27653K\n 1028  worker-28        1.5%     28677K\n 1029  worker-29        8.5%     29701K\n",
+   "scrollback": [],
+   "cursor_x": 0,
+   "cursor_y": 29,
+   "cursor_hidden": true
+  },
+  {
+   "cols": 80,
+   "rows": 24,
+   "string": " Processes: 211 total  Load avg: 1.11  size 80x24\n 1002  worker-2        25.1%      2059K\n 1003  worker-3        32.1%      3083K\n 1004  worker-4        39.1%      4107K\n 1005  worker-5        46.1%      5131K\n 1006  worker-6        53.1%      6155K\n 1007  worker-7        60.1%      7179K\n 1008  worker-8        67.1%      8203K\n 1009  worker-9        74.1%      9227K\n 1010  worker-10       81.1%     10251K\n 1011  worker-11       88.1%     11275K\n 1012  worker-12       95.1%     12299K\n 1013  worker-13        2.1%     13323K\n 1014  worker-14        9.1%     14347K\n 1015  worker-15       16.1%     15371K\n 1016  worker-16       23.1%     16395K\n 1017  worker-17       30.1%     17419K\n 1018  worker-18       37.1%     18443K\n 1019  worker-19       44.1%     19467K\n 1020  worker-20       51.1%     20491K\n 1021  worker-21       58.1%     21515K\n 1022  worker-22       65.1%     22539K\n 1023  worker-23       72.1%     23563K\n",
+   "render": "\u001b[7m Processes: 211 total  Load avg: 1.11  size 80x24                              \u001b[m\n 1002  worker-2        25.1%      2059K\n 1003  worker-3        32.1%      3083K\n 1004  worker-4        39.1%      4107K\n 1005  worker-5        46.1%      5131K\n 1006  worker-6        53.1%      6155K\n 1007  worker-7        60.1%      7179K\n 1008  worker-8        67.1%      8203K\n 1009  worker-9        74.1%      9227K\n 1010  worker-10       81.1%     10251K\n 1011  worker-11       88.1%     11275K\n 1012  worker-12       95.1%     12299K\n 1013  worker-13        2.1%     13323K\n 1014  worker-14        9.1%     14347K\n 1015  worker-15       16.1%     15371K\n 1016  worker-16       23.1%     16395K\n 1017  worker-17       30.1%     17419K\n 1018  worker-18       37.1%     18443K\n 1019  worker-19       44.1%     19467K\n 1020  worker-20       51.1%     20491K\n 1021  worker-21       58.1%     21515K\n 1022  worker-22       65.1%     22539K\n 1023  worker-23       72.1%     23563K\n",
+   "scrollback": [],
+   "cursor_x": 0,
+   "cursor_y": 23,
+   "cursor_hidden": true
+  },
+  {
+   "cols": 120,
+   "rows": 35,
+   "string": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+   "render": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+   "scrollback": [],
+   "cursor_x": 0,
+   "cursor_y": 0,
+   "cursor_hidden": false
+  }
+ ],
+ "replies": ""
+}

@@ -1,0 +1,36 @@
+{
+ "library": "github.com/charmbracelet/x/vt v0.1.0",
+ "snapshots": [
+  {
+   "cols": 100,
+   "rows": 30,
+   "string": "30\n31\n32\n33\n34\n35\n36\n37\n38\n39\n40\n41\n42\n43\n44\n45\n46\n47\n48\n49\n50\n51\n52\n53\n54\n55\n56\n57\n58\n:",
+   "render": "30\n31\n32\n33\n34\n35\n36\n37\n38\n39\n40\n41\n42\n43\n44\n45\n46\n47\n48\n49\n50\n51\n52\n53\n54\n55\n56\n57\n58\n:",
+   "scrollback": [],
+   "cursor_x": 1,
+   "cursor_y": 29,
+   "cursor_hidden": false
+  },
+  {
+   "cols": 80,
+   "rows": 24,
+   "string": "378\n379\n380\n381\n382\n383\n384\n385\n386\n387\n388\n389\n390\n391\n392\n393\n394\n395\n396\n397\n398\n399\n400\n(END)",
+   "render": "378\n379\n380\n381\n382\n383\n384\n385\n386\n387\n388\n389\n390\n391\n392\n393\n394\n395\n396\n397\n398\n399\n400\n\u001b[7m(END)\u001b[m",
+   "scrollback": [],
+   "cursor_x": 5,
+   "cursor_y": 23,
+   "cursor_hidden": false
+  },
+  {
+   "cols": 120,
+   "rows": 35,
+   "string": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+   "render": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+   "scrollback": [],
+   "cursor_x": 0,
+   "cursor_y": 0,
+   "cursor_hidden": false
+  }
+ ],
+ "replies": ""
+}

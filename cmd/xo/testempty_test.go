@@ -49,6 +49,13 @@ func TestXoTestStdModuleNames(t *testing.T) {
 	if code, out, errs := xt("--std-module=base64"); code != 0 || !strings.Contains(out, "ok: ") || strings.Contains(out, "ok: 0 passed") {
 		t.Errorf("--std-module=base64: want base64's tests run, exit %d:\n%s%s", code, out, errs)
 	}
+	// a nested std module (std/term/vt.xo and its tests beside it, task
+	// #2323): the bare and prefixed names resolve and run its tests
+	for _, m := range []string{"term/vt", "std/term/vt"} {
+		if code, out, errs := xt("--std-module=" + m); code != 0 || !strings.Contains(out, "ok: ") || strings.Contains(out, "ok: 0 passed") {
+			t.Errorf("--std-module=%s: want its tests run, exit %d:\n%s%s", m, code, out, errs)
+		}
+	}
 	if code, out, errs := xt("--std-module=bas64"); code != 2 || !strings.Contains(errs, "did you mean base64?") {
 		t.Errorf("--std-module=bas64: want exit 2 and a did-you-mean, exit %d:\n%s%s", code, out, errs)
 	}

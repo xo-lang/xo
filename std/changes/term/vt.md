@@ -1,5 +1,44 @@
 # std/term/vt changes
 
+## 2026-12-16: new: the port of charmbracelet/x/vt v0.1.0 behind the decision 0827 API (task #2323)
+
+- Kind: new
+- Commit: this commit
+- Found by: task #2323 (owner decision, xw #920; API accepted in decision
+  0827, task #2324)
+- Go reference: github.com/charmbracelet/x/vt v0.1.0 (Emulator, Screen,
+  Scrollback, parser handlers, input encoding), github.com/charmbracelet/x/ansi
+  v0.11.7 (DEC parser and tables, SGR and colors, mouse and OSC reports)
+  and github.com/charmbracelet/ultraviolet
+  v0.0.0-20260303162955-0b88c25f3fff (cell buffer, styles, links, line
+  rendering); MIT, listed as items 15 to 17 in THIRD_PARTY_NOTICES
+- Test: std/term/vt_test.xo: 30 passed, 0 failed, 0 skipped: all 93
+  emulator_test.go cases, the six synthetic PTY captures
+  (std/term/testdata/term_vt/) matched byte for byte on text, render,
+  scrollback, cursor and replies, and the ported scrollback, utf8, osc,
+  draw_test and input tests, plus events, OSC 4/10/11/12, send and draw
+- Timing: std/evidence/term/perf.md (linux/amd64, perf -rounds 30):
+  bench/perf/termvt/paint Go 48.7 ms, Xo 45.0 ms, Xo / Go 0.921;
+  bench/perf/termvt/scroll Go 159.2 ms, Xo 97.2 ms, Xo / Go 0.611;
+  none under 5 ms (0.481); result pass, worst Xo / Go 1.028 over the 10
+  cases of the 3 term twin directories
+- Shipped in: not yet released
+
+`xo test --std-module=term/vt` (and `std/term/vt`) resolves: compiler/xo's
+std_tested_modules now finds a nested module's tests beside its source
+(std/term/vt_test.xo), which TestStdModules calls (task #2323).
+
+The whole API of std/term/vt is implemented: `new`, `write`, `replies`,
+`events`, `resize`, `text`, `render`, `cell`, `cursor`, `alt_screen`,
+`title`, the scrollback accessors, `set_scrollback`, `clear_scrollback`,
+`send`, `send_text`, `set_default_colors`, `set_palette` and `draw`. The
+implementation is the port built for task #2323, renamed to the accepted
+API (rows first, private internals, term.Color in CellStyle), with vt's
+callbacks recorded as events, decode_key's inverse in `send`, OSC 4 over
+the palette for `set_palette`, and `draw` onto a term.Screen. The capture
+oracle lives in std/term/testdata/term_vt/ (embed paths stay below the
+declaring file; the decision's std/testdata path is corrected to match).
+
 ## 2026-12-16: new: the API of std/term/vt, a terminal emulator, as a stub (decision 0827, task #2324)
 
 - Kind: new

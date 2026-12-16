@@ -6750,11 +6750,12 @@ fn suspend(io: Stdio, proc: Proc) -> () ! ProcErr uses (stdio, proc)
 
 ### 15.6 std/term/vt (decision 0827)
 
-Status: accepted (decision 0827, 2026-12-16); a stub whose functions
-fault "not implemented" until ds-1's port lands (tasks #2323, #2324). A terminal emulator: a port of
-`github.com/charmbracelet/x/vt` v0.1.0, matched byte for byte to that
-library's output on six recorded programs (std/testdata/term_vt/), its
-differences from xterm included.
+Status: implemented (decision 0827 accepted 2026-12-16; API task #2324,
+port task #2323). A terminal emulator: a port of
+`github.com/charmbracelet/x/vt` v0.1.0 (MIT; THIRD_PARTY_NOTICES), matched
+byte for byte to that library's output on six recorded programs
+(std/term/testdata/term_vt/), its differences from xterm included. The
+library's Go tests are ported to std/term/vt_test.xo.
 
 ```
 pub fn new(rows: Int, cols: Int) -> Emulator           // DEFAULT_SCROLLBACK lines of scrollback
@@ -6801,6 +6802,21 @@ enum Event { Bell, Title(text: Str), IconName(text: Str), WorkingDirectory(url: 
 - A wide character's cell has width 2; the cell after it width 0 and
   empty text.
 - `Emulator` is a value that one task owns.
+- `events` returns what the program asked of the terminal in order: vt's
+  callbacks as values. A color event carries the new color (the default on
+  a reset, OSC 110, 111, 112); a Mode event's private is a DEC (`?`) mode.
+- `send` encodes a `term.Key` as the terminal's modes ask, into the
+  `replies` queue: application cursor keys (?1), application keypad (?66),
+  bracketed paste (?2004), focus events (?1004) and mouse tracking (?9,
+  ?1000, ?1001, ?1002, ?1003) in X10 or SGR (?1006) encoding. It is
+  `decode_key`'s inverse; a key the modes do not report sends nothing.
+- `set_default_colors` sets the colors OSC 10, 11 and 12 queries answer
+  and 110, 111 and 112 reset to. `set_palette` sets palette entry 0 to 255,
+  which OSC 4 queries answer and sets; `CellStyle.term_style` is the closest
+  `term.Style` for drawing on a `term.Screen`, which `draw` paints into.
+- Text widths come from `std/grapheme` instead of uniseg/runewidth, and
+  the oracle captures live below the test file (std/term/testdata/term_vt/)
+  as `embed` requires.
 
 ## 16. std/csv
 

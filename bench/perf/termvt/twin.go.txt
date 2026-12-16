@@ -1,0 +1,77 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+
+	"github.com/charmbracelet/x/vt"
+)
+
+func makeInput(work string) []byte {
+	var b []byte
+	if work == "paint" {
+		for f := 0; f < 400; f++ {
+			for row := 0; row < 30; row++ {
+				b = append(b, []byte(fmt.Sprintf("\x1b[%d;1H\x1b[0m\x1b[3%dm", row+1, (row+f)%8))...)
+				b = append(b, []byte(fmt.Sprintf("frame %d row %d 世界 with a few words and more text on the line\x1b[K", f, row))...)
+			}
+		}
+	} else if work == "scroll" {
+		for i := 0; i < 12000; i++ {
+			b = append(b, []byte(fmt.Sprintf("\x1b[0m\x1b[3%dmline %d 世界 wide and styled text for the scrollback\x1b[0m\r\n", i%8, i))...)
+		}
+	}
+	return b
+}
+
+func sumStr(s string, sum int) int {
+	for i := 0; i < len(s); i++ {
+		sum = (sum*31 + int(s[i])) % 1000000007
+	}
+	return sum
+}
+
+func main() {
+	work := "none"
+	if len(os.Args) > 1 {
+		work = os.Args[1]
+	}
+	if work == "none" {
+		fmt.Println("none 0 0 0 0 0")
+		return
+	}
+	data := makeInput(work)
+	reps := 1
+	if len(os.Args) > 2 {
+		if n, err := strconv.Atoi(os.Args[2]); err == nil {
+			reps = n
+		}
+	}
+	em := vt.NewEmulator(100, 30)
+	em.SetScrollbackSize(2000)
+	for r := 0; r < reps; r++ {
+		for at := 0; at < len(data); at += 4096 {
+			end := at + 4096
+			if end > len(data) {
+				end = len(data)
+			}
+			em.Write(data[at:end])
+		}
+	}
+	text := em.String()
+	render := em.Render()
+	sbLen := em.ScrollbackLen()
+	sum := 0
+	sum = sumStr(text, sum)
+	sum = sumStr(render, sum)
+	for i := 0; i < sbLen; i++ {
+		l := em.Scrollback().Line(i)
+		if l == nil {
+			panic("scrollback line")
+		}
+		sum = sumStr(l.String(), sum)
+		sum = sumStr(l.Render(), sum)
+	}
+	fmt.Printf("%s %d %d %d %d %d\n", work, em.Height(), len(text), len(render), sbLen, sum)
+}

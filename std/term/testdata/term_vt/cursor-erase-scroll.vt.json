@@ -1,0 +1,591 @@
+{
+ "library": "github.com/charmbracelet/x/vt v0.1.0",
+ "snapshots": [
+  {
+   "cols": 100,
+   "rows": 30,
+   "string": "\n\n116       down\n117\n118    up\n119\n120\n121\n122\n123\n124\n125\n126\n127\n128\n129\n130\n\n32\n33\n34\n35\n36\n37\n38\n39\n40\nback on main\n\n",
+   "render": "\n\n116       down\n117\n118    up\n119\n120\n121\n122\n123\n124\n125\n126\n127\n128\n129\n130\n\n32\n33\n34\n35\n36\n37\n38\n39\n40\nback on main\n\n",
+   "scrollback": [
+    {
+     "string": "1",
+     "render": "1"
+    },
+    {
+     "string": "2",
+     "render": "2"
+    },
+    {
+     "string": "3",
+     "render": "3"
+    },
+    {
+     "string": "4",
+     "render": "4"
+    },
+    {
+     "string": "5",
+     "render": "5"
+    },
+    {
+     "string": "6",
+     "render": "6"
+    },
+    {
+     "string": "7",
+     "render": "7"
+    },
+    {
+     "string": "8",
+     "render": "8"
+    },
+    {
+     "string": "9",
+     "render": "9"
+    },
+    {
+     "string": "10",
+     "render": "10"
+    },
+    {
+     "string": "11",
+     "render": "11"
+    },
+    {
+     "string": "14",
+     "render": "14"
+    },
+    {
+     "string": "15",
+     "render": "15"
+    },
+    {
+     "string": "              gone",
+     "render": "              gone"
+    },
+    {
+     "string": "17",
+     "render": "17"
+    },
+    {
+     "string": "18",
+     "render": "18"
+    },
+    {
+     "string": "19",
+     "render": "19"
+    },
+    {
+     "string": "20",
+     "render": "20"
+    },
+    {
+     "string": "line ten",
+     "render": "line ten"
+    },
+    {
+     "string": "22",
+     "render": "22"
+    },
+    {
+     "string": "23",
+     "render": "23"
+    },
+    {
+     "string": "24",
+     "render": "24"
+    },
+    {
+     "string": "25",
+     "render": "25"
+    },
+    {
+     "string": "26",
+     "render": "26"
+    },
+    {
+     "string": "27",
+     "render": "27"
+    },
+    {
+     "string": "28",
+     "render": "28"
+    },
+    {
+     "string": "29",
+     "render": "29"
+    },
+    {
+     "string": "30",
+     "render": "30"
+    },
+    {
+     "string": "100",
+     "render": "100"
+    },
+    {
+     "string": "101",
+     "render": "101"
+    },
+    {
+     "string": "102",
+     "render": "102"
+    },
+    {
+     "string": "103",
+     "render": "103"
+    },
+    {
+     "string": "104",
+     "render": "104"
+    },
+    {
+     "string": "105",
+     "render": "105"
+    },
+    {
+     "string": "106",
+     "render": "106"
+    },
+    {
+     "string": "107",
+     "render": "107"
+    },
+    {
+     "string": "108",
+     "render": "108"
+    },
+    {
+     "string": "109",
+     "render": "109"
+    },
+    {
+     "string": "110",
+     "render": "110"
+    },
+    {
+     "string": "111",
+     "render": "111"
+    },
+    {
+     "string": "112",
+     "render": "112"
+    },
+    {
+     "string": "113",
+     "render": "113"
+    },
+    {
+     "string": "top erased",
+     "render": "top erased"
+    },
+    {
+     "string": "saved restored",
+     "render": "saved restored"
+    },
+    {
+     "string": "insXY delete",
+     "render": "insXY delete"
+    },
+    {
+     "string": "scroll",
+     "render": "scroll"
+    }
+   ],
+   "cursor_x": 0,
+   "cursor_y": 3,
+   "cursor_hidden": false
+  },
+  {
+   "cols": 80,
+   "rows": 24,
+   "string": "\n\n116       down\n117\n118    up\n119\n120\n121\n122\n123\n124\n125\n126\n127\n128\n129\n130\n\n32\n33\n34\n35\n36\n37",
+   "render": "\n\n116       down\n117\n118    up\n119\n120\n121\n122\n123\n124\n125\n126\n127\n128\n129\n130\n\n32\n33\n34\n35\n36\n37",
+   "scrollback": [
+    {
+     "string": "1",
+     "render": "1"
+    },
+    {
+     "string": "2",
+     "render": "2"
+    },
+    {
+     "string": "3",
+     "render": "3"
+    },
+    {
+     "string": "4",
+     "render": "4"
+    },
+    {
+     "string": "5",
+     "render": "5"
+    },
+    {
+     "string": "6",
+     "render": "6"
+    },
+    {
+     "string": "7",
+     "render": "7"
+    },
+    {
+     "string": "8",
+     "render": "8"
+    },
+    {
+     "string": "9",
+     "render": "9"
+    },
+    {
+     "string": "10",
+     "render": "10"
+    },
+    {
+     "string": "11",
+     "render": "11"
+    },
+    {
+     "string": "14",
+     "render": "14"
+    },
+    {
+     "string": "15",
+     "render": "15"
+    },
+    {
+     "string": "              gone",
+     "render": "              gone"
+    },
+    {
+     "string": "17",
+     "render": "17"
+    },
+    {
+     "string": "18",
+     "render": "18"
+    },
+    {
+     "string": "19",
+     "render": "19"
+    },
+    {
+     "string": "20",
+     "render": "20"
+    },
+    {
+     "string": "line ten",
+     "render": "line ten"
+    },
+    {
+     "string": "22",
+     "render": "22"
+    },
+    {
+     "string": "23",
+     "render": "23"
+    },
+    {
+     "string": "24",
+     "render": "24"
+    },
+    {
+     "string": "25",
+     "render": "25"
+    },
+    {
+     "string": "26",
+     "render": "26"
+    },
+    {
+     "string": "27",
+     "render": "27"
+    },
+    {
+     "string": "28",
+     "render": "28"
+    },
+    {
+     "string": "29",
+     "render": "29"
+    },
+    {
+     "string": "30",
+     "render": "30"
+    },
+    {
+     "string": "100",
+     "render": "100"
+    },
+    {
+     "string": "101",
+     "render": "101"
+    },
+    {
+     "string": "102",
+     "render": "102"
+    },
+    {
+     "string": "103",
+     "render": "103"
+    },
+    {
+     "string": "104",
+     "render": "104"
+    },
+    {
+     "string": "105",
+     "render": "105"
+    },
+    {
+     "string": "106",
+     "render": "106"
+    },
+    {
+     "string": "107",
+     "render": "107"
+    },
+    {
+     "string": "108",
+     "render": "108"
+    },
+    {
+     "string": "109",
+     "render": "109"
+    },
+    {
+     "string": "110",
+     "render": "110"
+    },
+    {
+     "string": "111",
+     "render": "111"
+    },
+    {
+     "string": "112",
+     "render": "112"
+    },
+    {
+     "string": "113",
+     "render": "113"
+    },
+    {
+     "string": "top erased",
+     "render": "top erased"
+    },
+    {
+     "string": "saved restored",
+     "render": "saved restored"
+    },
+    {
+     "string": "insXY delete",
+     "render": "insXY delete"
+    },
+    {
+     "string": "scroll",
+     "render": "scroll"
+    }
+   ],
+   "cursor_x": 0,
+   "cursor_y": 3,
+   "cursor_hidden": false
+  },
+  {
+   "cols": 120,
+   "rows": 35,
+   "string": "\n\n116       down\n117\n118    up\n119\n120\n121\n122\n123\n124\n125\n126\n127\n128\n129\n130\n\n32\n33\n34\n35\n36\n37\n\n\n\n\n\n\n\n\n\n\n",
+   "render": "\n\n116       down\n117\n118    up\n119\n120\n121\n122\n123\n124\n125\n126\n127\n128\n129\n130\n\n32\n33\n34\n35\n36\n37\n\n\n\n\n\n\n\n\n\n\n",
+   "scrollback": [
+    {
+     "string": "1",
+     "render": "1"
+    },
+    {
+     "string": "2",
+     "render": "2"
+    },
+    {
+     "string": "3",
+     "render": "3"
+    },
+    {
+     "string": "4",
+     "render": "4"
+    },
+    {
+     "string": "5",
+     "render": "5"
+    },
+    {
+     "string": "6",
+     "render": "6"
+    },
+    {
+     "string": "7",
+     "render": "7"
+    },
+    {
+     "string": "8",
+     "render": "8"
+    },
+    {
+     "string": "9",
+     "render": "9"
+    },
+    {
+     "string": "10",
+     "render": "10"
+    },
+    {
+     "string": "11",
+     "render": "11"
+    },
+    {
+     "string": "14",
+     "render": "14"
+    },
+    {
+     "string": "15",
+     "render": "15"
+    },
+    {
+     "string": "              gone",
+     "render": "              gone"
+    },
+    {
+     "string": "17",
+     "render": "17"
+    },
+    {
+     "string": "18",
+     "render": "18"
+    },
+    {
+     "string": "19",
+     "render": "19"
+    },
+    {
+     "string": "20",
+     "render": "20"
+    },
+    {
+     "string": "line ten",
+     "render": "line ten"
+    },
+    {
+     "string": "22",
+     "render": "22"
+    },
+    {
+     "string": "23",
+     "render": "23"
+    },
+    {
+     "string": "24",
+     "render": "24"
+    },
+    {
+     "string": "25",
+     "render": "25"
+    },
+    {
+     "string": "26",
+     "render": "26"
+    },
+    {
+     "string": "27",
+     "render": "27"
+    },
+    {
+     "string": "28",
+     "render": "28"
+    },
+    {
+     "string": "29",
+     "render": "29"
+    },
+    {
+     "string": "30",
+     "render": "30"
+    },
+    {
+     "string": "100",
+     "render": "100"
+    },
+    {
+     "string": "101",
+     "render": "101"
+    },
+    {
+     "string": "102",
+     "render": "102"
+    },
+    {
+     "string": "103",
+     "render": "103"
+    },
+    {
+     "string": "104",
+     "render": "104"
+    },
+    {
+     "string": "105",
+     "render": "105"
+    },
+    {
+     "string": "106",
+     "render": "106"
+    },
+    {
+     "string": "107",
+     "render": "107"
+    },
+    {
+     "string": "108",
+     "render": "108"
+    },
+    {
+     "string": "109",
+     "render": "109"
+    },
+    {
+     "string": "110",
+     "render": "110"
+    },
+    {
+     "string": "111",
+     "render": "111"
+    },
+    {
+     "string": "112",
+     "render": "112"
+    },
+    {
+     "string": "113",
+     "render": "113"
+    },
+    {
+     "string": "top erased",
+     "render": "top erased"
+    },
+    {
+     "string": "saved restored",
+     "render": "saved restored"
+    },
+    {
+     "string": "insXY delete",
+     "render": "insXY delete"
+    },
+    {
+     "string": "scroll",
+     "render": "scroll"
+    }
+   ],
+   "cursor_x": 0,
+   "cursor_y": 3,
+   "cursor_hidden": false
+  }
+ ],
+ "replies": ""
+}

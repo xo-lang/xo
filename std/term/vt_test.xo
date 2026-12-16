@@ -1,0 +1,761 @@
+// std/term/vt's tests (decision 0827, task #2323): charmbracelet/x/vt
+// v0.1.0's Go tests ported below, and the six synthetic PTY captures of
+// Crosswalk's internal/screen/testdata checked byte for byte against what
+// vt v0.1.0 renders (String, Render, every scrollback line, the cursor
+// and the replies).
+
+use std/base64
+use std/embed
+use std/json
+use std/term
+
+const CAPTURES: embed.Dir = embed("testdata/term_vt")
+
+struct VtEvent {
+  k: Str
+  c: Int = 0
+  r: Int = 0
+  b: Str = ""
+} derive Json
+
+struct VtLine {
+  text as "string": Str
+  render: Str
+} derive Json
+
+struct VtSnap {
+  cols: Int
+  rows: Int
+  text as "string": Str
+  render: Str
+  scrollback: List[VtLine]
+  cursor_x: Int
+  cursor_y: Int
+  cursor_hidden: Bool
+} derive Json
+
+struct VtRef {
+  library: Str
+  snapshots: List[VtSnap]
+  replies: Str
+} derive Json
+
+fn vt_snap(e: Emulator) -> VtSnap {
+  var lines: List[VtLine] = []
+  var i = 0
+  while i < e.scrollback_len() {
+    lines.push(VtLine{text: e.scrollback_text(i), render: e.scrollback_render(i)})
+    i += 1
+  }
+  let cur = e.cursor()
+  VtSnap{cols: e.cols(), rows: e.rows(), text: e.text(), render: e.render(), scrollback: lines, cursor_x: cur.col, cursor_y: cur.row, cursor_hidden: cur.hidden}
+}
+
+fn first_diff(a: Str, b: Str) -> Str {
+  let ab = a.bytes()
+  let bb = b.bytes()
+  var i = 0
+  var lim = if ab.len() < bb.len() { ab.len() } else { bb.len() }
+  while i < lim && ab[i] == bb[i] {
+    i += 1
+  }
+  let alen = ab.len()
+  let blen = bb.len()
+  let ae = if i + 20 < alen { i + 20 } else { alen }
+  let be = if i + 20 < blen { i + 20 } else { blen }
+  "at byte ${i} (got ${alen}, want ${blen}): got ${a[i..ae].quote()} want ${b[i..be].quote()}"
+}
+
+test "the synthetic PTY captures match vt v0.1.0 byte for byte" {
+  for name in ["colour-and-width", "cursor-erase-scroll", "dashboard", "flood", "less", "vim"] {
+    let in_raw = CAPTURES.read("testdata/term_vt/${name}.json") ?? fault("missing ${name}.json")
+    let ref_raw = CAPTURES.read("testdata/term_vt/${name}.vt.json") ?? fault("missing ${name}.vt.json")
+    let events = json.decode[List[VtEvent]](in_raw).or_fault("events ${name}")
+    let ref = json.decode[VtRef](ref_raw).or_fault("oracle ${name}")
+    var em = new(1, 1)
+    var started = false
+    var snaps: List[VtSnap] = []
+    for ev in events {
+      if ev.k == "size" {
+        if !started {
+          em = new(ev.r, ev.c)
+          em.set_scrollback(2000)
+          started = true
+        } else {
+          snaps.push(vt_snap(em))
+          em.resize(ev.r, ev.c)
+        }
+      } else if ev.k == "data" {
+        let data = base64.decode(ev.b).or_fault("base64 ${name}")
+        em.write(data)
+      }
+    }
+    snaps.push(vt_snap(em))
+    let replies = em.replies().to_base64()
+    if replies != ref.replies {
+      fault("${name}: replies differ: got ${replies.quote()} want ${ref.replies.quote()}")
+    }
+    if snaps.len() != ref.snapshots.len() {
+      fault("${name}: ${snaps.len()} snapshots, want ${ref.snapshots.len()}")
+    }
+    var si = 0
+    while si < snaps.len() {
+      let g = snaps[si]
+      let w = ref.snapshots[si]
+      if g.cols != w.cols || g.rows != w.rows {
+        fault("${name} snapshot ${si}: size ${g.cols}x${g.rows}, want ${w.cols}x${w.rows}")
+      }
+      if g.text != w.text {
+        fault("${name} snapshot ${si} text: ${first_diff(g.text, w.text)}")
+      }
+      if g.render != w.render {
+        fault("${name} snapshot ${si} render: ${first_diff(g.render, w.render)}")
+      }
+      if g.cursor_x != w.cursor_x || g.cursor_y != w.cursor_y {
+        fault("${name} snapshot ${si}: cursor (${g.cursor_x},${g.cursor_y}), want (${w.cursor_x},${w.cursor_y})")
+      }
+      if g.cursor_hidden != w.cursor_hidden {
+        fault("${name} snapshot ${si}: cursor hidden ${g.cursor_hidden}, want ${w.cursor_hidden}")
+      }
+      if g.scrollback.len() != w.scrollback.len() {
+        fault("${name} snapshot ${si}: ${g.scrollback.len()} scrollback lines, want ${w.scrollback.len()}")
+      }
+      var li = 0
+      while li < g.scrollback.len() {
+        let gl = g.scrollback[li]
+        let wl = w.scrollback[li]
+        if gl.text != wl.text {
+          fault("${name} snapshot ${si} scrollback[${li}] text: ${first_diff(gl.text, wl.text)}")
+        }
+        if gl.render != wl.render {
+          fault("${name} snapshot ${si} scrollback[${li}] render: ${first_diff(gl.render, wl.render)}")
+        }
+        li += 1
+      }
+      si += 1
+    }
+  }
+}
+struct VtCase {
+  name: Str
+  w: Int
+  h: Int
+  input: List[Str]
+  want: List[Str]
+  pos_x: Int
+  pos_y: Int
+}
+
+const VT_CASES: List[VtCase] = [
+  VtCase{name: "CBT Left Beyond First Column", w: 10, h: 1, input: ["\u{1b}[?W", "\u{1b}[10Z", "A"], want: ["A         "], pos_x: 1, pos_y: 0},
+  VtCase{name: "CBT Left Starting After Tab Stop", w: 11, h: 1, input: ["\u{1b}[?W", "\u{1b}[1;10H", "X", "\u{1b}[Z", "A"], want: ["        AX "], pos_x: 9, pos_y: 0},
+  VtCase{name: "CBT Left Starting on Tabstop", w: 10, h: 1, input: ["\u{1b}[?W", "\u{1b}[1;9H", "X", "\u{1b}[1;9H", "\u{1b}[Z", "A"], want: ["A       X "], pos_x: 1, pos_y: 0},
+  VtCase{name: "CBT Left Margin with Origin Mode", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?W", "\u{1b}[?6h", "\u{1b}[?69h", "\u{1b}[3;6s", "\u{1b}[1;2H", "X", "\u{1b}[Z", "A"], want: ["  AX      "], pos_x: 3, pos_y: 0},
+  VtCase{name: "CHT Right Beyond Last Column", w: 10, h: 1, input: ["\u{1b}[?W", "\u{1b}[100I", "A"], want: ["         A"], pos_x: 9, pos_y: 0},
+  VtCase{name: "CHT Right From Before Tabstop", w: 10, h: 1, input: ["\u{1b}[?W", "\u{1b}[1;2H", "A", "\u{1b}[I", "X"], want: [" A      X "], pos_x: 9, pos_y: 0},
+  VtCase{name: "CHT Right Margin", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?W", "\u{1b}[?69h", "\u{1b}[3;6s", "\u{1b}[1;1H", "X", "\u{1b}[I", "A"], want: ["X    A    "], pos_x: 6, pos_y: 0},
+  VtCase{name: "CR Pending Wrap is Unset", w: 10, h: 2, input: ["\u{1b}[10G", "A", "\r", "X"], want: ["X        A", "          "], pos_x: 1, pos_y: 0},
+  VtCase{name: "CR Left Margin", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?69h", "\u{1b}[2;5s", "\u{1b}[4G", "A", "\r", "X"], want: [" X A      "], pos_x: 2, pos_y: 0},
+  VtCase{name: "CR Left of Left Margin", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?69h", "\u{1b}[2;5s", "\u{1b}[4G", "A", "\u{1b}[1G", "\r", "X"], want: ["X  A      "], pos_x: 1, pos_y: 0},
+  VtCase{name: "CR Left Margin with Origin Mode", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?6h", "\u{1b}[?69h", "\u{1b}[2;5s", "\u{1b}[4G", "A", "\u{1b}[1G", "\r", "X"], want: [" X A      "], pos_x: 2, pos_y: 0},
+  VtCase{name: "CUB Pending Wrap is Unset", w: 10, h: 2, input: ["\u{1b}[10G", "A", "\u{1b}[D", "XYZ"], want: ["        XY", "Z         "], pos_x: 1, pos_y: 1},
+  VtCase{name: "CUB Leftmost Boundary with Reverse Wrap Disabled", w: 10, h: 2, input: ["\u{1b}[?45l", "A\n", "\u{1b}[10D", "B"], want: ["A         ", "B         "], pos_x: 1, pos_y: 1},
+  VtCase{name: "CUB Reverse Wrap", w: 10, h: 2, input: ["\u{1b}[?7h", "\u{1b}[?45h", "\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[10G", "AB", "\u{1b}[D", "X"], want: ["         A", "X         "], pos_x: 1, pos_y: 1},
+  VtCase{name: "CUD Cursor Down", w: 10, h: 3, input: ["A", "\u{1b}[2B", "X"], want: ["A         ", "          ", " X        "], pos_x: 2, pos_y: 2},
+  VtCase{name: "CUD Cursor Down Above Bottom Margin", w: 10, h: 4, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\n\n\n\n", "\u{1b}[1;3r", "A", "\u{1b}[5B", "X"], want: ["A         ", "          ", " X        ", "          "], pos_x: 2, pos_y: 2},
+  VtCase{name: "CUD Cursor Down Below Bottom Margin", w: 10, h: 5, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\n\n\n\n\n", "\u{1b}[1;3r", "A", "\u{1b}[4;1H", "\u{1b}[5B", "X"], want: ["A         ", "          ", "          ", "          ", "X         "], pos_x: 1, pos_y: 4},
+  VtCase{name: "CUP Normal Usage", w: 10, h: 2, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[2;3H", "A"], want: ["          ", "  A       "], pos_x: 3, pos_y: 1},
+  VtCase{name: "CUP Off the Screen", w: 10, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[500;500H", "A"], want: ["          ", "          ", "         A"], pos_x: 9, pos_y: 2},
+  VtCase{name: "CUP Relative to Origin", w: 10, h: 2, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[2;3r", "\u{1b}[?6h", "\u{1b}[1;1H", "X"], want: ["          ", "X         "], pos_x: 1, pos_y: 1},
+  VtCase{name: "CUP Relative to Origin with Margins", w: 10, h: 2, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?69h", "\u{1b}[3;5s", "\u{1b}[2;3r", "\u{1b}[?6h", "\u{1b}[1;1H", "X"], want: ["          ", "  X       "], pos_x: 3, pos_y: 1},
+  VtCase{name: "CUP Limits with Scroll Region and Origin Mode", w: 10, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?69h", "\u{1b}[3;5s", "\u{1b}[2;3r", "\u{1b}[?6h", "\u{1b}[500;500H", "X"], want: ["          ", "          ", "    X     "], pos_x: 5, pos_y: 2},
+  VtCase{name: "CUP Pending Wrap is Unset", w: 10, h: 1, input: ["\u{1b}[10G", "A", "\u{1b}[1;1H", "X"], want: ["X        A"], pos_x: 1, pos_y: 0},
+  VtCase{name: "CUF Pending Wrap is Unset", w: 10, h: 2, input: ["\u{1b}[10G", "A", "\u{1b}[C", "XYZ"], want: ["         X", "YZ        "], pos_x: 2, pos_y: 1},
+  VtCase{name: "CUF Rightmost Boundary", w: 10, h: 1, input: ["A", "\u{1b}[500C", "B"], want: ["A        B"], pos_x: 9, pos_y: 0},
+  VtCase{name: "CUF Left of Right Margin", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?69h", "\u{1b}[3;5s", "\u{1b}[1G", "\u{1b}[500C", "X"], want: ["    X     "], pos_x: 5, pos_y: 0},
+  VtCase{name: "CUF Right of Right Margin", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?69h", "\u{1b}[3;5s", "\u{1b}[6G", "\u{1b}[500C", "X"], want: ["         X"], pos_x: 9, pos_y: 0},
+  VtCase{name: "CUU Normal Usage", w: 10, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[3;1H", "A", "\u{1b}[2A", "X"], want: [" X        ", "          ", "A         "], pos_x: 2, pos_y: 0},
+  VtCase{name: "CUU Below Top Margin", w: 10, h: 4, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[2;4r", "\u{1b}[3;1H", "A", "\u{1b}[5A", "X"], want: ["          ", " X        ", "A         ", "          "], pos_x: 2, pos_y: 1},
+  VtCase{name: "CUU Above Top Margin", w: 10, h: 5, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[3;5r", "\u{1b}[3;1H", "A", "\u{1b}[2;1H", "\u{1b}[5A", "X"], want: ["X         ", "          ", "A         ", "          ", "          "], pos_x: 1, pos_y: 0},
+  VtCase{name: "DL Simple Delete Line", w: 8, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI", "\u{1b}[2;2H", "\u{1b}[M"], want: ["ABC     ", "GHI     ", "        "], pos_x: 0, pos_y: 1},
+  VtCase{name: "DL Cursor Outside Scroll Region", w: 8, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI", "\u{1b}[3;4r", "\u{1b}[2;2H", "\u{1b}[M"], want: ["ABC     ", "DEF     ", "GHI     "], pos_x: 1, pos_y: 1},
+  VtCase{name: "DL With Top/Bottom Scroll Regions", w: 8, h: 4, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI\r\n", "123", "\u{1b}[1;3r", "\u{1b}[2;2H", "\u{1b}[M"], want: ["ABC     ", "GHI     ", "        ", "123     "], pos_x: 0, pos_y: 1},
+  VtCase{name: "DL With Left/Right Scroll Regions", w: 8, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC123\r\n", "DEF456\r\n", "GHI789", "\u{1b}[?69h", "\u{1b}[2;4s", "\u{1b}[2;2H", "\u{1b}[M"], want: ["ABC123  ", "DHI756  ", "G   89  "], pos_x: 1, pos_y: 1},
+  VtCase{name: "IL Simple Insert Line", w: 8, h: 4, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI", "\u{1b}[2;2H", "\u{1b}[L"], want: ["ABC     ", "        ", "DEF     ", "GHI     "], pos_x: 0, pos_y: 1},
+  VtCase{name: "IL Cursor Outside Scroll Region", w: 8, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI", "\u{1b}[3;4r", "\u{1b}[2;2H", "\u{1b}[L"], want: ["ABC     ", "DEF     ", "GHI     "], pos_x: 1, pos_y: 1},
+  VtCase{name: "IL With Top/Bottom Scroll Regions", w: 8, h: 4, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI\r\n", "123", "\u{1b}[1;3r", "\u{1b}[2;2H", "\u{1b}[L"], want: ["ABC     ", "        ", "DEF     ", "123     "], pos_x: 0, pos_y: 1},
+  VtCase{name: "IL With Left/Right Scroll Regions", w: 8, h: 4, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC123\r\n", "DEF456\r\n", "GHI789", "\u{1b}[?69h", "\u{1b}[2;4s", "\u{1b}[2;2H", "\u{1b}[L"], want: ["ABC123  ", "D   56  ", "GEF489  ", " HI7    "], pos_x: 1, pos_y: 1},
+  VtCase{name: "DCH Simple Delete Character", w: 8, h: 1, input: ["ABC123", "\u{1b}[3G", "\u{1b}[2P"], want: ["AB23    "], pos_x: 2, pos_y: 0},
+  VtCase{name: "DCH with SGR State", w: 8, h: 1, input: ["ABC123", "\u{1b}[3G", "\u{1b}[41m", "\u{1b}[2P"], want: ["AB23    "], pos_x: 2, pos_y: 0},
+  VtCase{name: "DCH Outside Left/Right Scroll Region", w: 8, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC123", "\u{1b}[?69h", "\u{1b}[3;5s", "\u{1b}[2G", "\u{1b}[P"], want: ["ABC123  "], pos_x: 1, pos_y: 0},
+  VtCase{name: "DCH Inside Left/Right Scroll Region", w: 8, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC123", "\u{1b}[?69h", "\u{1b}[3;5s", "\u{1b}[4G", "\u{1b}[P"], want: ["ABC2 3  "], pos_x: 3, pos_y: 0},
+  VtCase{name: "DCH Split Wide Character", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "A橋123", "\u{1b}[3G", "\u{1b}[P"], want: ["A 123     "], pos_x: 2, pos_y: 0},
+  VtCase{name: "DECSTBM Full Screen Scroll Up", w: 8, h: 4, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI", "\u{1b}[r", "\u{1b}[T"], want: ["        ", "ABC     ", "DEF     ", "GHI     "], pos_x: 0, pos_y: 0},
+  VtCase{name: "DECSTBM Top Only Scroll Up", w: 8, h: 4, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI", "\u{1b}[2r", "\u{1b}[T"], want: ["ABC     ", "        ", "DEF     ", "GHI     "], pos_x: 0, pos_y: 0},
+  VtCase{name: "DECSTBM Top and Bottom Scroll Up", w: 8, h: 4, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI", "\u{1b}[1;2r", "\u{1b}[T"], want: ["        ", "ABC     ", "GHI     ", "        "], pos_x: 0, pos_y: 0},
+  VtCase{name: "DECSTBM Top Equal Bottom Scroll Up", w: 8, h: 4, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI", "\u{1b}[2;2r", "\u{1b}[T"], want: ["        ", "ABC     ", "DEF     ", "GHI     "], pos_x: 3, pos_y: 2},
+  VtCase{name: "DECSLRM Full Screen", w: 8, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI", "\u{1b}[?69h", "\u{1b}[s", "\u{1b}[X"], want: [" BC     ", "DEF     ", "GHI     "], pos_x: 0, pos_y: 0},
+  VtCase{name: "DECSLRM Left Only", w: 8, h: 4, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI", "\u{1b}[?69h", "\u{1b}[2s", "\u{1b}[2G", "\u{1b}[L"], want: ["A       ", "DBC     ", "GEF     ", " HI     "], pos_x: 1, pos_y: 0},
+  VtCase{name: "DECSLRM Left And Right", w: 8, h: 4, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI", "\u{1b}[?69h", "\u{1b}[1;2s", "\u{1b}[2G", "\u{1b}[L"], want: ["  C     ", "ABF     ", "DEI     ", "GH      "], pos_x: 0, pos_y: 0},
+  VtCase{name: "DECSLRM Left Equal to Right", w: 8, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI", "\u{1b}[?69h", "\u{1b}[2;2s", "\u{1b}[X"], want: ["ABC     ", "DEF     ", "GHI     "], pos_x: 3, pos_y: 2},
+  VtCase{name: "ECH Simple Operation", w: 8, h: 1, input: ["ABC", "\u{1b}[1G", "\u{1b}[2X"], want: ["  C     "], pos_x: 0, pos_y: 0},
+  VtCase{name: "ECH Erasing Beyond Edge of Screen", w: 8, h: 1, input: ["\u{1b}[8G", "\u{1b}[2D", "ABC", "\u{1b}[D", "\u{1b}[10X"], want: ["     A  "], pos_x: 6, pos_y: 0},
+  VtCase{name: "ECH Reset Pending Wrap State", w: 8, h: 1, input: ["\u{1b}[8G", "A", "\u{1b}[X", "X"], want: ["       X"], pos_x: 7, pos_y: 0},
+  VtCase{name: "ECH with SGR State", w: 8, h: 1, input: ["ABC", "\u{1b}[1G", "\u{1b}[41m", "\u{1b}[2X"], want: ["  C     "], pos_x: 0, pos_y: 0},
+  VtCase{name: "ECH Multi-cell Character", w: 8, h: 1, input: ["橋BC", "\u{1b}[1G", "\u{1b}[X", "X"], want: ["X BC    "], pos_x: 1, pos_y: 0},
+  VtCase{name: "ECH Left/Right Scroll Region Ignored", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?69h", "\u{1b}[1;3s", "\u{1b}[4G", "ABC", "\u{1b}[1G", "\u{1b}[4X"], want: ["    BC    "], pos_x: 0, pos_y: 0},
+  VtCase{name: "EL Simple Erase Right", w: 8, h: 1, input: ["ABCDE", "\u{1b}[3G", "\u{1b}[0K"], want: ["AB      "], pos_x: 2, pos_y: 0},
+  VtCase{name: "EL Erase Right Resets Pending Wrap", w: 8, h: 1, input: ["\u{1b}[8G", "A", "\u{1b}[0K", "X"], want: ["       X"], pos_x: 7, pos_y: 0},
+  VtCase{name: "EL Erase Right with SGR State", w: 8, h: 1, input: ["ABC", "\u{1b}[2G", "\u{1b}[41m", "\u{1b}[0K"], want: ["A       "], pos_x: 1, pos_y: 0},
+  VtCase{name: "EL Erase Right Multi-cell Character", w: 8, h: 1, input: ["AB橋DE", "\u{1b}[4G", "\u{1b}[0K"], want: ["AB      "], pos_x: 3, pos_y: 0},
+  VtCase{name: "EL Erase Right with Left/Right Margins", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABCDE", "\u{1b}[?69h", "\u{1b}[1;3s", "\u{1b}[2G", "\u{1b}[0K"], want: ["A         "], pos_x: 1, pos_y: 0},
+  VtCase{name: "EL Simple Erase Left", w: 8, h: 1, input: ["ABCDE", "\u{1b}[3G", "\u{1b}[1K"], want: ["   DE   "], pos_x: 2, pos_y: 0},
+  VtCase{name: "EL Erase Left with SGR State", w: 8, h: 1, input: ["ABC", "\u{1b}[2G", "\u{1b}[41m", "\u{1b}[1K"], want: ["  C     "], pos_x: 1, pos_y: 0},
+  VtCase{name: "EL Erase Left Multi-cell Character", w: 8, h: 1, input: ["AB橋DE", "\u{1b}[3G", "\u{1b}[1K"], want: ["    DE  "], pos_x: 2, pos_y: 0},
+  VtCase{name: "EL Simple Erase Complete Line", w: 8, h: 1, input: ["ABCDE", "\u{1b}[3G", "\u{1b}[2K"], want: ["        "], pos_x: 2, pos_y: 0},
+  VtCase{name: "EL Erase Complete with SGR State", w: 8, h: 1, input: ["ABC", "\u{1b}[2G", "\u{1b}[41m", "\u{1b}[2K"], want: ["        "], pos_x: 1, pos_y: 0},
+  VtCase{name: "IND No Scroll Region Top of Screen", w: 10, h: 2, input: ["\u{1b}[1;1H", "\u{1b}[2J", "A", "\u{1b}D", "X"], want: ["A         ", " X        "], pos_x: 2, pos_y: 1},
+  VtCase{name: "IND Bottom of Primary Screen", w: 10, h: 2, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[2;1H", "A", "\u{1b}D", "X"], want: ["A         ", " X        "], pos_x: 2, pos_y: 1},
+  VtCase{name: "IND Inside Scroll Region", w: 10, h: 2, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[1;3r", "A", "\u{1b}D", "X"], want: ["A         ", " X        "], pos_x: 2, pos_y: 1},
+  VtCase{name: "IND Bottom of Scroll Region", w: 10, h: 4, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[1;3r", "\u{1b}[4;1H", "B", "\u{1b}[3;1H", "A", "\u{1b}D", "X"], want: ["          ", "A         ", " X        ", "B         "], pos_x: 2, pos_y: 2},
+  VtCase{name: "IND Bottom of Primary Screen with Scroll Region", w: 10, h: 5, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[1;3r", "\u{1b}[3;1H", "A", "\u{1b}[5;1H", "\u{1b}D", "X"], want: ["          ", "          ", "A         ", "          ", "X         "], pos_x: 1, pos_y: 4},
+  VtCase{name: "IND Outside of Left/Right Scroll Region", w: 10, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?69h", "\u{1b}[1;3r", "\u{1b}[3;5s", "\u{1b}[3;3H", "A", "\u{1b}[3;1H", "\u{1b}D", "X"], want: ["          ", "          ", "X A       "], pos_x: 1, pos_y: 2},
+  VtCase{name: "IND Inside of Left/Right Scroll Region", w: 10, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "AAAAAA\r\n", "AAAAAA\r\n", "AAAAAA", "\u{1b}[?69h", "\u{1b}[1;3s", "\u{1b}[1;3r", "\u{1b}[3;1H", "\u{1b}D"], want: ["AAAAAA    ", "AAAAAA    ", "   AAA    "], pos_x: 0, pos_y: 2},
+  VtCase{name: "ED Simple Erase Below", w: 8, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI", "\u{1b}[2;2H", "\u{1b}[0J"], want: ["ABC     ", "D       ", "        "], pos_x: 1, pos_y: 1},
+  VtCase{name: "ED Erase Below with SGR State", w: 8, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[0J", "ABC\r\n", "DEF\r\n", "GHI", "\u{1b}[2;2H", "\u{1b}[41m", "\u{1b}[0J"], want: ["ABC     ", "D       ", "        "], pos_x: 1, pos_y: 1},
+  VtCase{name: "ED Erase Below with Multi-Cell Character", w: 8, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "AB橋C\r\n", "DE橋F\r\n", "GH橋I", "\u{1b}[2;3H", "\u{1b}[0J"], want: ["AB橋C   ", "DE      ", "        "], pos_x: 2, pos_y: 1},
+  VtCase{name: "ED Simple Erase Above", w: 8, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI", "\u{1b}[2;2H", "\u{1b}[1J"], want: ["        ", "        ", "GHI     "], pos_x: 1, pos_y: 1},
+  VtCase{name: "ED Simple Erase Complete", w: 8, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI", "\u{1b}[2;2H", "\u{1b}[2J"], want: ["        ", "        ", "        "], pos_x: 1, pos_y: 1},
+  VtCase{name: "RI No Scroll Region Top of Screen", w: 10, h: 4, input: ["\u{1b}[1;1H", "\u{1b}[2J", "A\r\n", "B\r\n", "C\r\n", "\u{1b}[1;1H", "\u{1b}M", "X"], want: ["X         ", "A         ", "B         ", "C         "], pos_x: 1, pos_y: 0},
+  VtCase{name: "RI No Scroll Region Not Top of Screen", w: 10, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "A\r\n", "B\r\n", "C", "\u{1b}[2;1H", "\u{1b}M", "X"], want: ["X         ", "B         ", "C         "], pos_x: 1, pos_y: 0},
+  VtCase{name: "RI Top/Bottom Scroll Region", w: 10, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "A\r\n", "B\r\n", "C", "\u{1b}[2;3r", "\u{1b}[2;1H", "\u{1b}M", "X"], want: ["A         ", "X         ", "B         "], pos_x: 1, pos_y: 1},
+  VtCase{name: "RI Outside of Top/Bottom Scroll Region", w: 10, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "A\r\n", "B\r\n", "C", "\u{1b}[2;3r", "\u{1b}[1;1H", "\u{1b}M"], want: ["A         ", "B         ", "C         "], pos_x: 0, pos_y: 0},
+  VtCase{name: "RI Left/Right Scroll Region", w: 10, h: 4, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI", "\u{1b}[?69h", "\u{1b}[2;3s", "\u{1b}[1;2H", "\u{1b}M"], want: ["A         ", "DBC       ", "GEF       ", " HI       "], pos_x: 1, pos_y: 0},
+  VtCase{name: "RI Outside Left/Right Scroll Region", w: 10, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI", "\u{1b}[?69h", "\u{1b}[2;3s", "\u{1b}[2;1H", "\u{1b}M"], want: ["ABC       ", "DEF       ", "GHI       "], pos_x: 0, pos_y: 0},
+  VtCase{name: "SD Outside of Top/Bottom Scroll Region", w: 10, h: 4, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI", "\u{1b}[3;4r", "\u{1b}[2;2H", "\u{1b}[T"], want: ["ABC       ", "DEF       ", "          ", "GHI       "], pos_x: 1, pos_y: 1},
+  VtCase{name: "SU Simple Usage", w: 10, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI", "\u{1b}[2;2H", "\u{1b}[S"], want: ["DEF       ", "GHI       ", "          "], pos_x: 1, pos_y: 1},
+  VtCase{name: "SU Top/Bottom Scroll Region", w: 10, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI", "\u{1b}[2;3r", "\u{1b}[1;1H", "\u{1b}[S"], want: ["ABC       ", "GHI       ", "          "], pos_x: 0, pos_y: 0},
+  VtCase{name: "SU Left/Right Scroll Regions", w: 10, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC123\r\n", "DEF456\r\n", "GHI789", "\u{1b}[?69h", "\u{1b}[2;4s", "\u{1b}[2;2H", "\u{1b}[S"], want: ["AEF423    ", "DHI756    ", "G   89    "], pos_x: 1, pos_y: 1},
+  VtCase{name: "SU Preserves Pending Wrap", w: 10, h: 4, input: ["\u{1b}[1;10H", "\u{1b}[2J", "A", "\u{1b}[2;10H", "B", "\u{1b}[3;10H", "C", "\u{1b}[S", "X"], want: ["         B", "         C", "          ", "X         "], pos_x: 1, pos_y: 3},
+  VtCase{name: "SU Scroll Full Top/Bottom Scroll Region", w: 10, h: 5, input: ["\u{1b}[1;1H", "\u{1b}[2J", "top", "\u{1b}[5;1H", "ABCDEF", "\u{1b}[2;5r", "\u{1b}[4S"], want: ["top       ", "          ", "          ", "          ", "          "], pos_x: 0, pos_y: 0},
+  VtCase{name: "TBC Clear Single Tab Stop", w: 23, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?W", "\t", "\u{1b}[g", "\u{1b}[1G", "\t"], want: ["                       "], pos_x: 16, pos_y: 0},
+  VtCase{name: "TBC Clear All Tab Stops", w: 23, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?W", "\u{1b}[3g", "\u{1b}[1G", "\t"], want: ["                       "], pos_x: 22, pos_y: 0},
+]
+
+fn vt_term_text(e: Emulator) -> List[Str] {
+  var lines: List[Str] = []
+  var y = 0
+  while y < e.rows() {
+    var b = StrBuilder.new()
+    var x = 0
+    while x < e.cols() {
+      match e.cell(y, x) {
+        Some(cell) => {
+          b.write(cell.text)
+          x += cell.width - 1
+        }
+        None => ()
+      }
+      x += 1
+    }
+    lines.push(b.freeze())
+    y += 1
+  }
+  lines
+}
+
+test "vt emulator: the Go emulator_test.go cases" {
+  for tc in VT_CASES {
+    var term = new(tc.h, tc.w)
+    for inp in tc.input {
+      term.write_str(inp)
+    }
+    let got = vt_term_text(term)
+    if got.len() != tc.want.len() {
+      fault("${tc.name}: ${got.len()} lines, want ${tc.want.len()}")
+    }
+    var i = 0
+    while i < got.len() && i < tc.want.len() {
+      if got[i] != tc.want[i] {
+        fault("${tc.name}: line ${i} got ${got[i].quote()} want ${tc.want[i].quote()}")
+      }
+      i += 1
+    }
+    let cur = term.cursor()
+    if cur.col != tc.pos_x || cur.row != tc.pos_y {
+      fault("${tc.name}: cursor (${cur.col},${cur.row}), want (${tc.pos_x},${tc.pos_y})")
+    }
+  }
+}
+
+// The Go tests of scrollback_test.go, utf8_test.go, osc_test.go and the
+// cursor parts of draw_test.go.
+
+fn vt_cell_text(e: Emulator, x: Int, y: Int) -> Str {
+  match e.cell(y, x) {
+    Some(c) => c.text
+    None => fault("no cell at ${x},${y}")
+  }
+}
+
+test "scrollback: basic push, len and max lines" {
+  var sb = new_scrollback(100)
+  expect(sb.len()) == 0
+  expect(sb.max_lines()) == 100
+  var small = new_scrollback(5)
+  var i = 0
+  while i < 10 {
+    small.push(Line{})
+    i += 1
+  }
+  expect(small.len()) == 5
+}
+
+test "scrollback in the emulator, content, max lines and clear" {
+  var e = new(5, 10)
+  var i = 0
+  while i < 10 {
+    e.write_str("\r\n")
+    i += 1
+  }
+  expect(e.scrollback_len()) > 0
+  var e2 = new(5, 20)
+  i = 0
+  while i < 10 {
+    e2.write_str("line\r\n")
+    i += 1
+  }
+  expect(e2.scrollback_len()) >= 5
+  expect(e2.scrollback_text(0)) == "line"
+  e2.clear_scrollback()
+  expect(e2.scrollback_len()) == 0
+}
+
+test "alt screen does not change the main screen's scrollback" {
+  var e = new(5, 20)
+  var i = 0
+  while i < 10 {
+    e.write_str("line\r\n")
+    i += 1
+  }
+  let before = e.scrollback_len()
+  expect(before) > 0
+  e.write_str("\u{1b}[?1049h")
+  expect(e.scrollback_len()) == before
+  i = 0
+  while i < 10 {
+    e.write_str("alt\r\n")
+    i += 1
+  }
+  expect(e.scrollback_len()) == before
+  expect(e.alt_screen()) == true
+  e.write_str("\u{1b}[?1049l")
+  expect(e.alt_screen()) == false
+}
+
+test "ED 2 saves non-empty lines to scrollback and ED 3 clears it" {
+  var e = new(5, 20)
+  e.write_str("line 1\r\nline 2\r\nline 3\r\n")
+  let initial = e.scrollback_len()
+  e.write_str("\u{1b}[2J")
+  expect(e.scrollback_len()) > initial
+  var e2 = new(5, 20)
+  var i = 0
+  while i < 10 {
+    e2.write_str("line\r\n")
+    i += 1
+  }
+  expect(e2.scrollback_len()) > 0
+  e2.write_str("\u{1b}[3J")
+  expect(e2.scrollback_len()) == 0
+}
+
+test "utf8: a combining mark joins the preceding ASCII character" {
+  let cases = [
+    ("bce\u{301}", ["b", "c", "e\u{301}"]),
+    ("bce\u{301}\u{1b}[K", ["b", "c", "e\u{301}"]),
+    ("bce\u{301}x", ["b", "c", "e\u{301}", "x"]),
+    ("a\u{301}b\u{301}c", ["a\u{301}", "b\u{301}", "c"]),
+    ("世\u{301}x", ["世\u{301}", "", "x"]),
+    ("\u{1F44B}\u{1F3FF}x", ["\u{1F44B}\u{1F3FF}", "", "x"]),
+  ]
+  for (input, want) in cases {
+    var term = new(1, 10)
+    term.write_str(input)
+    var x = 0
+    while x < want.len() {
+      let got = vt_cell_text(term, x, 0)
+      if got != want[x] {
+        fault("input ${input.quote()} cell ${x}: got ${got.quote()} want ${want[x].quote()}")
+      }
+      x += 1
+    }
+  }
+}
+
+test "utf8: the last character is flushed when the write ends" {
+  var term = new(1, 10)
+  term.write_str("hi")
+  expect(vt_cell_text(term, 0, 0)) == "h"
+  expect(vt_cell_text(term, 1, 0)) == "i"
+}
+
+test "utf8: a single shift does not leak past a cluster" {
+  let inputs: List[Bytes] = [b"\x1b*0\x8e" + "áb".bytes(), b"\x1b*0\x8eab"]
+  let wants: List[List[Str]] = [["á", "b"], ["▒", "b"]]
+  var ci = 0
+  while ci < inputs.len() {
+    let want = wants[ci]
+    let input = inputs[ci]
+    var term = new(1, 10)
+    term.write(input)
+    var x = 0
+    while x < want.len() {
+      let got = vt_cell_text(term, x, 0)
+      if got != want[x] {
+        fault("input ${input.quote()} cell ${x}: got ${got.quote()} want ${want[x].quote()}")
+      }
+      x += 1
+    }
+    ci += 1
+  }
+}
+
+test "utf8: a long combining cluster run stays linear" {
+  let marks = "\u{301}".repeat(32 * 1024)
+  let input = "a" + marks
+  var term = new(24, 80)
+  term.write_str(input)
+  expect(vt_cell_text(term, 0, 0)) == input
+}
+
+test "OSC 8: the hyperlink stores url and params in their fields" {
+  var t1 = new(24, 80)
+  t1.write_str("\u{1b}]8;;https://example.com/\u{1b}\\X\u{1b}]8;;\u{1b}\\")
+  let c1 = t1.cell_at(0, 0) ?? fault("cell")
+  expect(c1.link.url) == "https://example.com/"
+  expect(c1.link.params) == ""
+  var t2 = new(24, 80)
+  t2.write_str("\u{1b}]8;id=42:tag=demo;https://example.com/path?x=1\u{1b}\\X\u{1b}]8;;\u{1b}\\")
+  let c2 = t2.cell_at(0, 0) ?? fault("cell")
+  expect(c2.link.url) == "https://example.com/path?x=1"
+  expect(c2.link.params) == "id=42:tag=demo"
+}
+
+test "cursor visibility and style follow DECTCEM and DECSCUSR" {
+  var e = new(5, 20)
+  expect(e.cursor().hidden) == false
+  e.write_str("\u{1b}[?25l")
+  expect(e.cursor().hidden) == true
+  e.write_str("\u{1b}[?25h")
+  expect(e.cursor().hidden) == false
+  let c0 = e.cursor()
+  expect(c0.shape) == CursorShape.Block
+  expect(c0.blink) == true
+  e.write_str("\u{1b}[6 q")
+  let c1 = e.cursor()
+  expect(c1.shape) == CursorShape.Bar
+  expect(c1.blink) == false
+}
+
+test "text and render repeat the screen without changes" {
+  var e = new(5, 20)
+  e.write_str("hello")
+  let first = e.text()
+  let second = e.text()
+  expect(first.contains("hello")) == true
+  expect(second) == first
+  expect(e.render().contains("hello")) == true
+}
+
+test "device attributes, status, mode and color reports" {
+  var e = new(10, 40)
+  e.write_str("\u{1b}[c")
+  expect(e.replies().to_str_lossy()) == "\u{1b}[?62;1;6;22c"
+  e.write_str("\u{1b}[>c")
+  expect(e.replies().to_str_lossy()) == "\u{1b}[>1;10;0c"
+  e.write_str("ab\u{1b}[6n")
+  expect(e.replies().to_str_lossy()) == "\u{1b}[1;3R"
+  e.write_str("\u{1b}[?6n")
+  expect(e.replies().to_str_lossy()) == "\u{1b}[?1;3R"
+  e.write_str("\u{1b}[5n")
+  expect(e.replies().to_str_lossy()) == "\u{1b}[?0n"
+  // DECRQM reports the mode's setting (?25 set, ?7 set, ?2004 reset)
+  e.write_str("\u{1b}[?25$p")
+  expect(e.replies().to_str_lossy()) == "\u{1b}[?25;1\$y"
+  e.write_str("\u{1b}[?2004$p")
+  expect(e.replies().to_str_lossy()) == "\u{1b}[?2004;2\$y"
+  e.write_str("\u{1b}[?2004h\u{1b}[?2004$p")
+  expect(e.replies().to_str_lossy()) == "\u{1b}[?2004;1\$y"
+  // OSC 10 query: the default foreground is white
+  e.write_str("\u{1b}]10;?\u{7}")
+  expect(e.replies().to_str_lossy()) == "\u{1b}]10;rgb:ffff/ffff/ffff\u{7}"
+  // a set color is reported back
+  e.write_str("\u{1b}]11;#112233\u{7}\u{1b}]11;?\u{7}")
+  expect(e.replies().to_str_lossy()) == "\u{1b}]11;rgb:1111/2222/3333\u{7}"
+}
+
+test "in-band resize reports the new size when mode 2048 is set" {
+  var e = new(10, 40)
+  e.write_str("\u{1b}[?2048h")
+  e.replies()
+  e.resize(24, 80)
+  expect(e.replies().to_str_lossy()) == "\u{1b}[48;24;80;0;0t"
+}
+
+test "SGR: truecolor, indexed colors, underline styles and attribute resets" {
+  var e = new(3, 40)
+  e.write_str("\u{1b}[38;2;1;2;3;48;5;200;4:3;1mX")
+  let c1 = e.cell(0, 0) ?? fault("cell")
+  expect(c1.style.fg) == term.Color.Rgb(r: 1, g: 2, b: 3)
+  expect(c1.style.bg) == term.Color.Indexed(n: 200)
+  expect(c1.style.underline) == Underline.Curly
+  expect(c1.style.bold) == true
+  e.write_str("\u{1b}[22;24;39;49;23mY")
+  let c2 = e.cell(0, 1) ?? fault("cell")
+  expect(c2.style.fg) == term.Color.Default
+  expect(c2.style.bg) == term.Color.Default
+  expect(c2.style.underline) == Underline.None
+  expect(c2.style.bold) == false
+  e.write_str("\u{1b}[38:2:10:20:30;58:5:7mZ")
+  let c3 = e.cell(0, 2) ?? fault("cell")
+  expect(c3.style.fg) == term.Color.Rgb(r: 10, g: 20, b: 30)
+  expect(c3.style.underline_color) == term.Color.Indexed(n: 7)
+}
+
+test "paste, send_text and focus write to the program's input" {
+  var e = new(5, 20)
+  e.send_text("hi")
+  expect(e.replies().to_str_lossy()) == "hi"
+  e.send(term.Key.Paste("a\nb"))
+  expect(e.replies().to_str_lossy()) == "a\nb"
+  e.write_str("\u{1b}[?2004h\u{1b}[?1004h")
+  e.send(term.Key.Paste("x"))
+  e.send(term.Key.Focus(true))
+  e.send(term.Key.Focus(false))
+  expect(e.replies().to_str_lossy()) == "\u{1b}[200~x\u{1b}[201~\u{1b}[I\u{1b}[O"
+}
+
+test "resize clamps the cursor and keeps the cells that fit" {
+  var e = new(3, 10)
+  e.write_str("abc\r\ndef\r\nghi")
+  e.resize(2, 5)
+  expect(e.cols()) == 5
+  expect(e.rows()) == 2
+  expect(e.text()) == "abc\ndef"
+  let c0 = e.cursor()
+  expect(c0.col) == 3
+  expect(c0.row) == 1
+  e.resize(4, 8)
+  expect(e.text()) == "abc\ndef\n\n"
+  expect(e.cols()) == 8
+  expect(e.rows()) == 4
+}
+
+test "the alternate screen keeps the main screen and its cursor" {
+  var e = new(3, 10)
+  e.write_str("main\u{1b}[2;4H")
+  let m0 = e.cursor()
+  expect(m0.col) == 3
+  expect(m0.row) == 1
+  e.write_str("\u{1b}[?1049h")
+  expect(e.alt_screen()) == true
+  expect(e.text().trim()) == ""
+  e.write_str("alt")
+  expect(e.text().contains("alt")) == true
+  e.write_str("\u{1b}[?1049l")
+  expect(e.alt_screen()) == false
+  expect(e.text().contains("main")) == true
+}
+
+test "events: bell, title, icon name, working directory and modes" {
+  var e = new(4, 20)
+  expect(e.events().len()) == 0
+  e.write_str("\u{7}")
+  e.write_str("\u{1b}]0;my title\u{7}")
+  e.write_str("\u{1b}]1;icon\u{7}")
+  e.write_str("\u{1b}]2;only title\u{7}")
+  e.write_str("\u{1b}]7;file:///tmp/work\u{7}")
+  e.write_str("\u{1b}[?25l")
+  e.write_str("\u{1b}[?2004h")
+  e.write_str("\u{1b}[20h")
+  let evs = e.events()
+  expect(evs) == [
+    Event.Bell,
+    Event.Title(text: "my title"),
+    Event.IconName(text: "my title"),
+    Event.IconName(text: "icon"),
+    Event.Title(text: "only title"),
+    Event.WorkingDirectory(url: "file:///tmp/work"),
+    Event.CursorVisible(on: false),
+    Event.Mode(n: 25, private: true, on: false),
+    Event.Mode(n: 2004, private: true, on: true),
+    Event.Mode(n: 20, private: false, on: true),
+  ]
+  expect(e.title()) == "only title"
+  expect(e.events().len()) == 0
+}
+
+test "events: alternate screen, cursor shape and colors" {
+  var e = new(4, 20)
+  e.write_str("\u{1b}[?1049h")
+  e.write_str("\u{1b}[6 q")
+  e.write_str("\u{1b}]10;#112233\u{7}")
+  e.write_str("\u{1b}]11;#445566\u{7}")
+  e.write_str("\u{1b}]12;#778899\u{7}")
+  e.write_str("\u{1b}]110\u{7}")
+  e.write_str("\u{1b}[?1049l")
+  let evs = e.events()
+  expect(evs) == [
+    Event.AltScreen(on: true),
+    Event.CursorVisible(on: true),
+    Event.Mode(n: 1049, private: true, on: true),
+    Event.CursorShape(shape: CursorShape.Bar, blink: false),
+    Event.ForegroundColor(c: Some(term.Color.Rgb(r: 17, g: 34, b: 51))),
+    Event.BackgroundColor(c: Some(term.Color.Rgb(r: 68, g: 85, b: 102))),
+    Event.CursorColor(c: Some(term.Color.Rgb(r: 119, g: 136, b: 153))),
+    Event.ForegroundColor(c: Some(term.Color.Rgb(r: 255, g: 255, b: 255))),
+    Event.AltScreen(on: false),
+    Event.CursorVisible(on: true),
+    Event.Mode(n: 1049, private: true, on: false),
+  ]
+}
+
+test "events: RIS resets modes and reports them" {
+  var e = new(4, 20)
+  e.write_str("\u{1b}[?25l")
+  e.replies()
+  let _ = e.events()
+  e.write_str("\u{1b}c")
+  let evs = e.events()
+  expect(evs.len()) == 18
+  expect(evs.contains(Event.Mode(n: 25, private: true, on: true))) == true
+  expect(evs.contains(Event.Mode(n: 20, private: false, on: false))) == true
+}
+
+test "OSC 10/11/12 queries and resets use the defaults and set colors" {
+  var e = new(4, 20)
+  e.set_default_colors(term.Color.Rgb(r: 1, g: 2, b: 3), term.Color.Rgb(r: 4, g: 5, b: 6), term.Color.Rgb(r: 7, g: 8, b: 9))
+  e.write_str("\u{1b}]10;?\u{7}\u{1b}]11;?\u{7}\u{1b}]12;?\u{7}")
+  expect(e.replies().to_str_lossy()) == "\u{1b}]10;rgb:0101/0202/0303\u{7}\u{1b}]11;rgb:0404/0505/0606\u{7}\u{1b}]12;rgb:0707/0808/0909\u{7}"
+  e.write_str("\u{1b}]10;#aabbcc\u{7}\u{1b}]10;?\u{7}\u{1b}]110\u{7}\u{1b}]10;?\u{7}")
+  expect(e.replies().to_str_lossy()) == "\u{1b}]10;rgb:aaaa/bbbb/cccc\u{7}\u{1b}]10;rgb:0101/0202/0303\u{7}"
+}
+
+test "OSC 4 queries and sets the palette" {
+  var e = new(4, 20)
+  e.set_palette(200, term.Color.Rgb(r: 16, g: 32, b: 48))
+  e.write_str("\u{1b}]4;200;?\u{7}")
+  expect(e.replies().to_str_lossy()) == "\u{1b}]4;200;rgb:1010/2020/3030\u{7}"
+  e.write_str("\u{1b}]4;200;#405060\u{7}\u{1b}]4;200;?\u{7}")
+  expect(e.replies().to_str_lossy()) == "\u{1b}]4;200;rgb:4040/5050/6060\u{7}"
+}
+
+test "send: printable text, application cursor keys and keypad" {
+  var e = new(4, 20)
+  e.send(term.Key.Rune(r: 'a', mods: term.Mods{}))
+  e.send(term.Key.Up(term.Mods{}))
+  expect(e.replies().to_str_lossy()) == "a\u{1b}[A"
+  e.write_str("\u{1b}[?1h\u{1b}[?66h")
+  e.send(term.Key.Up(term.Mods{}))
+  e.send(term.Key.Down(term.Mods{shift: true}))
+  expect(e.replies().to_str_lossy()) == "\u{1b}OA\u{1b}[1;2B"
+  let _ = e.events()
+}
+
+test "send: control keys, alt, escape and backspace" {
+  var e = new(4, 20)
+  e.send(term.Key.Rune(r: 'c', mods: term.Mods{ctrl: true}))
+  e.send(term.Key.Rune(r: 'A', mods: term.Mods{alt: true}))
+  e.send(term.Key.Escape)
+  e.send(term.Key.Backspace(term.Mods{}))
+  e.send(term.Key.Backspace(term.Mods{ctrl: true}))
+  e.send(term.Key.Tab(term.Mods{shift: true}))
+  expect(e.replies()) == b"\x03\x1bA\x1b\x7f\x08\x1b[Z"
+}
+
+test "send: paste, focus and mouse modes" {
+  var e = new(4, 20)
+  e.send(term.Key.Paste("x"))
+  e.send(term.Key.Focus(true))
+  let m = term.MouseEvent{button: term.MouseButton.Left, action: term.MouseAction.Press, row: 2, col: 3, mods: term.Mods{}}
+  e.send(term.Key.Mouse(m))
+  expect(e.replies().to_str_lossy()) == "x"
+  e.write_str("\u{1b}[?2004h\u{1b}[?1004h\u{1b}[?1000h\u{1b}[?1006h")
+  e.send(term.Key.Paste("y"))
+  e.send(term.Key.Focus(true))
+  e.send(term.Key.Focus(false))
+  e.send(term.Key.Mouse(m))
+  let r = term.MouseEvent{button: term.MouseButton.Left, action: term.MouseAction.Release, row: 2, col: 3, mods: term.Mods{ctrl: true}}
+  e.send(term.Key.Mouse(r))
+  expect(e.replies().to_str_lossy()) == "\u{1b}[200~y\u{1b}[201~\u{1b}[I\u{1b}[O\u{1b}[<0;4;3M\u{1b}[<16;4;3m"
+  // X10 encoding when 1006 is off
+  e.write_str("\u{1b}[?1006l")
+  e.send(term.Key.Mouse(m))
+  e.write_str("\u{1b}[?1000l")
+  e.send(term.Key.Mouse(m))
+  expect(e.replies()) == b"\x1b[M\x20\x24\x23"
+}
+
+test "draw paints the screen into a term.Screen at top and left, clipped" {
+  var e = new(3, 6)
+  e.write_str("\u{1b}[31mab\u{1b}[0m\r\ncd")
+  let blank = term.new_screen(4, 8)
+  let out = e.draw(blank, 1, 2)
+  let c1 = out.cell(1, 2)
+  expect(c1.text) == "a"
+  expect(c1.style.fg) == term.Color.Ansi(n: 1)
+  expect(out.cell(1, 3).text) == "b"
+  expect(out.cell(2, 2).text) == "c"
+  expect(out.cell(0, 0).text) == " "
+  // clipped at the right edge
+  let narrow = term.new_screen(4, 4)
+  let out2 = e.draw(narrow, 0, 2)
+  expect(out2.cell(0, 2).text) == "a"
+  expect(out2.cell(0, 3).text) == "b"
+  expect(out2.cell(1, 2).text) == "c"
+  expect(out2.cell(1, 3).text) == "d"
+}
+
+test "CellStyle.term_style keeps its colors and attributes, dropping blink and conceal" {
+  let cs = CellStyle{
+    fg: term.Color.Rgb(r: 1, g: 2, b: 3),
+    bg: term.Color.Indexed(n: 9),
+    underline_color: term.Color.Default,
+    underline: Underline.Curly,
+    bold: true,
+    dim: true,
+    italic: true,
+    blink: true,
+    rapid_blink: true,
+    reverse: true,
+    conceal: true,
+    strike: true,
+  }
+  let st = cs.term_style()
+  expect(st.fg) == term.Color.Rgb(r: 1, g: 2, b: 3)
+  expect(st.bg) == term.Color.Indexed(n: 9)
+  expect(st.bold) == true
+  expect(st.dim) == true
+  expect(st.italic) == true
+  expect(st.underline) == true
+  expect(st.reverse) == true
+  expect(st.strike) == true
+}
+
+test "scrollback text, render and cell accessors" {
+  var e = new(2, 8)
+  e.write_str("\u{1b}[31mhello\u{1b}[0m\r\nworld\r\nthird\r\n")
+  expect(e.scrollback_len()) == 2
+  expect(e.scrollback_text(0)) == "hello"
+  expect(e.scrollback_text(1)) == "world"
+  expect(e.scrollback_text(2)) == ""
+  expect(e.scrollback_render(0).contains("[31mhello")) == true
+  expect(e.scrollback_render(2)) == ""
+  let c = e.scrollback_cell(0, 0) ?? fault("cell")
+  expect(c.text) == "h"
+  expect(c.style.fg) == term.Color.Ansi(n: 1)
+  expect(e.scrollback_cell(8, 0)) == None
+  expect(e.scrollback_cell(2, 0)) == None
+  expect(e.scrollback_cell(0, 8)) == None
+}

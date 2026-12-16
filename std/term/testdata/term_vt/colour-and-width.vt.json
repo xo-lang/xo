@@ -1,0 +1,26 @@
+{
+ "library": "github.com/charmbracelet/x/vt v0.1.0",
+ "snapshots": [
+  {
+   "cols": 100,
+   "rows": 30,
+   "string": "bold dim italic under reverse strike\n fg0  bg0  fg1  bg1  fg2  bg2  fg3  bg3  fg4  bg4  fg5  bg5  fg6  bg6  fg7  bg7\n256-colour truecolour\n日本語のテキスト 中文 한국어 wide text\né combining, 👋 emoji, 👩‍💻 zwj\n日本語のテキストを端まで書く日本語のテキストを端まで書く日本語のテキストを端まで書く日本語のテキス\n端まで書く日本語のテキストを端まで書く日本語のテキストを端まで書く日本語のテキストを端まで書く日本\nテキストを端まで書く日本語のテキストを端まで書く\n00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000日\ntab     stops   line\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+   "render": "\u001b[1mbold\u001b[m \u001b[2mdim\u001b[m \u001b[3mitalic\u001b[m \u001b[4munder\u001b[m \u001b[7mreverse\u001b[m \u001b[9mstrike\u001b[m\n\u001b[30m fg0 \u001b[40m bg0 \u001b[31;49m fg1 \u001b[41m bg1 \u001b[32;49m fg2 \u001b[42m bg2 \u001b[33;49m fg3 \u001b[43m bg3 \u001b[34;49m fg4 \u001b[44m bg4 \u001b[35;49m fg5 \u001b[45m bg5 \u001b[36;49m fg6 \u001b[46m bg6 \u001b[37;49m fg7 \u001b[47m bg7 \u001b[m\n\u001b[38;5;208m256-colour\u001b[m \u001b[38;2;10;200;90mtruecolour\u001b[m\n日本語のテキスト 中文 한국어 wide text\né combining, 👋 emoji, 👩‍💻 zwj\n日本語のテキストを端まで書く日本語のテキストを端まで書く日本語のテキストを端まで書く日本語のテキス\n端まで書く日本語のテキストを端まで書く日本語のテキストを端まで書く日本語のテキストを端まで書く日本\nテキストを端まで書く日本語のテキストを端まで書く\n00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000日\ntab     stops   line\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+   "scrollback": [],
+   "cursor_x": 0,
+   "cursor_y": 10,
+   "cursor_hidden": false
+  },
+  {
+   "cols": 60,
+   "rows": 20,
+   "string": "bold dim italic under reverse strike\n fg0  bg0  fg1  bg1  fg2  bg2  fg3  bg3  fg4  bg4  fg5  bg5\n256-colour truecolour\n日本語のテキスト 中文 한국어 wide text\né combining, 👋 emoji, 👩‍💻 zwj\n日本語のテキストを端まで書く日本語のテキストを端まで書く日本\n端まで書く日本語のテキストを端まで書く日本語のテキストを端ま\nテキストを端まで書く日本語のテキストを端まで書く\n000000000000000000000000000000000000000000000000000000000000\ntab     stops   line\n\n\n\n\n\n\n\n\n\n",
+   "render": "\u001b[1mbold\u001b[m \u001b[2mdim\u001b[m \u001b[3mitalic\u001b[m \u001b[4munder\u001b[m \u001b[7mreverse\u001b[m \u001b[9mstrike\u001b[m\n\u001b[30m fg0 \u001b[40m bg0 \u001b[31;49m fg1 \u001b[41m bg1 \u001b[32;49m fg2 \u001b[42m bg2 \u001b[33;49m fg3 \u001b[43m bg3 \u001b[34;49m fg4 \u001b[44m bg4 \u001b[35;49m fg5 \u001b[45m bg5 \u001b[m\n\u001b[38;5;208m256-colour\u001b[m \u001b[38;2;10;200;90mtruecolour\u001b[m\n日本語のテキスト 中文 한국어 wide text\né combining, 👋 emoji, 👩‍💻 zwj\n日本語のテキストを端まで書く日本語のテキストを端まで書く日本\n端まで書く日本語のテキストを端まで書く日本語のテキストを端ま\nテキストを端まで書く日本語のテキストを端まで書く\n000000000000000000000000000000000000000000000000000000000000\ntab     stops   line\n\n\n\n\n\n\n\n\n\n",
+   "scrollback": [],
+   "cursor_x": 0,
+   "cursor_y": 10,
+   "cursor_hidden": false
+  }
+ ],
+ "replies": ""
+}

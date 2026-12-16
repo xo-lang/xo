@@ -149,7 +149,7 @@ Two oracles, both from the first checkpoint on:
   the five in draw_test.go, osc_test.go's hyperlink test and
   scrollback_test.go's.
 - **The captures**: the six `.vt.json` files copied to
-  std/testdata/term_vt/ (with their `.json` inputs and the README's
+  std/term/testdata/term_vt/ (with their `.json` inputs and the README's
   provenance paragraph; never `session*`), replayed as crosswalk's
   recorder ran vt: `new` at the first size, `set_scrollback(2000)`,
   `write` for each data event, `resize` for each size event; every
