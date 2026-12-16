@@ -213,3 +213,28 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
   backend, about 10 minutes, in the 12-hourly full tier.
 - Report a divergence to the lead before std changes; never fix it in
   the probe.
+
+## std/term/vt against vt v0.1.0 (TestTermVtDifferential)
+
+Last verified: 2026-12-16
+
+- `go test ./internal/stdtest -run TestTermVtDifferential` (outside
+  -short): seeded random byte streams, written in chunks split at random
+  bytes, go to charmbracelet/x/vt v0.1.0
+  (bench/perf/termvt/govendor/vtdump, the vendored module) and to
+  std/term/vt (internal/stdtest/testdata/vtdiff); cursor, alt screen,
+  text, render, scrollback and every cell (content, width, link) must
+  match. About 2 s for 1518 cases on the Mac.
+- `XO_VTDIFF_SEED`, `XO_VTDIFF_N` pick other streams, `XO_VTDIFF_BACKENDS`
+  ("arm64 llvm") the backends, `XO_VTDIFF_CASES=FILE` keeps the cases to
+  replay one by hand (`go run -mod=vendor ./vtdump FILE` from the govendor
+  module). A case vt panics on prints `panic`; std/term/vt must still
+  return a screen (decision 0828).
+- vtDiffKnown in internal/stdtest/termvtdiff_test.go lists the accepted
+  differences: decision 0828's permanent ones, and temporary ones naming
+  the task that removes them. A temporary entry that matches no differing
+  case fails the test: its fix landed, delete the entry.
+- TestTermVtCaptureOracle: `go run -mod=vendor ./vtref -check
+  ../../../../std/term/testdata/term_vt` from the govendor module, each
+  capture's .vt.json is what vt makes of it (vtref without -check
+  regenerates them).

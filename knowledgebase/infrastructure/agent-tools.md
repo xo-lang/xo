@@ -85,6 +85,7 @@ Environments come from the scripts, not from memory: `pushq.sh WT
 - `scripts/stdcoverage` (std functions no test reaches) and pushq's pre-pass.
 - `xo dev edges --impls`; `scripts/stdfuzz`, the backend differential fuzzer.
 - The private-module probes; protoc as the oracle for `protodesc.build`; the head and URL parser checks.
+- std/term/vt differs from vt v0.1.0: TestTermVtDifferential (seeded streams, every cell) and TestTermVtCaptureOracle (vtref).
 
 ## Std maturity evidence: [tools/std-evidence.md](tools/std-evidence.md)
 

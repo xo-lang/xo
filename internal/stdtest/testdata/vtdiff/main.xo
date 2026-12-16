@@ -1,0 +1,52 @@
+// vtdiff: std/term/vt's side of internal/stdtest TestTermVtDifferential
+// (task #2334): the cases and output format of
+// bench/perf/termvt/govendor/vtdump, which prints charmbracelet/x/vt
+// v0.1.0's.
+use std/term/vt
+
+fn h(s: Str) -> Str { s.bytes().to_hex() }
+
+fn main(os: Os) ! {
+  let path = os.env.args()[0]
+  let src = os.fs.read_text(path)?
+  var out = StrBuilder.new()
+  var n = 0
+  for line in src.split("\n") {
+    if line.trim().is_empty() {
+      continue
+    }
+    let fs = line.fields()
+    let rows = Int.parse(fs[0]) ?? 1
+    let cols = Int.parse(fs[1]) ?? 1
+    var e = vt.new(rows, cols)
+    e.set_scrollback(50)
+    for c in fs[2..] {
+      if c.starts_with("R:") {
+        let p = c.split(":")
+        e.resize(Int.parse(p[1]) ?? 1, Int.parse(p[2]) ?? 1)
+        continue
+      }
+      e.write(Bytes.from_hex(c) ?? fault("hex"))
+    }
+    out.write("case ${n}\n")
+    let cur = e.cursor()
+    out.write("cursor ${cur.col} ${cur.row}\n")
+    out.write("alt ${e.alt_screen()}\n")
+    out.write("text ${h(e.text())}\n")
+    out.write("render ${h(e.render())}\n")
+    out.write("sb ${e.scrollback_len()}\n")
+    for i in 0..e.scrollback_len() {
+      out.write("sbline ${i} ${h(e.scrollback_text(i))} ${h(e.scrollback_render(i))}\n")
+    }
+    for y in 0..e.rows() {
+      for x in 0..e.cols() {
+        match e.cell(y, x) {
+          Some(c) => out.write("cell ${y} ${x} ${h(c.text)} ${c.width} ${h(c.link.url)} ${h(c.link.params)}\n")
+          None => out.write("cell ${y} ${x} nil\n")
+        }
+      }
+    }
+    n += 1
+  }
+  os.stdio.print(out.freeze())
+}
