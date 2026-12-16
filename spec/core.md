@@ -1430,6 +1430,13 @@ Holes let an agent write a type correct skeleton first and fill it in steps.
 ### 4.1 Imports
 
 ```
+UseDecl     = "use" ImportPath [ "as" ident ] | CUseDecl .   // CUseDecl: 4.5
+ImportPath  = PathSeg { "/" PathSeg } .
+PathSeg     = PathChar { PathChar } .
+PathChar    = letter | digit | "_" | "-" | "." .
+```
+
+```
 use std/http
 use std/json as j
 use github.com/acme/billing/invoice
@@ -1441,7 +1448,7 @@ use github.com/acme/billing/invoice
   binds `tick`). If the result is
   still not a valid identifier, or is a keyword, `as` is required (`XO0602`).
 - A path is segments of ASCII letters, digits, `_`, `-`, and `.` separated
-  by `/` (`PathSeg`, section 15). Only the last segment becomes the local
+  by `/` (`PathSeg` above). Only the last segment becomes the local
   name, so dashes elsewhere need nothing (`use github.com/xo-lang/xo/lexer`
   binds `lexer`). A leading or trailing `/`, an empty segment, or a
   segment that is exactly `.` or `..` is `XO0158`: import paths are
@@ -1813,8 +1820,18 @@ XO1103, XO1106 and XO1107 belonged to `use go` and are no longer reported
 
 ### 4.5 C headers
 
-Native builds (the default backend, 10.1) call C through
-bindings generated from a header:
+```
+CUseDecl    = "use" "c" string { "link" string } { CClause } [ "as" ident ]
+              [ "uses" ( "none" | EffectList ) ] .
+CClause     = "fails" string { string } "on" FailCond FailSource
+            | ( "in" | "nullable" ) string { string } int { int } .
+FailCond    = "zero" | "negative" | "nonzero" | "value" [ "-" ] int .
+FailSource  = "errno" | "last_error" | "result" .
+```
+
+A `CClause` may start a line of its own after the `use c` line; the
+clauses come in any order. Native builds (the default backend, 10.1) call
+C through bindings generated from a header:
 
 ```
 use c "tiny.h" link "tiny.c"
@@ -3505,17 +3522,14 @@ specified in `spec/std.md`. Modules:
 
 Every comma separated list allows a trailing comma and may span lines. The
 parser of `xo` (`compiler/parser`)
-is the reference implementation of this grammar.
+is the reference implementation of this grammar. Productions move into
+the sections that define their constructs, as Go's specification gives
+them; this summary keeps the rest. In their sections: `UseDecl`,
+`ImportPath`, `PathSeg` and `PathChar` (4.1); `CUseDecl`, `CClause`,
+`FailCond` and `FailSource` (4.5).
 
 ```
-File        = { UseDecl } { TopDecl } .
-UseDecl     = "use" ImportPath [ "as" ident ]
-            | "use" "go" string [ "as" ident ]                      // 4.4
-            | "use" "c" string { "link" string } [ "as" ident ]
-              [ "uses" ( "none" | Effect { "," Effect } ) ] .       // 4.5
-ImportPath  = PathSeg { "/" PathSeg } .               // std/http, github.com/acme/x
-PathSeg     = PathChar { PathChar } .                 // xo-lang, rate-limit, v2, example.com
-PathChar    = letter | digit | "_" | "-" | "." .      // ASCII only; no empty, `.`, or `..` segment (XO0158)
+File        = { UseDecl } { TopDecl } .                // UseDecl: 4.1
 TopDecl     = { DocComment } [ "pub" ] ( FnDecl | StructDecl | EnumDecl | IfaceDecl
             | TypeDecl | ConstDecl ) | TestDecl .
 
