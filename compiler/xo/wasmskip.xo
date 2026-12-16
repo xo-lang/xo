@@ -45,6 +45,12 @@ fn wasm_test_skip(m0: Str, name: Str) -> Str {
   if m == "native/llrt/ctx" && name == "the root registry is the services record's word at SV_ROOTS" {
     return "wasm: the native runtimes' services record, which a WASI module does not have"
   }
+  // decision 0821's alloc: host page alignment and fresh mappings are the
+  // native runtimes' (heapos); MutBytes.alloc faults in a WASI module
+  // (golden mutbytes_rmw's want_wasm.txt holds that fault; task #2372)
+  if m == "native/prelude" && name == "MutBytes.alloc: host page aligned, zero when reused" {
+    return "wasm: MutBytes.alloc is native only (no MutBytes exists in a WASI module)"
+  }
   ""
 }
 
