@@ -1163,6 +1163,23 @@ test "a Conn's rows, each, query_as, query_one_as, prepare and query_all on the 
   db.close()?
 }
 
+test "array_dims, Row.dims, Row.dims_opt and Stmt.describe on the in memory Db" {
+  let db = sql.memory("CREATE TABLE t (a INT[])")?
+  let c = db.conn()?
+  let dims = [sql.ArrayDimension{length: 2, lower_bound: 0}, sql.ArrayDimension{length: 2, lower_bound: 1}]
+  c.exec("INSERT INTO t (a) VALUES ($1)", [sql.array_dims([sql.int(1), sql.int(2), sql.int(3), sql.int(4)], dims)])?
+  let r = c.query_one("SELECT a FROM t")?
+  expect(r.dims("a")) == dims
+  expect(r.dims_opt("a")) == Some(dims)
+  expect(r.items("a")) == [sql.int(1), sql.int(2), sql.int(3), sql.int(4)]
+  let st = c.prepare("SELECT a FROM t WHERE a = $1")?
+  let d = st.describe()?
+  expect(d.fields.len()) == 0
+  expect(d.param_oids.len()) == 0
+  c.close()
+  db.close()?
+}
+
 test "a Conn's copy_from loads rows on the in memory Db, and its copy_to is the in memory database's error" {
   let db = sql.memory("CREATE TABLE t (id INT, name TEXT)")?
   let c = db.conn()?
