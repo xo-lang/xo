@@ -3814,14 +3814,16 @@ test "a client reuses its connection after reading a body to its end, as Go's Te
   expect(got) == [(1, ["foobar", "foobar", "foobar"]), (1, ["foobar", "foobar", "foobar"])]
 }
 
-// net/http's TestTransportRespectRequestWantsClose (go1.26.11, HTTP/1; its
-// rows without DisableKeepAlives, which std's Client has no form of): a
-// request with Connection: close sends it and does not reuse the
-// connection, one without sends none and reuses it. A raw server counts
-// its connections and the requests that carried the close
+// net/http's TestTransportRespectRequestWantsClose and
+// TestTransportConnectionCloseOnRequestDisableKeepAlive (go1.26.11,
+// HTTP/1): a request with Connection: close, or any request of a client
+// with_keep_alives(false) (Go's DisableKeepAlives, task #2349), sends one
+// Connection: close and does not reuse the connection; one without sends
+// none and reuses it. A raw server counts its connections and the close
+// fields the requests carried
 test "a request's Connection: close is sent and closes the connection, as Go's TestTransportRespectRequestWantsClose" uses net {
-  var got: List[(Bool, Int, Int)] = []
-  for want_close in [false, true] {
+  var got: List[(Bool, Bool, Int, Int)] = []
+  for (no_keep, want_close) in [(false, false), (false, true), (true, false), (true, true)] {
     let l = os.net.listen("127.0.0.1:0").or_fault("listen")
     let conns: Chan[Int] = Chan.new(16)
     let closes: Chan[Int] = Chan.new(16)
@@ -3846,9 +3848,7 @@ test "a request's Connection: close is sent and closes the connection, as Go's T
                 let i = pending.find("\r\n\r\n") ?? 0
                 let head = pending[..i].to_lower()
                 pending = pending[i + 4..]
-                if head.contains("\r\nconnection: close") {
-                  closes.send(1)
-                }
+                closes.send(head.split("\r\nconnection: close").len() - 1)
                 c.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").ignore_err("the client may close first")
               }
             }
@@ -3856,7 +3856,7 @@ test "a request's Connection: close is sent and closes the connection, as Go's T
           })
         }
       })
-      let client = http.client(os.net)
+      let client = http.client(os.net).with_keep_alives(!no_keep)
       let headers: Map[Str, Str] = if want_close { {"Connection": "close"} } else { {} }
       for _ in 0..2 {
         client.send(http.new_request("GET", "http://${l.addr()}/", headers)).ignore_err("counted by the server")
@@ -3871,14 +3871,14 @@ test "a request's Connection: close is sent and closes the connection, as Go's T
       var closed = 0
       while {
         match closes.try_recv() {
-          Some(_) => closed += 1
+          Some(k) => closed += k
           None => break
         }
       }
-      got.push((want_close, accepted, closed))
+      got.push((no_keep, want_close, accepted, closed))
     }
   }
-  expect(got) == [(false, 1, 0), (true, 2, 2)]
+  expect(got) == [(false, false, 1, 0), (false, true, 2, 2), (true, false, 2, 2), (true, true, 2, 2)]
 }
 
 // net/http's TestTransportReading100Continue (go1.26.11): five POSTs over

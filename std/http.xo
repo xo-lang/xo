@@ -863,6 +863,11 @@ fn (c: Client) with_max_idle_per_host(n: Int) -> Client
 /// of its own) nor decodes a gzip body (Go's Transport.DisableCompression,
 /// task #2349); true, the default, does both.
 fn (c: Client) with_compression(on: Bool) -> Client
+/// on false: each request asks to close its connection (Connection:
+/// close, unless it names a Connection of its own), so none is reused
+/// (Go's Transport.DisableKeepAlives, task #2349); true, the default,
+/// keeps idle connections.
+fn (c: Client) with_keep_alives(on: Bool) -> Client
 /// The fields every proxy CONNECT carries (Go's
 /// Transport.ProxyConnectHeader, task #2349): a User-Agent replaces
 /// Go-http-client/1.1 ("" sends none); the proxy URL's user sets

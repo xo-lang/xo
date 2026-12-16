@@ -252,6 +252,9 @@ struct Client {
   /// CONNECT; the func, when set, wins
   proxy_hdr: Map[Str, Str] = {}
   proxy_hdr_fn: List[fn(http.Url, Str) -> Map[Str, Str] ! Str] = []
+  /// with_keep_alives(false) (Go's DisableKeepAlives): each request asks
+  /// to close its connection
+  no_keepalive: Bool = false
 }
 
 /// http.Response with its streamed body's function, hidden from Xo code:
@@ -4779,6 +4782,8 @@ fn (c: Client) with_max_idle_per_host(n: Int) -> Client { c with {max_idle: n} }
 
 fn (c: Client) with_compression(on: Bool) -> Client { c with {no_gzip: !on} }
 
+fn (c: Client) with_keep_alives(on: Bool) -> Client { c with {no_keepalive: !on} }
+
 fn (c: Client) with_max_response_header_bytes(n: Int) -> Client { c with {max_resp_head: if n > 0 { n } else { 0 }} }
 
 fn (c: Client) with_dial_addr(addr: Str) -> Client { c with {dial_addr: addr} }
@@ -5388,7 +5393,7 @@ fn (c: Client) open(req0: Request) -> http.ClientStream ! http.ClientErr uses ne
     let st = StreamState{conn: None, h2: None, read: http1.BodyRead{mode: 0, done: true}, https: false, addr: "", name: "", roots: c.roots, buffered: resp.body, off: 0, gz: None, pending: b"", done: false, idle_ns: 0}
     return Ok(rt.cast[ClientStream, http.ClientStream](ClientStream{hd: http.ResponseHead{status: resp.status, headers: resp.headers}, st: Mutex[StreamState].new(st)}))
   }
-  let (names, values) = header_lists(req)
+  let (names, values) = keep_alive_fields(c, header_lists(req))
   let timeout = if req.timeout_ns > 0 { req.timeout_ns } else { c.timeout.nanos() }
   // a streamed request body is sent from a task, so the response head
   // may come before the body ends (full duplex, decision 0433)
@@ -5773,6 +5778,21 @@ fn (c: Client) post_json[T: Json](url: Str, v: T) -> http.Response ! http.Client
 
 /// A request's header as the client sends it: each field's name and
 /// value, a name with several fields once for each (decision 0288).
+/// The request's fields with `Connection: close` added for a client
+/// with_keep_alives(false) (Go's DisableKeepAlives: the transport sets it
+/// on a request that does not already ask to close), so the connection is
+/// not pooled after it; HTTP/2 leaves the field out (task #2349).
+fn keep_alive_fields(c: Client, nv: (List[Str], List[Str])) -> (List[Str], List[Str]) {
+  if !c.no_keepalive || nv.0.contains("Connection") {
+    return nv
+  }
+  var names = nv.0
+  var values = nv.1
+  names.push("Connection")
+  values.push("close")
+  (names, values)
+}
+
 fn header_lists(req: Request) -> (List[Str], List[Str]) {
   var names: List[Str] = []
   var values: List[Str] = []
@@ -6087,7 +6107,7 @@ fn (c: Client) send(req0: Request) -> http.Response ! http.ClientErr uses net.di
   if wasiworld.component() && c.cert is Some(_) {
     return Err(http.ClientErr.Connect(msg: "a wasi:http component's host does TLS: with_cert has no place to go"))
   }
-  let (names, values) = header_lists(req)
+  let (names, values) = keep_alive_fields(c, header_lists(req))
   let timeout = if req.timeout_ns > 0 { req.timeout_ns } else { c.timeout.nanos() }
   // a wasi:http component sends a whole body (decision 0447)
   let ta = trailer_args(if wasiworld.component() { src_whole(req)? } else { req })

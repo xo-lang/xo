@@ -3840,3 +3840,13 @@ A response trailer with a pseudo-header (`:colon`), an empty or upper case name,
 - Shipped in: unreleased (task #2349)
 
 `Client.with_proxy_connect_header(h)` and `with_proxy_connect_header_func(f)` set the fields of an https request's CONNECT to its proxy. Every CONNECT now also sends `User-Agent: Go-http-client/1.1` after Host, as Go's does (before, std sent none); a User-Agent in the fields replaces it, and an empty one sends none.
+
+## 2026-12-16: feature: Client.with_keep_alives
+
+- Kind: feature
+- Commit: this commit
+- Go reference: net/http go1.26.11 Transport.DisableKeepAlives
+- Test: native/http TestTransportRespectRequestWantsClose, all four rows (with TestTransportConnectionCloseOnRequestDisableKeepAlive's)
+- Shipped in: unreleased (task #2349)
+
+`Client.with_keep_alives(false)` sends `Connection: close` on each request that names no Connection of its own, once, so no connection is reused.
