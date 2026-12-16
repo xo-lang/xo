@@ -424,6 +424,32 @@ func TestRawAddrKeepsBuffer(t *testing.T) {
 	}
 }
 
+// TestSpecCoreCitesNothing keeps spec/core.md the current language only
+// (decision 0830): no decision references, dates, task numbers or phase
+// tags; why a rule is so lives in knowledgebase/decisions/, whose ADRs
+// link to the spec section.
+func TestSpecCoreCitesNothing(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(root, "spec", "core.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		what string
+		re   *regexp.Regexp
+	}{
+		{"a decision reference", regexp.MustCompile(`(?i)\b(decisions?|ADR)\s+#?\d{3,4}\b`)},
+		{"a date", regexp.MustCompile(`\b20\d\d-\d\d-\d\d\b`)},
+		{"a task number", regexp.MustCompile(`#\d{2,5}\b`)},
+		{"a phase tag", regexp.MustCompile(`\[P\d`)},
+	} {
+		for i, line := range strings.Split(string(b), "\n") {
+			if m := c.re.FindString(line); m != "" {
+				t.Errorf("spec/core.md:%d has %s (%q): the spec states the current language; the reason goes in an ADR that links to the section (decision 0830)", i+1, c.what, m)
+			}
+		}
+	}
+}
+
 // TestSpecDraftFollowsVersion keeps the spec's draft number one minor
 // ahead of the toolchain between releases (decision 0089: a minor release
 // moves spec/core.md's and spec/std.md's "Status: draft 0.N" header to the
