@@ -18741,3 +18741,35 @@ test "a handful of known cases" {
   expect(norm.is_normalized("e\u{301}", norm.Form.Nfc)) == false
   expect(norm.unicode_version()) == "15.0.0"
 }
+
+// Task #2359: Form properties, boundaries and span (x/text's
+// Form.Properties and the boundary and span methods).
+test "properties, boundaries and span" {
+  let p = norm.Form.Nfc.properties("e\u{301}".bytes())
+  expect(p.size()) == 3
+  expect(p.ccc()) == 230
+  expect(p.lead_ccc()) == 230
+  expect(p.trail_ccc()) == 230
+  expect(p.boundary_before()) == false
+  expect(p.boundary_after()) == false
+  expect(p.decomposition()) == b""
+  let q = norm.Form.Nfc.properties_string("\u{e9}")
+  expect(q.decomposition()) == "e\u{301}".bytes()
+  expect(norm.Form.Nfkc.properties_string("\u{fb01}").decomposition()) == b"fi"
+  expect(norm.Form.Nfc.quick_span("e\u{301}".bytes())) == 3
+  expect(norm.Form.Nfd.quick_span_string("\u{e9}")) == 0
+  match norm.Form.Nfc.span("e\u{301}".bytes(), true) {
+    (n, Some(norm.SpanEnd.EndOfSpan)) => expect(n) == 0
+    _ => fault("expected EndOfSpan")
+  }
+  match norm.Form.Nfd.span_string("\u{e9}", false) {
+    (_, Some(norm.SpanEnd.ShortSrc)) => {}
+    _ => fault("expected ShortSrc")
+  }
+  expect(norm.Form.Nfc.span(b"abc", true).0) == 3
+  expect(norm.Form.Nfc.first_boundary("e\u{301}".bytes())) == 0
+  expect(norm.Form.Nfc.first_boundary_in_string("abc")) == 0
+  expect(norm.Form.Nfc.next_boundary("a\u{301}b".bytes(), false)) == 1
+  expect(norm.Form.Nfc.next_boundary_in_string("a\u{301}b", false)) == 1
+  expect(norm.Form.Nfc.last_boundary("abc".bytes())) == 3
+}
