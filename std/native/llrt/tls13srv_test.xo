@@ -488,3 +488,48 @@ test "a record fed in pieces is joined once, not recopied with each piece (task 
     fault("a record fed in ${pieces.len()} pieces took ${fed} allocations (over ${pieces.len() / 4 + 8}): rin recopied on every piece")
   }
 }
+
+test "client sends between takes are joined once, not recopied with each send (task #2305)" {
+  let n = 200
+  let data = b"x".repeat(64)
+  var (c, _s) = mem_pair()
+  let a0 = allocs()
+  for _ in 0..n {
+    tls13.send(c, data)
+    let _o = tls13.take(c)
+  }
+  let a1 = allocs()
+  for _ in 0..n {
+    tls13.send(c, data)
+  }
+  let a2 = allocs()
+  let all = tls13.take(c)
+  expect(all.len()) == n * (data.len() + 5 + 17)
+  let base = a1 - a0
+  let many = a2 - a1
+  if a0 >= 0 && many - base > n / 4 {
+    fault("client ${n} sends before a take took ${many - base} allocations more than ${n} sends each taken (over ${n / 4}): out recopied on every send")
+  }
+}
+
+test "a record fed to the client in pieces is joined once, not recopied with each piece (task #2305)" {
+  var (c, s) = mem_pair()
+  send(s, b"y".repeat(4000))
+  let rec = take(s)
+  var pieces: List[Bytes] = []
+  var i = 0
+  while i < rec.len() {
+    let j = if i + 16 < rec.len() { i + 16 } else { rec.len() }
+    pieces.push(rec[i..j])
+    i = j
+  }
+  let f0 = allocs()
+  for p in pieces {
+    tls13.feed(c, p)
+  }
+  let fed = allocs() - f0
+  expect(tls13.recv(c)) == b"y".repeat(4000)
+  if f0 >= 0 && fed > pieces.len() / 4 + 8 {
+    fault("a record fed to the client in ${pieces.len()} pieces took ${fed} allocations (over ${pieces.len() / 4 + 8}): rin recopied on every piece")
+  }
+}

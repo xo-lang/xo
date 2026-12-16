@@ -102,6 +102,11 @@ fn take_out(var c: Conn) -> Bytes {
     c.cl12[0].out = b""
     return o
   }
+  if !c.cl.outs.is_empty() {
+    let t = c.cl.outs
+    c.cl.outs = ""
+    return t.bytes()
+  }
   let o = c.cl.out
   c.cl.out = b""
   o

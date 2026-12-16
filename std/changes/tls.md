@@ -1,5 +1,26 @@
 # std/tls changes
 
+## 2026-12-15: perf: a TLS 1.3 client's output and a record cut across reads are no longer recopied with each piece (task #2305)
+
+- Kind: perf
+- Commit: this push
+- Found by: task #2275's follow-up (the same cat2 pattern xo-1 fixed in
+  the TLS 1.3 server)
+- Change: the client joined the bytes it had to send and the bytes of a
+  record not yet whole with cat2, which allocates and copies both sides:
+  n sends before a take copied the pending output n times, and a record
+  fed in n pieces was copied n times (quadratic in n). The client's
+  output's first record stays as it is and the ones after it are appended
+  in place (outs); the pieces of a cut record are appended in place
+  (rmore) and joined to its head once, when it is whole. No change in
+  behavior: the same bytes go out and the same records are read. A send
+  taken before the next (the usual write) and a read of whole records
+  copy nothing, as before
+- Measured: 200 sends of 64 bytes before a take made 199 allocations
+  more than 200 sends each taken, and a 4000 byte record fed in 252
+  pieces made 252; both are now under the guards' ceilings of 50 and 71
+  (std/native/llrt/tls13srv_test.xo, both fail before the change)
+
 ## 2026-12-15: perf: a TLS 1.3 server's output and a record cut across reads are no longer recopied with each piece (task #2275)
 
 - Kind: perf

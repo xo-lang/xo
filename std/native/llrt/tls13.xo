@@ -243,9 +243,17 @@ pub struct Client {
   /// ConnectionState.VerifiedChains); none when not verified here
   pub verified: List[List[x509.Cert]] = []
   rin: Bytes
+  // the bytes fed after rin's while a record is cut across feeds,
+  // appended in place and joined to rin once the record is whole (task
+  // #2305: rin = cat2(rin, data) recopied rin with each piece)
+  rmore: Str
   hs: Bytes
   app: Bytes
   out: Bytes
+  // the bytes to send after out's first record, appended in place (put;
+  // task #2305: cat2 recopied out with each send before a take); out is
+  // empty while it is not
+  pub outs: Str
   tr: Bytes
   random: Bytes
   sid: Bytes
@@ -341,7 +349,7 @@ fn hs_out(var c: Client, level: Int, m: Bytes, vers: Int) {
   if c.conf.quic {
     c.quic_events.push(QuicEv{kind: QEV_DATA, level: level, suite: 0, data: m})
   } else {
-    c.out = cat2(c.out, tlsrec.seal(c.wk, tlsrec.CT_HANDSHAKE, m, vers))
+    put(c, tlsrec.seal(c.wk, tlsrec.CT_HANDSHAKE, m, vers))
   }
 }
 
@@ -372,7 +380,7 @@ pub fn feed_quic(var c: Client, data: Bytes) {
 
 /// A new client for conf: its ClientHello is ready in take().
 pub fn client(cf: Conf) -> Client {
-  var c = Client{conf: cf, state: WAIT_SH, err: "", closed: false, suite: 0, alpn: "", peer: [], rin: b"", hs: b"", app: b"", out: b"", tr: b"", random: b"", sid: b"", share_group: 0, priv: b"", kem: None, cookie: b"", hrr: false, ccs_sent: false, cert_req: false, req_ctx: b"", hs_secret: b"", c_hs: b"", s_hs: b"", rk: tlsrec.plain(), wk: tlsrec.plain(), handoff: b""}
+  var c = Client{conf: cf, state: WAIT_SH, err: "", closed: false, suite: 0, alpn: "", peer: [], rin: b"", rmore: "", hs: b"", app: b"", out: b"", outs: "", tr: b"", random: b"", sid: b"", share_group: 0, priv: b"", kem: None, cookie: b"", hrr: false, ccs_sent: false, cert_req: false, req_ctx: b"", hs_secret: b"", c_hs: b"", s_hs: b"", rk: tlsrec.plain(), wk: tlsrec.plain(), handoff: b""}
   var ch = cf.hello
   if ch.is_empty() {
     let fixed = !cf.random.is_empty()
@@ -439,9 +447,34 @@ fn has_str(xs: List[Str], x: Str) -> Bool {
 
 /// The bytes to send to the server, taken.
 pub fn take(var c: Client) -> Bytes {
+  if !c.outs.is_empty() {
+    let t = c.outs
+    c.outs = ""
+    return t.bytes()
+  }
   let o = c.out
   c.out = b""
   o
+}
+
+/// Adds b to the bytes to send (task #2305): the first record stays as it
+/// is (the usual write takes it before the next send), the ones after it
+/// go into outs, appended in place, so a run of sends between takes
+/// copies each record once where cat2 recopied all of out with each.
+fn put(var c: Client, b: Bytes) {
+  if c.outs.is_empty() {
+    if c.out.is_empty() {
+      c.out = b
+      return
+    }
+    let o = c.out
+    c.out = b""
+    c.outs = rt.rs_append_bytes(rt.rs_append_bytes(rt.rs_with_cap(2 * (o.len() + b.len())), o, 0, o.len(), 0), b, 0, b.len(), 0)
+    return
+  }
+  let t = c.outs
+  c.outs = ""
+  c.outs = rt.rs_append_bytes(t, b, 0, b.len(), 0)
 }
 
 /// The application data received, taken.
@@ -456,7 +489,12 @@ pub fn recv(var c: Client) -> Bytes {
 pub fn hello_state(c: Client) -> List[Bytes] { [c.random, c.sid, c.tr] }
 
 /// The bytes received after the record that held the ServerHello.
-pub fn unread(c: Client) -> Bytes { c.rin }
+pub fn unread(c: Client) -> Bytes {
+  if c.rmore.is_empty() {
+    return c.rin
+  }
+  rt.rs_append_bytes(rt.rs_append_bytes(rt.rs_with_cap(c.rin.len() + c.rmore.len()), c.rin, 0, c.rin.len(), 0), c.rmore.bytes(), 0, c.rmore.len(), 0).bytes()
+}
 
 /// At most n bytes of the application data received, taken; the rest
 /// stays.
@@ -475,21 +513,41 @@ pub fn ready(c: Client) -> Bool { c.state == DONE && !c.closed }
 /// Sends application data (after the handshake).
 pub fn send(var c: Client, data: Bytes) {
   if c.state == DONE {
-    c.out = cat2(c.out, tlsrec.seal(c.wk, tlsrec.CT_APP, data, 0x0303))
+    let r = tlsrec.seal(c.wk, tlsrec.CT_APP, data, 0x0303)
+    // the usual write (nothing waiting) in place: no call that passes
+    // the Client (see Client.outs)
+    if c.out.is_empty() && c.outs.is_empty() {
+      c.out = r
+    } else {
+      put(c, r)
+    }
   }
 }
 
 /// Sends close_notify (Go's CloseWrite: a warning alert).
 pub fn close(var c: Client) {
   if c.state != FAILED {
-    c.out = cat2(c.out, tlsrec.seal(c.wk, tlsrec.CT_ALERT, b"\x01\x00", 0x0303))
+    put(c, tlsrec.seal(c.wk, tlsrec.CT_ALERT, b"\x01\x00", 0x0303))
   }
 }
 
 /// Takes bytes the server sent: every complete record is processed.
 pub fn feed(var c: Client, data: Bytes) {
-  c.rin = cat2(c.rin, data)
-  while c.state != FAILED && c.state != HANDOFF && !c.closed && c.rin.len() >= 5 {
+  if c.rin.is_empty() {
+    // the usual read: data becomes rin, not a copy of it
+    c.rin = data
+  } else if !data.is_empty() {
+    // a record cut across feeds: the pieces after rin are appended in
+    // place, joined once it is whole (task #2305)
+    let t = c.rmore
+    c.rmore = ""
+    c.rmore = rt.rs_append_bytes(if t.is_empty() { rt.rs_with_cap(if data.len() < 256 { 256 } else { data.len() }) } else { t }, data, 0, data.len(), 0)
+    if c.rin.len() < 5 {
+      // the header's checks read rin
+      join(c)
+    }
+  }
+  while c.state != FAILED && c.state != HANDOFF && !c.closed && c.rin.len() + c.rmore.len() >= 5 {
     // Go's readRecordOrCCS before the server's hello: a first record of
     // another type, or a version from 16.0 on, is not TLS (no alert)
     if c.state == WAIT_SH && !c.hrr && ((c.rin[0] != 21 && c.rin[0] != 22) || Int(c.rin[1]) >= 16) {
@@ -506,8 +564,11 @@ pub fn feed(var c: Client, data: Bytes) {
       fail(c, ALERT_RECORD_OVERFLOW, "tls: oversized record received with length ${n}")
       return
     }
-    if c.rin.len() < 5 + n {
+    if c.rin.len() + c.rmore.len() < 5 + n {
       return
+    }
+    if !c.rmore.is_empty() {
+      join(c)
     }
     // the record is opened where it is (no header or body slices); the
     // usual read holds exactly one
@@ -515,6 +576,18 @@ pub fn feed(var c: Client, data: Bytes) {
     c.rin = if 5 + n == buf.len() { b"" } else { buf[5 + n..buf.len()] }
     record(c, buf, n)
   }
+}
+
+/// rin then rmore as one, rmore emptied: the bytes of a cut record are
+/// copied once, when it is whole.
+fn join(var c: Client) {
+  if c.rmore.is_empty() {
+    return
+  }
+  let m = c.rmore
+  c.rmore = ""
+  let r = c.rin
+  c.rin = rt.rs_append_bytes(rt.rs_append_bytes(rt.rs_with_cap(r.len() + m.len()), r, 0, r.len(), 0), m.bytes(), 0, m.len(), 0).bytes()
 }
 
 /// One record: its header at the start of buf, then its n byte body.
@@ -1305,7 +1378,7 @@ fn retry(var c: Client, msg: Bytes, h: Hello) {
 fn dummy_ccs(var c: Client) {
   if !c.ccs_sent && !c.sid.is_empty() && !c.conf.quic {
     c.ccs_sent = true
-    c.out = cat2(c.out, b"\x14\x03\x03\x00\x01\x01")
+    put(c, b"\x14\x03\x03\x00\x01\x01")
   }
 }
 
@@ -2041,7 +2114,7 @@ fn key_update(var c: Client, msg: Bytes) {
   }
   c.rk = tlsrec.update(c.rk)
   if msg[4] == 1 {
-    c.out = cat2(c.out, tlsrec.seal(c.wk, tlsrec.CT_HANDSHAKE, message(HS_KEY_UPDATE, b"\x00"), 0x0303))
+    put(c, tlsrec.seal(c.wk, tlsrec.CT_HANDSHAKE, message(HS_KEY_UPDATE, b"\x00"), 0x0303))
     c.wk = tlsrec.update(c.wk)
   }
 }
@@ -2068,7 +2141,7 @@ fn fail(var c: Client, alert: Int, msg: Str) -> Client {
     c.state = FAILED
     c.alert = alert
     if alert >= 0 && !c.conf.quic {
-      c.out = cat2(c.out, tlsrec.seal(c.wk, tlsrec.CT_ALERT, asn1.cat([u8(2), u8(alert)]), 0x0303))
+      put(c, tlsrec.seal(c.wk, tlsrec.CT_ALERT, asn1.cat([u8(2), u8(alert)]), 0x0303))
     }
   }
   c
