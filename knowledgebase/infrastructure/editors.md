@@ -123,7 +123,7 @@ runs.
 | File | Purpose |
 |---|---|
 | `lsp.xo` | JSON-RPC framing, session loop, document sync, recheck with overlay (debounced 150 ms), diagnostics, code actions, document symbols, request dispatch. A failed hover, definition, or references answers error -32803 with the load error (a bad `xo.mod`, for example), also sent once as `window/logMessage`. |
-| `lsp_features.xo` | Hover, definition, references, rename, formatting, semantic tokens. |
+| `lsp_features.xo` | Hover, definition, references, rename, formatting, semantic tokens. References and rename of a declaration named across packages check the modules under the working directory (wide_session, as `xo refs`: only bodies that spell the name), so importers of the open package are found (task #2313). |
 | `lsp_complete.xo` | Completion (trigger `.`: fields, methods, variants, statics, package members; else locals in scope, module names, imports, prelude names, keywords; ranked by the expected type) and signature help (trigger `(` and `,`), over a check of the text patched at the cursor (decision 0219). |
 | `resolve.xo` | Every identifier of a file and what it names, and the scope ranges completion reads. |
 

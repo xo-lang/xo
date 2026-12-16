@@ -432,3 +432,50 @@ func TestLSPUseCNative(t *testing.T) {
 		t.Fatalf("main.xo (xo check passes): %v", d)
 	}
 }
+
+// TestLSPRefsImporters: references and rename of a declaration reach the
+// packages that import its package, though only its own file is open.
+// The session checked the open files' packages and what they import, so
+// a rename of lib.twice from lib/lib.xo left main.xo calling a name that
+// no longer existed (task #2313: Checker.is_unit from compiler/check
+// missed compiler/ssa/build.xo).
+func TestLSPRefsImporters(t *testing.T) {
+	t.Parallel()
+	lib := "pub fn twice(x: Int) -> Int {\n  x * 2\n}\n\npub fn four() -> Int {\n  twice(2)\n}\n"
+	main := "use example.com/lspri/lib\n\nfn main(os: Os) uses stdio {\n  os.stdio.println(\"${lib.twice(21)}\")\n}\n"
+	dir := writeFiles(t, map[string]string{"xo.mod": "module example.com/lspri\n", "main.xo": main, "lib/lib.xo": lib})
+	c := startLSP(t, dir)
+	c.request("initialize", map[string]any{"processId": nil, "rootUri": fileURL(dir), "capabilities": map[string]any{}})
+	c.notify("initialized", map[string]any{})
+	libURI := fileURL(filepath.Join(dir, "lib", "lib.xo"))
+	mainURI := fileURL(filepath.Join(dir, "main.xo"))
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": libURI, "languageId": "xo", "version": 1, "text": lib}})
+	line, ch := lspAt(t, lib, "pub fn tw")
+
+	p := lspPos(libURI, line, ch)
+	p["context"] = map[string]any{"includeDeclaration": true}
+	locs, _ := c.request("textDocument/references", p).([]any)
+	var got []string
+	for _, l := range locs {
+		m := l.(map[string]any)
+		start := m["range"].(map[string]any)["start"].(map[string]any)
+		got = append(got, fmt.Sprintf("%s:%v", filepath.Base(m["uri"].(string)), start["line"]))
+	}
+	want := []string{"lib.xo:0", "lib.xo:5", "main.xo:3"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("references of twice: got %v, want %v", got, want)
+	}
+
+	rp := lspPos(libURI, line, ch)
+	rp["newName"] = "double"
+	res, _ := c.request("textDocument/rename", rp).(map[string]any)
+	changes, _ := res["changes"].(map[string]any)
+	for _, u := range []string{libURI, mainURI} {
+		if _, ok := changes[u]; !ok {
+			t.Errorf("rename of twice: no edit of %s (edits %v)", filepath.Base(u), changes)
+		}
+	}
+	if edits, _ := changes[mainURI].([]any); len(edits) != 1 {
+		t.Errorf("rename of twice: main.xo gets %d edits, want 1", len(edits))
+	}
+}

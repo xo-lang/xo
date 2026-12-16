@@ -404,6 +404,90 @@ fn (var s: Session) refs_in(tg: LspTarget, with_std: Bool) -> List[(Int, Site)] 
   out
 }
 
+/// The session that references and rename read for tg: the open files'
+/// check holds their packages and what those import, not the packages that
+/// import them, so a reference there was missing and a rename left it
+/// calling the old name (task #2313: Checker.is_unit from compiler/check
+/// missed compiler/ssa/build.xo). For a declaration of a user file named
+/// across packages (tg.obj), the modules under the working directory are
+/// checked as `xo refs` checks them: only bodies that spell the name.
+/// The target comes back resolved in the new session (an object's name,
+/// tg.obj, is its index in one check). None keeps the open files' check (a
+/// local, a std declaration, a check that failed or stopped, a directory
+/// too wide to walk).
+fn (var s: Session) wide_session(os: Os, tg: LspTarget) -> (Session, LspTarget)? uses (fs, env) {
+  if tg.obj.is_empty() || tg.def_file.is_empty() || s.res.is_empty() {
+    return None
+  }
+  let f = s.keys.get(abs_of(s.wd, tg.def_file)) ?? -1
+  if f < 0 {
+    return None
+  }
+  let m = s.res[0].c.files[f].module
+  if m < 0 || s.res[0].c.mods[m].is_std || !abs_of(s.wd, tg.def_file).starts_with("${s.wd.trim_suffix("/")}/") {
+    return None
+  }
+  if too_wide(os, s.wd).is_some() {
+    return None
+  }
+  let word = match decl_site(s.sites_of(f), tg) {
+    Some(site) => check.text(site.id.name)
+    None => return None
+  }
+  let (v, _) = check_root_view(os, s.std_dir, s.wd, s.overlay(), s.wd, s.preload, false, [word], false, s.native)
+  if !v.err.is_empty() || !v.stopped.is_empty() || v.res.is_empty() {
+    return None
+  }
+  var w = Session{version: s.version, std_dir: s.std_dir, wd: s.wd, lsp_std: s.lsp_std, native: s.native, quiet: true, preload: s.preload}
+  w.use_view(v)
+  let wf = w.keys.get(abs_of(s.wd, tg.def_file)) ?? -1
+  if wf < 0 {
+    return None
+  }
+  match decl_site(w.sites_of(wf), tg) {
+    Some(site) => {
+      let wt = w.resolve(wf, site)
+      if wt.obj.is_empty() {
+        return None
+      }
+      Some((w, wt))
+    }
+    None => None
+  }
+}
+
+/// The identifier that declares tg, among a file's sites.
+fn decl_site(sites: List[Site], tg: LspTarget) -> Site? {
+  for site in sites {
+    if site.id.span.start.offset == tg.def_start && site.id.span.end.offset == tg.def_end {
+      return Some(site)
+    }
+  }
+  None
+}
+
+/// The references of tg as (file, start, end, location), in the wide
+/// session when there is one (wide_session).
+fn (var s: Session) ref_locations(os: Os, tg: LspTarget) -> List[(Str, Int, Int, J)] uses (stdio, fs, env) {
+  if let Some((w0, wt)) = s.wide_session(os, tg) {
+    var w = w0
+    return w.ref_locations_here(os, wt)
+  }
+  s.ref_locations_here(os, tg)
+}
+
+fn (var s: Session) ref_locations_here(os: Os, tg: LspTarget) -> List[(Str, Int, Int, J)] uses fs {
+  var out: List[(Str, Int, Int, J)] = []
+  for (f, r) in s.refs(tg) {
+    let file = s.res[0].c.files[f].path
+    let sp = r.id.span
+    if let Some(loc) = s.span_location(os, file, sp.start.offset, sp.end.offset) {
+      out.push((file, sp.start.offset, sp.end.offset, loc))
+    }
+  }
+  out
+}
+
 fn (var s: Session) references(os: Os, params: J) -> J ! Str uses (stdio, fs, env) {
   let at = s.at(os, params)?
   let with_decl = match get(get(params, "context") ?? J.Null, "includeDeclaration") {
@@ -416,15 +500,11 @@ fn (var s: Session) references(os: Os, params: J) -> J ! Str uses (stdio, fs, en
       return Ok(jarr([]))
     }
     var out: List[J] = []
-    for (f, r) in s.refs(tg) {
-      let file = s.res[0].c.files[f].path
-      let sp = r.id.span
-      if !with_decl && file == tg.def_file && sp.start.offset == tg.def_start && sp.end.offset == tg.def_end {
+    for (file, a, b, loc) in s.ref_locations(os, tg) {
+      if !with_decl && file == tg.def_file && a == tg.def_start && b == tg.def_end {
         continue
       }
-      if let Some(loc) = s.span_location(os, file, sp.start.offset, sp.end.offset) {
-        out.push(loc)
-      }
+      out.push(loc)
     }
     return Ok(jarr(out))
   }
@@ -490,23 +570,17 @@ fn (var s: Session) rename(os: Os, params: J) -> J ! (Int, Str) uses (stdio, fs,
     }
     var uris: List[Str] = []
     var edits: Map[Str, List[J]] = {}
-    for (f, r) in s.refs(tg) {
-      let sp = r.id.span
-      match s.span_location(os, s.res[0].c.files[f].path, sp.start.offset, sp.end.offset) {
-        Some(loc) => {
-          let u = match get(loc, "uri") {
-            Some(J.Str(x)) => x
-            _ => ""
-          }
-          if !uris.contains(u) {
-            uris.push(u)
-          }
-          var l = edits.get(u) ?? []
-          l.push(jobj(["range", "newText"], [get(loc, "range") ?? J.Null, jstr(new_name)]))
-          edits[u] = l
-        }
-        None => {}
+    for (_, _, _, loc) in s.ref_locations(os, tg) {
+      let u = match get(loc, "uri") {
+        Some(J.Str(x)) => x
+        _ => ""
       }
+      if !uris.contains(u) {
+        uris.push(u)
+      }
+      var l = edits.get(u) ?? []
+      l.push(jobj(["range", "newText"], [get(loc, "range") ?? J.Null, jstr(new_name)]))
+      edits[u] = l
     }
     var ck: List[Str] = []
     var cv: List[J] = []

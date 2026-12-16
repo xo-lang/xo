@@ -772,6 +772,33 @@ fn std_session(os: Os, std: Str, preload: List[Str], decls_only: Bool) -> Sessio
 /// A Session over the .xo files of dir, checked as `xo lsp` checks open
 /// documents, with nothing written to standard output; at a root,
 /// testdata walks its `testdata` directories too.
+/// check_view_excluding of the modules under root d, leaving out and
+/// naming (the second result) each module below it whose `use go` or `use
+/// c` binding is missing, which stops the whole check (the xo checkout's
+/// examples/realtime-control): `xo refs` and the editor's references and
+/// rename (lsp_features.xo wide_session).
+fn check_root_view(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], d: Str, preload: List[Str], testdata: Bool, words: List[Str], decls_only: Bool, native: Bool) -> (View, List[Str]) uses (fs, env) {
+  var v = check_view_excluding(os, std_dir, wd, overlay, [d], preload, [], testdata, words, decls_only, native)
+  var skipped: List[Str] = []
+  var tries = 0
+  while v.err.is_empty() && !v.stopped.is_empty() && tries < 8 {
+    var more: List[Str] = []
+    for sd in v.stopped_dirs {
+      let a = abs_of(wd, sd)
+      if a != d.trim_suffix("/") && a.starts_with("${d.trim_suffix("/")}/") && !skipped.contains(a) {
+        more.push(a)
+      }
+    }
+    if more.is_empty() {
+      break
+    }
+    skipped = skipped + more
+    tries += 1
+    v = check_view_excluding(os, std_dir, wd, overlay, [d], preload, skipped, testdata, words, decls_only, native)
+  }
+  (v, skipped)
+}
+
 fn agent_session(os: Os, dir: Str, std: Str, preload: List[Str], testdata: Bool, words: List[Str], decls_only: Bool) -> Session ! Str uses (stdio, fs, env) {
   agent_session_named(os, dir, std, preload, testdata, words, decls_only, "")
 }
@@ -819,27 +846,7 @@ fn agent_session_named(os: Os, dir: Str, std: Str, preload: List[Str], testdata:
     }
     // a workspace or repository root: the modules under it, as `xo
     // query` and `xo check` find them (decision 0289)
-    var v = check_view_excluding(os, s.std_dir, wd, {}, [d], preload, [], testdata, words, decls_only, false)
-    // a module below the root whose `use go` or `use c` binding is
-    // missing stops the whole check: leave such modules out and check
-    // again (the xo checkout's examples/realtime-control), naming them
-    var skipped: List[Str] = []
-    var tries = 0
-    while v.err.is_empty() && !v.stopped.is_empty() && tries < 8 {
-      var more: List[Str] = []
-      for sd in v.stopped_dirs {
-        let a = abs_of(wd, sd)
-        if a != d.trim_suffix("/") && a.starts_with("${d.trim_suffix("/")}/") && !skipped.contains(a) {
-          more.push(a)
-        }
-      }
-      if more.is_empty() {
-        break
-      }
-      skipped = skipped + more
-      tries += 1
-      v = check_view_excluding(os, s.std_dir, wd, {}, [d], preload, skipped, testdata, words, decls_only, false)
-    }
+    let (v, skipped) = check_root_view(os, s.std_dir, wd, {}, d, preload, testdata, words, decls_only, false)
     s.skipped = skipped
     s.testdata_skipped = v.testdata_skipped
     s.same_path = v.same_path
