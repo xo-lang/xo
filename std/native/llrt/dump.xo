@@ -470,7 +470,7 @@ pub fn deadlock_text(none: Str) -> Str {
   if detail.is_empty() { "fault: XO-F001: ${msg}${at}\n" } else { "fault: XO-F001: ${msg}${at}\n${detail}\n" }
 }
 
-/// Fault XO-F001's report when every task is blocked (core 11.4; std/rt
+/// Fault XO-F001's report when every task is blocked (toolchain 11.4; std/rt
 /// sched.go deadlockFault, task #842): the fault's message (`deadlock: `
 /// and none, or the wait cycle it found), its location (the cycle's
 /// first task's place, else the first blocked one's) and the detail: a

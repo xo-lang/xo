@@ -291,7 +291,7 @@ if [ "$prebumped" = 0 ]; then
   echo "$version" > std/VERSION
   # the spec drafts move on to the next minor (decision 0089; internal/repotest
   # TestSpecDraftFollowsVersion): both Status lines, and an empty "Changes in"
-  # section on top of core.md's
+  # section on top of spec/changes.md's (decision 0830)
   minor=${version#*.}; minor=${minor%%.*}
   draft=${version%%.*}.$((minor + 1)); tagged=${version%.*}
   for f in spec/core.md spec/std.md; do
@@ -301,16 +301,16 @@ if [ "$prebumped" = 0 ]; then
   done
   sed -i '' "s/^Status: draft $draft (\([0-9-]*\); PLACEHOLDER)$/Status: draft $draft (\1; $tagged tagged as toolchain v$version, decision 0089)/" spec/core.md
   sed -i '' "s/^Status: draft $draft (\([0-9-]*\); PLACEHOLDER)$/Status: draft $draft (\1; the same draft number as \`spec\/core.md\`, decision 0089)/" spec/std.md
-  if ! grep -q "^## Changes in $draft\$" spec/core.md; then
-    awk -v d="$draft" '!done && /^## Changes in /{print "## Changes in " d; print ""; print "None yet."; print ""; done=1} {print}' spec/core.md > spec/core.md.new && mv spec/core.md.new spec/core.md
+  if ! grep -q "^## Changes in $draft\$" spec/changes.md; then
+    awk -v d="$draft" '!done && /^## Changes in /{print "## Changes in " d; print ""; print "None yet."; print ""; done=1} {print}' spec/changes.md > spec/changes.md.new && mv spec/changes.md.new spec/changes.md
   fi
   # the new seed's PE imports, from the tree being tagged (task #1162: the
   # 0.56.0 and 0.57.0 cuts left main red on TestPEImportsInSeed until a
   # separate push regenerated the list, refusing every push meanwhile)
   sh scripts/win-imports-seed.sh "$version" || die "scripts/win-imports-seed.sh $version failed"
   grep -qx "release v$version" scripts/win-imports-seed.txt || die "scripts/win-imports-seed.txt does not say release v$version"
-  [ "$(git diff --name-only | sort | tr '\n' ' ')" = "compiler/cli/core/cli.xo compiler/cli/servers/servers.xo scripts/win-imports-seed.txt spec/core.md spec/std.md std/VERSION " ] ||
-    die "the bump changed $(git diff --name-only | tr '\n' ' ')(want cli.xo, servers.xo, win-imports-seed.txt, the two spec drafts and std/VERSION)"
+  [ "$(git diff --name-only | sort | tr '\n' ' ')" = "compiler/cli/core/cli.xo compiler/cli/servers/servers.xo scripts/win-imports-seed.txt spec/changes.md spec/core.md spec/std.md std/VERSION " ] ||
+    die "the bump changed $(git diff --name-only | tr '\n' ' ')(want cli.xo, servers.xo, win-imports-seed.txt, spec/changes.md, the two spec drafts and std/VERSION)"
   git commit -qam "Version $version (seed $version, decision 0216; tag v$version)"
 fi
 commit=$(git rev-parse HEAD)

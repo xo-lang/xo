@@ -1,6 +1,6 @@
 # Record and replay: every decision and every outside event is logged
 
-Status: Observed (2026-10-08, record and replay, core 11.3)
+Status: Observed (2026-10-08, record and replay, toolchain 11.3)
 
 Symptom (avoided by design, then confirmed by the interleave tests): a
 replay that uses the same seed as the recording takes another

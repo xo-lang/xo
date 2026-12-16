@@ -277,7 +277,7 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
   as an xw claim (`xw claim`; `xw claims adr|code`) and print it. Last
   verified: 2026-11-20.
 - Claim before writing the code into a branch; a claimed code is never
-  reissued, even if its branch is dropped (core 10). A code used twice
+  reissued, even if its branch is dropped (toolchain 10). A code used twice
   on main fails -short (internal/repotest explainCodes,
   TestSpecListsEveryCode).
 

@@ -1,5 +1,5 @@
 // A --ring program that reads the clock and random bytes, then faults
-// (task #844, core 11.3): its ring keeps clock.now and rand.bytes,
+// (task #844, toolchain 11.3): its ring keeps clock.now and rand.bytes,
 // so the crash bundle replays.
 fn main(os: Os) {
   let xs = [10, 20, 30]

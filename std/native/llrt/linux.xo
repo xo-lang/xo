@@ -9,7 +9,7 @@
 // intrinsics replace them later (decision 0195 prerequisite 2).
 //
 // Only the Linux arms of std/native/llrt/sysio.xo call this module, so it
-// is code generated only for Linux targets (core 12.2).
+// is code generated only for Linux targets (toolchain 12.2).
 use native/llrt/freebsd
 use native/llrt/obj
 use native/llrt/raw

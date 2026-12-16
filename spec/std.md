@@ -1545,7 +1545,7 @@ host (`:0`, `0.0.0.0`, `[::]`) is reported as the loopback address
 (`127.0.0.1`, `::1`), so the result can be dialed locally:
 `"http://${l.addr()}/health"`. The fake network of tests gives
 `127.0.0.1:49152`, `127.0.0.1:49153`, ... for `:0`. Under record and
-replay (core 11.3) the recorded address is returned (decision 0055).
+replay (toolchain 11.3) the recorded address is returned (decision 0055).
 
 ### 3.2a std/udp (decision 0406)
 
@@ -2014,7 +2014,7 @@ names `"kill"` (`os.proc.only(["kill"])`), else `Denied("kill")`. Record
 and replay record it (`proc.kill`). Where the system has no signals
 (Windows), only `KILL` is sent: it ends the process with the status
 137 (128 plus SIGKILL's number, as on Unix), and another name is
-`Io("signal NAME is not supported on this system")`. Used by `xo dump` (core 11.4) to ask a
+`Io("signal NAME is not supported on this system")`. Used by `xo dump` (toolchain 11.4) to ask a
 running program for its task tree.
 
 `p.only(cmds)` (decision 0156) is a `Proc` whose `run` fails with
@@ -2166,7 +2166,7 @@ fn follow(p: Proc, out: Stdio) -> () ! ProcErr uses (proc, stdio) {
   `kill` do nothing), and `pipeline` gives the last command's output
   with the error streams and failing statuses of all. A command with no
   `on_run` is `NotFound`.
-- Record and replay (core 11.3) record `output`, `run`, and `pipeline`;
+- Record and replay (toolchain 11.3) record `output`, `run`, and `pipeline`;
   a `Child`'s reads are not recorded yet.
 - Native builds (decision 0172) differ in what cancellation does to a
   running command: the command is killed when the cancelled task waits
@@ -3723,7 +3723,7 @@ Under `xo test` the records are still kept for `testing.logs()`. Golden
 `log_handlers` (every backend, Go parity).
 
 **[later]** The current span and the
-request id (core 11.6) are not attached yet. Without `configure`, logs go
+request id (toolchain 11.6) are not attached yet. Without `configure`, logs go
 to standard error as text at `Info`.
 
 Under `xo test` (decision 0057) each test has its own log sink, starting at
@@ -4693,7 +4693,7 @@ Expressions: columns, literals, `$n`, `+ - * /`, `= != <> < <= > >=`, `AND`,
 grouping, or subqueries. Reads inside a transaction see its own
 writes; reads outside see the last commit. A write through `query` that
 fails changes nothing, like one through `exec`.
-Results of a `Db` are not recorded by record and replay (core 11.3) yet.
+Results of a `Db` are not recorded by record and replay (toolchain 11.3) yet.
 
 ### 10.7 Drivers written in Xo
 
@@ -6500,7 +6500,7 @@ digits, `.`, `_`, and `-`, so no quoting can break it.
 
 A command's `version` usually comes from a constant stamped by the build:
 `const VERSION: Str = "dev"` in the main module and `xo build --stamp
-VERSION=1.4.0` (core 10.1, decision 0165) make `tool --version` print
+VERSION=1.4.0` (toolchain 10.1, decision 0165) make `tool --version` print
 `tool 1.4.0`.
 ---
 

@@ -119,7 +119,7 @@ struct Opts {
   no_gc: Bool = false
   holes: Bool = false
   race: Bool = false
-  /// `xo build --ring` (core 11.3, task #844): the binary honors XO_RING
+  /// `xo build --ring` (toolchain 11.3, task #844): the binary honors XO_RING
   ring: Bool = false
   /// --profile: the sampling profiles run and test take (decision 0238:
   /// "cpu", "heap", or "cpu,heap"; XO_PROF for the program), "" for none.
@@ -301,7 +301,7 @@ struct Front {
 /// `xo` alone (the command list on standard error, exit 2), `xo help
 /// [command]` and -h or --help anywhere before `--` (run: before its
 /// directory) on standard output (exit 0), and the package pattern
-/// `D/...` (decision 0210, spec/core.md 10.1), which a command that takes
+/// `D/...` (decision 0210, spec/toolchain.md 10.1), which a command that takes
 /// directories reads as D (each of them already covers the directories
 /// below D) once D/... is known to match a directory with .xo files. The
 /// global --std=DIR and --wd=DIR may come before the command

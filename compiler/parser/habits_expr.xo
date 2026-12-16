@@ -582,7 +582,7 @@ fn (var p: Parser) rust_macro() -> Expr {
   }
   let args = p.macro_args()
   if w == b"println" || w == b"print" || w == b"eprintln" || w == b"eprint" {
-    p.foreign(sp, "`${txt(w)}!` is a Rust macro; Xo prints through the `Stdio` capability, `os.stdio.println(\"\${x}\")` in `main`, or a `stdio: Stdio` parameter elsewhere; `dbg(x)` prints a value while debugging (spec/std.md 3, core 11.4)")
+    p.foreign(sp, "`${txt(w)}!` is a Rust macro; Xo prints through the `Stdio` capability, `os.stdio.println(\"\${x}\")` in `main`, or a `stdio: Stdio` parameter elsewhere; `dbg(x)` prints a value while debugging (spec/std.md 3, toolchain 11.4)")
   } else {
     p.foreign(sp, "`${txt(w)}!` is a Rust macro; Xo has no macros (core 0)")
   }

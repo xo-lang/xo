@@ -11,7 +11,7 @@ skips in the third-party set and a few in std: fsnotify's `Watcher.Events chan E
 std's `time.After`, `time.Tick`, `Timer.C`. Almost all are channels Go sends on and the caller
 receives from. Xo has its own `Chan[T]` (core 7) on its own scheduler; a Go channel lives in Go's.
 
-`use go` builds only with `--backend=go` (core 11). There an Xo task runs on a goroutine, and a Go
+`use go` builds only with `--backend=go` (toolchain 11). There an Xo task runs on a goroutine, and a Go
 call is a plain Go call on it: GoEnter/GoExit (std/rt gointerop.go) count the thread as inside Go
 and, under the deterministic scheduler (`xo run --record`, decision 0073), lend its turn only when
 callbacks are live (s.cbLive, lendLocked); otherwise the call keeps the turn until it returns.

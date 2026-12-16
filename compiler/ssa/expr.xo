@@ -582,7 +582,7 @@ fn (b: Builder) target_names() -> (Str, Str) {
 }
 
 // ---------------------------------------------------------------------------
-// Folding the build's target (spec core 12.2: only the arm a `match` on
+// Folding the build's target (spec toolchain 12.2: only the arm a `match` on
 // `target` takes is generated; decision 0005). `if` and `match` on tests
 // of target.os and target.arch lower only the arm they take, so the code
 // of other platforms is never built or linked (gotchas
@@ -815,7 +815,7 @@ fn (var b: Builder) target_test(e: Expr) -> Bool? {
     return Some(b.c.check_leak)
   }
   if b.llrt_flag_call(e, "native/llrt/ringdef", "built") {
-    // `xo build --ring`'s effect rings (core 11.3, task #844)
+    // `xo build --ring`'s effect rings (toolchain 11.3, task #844)
     return Some(b.c.ring)
   }
   if b.llrt_flag_call(e, "native/llrt/det", "built") {

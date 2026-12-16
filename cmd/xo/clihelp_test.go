@@ -15,7 +15,7 @@ var updateHelp = flag.Bool("update-help", false, "rewrite testdata/clihelp from 
 // clihelpDir is testdata/clihelp, absolute: the tests change directory.
 var clihelpDir, _ = filepath.Abs(filepath.Join("testdata", "clihelp"))
 
-// helpCommands are the user commands of spec/core.md 10.1, as
+// helpCommands are the user commands of spec/toolchain.md 10.1, as
 // compiler/cli/cmdhelp lists them.
 var helpCommands = []string{"build", "run", "test", "check", "parse", "fmt", "fix", "vet", "query", "edit", "doc", "def", "refs", "type", "symbols", "explain", "init", "get", "mod", "vendor", "publish", "api-diff", "audit", "vuln", "bind", "proto", "dump", "replay", "lsp", "mcp", "serve", "version", "debug", "cover"}
 
@@ -208,7 +208,7 @@ func TestCLINoStd(t *testing.T) {
 }
 
 // TestCLIPattern checks the pattern DIR/... of the shipped xo (decision
-// 0210, spec/core.md 10.1): every command that takes directories reads
+// 0210, spec/toolchain.md 10.1): every command that takes directories reads
 // DIR/... as DIR, which already covers the directories below it, so the
 // two print the same; directories named testdata or starting with . or _
 // are skipped; a DIR/... with no .xo file at or below DIR is an error

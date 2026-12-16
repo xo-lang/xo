@@ -254,7 +254,7 @@ func repoXoFiles(t testing.TB, root string) []string {
 // language or `xo`) into files under dir.
 func specExamples(t testing.TB, root, dir string) []string {
 	var out []string
-	for _, name := range []string{"core.md", "std.md"} {
+	for _, name := range []string{"core.md", "toolchain.md", "std.md"} {
 		data, err := os.ReadFile(filepath.Join(root, "spec", name))
 		if err != nil {
 			t.Fatal(err)

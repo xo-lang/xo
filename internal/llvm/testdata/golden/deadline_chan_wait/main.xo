@@ -1,5 +1,5 @@
 // A task.with_timeout deadline ends the channel waits in its scope, so
-// they do not count as a deadlock while it is pending (spec core 11.4):
+// they do not count as a deadlock while it is pending (spec toolchain 11.4):
 // four tasks each wait 100 times on a channel nobody sends to, each wait
 // ended by a 1 ms deadline (XO-F001 on every run before, 2026-11-18)
 

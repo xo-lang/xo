@@ -1,7 +1,7 @@
 # 0165: Shell completions and version stamping
 
 Status: Accepted, implemented (2026-10-11) on every backend. Spec:
-std.md 14.5, core 10.1 and 10.6 (XO1501).
+std.md 14.5, toolchain 10.1 and 10.6 (XO1501).
 
 ## Context
 

@@ -5,7 +5,7 @@ Status: Accepted (lead, 2026-10-17); implemented the same day (xo-fa)
 ## Context
 
 `xo dump <pid>` sends SIGQUIT and prints the dump the program writes:
-its task tree with what each task waits on and where (core 11.4). Only
+its task tree with what each task waits on and where (toolchain 11.4). Only
 the Go backend's runtime wrote one; since native became the default
 (decision 0248) a native program had none, though a task tree is what an
 agent needs to understand a hang.

@@ -56,7 +56,9 @@ Last verified: 2026-12-16.
    Name the task with `XW_TASK=ID` on the first heavy.sh or gate run; the
    last push is `--done ID`, plus `--tool NAME` (or "none, WHY") for a
    bug or perf task.
-8. Update the knowledgebase in the same change, update your resume note
+8. Update the knowledgebase in the same change (a syntax or semantics
+   change: spec/core.md and a line in spec/changes.md, decision 0830),
+   update your resume note
    (branches, worktrees, running jobs, next item), and take the next
    task. `xw task block ID REASON` when blocked; `xw task done ID` for a
    task that ends without a push.

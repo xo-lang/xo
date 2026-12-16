@@ -16,7 +16,7 @@ var updateHabits = flag.Bool("update-habits", false, "rewrite testdata/habits/*/
 // compiler/check habits.xo's hint table) against the shipped xo. Each case
 // in testdata/habits holds in.xo, a program written with one habit from
 // another language; want.json, the diagnostics `xo check --json` reports
-// for it (core 10.2), with paths relative to the program's directory;
+// for it (toolchain 10.2), with paths relative to the program's directory;
 // and, when the habit has a machine fix, fixed.xo, the program after `xo
 // fix`, which must pass `xo check`; in_test.xo, when present, is written
 // beside it as main_test.xo, for a habit of test code. A case without fixed.xo is a habit

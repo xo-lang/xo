@@ -7,7 +7,7 @@ the `--ci` question to the implementer)
 ## Context
 
 Core 8 says release builds may disable only the contract clauses marked
-`requires(debug)` and `ensures(debug)`, and core 11.1 lets release builds
+`requires(debug)` and `ensures(debug)`, and toolchain 11.1 lets release builds
 drop error frame parameters (`--error-args`, decision 0092). Until
 2026-10-09 there was no release mode: the spec audit
 (`bench/results/spec-audit-2026-10-09.md`, gap 3) marked both **[later]**,

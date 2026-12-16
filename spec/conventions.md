@@ -7,7 +7,7 @@ collects the habits that the compiler, std, the gotchas and the measurements agr
 source. **Enforced** rules are checked by the compiler, `xo fmt` or `xo vet` (the code is given); **advisory**
 rules are not checked, and recurring ones may become vet checks later.
 
-Sources are paths in this repository: `core` is spec/core.md, `std` is spec/std.md, `gotcha X` is
+Sources are paths in this repository: `core` is spec/core.md, `toolchain` is spec/toolchain.md, `std` is spec/std.md, `gotcha X` is
 knowledgebase/gotchas/X.md, `perf guide` is knowledgebase/std-performance-guide.md.
 
 ## 1. Naming
@@ -291,7 +291,7 @@ timing-test-inline-inputs.
 
 9.1 **Run `xo fmt`**: two-space indentation, one statement, member or arm per line, runs of blank lines
 collapsed, a list broken right after its opening bracket laid out one element per line with a trailing comma.
-Enforced (`xo build --ci` fails on unformatted files). Source: core 10.5; toolchain.md. To keep a comment next
+Enforced (`xo build --ci` fails on unformatted files). Source: toolchain 10.5; toolchain.md. To keep a comment next
 to a list element, break after the bracket (gotcha fmt-comments-in-joined-lists-move); fmt does not align
 tables (gotcha xo-fmt-const-table-one-per-line).
 
@@ -308,7 +308,7 @@ example compiler/cli/core/format/format.xo:1-12, std/bufio.xo:1-6.
 9.5 **A module is one directory; a one-file module is `NAME.xo` with `NAME_test.xo` beside it.** Advisory.
 Source: core 1.1; decision 0262.
 
-9.6 **Run `xo vet` (and `xo vet --cost` for hot code)**; its warnings and notes are listed in core 10.6.
+9.6 **Run `xo vet` (and `xo vet --cost` for hot code)**; its warnings and notes are listed in toolchain 10.6.
 `dbg` left in code fails `--ci` (XO0901).
 
 ## Open points for the owner

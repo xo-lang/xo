@@ -1,4 +1,4 @@
-// Deadlock detection (core 11.4, fault XO-F001) in test worlds: when every
+// Deadlock detection (toolchain 11.4, fault XO-F001) in test worlds: when every
 // task is blocked and no timer is pending, the test fails with the wait
 // cycle, or with every blocked task, and where each one waits.
 

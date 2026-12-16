@@ -38,7 +38,7 @@ import check.
 - A program whose `main` returned a value or took other parameters no
   longer compiles. It never worked: its status was always 0. The fix is
   `os.proc.exit(code)` for a status, or `!` for status 1.
-- spec core 2.6 states the forms and the exit status; core 10.6 and
+- spec core 2.6 states the forms and the exit status; toolchain 10.6 and
   `xo explain XO0610` list the code.
 - compiler/check/check_test.xo covers five rejected forms and six
   accepted ones.

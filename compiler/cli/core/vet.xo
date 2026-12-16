@@ -1864,7 +1864,7 @@ fn vet_call(c: check.Checker, f: Int, file: Str, call: parser.Expr, span: parser
     return Some(d)
   }
   if name == "dbg" && !recv {
-    var d = vdiag("XO0901", false, file, span, "`dbg(...)` left in code; `xo build --ci` rejects it (core 11.4)")
+    var d = vdiag("XO0901", false, file, span, "`dbg(...)` left in code; `xo build --ci` rejects it (toolchain 11.4)")
     if args.len() == 1 {
       let arg = parser.expr_span(args[0].value)
       d.fixes.push(check.DFix{title: "remove `dbg`, keep the expression", edits: [

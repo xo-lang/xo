@@ -20,7 +20,7 @@ What exists (evidence):
   at the boundary, opaque handles, panics as faults. 123/125 functions and
   92/95 methods of six std packages bind
   (`bench/results/go-interop-2026-10-08.md`); `uuid` binds and runs.
-- **Record and replay** (core 11.3): Go calls are *not* recorded; they
+- **Record and replay** (toolchain 11.3): Go calls are *not* recorded; they
   run again during a replay. Xo callbacks that Go calls on its own
   goroutines are recorded and replayed at the same scheduling point
   (decision 0073). So a Go library that reads a file or the clock makes
@@ -68,7 +68,7 @@ Option 2, staged, with these rules for both `go` and `ffi`:
   function `replay rerun` (pure functions such as `regexp.match_string`)
   to skip recording its results.
 - **Same rule for Go.** Apply the recording rule to `use go` calls too,
-  replacing today's "Go calls are not recorded" (core 11.3). This is the
+  replacing today's "Go calls are not recorded" (toolchain 11.3). This is the
   change that makes replays of programs using Go libraries trustworthy.
 - **Faults.** A foreign crash that can be caught (Go panic, C function
   returning an error code per binding) is a fault at the call site; a C

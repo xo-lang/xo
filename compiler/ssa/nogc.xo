@@ -64,7 +64,7 @@ fn point_span(line: Int, col: Int) -> Span {
 
 /// The XO1201 diagnostics of the build (NoGCDiagnostics), unsorted: an
 /// error overlapping the source range of one kept before it is a
-/// consequence of it and left out (core 10.2: never cascade).
+/// consequence of it and left out (toolchain 10.2: never cascade).
 pub fn nogc_diags(b: Builder) -> List[check.Diag] {
   var kept: List[BuildErr] = []
   // a native body's check errors (check_lazy) first, as themselves; an
@@ -88,7 +88,7 @@ pub fn nogc_diags(b: Builder) -> List[check.Diag] {
     // error, or with no position: a body with a syntax error stands as an
     // empty block (`()` where an Int is due), a mistyped call as an
     // unsupported conversion, and an XO1201 printed first hid the real
-    // error (owner, 2026-11-05, from the agents' survey; core 10.2)
+    // error (owner, 2026-11-05, from the agents' survey; toolchain 10.2)
     if !lazy_files.is_empty() && (e.file.is_empty() || e.borrowed || lazy_files.contains(e.file)) {
       continue
     }

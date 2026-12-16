@@ -28,7 +28,10 @@ file is only the current rules.
 ## Where things live
 
 - `spec/core.md`: the language, the source of truth for syntax and
-  semantics. `spec/std.md`: the standard library surface.
+  semantics, the current language only (decision 0830).
+  `spec/changes.md`: what each draft changed. `spec/toolchain.md`: the
+  xo command, diagnostics, debugging, targets. `spec/std.md`: the
+  standard library surface.
 - `compiler/`: the compiler and the `xo` CLI. `std/`: the standard
   library. Every compiler change lands in `compiler/`.
 - `knowledgebase/`: start at its `README.md`, then the folder index for
@@ -73,7 +76,9 @@ Before calling a feature missing, check `knowledgebase/decisions/` and
 
 In the same change as the work:
 
-- Syntax or semantics: update `spec/core.md`; code and spec never disagree.
+- Syntax or semantics: update `spec/core.md` and add a line to
+  `spec/changes.md`; code and spec never disagree. The spec cites no
+  decision, date, or task: an ADR links to the spec section instead.
 - A design choice: an ADR in `knowledgebase/decisions/NNNN-title.md`
   (Status, Context, Decision, Consequences, Alternatives). Reverse one
   with a new ADR marking the old `Superseded by NNNN`; never delete.

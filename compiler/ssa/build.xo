@@ -4234,7 +4234,7 @@ fn (var b: Builder) main_wrapper(mf: Int, et: Int, ec: Bool) {
   if b.m.det && b.prelude_impl("llrt_fx_main_error") >= 0 {
     b.llrt("fx_main_error", b.unit_t(), [msg])
   }
-  // a crash bundle (core 11.2) on the native backends (task #738): the
+  // a crash bundle (toolchain 11.2) on the native backends (task #738): the
   // error and its frames' text
   if b.prelude_impl("llrt_crash_error") >= 0 {
     let ft = b.print_trace_keep(b.err_trace(r, ei), true)

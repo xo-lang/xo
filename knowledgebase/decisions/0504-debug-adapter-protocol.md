@@ -6,7 +6,7 @@ same day at the lead's request.
 
 ## Context
 
-spec/core.md 11.5 said `xo debug --dap` speaks the Debug Adapter Protocol
+spec/toolchain.md 11.5 said `xo debug --dap` speaks the Debug Adapter Protocol
 for editors; nothing in compiler/ does (the owner's v0.38.1 "not tested
 yet" list; the spec was corrected in 8b6299554 to mark it [later]).
 Decision 0253 (accepted 2026-10-17) designs `xo debug`: its own DWARF

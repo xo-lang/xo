@@ -6,7 +6,7 @@ test world")
 
 ## Context
 
-Spec core 12.2 and decision 0005 say only the arm a `match` on `target`
+Spec toolchain 12.2 and decision 0005 say only the arm a `match` on `target`
 takes is generated, and every arm is checked. The SSA builders lowered
 every arm (gotchas dead-target-arm-still-links.md,
 arm64-match-target-not-folded.md, wasm-target-os-is-the-host.md); LLVM's

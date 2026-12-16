@@ -1,4 +1,4 @@
-// Error frames recorded by `?` inside closures (core 11.1, decisions 0092
+// Error frames recorded by `?` inside closures (toolchain 11.1, decisions 0092
 // and 0104): the frame is the enclosing function's, named
 // `<function>.closure` once per closure level, with its parameters; a
 // closure given to Mutex.with records one too.

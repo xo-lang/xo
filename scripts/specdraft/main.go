@@ -1,7 +1,7 @@
 // Command specdraft moves the spec's draft number on at a minor release
 // (decision 0089): given the released version 0.N.P it makes spec/core.md
-// and spec/std.md "Status: draft 0.N+1" and gives core.md an empty
-// "## Changes in 0.N+1" section above the last one. The release scripts
+// and spec/std.md "Status: draft 0.N+1" and gives spec/changes.md an empty
+// "## Changes in 0.N+1" section above the last one (decision 0830). The release scripts
 // (relcommit.sh, relmain.sh) run it; it changes nothing when the draft is
 // already 0.N+1, so a patch release or a second run is a no-op.
 // internal/repotest TestSpecDraftFollowsVersion checks the result.
@@ -58,21 +58,32 @@ func main() {
 			line = fmt.Sprintf("Status: draft 0.%d (%s; the same draft number as `spec/core.md`, decision 0089)", next, *date)
 		}
 		s = s[:sm[0]] + line + s[sm[1]:]
-		if f == "core.md" {
-			head := fmt.Sprintf("## Changes in 0.%d\n", next)
-			i := strings.Index(s, "\n## Changes in ")
-			if i < 0 {
-				fmt.Fprintln(os.Stderr, "specdraft: spec/core.md has no \"## Changes in\" section")
-				os.Exit(1)
-			}
-			if !strings.Contains(s, "\n"+head) {
-				s = s[:i+1] + head + "\nNone yet.\n\n" + s[i+1:]
-			}
-		}
 		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
 			fmt.Fprintln(os.Stderr, "specdraft:", err)
 			os.Exit(1)
 		}
 		fmt.Printf("spec/%s: draft 0.%d\n", f, next)
+	}
+	// the new draft's changes section, on top of spec/changes.md's
+	p := filepath.Join(*root, "spec", "changes.md")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "specdraft:", err)
+		os.Exit(1)
+	}
+	s := string(b)
+	head := fmt.Sprintf("## Changes in 0.%d\n", next)
+	if !strings.Contains(s, "\n"+head) {
+		i := strings.Index(s, "\n## Changes in ")
+		if i < 0 {
+			fmt.Fprintln(os.Stderr, "specdraft: spec/changes.md has no \"## Changes in\" section")
+			os.Exit(1)
+		}
+		s = s[:i+1] + head + "\nNone yet.\n\n" + s[i+1:]
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, "specdraft:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("spec/changes.md: Changes in 0.%d\n", next)
 	}
 }

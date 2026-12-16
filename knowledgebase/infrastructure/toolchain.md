@@ -600,7 +600,7 @@ python3 -I scripts/release-notes-check.py NOTES.md vX.Y.Z vPREV [CHANGELOG.md] [
 python3 -I scripts/release-coverage.py NOTES.md vPREV [REV]   # every decision and user visible std/changes entry since vPREV is named in NOTES.md (or skipped with a coverage-skip comment)
 scripts/release-verify.sh ARCHIVE [OUTDIR]   # check a release archive on its host: no-Go native checks, Go backend and use go, cmd/xo's suite with XO_CLI (see "Versions and releases"; last verified 2026-10-12)
 bench/perf/rtpack/first-build.sh <xo> [runs]   # first arm64 build, cold caches, local runtime compile vs pack (bench/results/prebuilt-runtime-2026-10-11.md)
-go run ./cmd/xo build [--targets=all|os/arch,...] [-o out] [--json] [--no-mono] [--no-arenas] [--backend=go|llvm|arm64] [--no-gc] [--ci] [--release] [--debug-contracts|--dbg|--error-args|--profile-support|--trace-support=on|off] [--debug-info=on|off|split] [--opt=O0..O3] [dir...]   # --ci: fail before building on an unformatted file or a dbg left in code (core 10.5, 11.4; 2026-10-09); --release: requires(debug)/ensures(debug) compiled out, XO1308 on workspace overrides (core 8, decision 0099; --ci does not imply it); --error-args=false: error frames without parameter values (decision 0092)
+go run ./cmd/xo build [--targets=all|os/arch,...] [-o out] [--json] [--no-mono] [--no-arenas] [--backend=go|llvm|arm64] [--no-gc] [--ci] [--release] [--debug-contracts|--dbg|--error-args|--profile-support|--trace-support=on|off] [--debug-info=on|off|split] [--opt=O0..O3] [dir...]   # --ci: fail before building on an unformatted file or a dbg left in code (toolchain 10.5, 11.4; 2026-10-09); --release: requires(debug)/ensures(debug) compiled out, XO1308 on workspace overrides (core 8, decision 0099; --ci does not imply it); --error-args=false: error frames without parameter values (decision 0092)
 go run ./cmd/xo run [--seed=N] [--record=trace.xotrace] [--holes] [--no-mono] [--no-arenas] [--backend=go|llvm|arm64] [--no-gc] [dir] [-- args...]
 go run ./cmd/xo build --stamp VERSION=1.4.0 --stamp COMMIT=$(git rev-parse --short HEAD) .   # set `const VERSION: Str` (and COMMIT) of the main module for this build (decision 0165, XO1501 when no such plain Str constant; also xo run; recorded in the build information for xo replay; last verified 2026-10-11)
 go run ./cmd/xo build --no-gc .          # no garbage collector: the native backend (arm64 or amd64; --backend picks); XO1201 for what the native backends cannot build, before code generation (decision 0083; also check, run, test)
@@ -618,16 +618,16 @@ XO_TEST=i XO_TEST_SEED=1 XO_PROP_SEED=1000003 ./prog.test   # one case of native
 XO_TEST=i XO_TEST_REAL=fs.read,env ./prog.test         # a `uses` test of a native test binary built with --real: those effects real (decision 0120)
 XO_TEST=3 XO_TEST_SEED=1 <build dir>/arm64/bin/<module>.test   # run one test of a native test binary by hand: exit 0 passes, XO-TEST-FAIL on stdout and exit 1 fails, XO-TEST-LOG lines are its log records
 go test ./cmd/xo -run 'TestNoGC(Tests|TestLeaks|NotesServer)'   # native test reports vs the Go backend (cmd/xo/testdata/nogc, examples/notes-service), no live allocation at exit, and notes-service served natively on a socket with SIGTERM shutdown (about 40 s)
-go run ./cmd/xo replay [--dir=<module dir>] <trace.xotrace | crash.xocrash>   # rebuild and rerun offline from the trace (core 11.3)
+go run ./cmd/xo replay [--dir=<module dir>] <trace.xotrace | crash.xocrash>   # rebuild and rerun offline from the trace (toolchain 11.3)
 go run ./cmd/xo test [--seed=N] [--explore=N] [--run=text] [--race] [--real] [--cases=N] [--json] [-v] [--holes] [--no-mono] [--no-arenas] [--backend=go|llvm|arm64] [--no-gc] [dir...]
 # --run=text selects tests whose name contains text; `--run='a|b'` either (Go's -run alternation, 2026-11-12). Last verified: 2026-11-12
-go run ./cmd/xo dump [--timeout=5s] <pid>                        # task tree of a running Xo program (core 11.4)
+go run ./cmd/xo dump [--timeout=5s] <pid>                        # task tree of a running Xo program (toolchain 11.4)
 go run ./cmd/xo bind [--dir=<project dir>] [--json] <go import paths...>   # bind Go packages for `use go` (Go interop)
-go run ./cmd/xo fmt [--check] [--json] [files or dirs...]        # canonical layout (core 10.5)
+go run ./cmd/xo fmt [--check] [--json] [files or dirs...]        # canonical layout (toolchain 10.5)
 go run ./cmd/xo vet [--json] [dirs...]                           # advisory checks, never errors
 go run ./cmd/xo fix [--dry-run] [--json] [--from=draft-0.N] [--edition=preview] [dirs...]  # apply check fixes, migrate
-go run ./cmd/xo query <kind> [--json|--text] [--dir=<dir>] <arg> # type, def, callers, effects, holes, api, imports, deps (core 10.3)
-go run ./cmd/xo edit [--dry-run] [--dir=<dir>] <op> <args...>   # rename, add-field, change-sig (core 10.4); JSON summary, exit 1 when rejected
+go run ./cmd/xo query <kind> [--json|--text] [--dir=<dir>] <arg> # type, def, callers, effects, holes, api, imports, deps (toolchain 10.3)
+go run ./cmd/xo edit [--dry-run] [--dir=<dir>] <op> <args...>   # rename, add-field, change-sig (toolchain 10.4); JSON summary, exit 1 when rejected
 go test ./internal/edit -run TestGolden -update          # rewrite internal/edit/testdata/*.golden
 go run ./cmd/xo doc [--json] [--all] [--dir=<dir>] [module]      # Markdown docs from doc comments
 go run ./cmd/xo explain [--json] <code>                          # long form explanation of a diagnostic code
@@ -758,7 +758,7 @@ xo dev goldens ...   # since 2026-10-21 every xo it starts gets XO_INLINE_STRICT
 xo dev goldens --backend=wasm ...   # since 2026-10-24 builds the module and runs it under Node's WASI (compiler/wasm/run.mjs: $XO_WASM_RUNNER, else beside the xo binary's checkout), want_wasm.txt before want.txt, no XO_LEAKCHECK; --cmd=run is ignored for wasm (`xo run` has no wasm backend). A sample of 59: 44 pass, the rest are the wasm backend's own unsupported calls (rt.stack_switch, rt.heap_big, sockets) and C library calls (exit 70). Before: the .wasm file was exec'd (permission denied) and --cmd=run printed only `xo leakcheck: skipped (os.proc.exit)`, the compiler's own exit line hiding the real error. Last verified: 2026-10-24
 xo dev goldens ...   # since 2026-10-24 a build failure that is a documented limit counts as `unsupported`, not a failure (and the exit status stays 0): the wasm backend's unsupported calls, the `does not cross link` error, and, with a --target in --flags, a program with a `use c` source (use_c_add in hourly.sh's cross-target check once the every-4th sample reached it). The summary line shows `N unsupported`, --json an "unsupported" count. Last verified: 2026-10-24
 xo dev errorcheck DIR... | xo dev codegen [--backend=arm64,amd64,llvm] DIR...   # hidden (decision 0217): diagnostics against `// ERROR XOnnnn "re"` comments (test/errorcheck), and per function patterns `// arm64: "re" -"re"` on `xo asm` output (test/codegen); `// amd64:` patterns (since 2026-10-27, in the default backends) on `xo asm --backend=amd64` (AT&T text, functions marked `# func NAME`, the host's object format), 80 of them seeded from the x86 isel and pass wins, seven of which fail with the seven optional x86 passes off (XO_PASSES=-x86_carry_fuse,-x86_const_imm,-x86_fold_loads,-x86_mul_pair,-x86_red_zone,-x86_sink_loads,-x86_merge_blocks) (last verified: 2026-10-27); a `// func MOD.NAME` line names a function of another module (a std runtime module's, as `xo asm` names it) for the patterns below it (test/codegen/consttime, decision 0222) (last verified: 2026-10-14); a key with a target, `// arm64@windows:`, checks `xo asm --targets=windows/arm64` on any host (test/codegen/winx18, decision 0569; last verified: 2026-11-08), and `// llvm/riscv64@linux:` LLVM's IR for linux/riscv64, which `xo asm` prints with no sysroot (test/codegen/rvalign, task #1173; last verified: 2026-12-02)
-xo dev new-code XOnnnn --title=TEXT [--severity=error|warning|note] [--component=NAME] [--ref='core 3.1'] | xo dev new-golden NAME [--dir=internal/llvm/testdata/golden] [--from=FILE] [--no-run]   # hidden (2026-10-20 poll, compiler/cli/dev scaffold.xo), run in a checkout: new-code adds the code's row to compiler/cli/core/explain_data.xo and to spec/core.md 10.6 in code order (internal/repotest TestSpecListsEveryCode keeps them equal) and writes test/errorcheck/xonnnn/main.xo to fill in; new-golden writes DIR/NAME/main.xo (FILE or a stub) and want.txt from `xo run` with this xo (check it before committing) (last verified: 2026-10-20)
+xo dev new-code XOnnnn --title=TEXT [--severity=error|warning|note] [--component=NAME] [--ref='core 3.1'] | xo dev new-golden NAME [--dir=internal/llvm/testdata/golden] [--from=FILE] [--no-run]   # hidden (2026-10-20 poll, compiler/cli/dev scaffold.xo), run in a checkout: new-code adds the code's row to compiler/cli/core/explain_data.xo and to spec/toolchain.md 10.6 in code order (internal/repotest TestSpecListsEveryCode keeps them equal) and writes test/errorcheck/xonnnn/main.xo to fill in; new-golden writes DIR/NAME/main.xo (FILE or a stub) and want.txt from `xo run` with this xo (check it before committing) (last verified: 2026-10-20)
 xo dev dwarf [--func=NAME] [--types] [--break=FILE:LINE|FUNCTION] [--pc=0xADDR] FILE   # hidden (decision 0253 stage 1, compiler/debug; --break prints the addresses a breakpoint resolves to, one per function or inlined copy as lldb, --pc the file and line at an address): the functions (address ranges), their variables and parameters (type, declaration line, each location range with its pieces: regN, [regN+off], [fb+off], [addr], =const, gone), the calls inlined into them with their variables, the globals, and with --types the types, read from an ELF or Mach-O executable (its embedded `__DWARF`, decision 0346) or a dSYM's DWARF file (PROG.dSYM/Contents/Resources/DWARF/PROG) by the reader `xo debug` will use; --func keeps a function and the functions that inline it; internal/arm64 TestDwarfReader compares it with dwarfdump (last verified: 2026-10-17)
 xo dev symbolize [--dwarf FILE] PROG < REPORT   # hidden (decision 0343 stage 3, compiler/cli/dev symbolize.xo): the `traceback:` of a native program's crash report from its `frames:` and `pc ... (image base B)` lines and PROG alone, in the report's own format (the same lines on darwin/arm64 with PROG.dSYM, linux/arm64 and amd64, windows/amd64 PE; checked 2026-10-22): for a report whose traceback timed out or faulted, or a stripped binary's report against its unstripped copy; DWARF from PROG, PROG.dSYM, or --dwarf, names of frames without DWARF from the symbol table (ELF, Mach-O, PE COFF /debug:symtab); a pc nothing names as PROG+0xOFFSET from B. internal/arm64 TestCrashReport checks it against each report (last verified: 2026-10-22)
 xo dev unwind --snap FILE [--dwarf FILE] [--locals] EXE   # hidden (decision 0253, compiler/debug unwind.xo): the backtrace of a stopped thread recorded in FILE (`reg N 0xV` and `mem 0xADDR HEX` lines; internal/arm64/testdata/unwind/snap.py records one in lldb: `command script import snap.py`, `snap OUT`), by EXE's unwind tables, with functions, lines, inlined calls as frames, and with --locals each frame's variables; --dwarf a dSYM's DWARF file (last verified: 2026-10-17)
@@ -921,7 +921,7 @@ bench/nightly.sh                                        # full suite (-timeout 1
 go test -race ./std/rt -run 'TestMutex|TestSched'      # runtime lock and scheduler under the race detector (Mutex.with_read readers, writers, cancellation; last verified 2026-10-08)
 go test ./std/rt -run '^$' -bench . -benchmem           # runtime micro benchmarks (Map put/get/update/iter/copy/fork, Set, Eq, Hash)
 go test ./std/rt -run '^$' -bench 'Order|Frames' -benchmem   # spec audit benchmarks: Map iteration order (decision 0091) and error frame cost (decision 0092: eager before, impl as emitted now, FramesPrint the cost at print time); about 90 s (last verified 2026-10-09)
-go test ./internal/diag -run 'TestSpecLists'           # core 10.6 lists exactly the codes of internal/diag/codes.go and the XO-F fault codes the runtimes raise
+go test ./internal/diag -run 'TestSpecLists'           # toolchain 10.6 lists exactly the codes of internal/diag/codes.go and the XO-F fault codes the runtimes raise
 python3 bench/harness/score.py solutions --claude        # rescore the stored agent benchmark outputs with the current toolchain (bench/harness/README.md)
 python3 bench/harness/run_openai_compatible.py --out runs/<model>   # rerun the agent benchmarks with any OpenAI compatible model
 bench/perf/run.sh                                       # Xo vs Go collection, List write, and generic workloads (see Benchmark tooling)
@@ -1111,7 +1111,7 @@ Last verified: 2026-10-08.
 
 Diagnostic positions: lines and columns are 1 based, columns count bytes, and
 spans are half open (`end_col` is one past the last character), which matches
-the insertion fix example in core 10.2.
+the insertion fix example in toolchain 10.2.
 
 `xo build` checks (errors and holes block the build), generates Go, and runs
 `go build -trimpath` with `CGO_ENABLED=0` per target. A program that binds
@@ -1285,7 +1285,7 @@ Last verified: 2026-10-08. Code: `std/rt/replay.go` (modes, recorder,
 replayer, scheduler events, timers, verdicts), `std/rt/fxcodec.go` (value
 codec), hooks in `caps.go`, `http.go`, `sched.go`, `main.go`, `stop.go`,
 `chan.go`, `sync.go`, `log.go`, `core.go` (`Secret_new`);
-`internal/build` `Info`; `cmd/xo/replay.go`. Spec: core 11.2, 11.3.
+`internal/build` `Info`; `cmd/xo/replay.go`. Spec: toolchain 11.2, 11.3.
 
 - Modes (read by `RunMain`, then removed from the environment so the
   program and its children do not see them): `XO_RECORD=<file>` (set by
@@ -2614,7 +2614,7 @@ internal/lexer/         tokens, newline termination (core 1.3), string interpola
                         doc comments; dump.go: the canonical token dump shared with compiler/lexer
 internal/ast/           syntax tree for the whole 0.4 grammar; JSON dump (ast.ToJSON/Dump)
 internal/parser/        recursive descent parser with error recovery; SignatureMode
-internal/diag/          diagnostics (core 10.2 JSON), codes.go is the registry of all codes
+internal/diag/          diagnostics (toolchain 10.2 JSON), codes.go is the registry of all codes
 internal/check/         name resolution and type checking (see below); dump.go: the canonical
                         `xo typedump` sections (names, types, sigs, diags) shared with compiler/check
 internal/format/        canonical printer for `xo fmt`; format.Decl prints signatures
@@ -4518,7 +4518,7 @@ result (`isError` true for usage errors):
 
 | Tool | Arguments | Result |
 |---|---|---|
-| `check` | `dirs`, `no_gc`, `fix` (decision 0096: apply the machine fixes first) | `{ok, errors, warnings, modules, diagnostics}` (diagnostics with notes and fixes, core 10.2), plus `applied` with `fix` |
+| `check` | `dirs`, `no_gc`, `fix` (decision 0096: apply the machine fixes first) | `{ok, errors, warnings, modules, diagnostics}` (diagnostics with notes and fixes, toolchain 10.2), plus `applied` with `fix` |
 | `query` | `kind` (type, def, callers, effects, holes, api, imports, deps), `arg`, `dir` | the `xo query --json` answer |
 | `edit` | `op` (rename, add-field, change-sig), `args`, `dir`, `dry_run` | the `xo edit` summary `{op, target, ok, written, reason, files, edits, diagnostics, sites}` |
 | `explain` | `code` | `{code, severity, title, summary, detail, example, fix}` |

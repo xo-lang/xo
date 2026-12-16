@@ -1636,7 +1636,7 @@ const T_ARG = 32
 /// A scope deadline's hold on the deadlock check (FN_SCOPE timers): the
 /// pool's deadlock record whose DLK_UNCOUNTED it raised, 0 when none.
 /// Tasks waiting on a channel inside task.with_timeout count as blocked,
-/// but the deadline will cancel them (spec core 11.4: waits a timer can
+/// but the deadline will cancel them (spec toolchain 11.4: waits a timer can
 /// end do not count), so the pending timer keeps the check off until it
 /// fires or ends (four tasks in with_timeout(1ms) on a channel faulted
 /// XO-F001 on every run, the grpc fuzz's false deadlocks, 2026-11-18).

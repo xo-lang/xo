@@ -95,7 +95,7 @@ func TestRecordReplayCLI(t *testing.T) {
 }
 
 // TestRecordReplayStamp: `--stamp` values are part of the build
-// information (core 10.1, decision 0165), so `xo replay` of a run built
+// information (toolchain 10.1, decision 0165), so `xo replay` of a run built
 // with a stamp rebuilds the stamped program, not the declared default.
 func TestRecordReplayStamp(t *testing.T) {
 	t.Parallel()

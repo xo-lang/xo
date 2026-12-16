@@ -8,7 +8,7 @@ empty path), while its check of four binaries passed.
 
 Cause: not a regression of the wasm build. xo prints one `os/arch:
 path` line per target in Go's names, as the Go `xo` did, so the spec's
-`wasi/wasm32` (core 12.1) is printed and keyed as `wasip1/wasm`. Before
+`wasi/wasm32` (toolchain 12.1) is printed and keyed as `wasip1/wasm`. Before
 decision 0215 the test looked the binaries up by build.ParseTargets'
 Targets, which converted the name; the port to internal/xotool looked
 them up by the spec's string.

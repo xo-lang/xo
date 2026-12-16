@@ -373,7 +373,7 @@ test "a transaction's first write beside busy writers gets its turn before its b
 
 // b94 (task #867, the owner's v0.55.1 evaluation): Row.time of an INTEGER
 // in a DATETIME column past Time's range (Int nanoseconds) overflowed; a
-// value Row.time cannot read is Mismatch (core 10.4).
+// value Row.time cannot read is Mismatch (toolchain 10.4).
 test "Row.time of an integer past Time's range is Mismatch, not a fault" {
   let db = sql.open_driver(os.net, driver(os.fs), ":memory:", max_open: 1).or_fault("open")
   db.exec("CREATE TABLE t (i INTEGER, c DATETIME)").or_fault("create")

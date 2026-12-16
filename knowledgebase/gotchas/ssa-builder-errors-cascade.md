@@ -13,6 +13,6 @@ arm's value converted to the match's type) and records a second error
 that is only a consequence of the first.
 
 Fix: `ssa.NoGCDiagnostics` drops an error whose span overlaps one
-recorded before it (core 10.2: never cascade). When adding an
+recorded before it (toolchain 10.2: never cascade). When adding an
 `unsupported` call, record it on the node that is unsupported, not on an
 enclosing one, or it can hide an independent error inside the same span.

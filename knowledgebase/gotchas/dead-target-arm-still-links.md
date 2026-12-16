@@ -9,7 +9,7 @@ or behind a layer number such as `fsops.layer() == 0`, that this OS
 never takes) links in a release build and fails in a development one:
 an undefined symbol `xo_fs_rename` (and so on) on Windows.
 
-Cause: every arm of a `match` on `target` lowers (spec core 12.2 says
+Cause: every arm of a `match` on `target` lowers (spec toolchain 12.2 says
 only the chosen arm is generated, but no SSA pass folds it:
 gotchas/arm64-match-target-not-folded.md,
 gotchas/wasm-target-os-is-the-host.md). clang at -O2 drops the dead

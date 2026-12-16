@@ -1,4 +1,4 @@
-// `xo dump <pid>` (core 11.4, cmd/xo dump.go): asks a running Xo program
+// `xo dump <pid>` (toolchain 11.4, cmd/xo dump.go): asks a running Xo program
 // for its task tree with SIGQUIT (Proc.kill, decision 0190) and prints
 // the dump the program writes to XO_DUMP_DIR (default the temporary
 // directory) as xo-dump-<pid>.txt. Only the process the user names is

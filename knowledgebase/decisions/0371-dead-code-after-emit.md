@@ -312,7 +312,7 @@ the merge-base xo and on this branch): of the 375 programs of
 internal/llvm/testdata/golden, two differ from their `want.txt`, dbg_values and
 lazy_const. Both print `dbg(x)` lines (`[main.xo:23:3] p = Point{x: 1, y: -2}`)
 to standard error that a release build does not write, since `--dbg` is off
-there and `dbg(x)` is `x` (core 11.4, 2.x flags table). The goldens are meant
+there and `dbg(x)` is `x` (toolchain 11.4, 2.x flags table). The goldens are meant
 to run as development builds; this is the expected release difference, not a
 miscompile. Run them with `xo dev goldens --flags=--release` and expect exactly
 these two.

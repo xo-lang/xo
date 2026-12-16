@@ -14,7 +14,8 @@ import (
 // program and the want.txt of a run.
 func TestDevScaffolds(t *testing.T) {
 	root := writeFiles(t, map[string]string{
-		"spec/core.md":                      "# Spec\n\n### 10.6 Diagnostic codes\n\n| Code | Severity | Reported by | Meaning |\n|---|---|---|---|\n| `XO0101` | error | checker | a |\n| `XO0160` | error | parser | b |\n\n### 10.7 Next\n\n| `XO0001` | x | y | z |\n",
+		"spec/core.md":                      "# Spec\n",
+		"spec/toolchain.md":                 "# Toolchain\n\n### 10.6 Diagnostic codes\n\n| Code | Severity | Reported by | Meaning |\n|---|---|---|---|\n| `XO0101` | error | checker | a |\n| `XO0160` | error | parser | b |\n\n### 10.7 Next\n\n| `XO0001` | x | y | z |\n",
 		"compiler/cli/core/explain_data.xo": "pub fn explanation(code: Str) -> Expl? {\n  match code {\n    \"XO0101\" => Some(Expl{title: \"a\"})\n    \"XO0160\" => Some(Expl{title: \"b\"})\n    _ => None\n  }\n}\n",
 	})
 	chdir(t, root)
@@ -27,7 +28,7 @@ func TestDevScaffolds(t *testing.T) {
 		return out.String()
 	}
 	xo(0, "dev", "new-code", "XO0150", "--title=a \"quoted\" title", "--component=parser", "--ref=core 1.3")
-	spec, _ := os.ReadFile(filepath.Join(root, "spec/core.md"))
+	spec, _ := os.ReadFile(filepath.Join(root, "spec/toolchain.md"))
 	if !strings.Contains(string(spec), "| `XO0101` | error | checker | a |\n| `XO0150` | error | parser | a \"quoted\" title |\n| `XO0160`") {
 		t.Errorf("spec:\n%s", spec)
 	}

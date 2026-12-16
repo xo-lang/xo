@@ -1,6 +1,6 @@
 usage: xo edit [--dry-run] [--dir=<dir>] <op> <args...>
 
-Semantic edits (core 10.4) through the checker's resolved symbols:
+Semantic edits (toolchain 10.4) through the checker's resolved symbols:
   rename <name> <new name>           function, method, constant, type,
                                      field or variant (Type.member), or
                                      interface method (Iface.m, with every

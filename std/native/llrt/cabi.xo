@@ -1013,7 +1013,7 @@ fn fxrec_pick(id: Int, _b: Int) { fxrec.pick(id) }
 /// finish; fxrec.xo).
 fn fxrec_finish(code: Int, _b: Int) { fxrec.finish(code, "") }
 
-/// A fault's crash bundle (fault.xo exit, core 11.2): the context c's
+/// A fault's crash bundle (fault.xo exit, toolchain 11.2): the context c's
 /// message, location and detail, and the stack from the trace block t
 /// (the text kept at the fault, else its frames now; none when t is 0).
 fn crash_fault(c: Int, t: Int) {

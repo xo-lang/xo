@@ -1,5 +1,5 @@
 // owner: rt
-// The recording of a run (core 11.3; decision 0350 stage 4, decision
+// The recording of a run (toolchain 11.3; decision 0350 stage 4, decision
 // 0746 stage 3): `xo run --record=FILE` builds the program as a
 // deterministic run (det.xo) and sets XO_RECORD, and every effect's
 // native implementation (std/native/prelude.xo) then reports what it
@@ -1404,7 +1404,7 @@ fn picked_rec() -> Int { rt.mem_load(rt.static_word(W_PICKED), 0, 8) }
 /// How many scheduling decisions a replay has made.
 fn picked() -> Int { rt.mem_load(rt.static_word(W_PICKED), 0, 8) }
 
-/// The effect trace a crash bundle carries (crashbundle.xo, core 11.2;
+/// The effect trace a crash bundle carries (crashbundle.xo, toolchain 11.2;
 /// task #738 stage 2): when the run is recorded, the trace file's lines
 /// so far, redacted as finish leaves the file, then the end with the
 /// exit status code and the error main returned; empty when it is not.

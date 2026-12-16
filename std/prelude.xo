@@ -159,12 +159,12 @@ interface Asn1 {}
 /// never for an error a caller should handle.
 fn fault(msg: Str) -> Never
 /// Returns x and writes `[file.xo:LINE:COL] expr = value` (its Debug text)
-/// on standard error, as Rust's dbg! (core 11.4). Needs no capability;
+/// on standard error, as Rust's dbg! (toolchain 11.4). Needs no capability;
 /// `--release` and `--dbg=off` builds print nothing, and xo vet warns.
 fn dbg[T](x: T) -> T
 
 // ---------------------------------------------------------------------------
-// Targets (core 12.2). `target` is a predeclared value of type Target.
+// Targets (toolchain 12.2). `target` is a predeclared value of type Target.
 
 // ---------------------------------------------------------------------------
 // Ordering (decision 0586): `a.cmp(b)` on every Ord type (built in, as

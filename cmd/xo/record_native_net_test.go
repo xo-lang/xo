@@ -490,7 +490,7 @@ func TestRecordReplayNativeSecrets(t *testing.T) {
 // #725, xw #320): the header still says "redacted": false, so `xo
 // replay` warns; the lines written after the program made its Secret do
 // not hold the value, and the one written before does (the env.get that
-// read it: the gap spec core 11.3 states).
+// read it: the gap spec toolchain 11.3 states).
 func TestRecordNativeKilledRunSecrets(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {

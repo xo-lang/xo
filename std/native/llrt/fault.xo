@@ -334,7 +334,7 @@ pub fn exit(c: Int) {
   // cabi.xo): left out, a faulting run's trace had no end and its header
   // still said "redacted": false, and a replay could not say the run was
   // the same
-  // the crash bundle (core 11.2, crashbundle.xo through cabi.xo
+  // the crash bundle (toolchain 11.2, crashbundle.xo through cabi.xo
   // crash_fault): t is the trace block taken out of the context above.
   // The context no longer unwinds, whether or not the traceback printer
   // above ran and said so: with XO_TRACEBACK=0 (or no trace block) the

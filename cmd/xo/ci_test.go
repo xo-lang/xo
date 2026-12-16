@@ -11,7 +11,7 @@ import (
 	"github.com/xo-lang/xo/internal/xotool"
 )
 
-// TestBuildCI checks `xo build --ci` (core 10.5, 11.4): an unformatted
+// TestBuildCI checks `xo build --ci` (toolchain 10.5, 11.4): an unformatted
 // file and a `dbg(...)` left in code each fail the build before anything
 // is compiled; a clean program builds.
 func TestBuildCI(t *testing.T) {

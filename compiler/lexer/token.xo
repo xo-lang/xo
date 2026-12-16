@@ -179,7 +179,7 @@ pub struct Comment {
   pub doc: Bool
 }
 
-/// A lexical or syntax diagnostic with its stable code (core 10.2), and
+/// A lexical or syntax diagnostic with its stable code (toolchain 10.2), and
 /// the notes and machine fixes the parser attaches (decision 0141, stage
 /// 7).
 pub struct Diag {

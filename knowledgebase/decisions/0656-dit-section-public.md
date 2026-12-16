@@ -20,7 +20,7 @@ park or yield; XO_LOCKCHECK=1 stops a program that parks with DIT held
 1. `fn with_data_independent_timing[T](f: fn() -> T) -> T` in std/crypto
    (Go's subtle.WithDataIndependentTiming): DIT on, f, DIT back to what it
    was (a nested section leaves it set, as Go's). It returns f's value.
-2. Compile-time rule, new error **XO0704** (spec core section 10, the
+2. Compile-time rule, new error **XO0704** (spec toolchain section 10, the
    effects family): the call is an error when f's effects can park or
    yield: any of net, fs, clock (sleep and timers), spawn, and a body that
    uses Chan, Mutex, Atomic waits or task await. f with no effects, or only

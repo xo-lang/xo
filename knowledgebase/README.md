@@ -23,7 +23,12 @@ line per entry.
 
 [wasm-and-jit.md](wasm-and-jit.md): WebAssembly runtimes (V8, wasmtime, wazero), AOT and JIT, and why Xo targets WASI with no runtime of its own and no general JIT (the owner's Q&A, 2026-10-30).
 
-The language itself is specified in [../spec/core.md](../spec/core.md). The
-spec says *what* Xo is; decisions say *why*. [../spec/conventions.md](../spec/conventions.md) (approved by
+The language itself is specified in [../spec/core.md](../spec/core.md), the
+current language only; [../spec/changes.md](../spec/changes.md) holds what each
+draft changed and [../spec/toolchain.md](../spec/toolchain.md) the xo command,
+diagnostics, debugging and targets (decision 0830). The
+spec says *what* Xo is; decisions say *why*, and link to the spec section.
+[spec-open-questions.md](spec-open-questions.md): the first drafts' open
+questions (once spec Appendix B), each decided. [../spec/conventions.md](../spec/conventions.md) (approved by
 the owner, 2026-11-05) collects the conventions for writing Xo,
 each with its source.

@@ -60,5 +60,5 @@ and `Bytes.from_base64`, `Range.to_list`, and the predeclared `target`.
 - **Blocking `waitpid` and blocking reads on a worker**: simpler, but a
   long command would hold a worker and could not be cancelled.
 - **`target` as a runtime call into C**: correct too, but no arm is
-  removed at compile time (core 12.2 says only the chosen arm is code
+  removed at compile time (toolchain 12.2 says only the chosen arm is code
   generated).

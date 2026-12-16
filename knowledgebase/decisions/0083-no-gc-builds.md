@@ -36,7 +36,7 @@ as stable diagnostics before anything is generated.
    `impossible`: never) with its span, and those records are the
    diagnostics. No separate list of supported features exists to drift.
    An error recorded inside the span of an earlier one is dropped
-   (core 10.2: never cascade). TestNoGCCheckAgrees requires, for every
+   (toolchain 10.2: never cascade). TestNoGCCheckAgrees requires, for every
    native golden, unsupported, benchmark, selfhost, and example program,
    that the check reports nothing exactly when both the LLVM and the
    arm64 code generators succeed.

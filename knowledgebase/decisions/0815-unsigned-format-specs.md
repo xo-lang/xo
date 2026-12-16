@@ -49,7 +49,7 @@ Go formats `uint64` with every integer verb: `%x`, `%016x`, `%o`, `%b`,
   fit, and its output is the same).
 - The `XO0180` message for a base on `UInt64` goes; `XO0180` keeps its
   meaning for the specs no integer takes (a precision, `f`, `s`). Its
-  core 10.6 row drops "a base on `UInt64`".
+  toolchain 10.6 row drops "a base on `UInt64`".
 
 ## Consequences
 

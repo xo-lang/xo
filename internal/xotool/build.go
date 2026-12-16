@@ -83,7 +83,7 @@ type Result struct {
 	Notes []string
 }
 
-// Diagnostic is one diagnostic of xo's JSON output (spec/core.md 10).
+// Diagnostic is one diagnostic of xo's JSON output (spec/toolchain.md 10).
 type Diagnostic struct {
 	Code     string `json:"code"`
 	Severity string `json:"severity"`
@@ -109,7 +109,7 @@ func Host() string { return runtime.GOOS + "/" + runtime.GOARCH }
 
 // Target is the os/arch name xo prints for target s and Result.Binaries
 // is keyed by (build.ParseTargets of the Go compiler, parse_targets of
-// compiler/xo): Go's names, so the spec's wasi/wasm32 (core 12.1) is
+// compiler/xo): Go's names, so the spec's wasi/wasm32 (toolchain 12.1) is
 // wasip1/wasm; other names are returned as they are.
 func Target(s string) string {
 	os_, arch, ok := strings.Cut(strings.TrimSpace(s), "/")

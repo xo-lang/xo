@@ -10,7 +10,7 @@ arm makes, and 127 instead of 128 goldens passed.
 
 Cause: two things together. (1) The SSA builders build `target` as a
 constant struct and lower every arm of a `match` on it; no SSA pass
-folds the match (spec core 12.2 says only the chosen arm is code
+folds the match (spec toolchain 12.2 says only the chosen arm is code
 generated: the native backends' optimizers drop the dead arm, the wasm
 emitter and compiler/arm64 do not). So every arm must lower on every
 backend. (2) xo1 `--backend=wasm` and the compiler/wasm harness build
@@ -23,7 +23,7 @@ architecture (`build_program_target(..., "", "wasm")`), keeping the
 host's OS so want.txt (the host's run) still matches; the wasm emitter
 turns the system call intrinsics into a fault instead of rejecting the
 module. TestSelfhostWasm: 129 of 149 pass. Not done: wasm builds'
-`target.os` should be Wasi (core 12.2); changing it changes what
+`target.os` should be Wasi (toolchain 12.2); changing it changes what
 goldens such as method_values print under the harness. When writing
 target dependent runtime code, make every arm lower on every backend,
 or guard on both `target.os` and `target.arch`.

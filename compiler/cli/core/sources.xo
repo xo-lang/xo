@@ -1,5 +1,5 @@
 // The hashes of a program's sources, for a recording's build information
-// and the replay that compares with it (core 11.3; decision 0350 stage 4:
+// and the replay that compares with it (toolchain 11.3; decision 0350 stage 4:
 // a native trace's header says which sources it was recorded from, as the
 // Go backend's embedded build information did).
 use std/crypto

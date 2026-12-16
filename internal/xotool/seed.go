@@ -281,6 +281,7 @@ var releaseFiles = map[string]bool{
 	"compiler/cli/servers/servers.xo":     true,
 	"std/VERSION":                         true,
 	"spec/core.md":                        true,
+	"spec/changes.md":                     true,
 	"spec/std.md":                         true,
 	"scripts/win-imports-seed.txt":        true,
 	".github/actions/xo-setup/action.yml": true,

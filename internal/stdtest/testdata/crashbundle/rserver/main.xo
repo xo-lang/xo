@@ -1,5 +1,5 @@
 // A --ring server that faults in main after one request (task #844,
-// core 11.3): the connection's effects (its reads, the handler's
+// toolchain 11.3): the connection's effects (its reads, the handler's
 // clock) go into the connection's ring, so the crash bundle, which
 // carries main's ring (main and the client), holds none of them.
 use std/http

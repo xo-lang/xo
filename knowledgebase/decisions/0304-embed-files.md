@@ -97,7 +97,7 @@ backends, so whatever embeds must work the same on each.
   the Go backend emits it as a Go string or []byte literal.
 - `xo vet` can later note an embedded file that no code reads.
 - Spec: core 3.1 (constants) gains `embed`; std.md gains std/embed;
-  core 10.6 the new codes; toolchain docs the cache and watch notes.
+  toolchain 10.6 the new codes; toolchain docs the cache and watch notes.
 
 ## Alternatives
 

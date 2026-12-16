@@ -15,7 +15,7 @@
 //   xo dev symbolize BINARY < REPORT  a crash report's traceback from its
 //                                     frames' pcs (decision 0343)
 //   xo dev debug --snap FILE -c CMD EXE  xo debug --batch on a recorded thread
-//   xo dev new-code XOnnnn --title=T  explain_data.xo and core 10.6 rows and an
+//   xo dev new-code XOnnnn --title=T  explain_data.xo and toolchain 10.6 rows and an
 //                                     errorcheck case for a new code (scaffold.xo)
 //   xo dev new-golden NAME            a golden program and its want.txt
 //   xo dev size --by-cause PROG       a native arm64 program's code bytes by

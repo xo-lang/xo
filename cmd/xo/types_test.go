@@ -8,7 +8,7 @@ import (
 // command line's own types before decision 0215 deleted it; the self
 // hosted xo prints the same JSON (compiler/cli).
 
-// diagnostic is one diagnostic of `--json` output (spec/core.md 10).
+// diagnostic is one diagnostic of `--json` output (spec/toolchain.md 10).
 type diagnostic struct {
 	Code     string `json:"code"`
 	Severity string `json:"severity"`

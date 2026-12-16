@@ -11,7 +11,7 @@ a seeded generator picks the next at every scheduling point, so a seed
 reproduces an interleaving. `xo test --explore=N` reruns a passing
 concurrent test under N more seeds, `xo run --seed=N` (and `XO_SEED`)
 runs a program on that scheduler with the real clock, and `xo run
---record` (core 11.3) logs every pick and effect result for `xo replay`.
+--record` (toolchain 11.3) logs every pick and effect result for `xo replay`.
 
 All three exist only on the Go backend (std/rt sched.go, replay.go,
 gosched.go: about 2,800 lines). Since decisions 0248 and 0270 native is
@@ -135,7 +135,7 @@ generates an encoder and a decoder for each effect result type, as derive
 Json does, and the trace uses replay.go's format and version, so `xo
 replay` reads either backend's trace for the same program. Replay
 returns the recorded results without doing the I/O and delivers the
-events at the same decisions. `use c` calls follow core 11.3's rule
+events at the same decisions. `use c` calls follow toolchain 11.3's rule
 (boundary values replayed, a C handle reruns), which native has never
 recorded (10.1).
 
@@ -361,7 +361,7 @@ means the Go backend until every effect is recorded.
   in place, nothing is read back). start_replay puts the values back
   from the environment (XO_REPLAY_SECRET_K or the variable) or ends
   with status 3, in replay.go's words, and warns on a header that still
-  says false. Gaps, stated in spec core 11.3: a killed run (the lines
+  says false. Gaps, stated in spec toolchain 11.3: a killed run (the lines
   written before the value became a Secret hold it, the env.get line
   always; TestRecordNativeKilledRunSecrets pins what is and is not
   there), and a value inside base64 (a read's or a command's bytes).
@@ -710,4 +710,4 @@ backend's deterministic scheduler today.
   Records everything, including C libraries' syscalls, but its traces
   are tied to the binary and the kernel, and it cannot replay on another
   machine or under a debugger of our own. Capability methods are the
-  boundary core 11.3 already defines.
+  boundary toolchain 11.3 already defines.

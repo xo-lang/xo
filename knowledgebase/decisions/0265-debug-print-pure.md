@@ -5,7 +5,7 @@ owner's language survey through the lead)
 
 ## Context
 
-`dbg(expr)` (core 11.4) prints the expression's source and its `Debug`
+`dbg(expr)` (toolchain 11.4) prints the expression's source and its `Debug`
 value and returns the value. It needs no capability, so pure functions
 may call it; `xo build --ci` rejects it and `xo vet` warns (XO0901).
 
@@ -31,11 +31,11 @@ and only `--ci` (a separate gate) refuses it.
    frees. Until a type's printer exists natively, its fields print as
    `<TypeName>` instead of XO1201, so dbg never blocks a build.
 2. Output: one line on standard error, `[file.xo:LINE:COL] expr = value`
-   (the Go backend's format since core 11.4 first had dbg),
+   (the Go backend's format since toolchain 11.4 first had dbg),
    written with a single write so concurrent tasks do not interleave
    within a line. Standard error is the only channel: no capability, no
    configuration.
-3. The capability exception is stated in core 11.4: dbg is the one
+3. The capability exception is stated in toolchain 11.4: dbg is the one
    output a function may produce without `Stdio`, because it is a
    debugging aid that a release build removes (point 4). Its effect is
    not part of a function's effect signature, so adding a dbg never

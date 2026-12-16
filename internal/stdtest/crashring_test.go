@@ -17,7 +17,7 @@ import (
 
 // TestNativeCrashBundleRing: a `xo build --ring` binary run with
 // XO_RING=N keeps the last N effects of main and of each accepted
-// connection, and its crash bundle carries them (core 11.3, task #844;
+// connection, and its crash bundle carries them (toolchain 11.3, task #844;
 // std/rt replay.go's ring before decision 0746 stage 4). A bundle that
 // kept every effect replays in a --seed build of the same program; one
 // whose ring dropped effects, or whose effects went partly to another

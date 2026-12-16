@@ -6,7 +6,7 @@ Symptom: the checker reported almost nothing on the v0.3 corpus, and a
 mutation test (delete one match arm from each corpus match) found a missed
 non exhaustive match in task 03 that the same code in a small test caught.
 
-Cause: to avoid cascades (core 10.2), a bad expression gets the `<error>`
+Cause: to avoid cascades (toolchain 10.2), a bad expression gets the `<error>`
 type, which unifies with everything and suppresses dependent diagnostics. A
 checker bug that produces `<error>` without reporting anything therefore
 turns whole regions of code unchecked, silently. Here, variant pattern

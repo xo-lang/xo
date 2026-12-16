@@ -335,7 +335,7 @@ pub struct Checker {
   /// declares std/native/llrt/cabi_race.xo's exports, the functions the
   /// instrumented code calls
   pub race: Bool = false
-  /// `xo build --ring` (core 11.3, task #844): a call of
+  /// `xo build --ring` (toolchain 11.3, task #844): a call of
   /// native/llrt/ringdef.built() is this, so the binary keeps XO_RING's
   /// effect rings
   pub ring: Bool = false

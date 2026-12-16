@@ -55,7 +55,7 @@ func TestMain(m *testing.M) {
 }
 
 // noBundle is a faulting program's standard error without the line that
-// names its crash bundle (`crash bundle: PATH`, core 11.2; llrt
+// names its crash bundle (`crash bundle: PATH`, toolchain 11.2; llrt
 // crashbundle.xo): the path has the time in it. The TestTraceback tests
 // compared the whole text and failed on main from 4345e67cc5 (task #738
 // stage 1, which made every native fault write a bundle) until this.

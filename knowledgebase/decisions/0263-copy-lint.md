@@ -63,7 +63,7 @@ expensive copy is the problem being solved.
 - When the RC pass learns to avoid one of the shapes (a payload view
   instead of a share, Xo Lang 2's next items), the warning for it is
   retired; the code stays reserved (codes are stable forever).
-- spec/core.md 10.6 lists XO0530 and XO0531 when they are implemented.
+- spec/toolchain.md 10.6 lists XO0530 and XO0531 when they are implemented.
 
 ## Alternatives
 

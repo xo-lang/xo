@@ -85,7 +85,7 @@ func (l *lockedBuffer) String() string {
 }
 
 // TestDump runs `xo dump <pid>` against a program blocked in known places
-// (core 11.4): the program prints the task tree on SIGQUIT, writes it for
+// (toolchain 11.4): the program prints the task tree on SIGQUIT, writes it for
 // `xo dump`, and goes on running. Only this test's own child is signaled.
 func TestDump(t *testing.T) {
 	t.Parallel()

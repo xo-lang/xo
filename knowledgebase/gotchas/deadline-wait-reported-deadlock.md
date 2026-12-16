@@ -18,7 +18,7 @@ counts channel, mutex and join waits, and leaves out net waits, sleeps and
 `select` with `after` through `DLK_UNCOUNTED`. The deadline of
 `with_timeout` is a poll timer (`FN_SCOPE`) that cancels the scope when it
 fires, and nothing told the check that such a timer was pending, so the
-counted waits it would end looked final. Spec core 11.4: waits a timer will
+counted waits it would end looked final. Spec toolchain 11.4: waits a timer will
 end do not count.
 
 ## Fix

@@ -70,7 +70,7 @@ instruction assembly function, a `runtime.Stack` parse elsewhere.
   reported, as any blocking Go call always did.
 - Recording (`XO_RECORD`): a foreign callback thread is not a recorded
   scheduler event, so a replay of a trace with foreign callbacks may
-  diverge; Go calls were already unrecorded (core 11.3).
+  diverge; Go calls were already unrecorded (toolchain 11.3).
 - Cached bindings of format version 2 are regenerated.
 
 ## Alternatives

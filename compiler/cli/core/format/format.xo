@@ -1,4 +1,4 @@
-// The canonical layout of Xo source (core 10.5, `xo fmt`): a port of
+// The canonical layout of Xo source (toolchain 10.5, `xo fmt`): a port of
 // internal/format. The layout is computed from the syntax tree; comments
 // come from the lexer and are placed back between the nodes they sat
 // between. TestSelfhostFormat checks that every .xo file of the

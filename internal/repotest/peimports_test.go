@@ -187,7 +187,7 @@ func TestSeedCutRegeneratesWinImports(t *testing.T) {
 	if gen < 0 || commit < 0 || gen > commit {
 		t.Fatalf("seed-cut.sh must run scripts/win-imports-seed.sh \"$version\" before its \"Version $version\" commit (generate at %d, commit at %d)", gen, commit)
 	}
-	if !strings.Contains(string(cut), "scripts/win-imports-seed.txt spec/core.md") {
+	if !strings.Contains(string(cut), "scripts/win-imports-seed.txt spec/changes.md spec/core.md") {
 		t.Errorf("seed-cut.sh's bump check must expect scripts/win-imports-seed.txt among the changed files")
 	}
 	dir := t.TempDir()

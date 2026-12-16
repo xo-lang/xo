@@ -1,4 +1,4 @@
-// The semantic queries of `xo query` (core 10.3): a port of
+// The semantic queries of `xo query` (toolchain 10.3): a port of
 // internal/query over compiler/check's records. A Session is a checked
 // program; positions, names, and signatures are those of the Go tool.
 

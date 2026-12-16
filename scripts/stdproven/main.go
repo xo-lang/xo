@@ -2289,7 +2289,7 @@ func memOnly(last string) bool {
 
 // summaryLine is a stress program's last line that is its own: the
 // lines main's uncaught error adds after it, "error: " and, since native
-// crash bundles (4345e67cc5, core 11.2), "crash bundle: PATH", are
+// crash bundles (4345e67cc5, toolchain 11.2), "crash bundle: PATH", are
 // skipped (task #1072: dns race on amd64 judged the bundle path, so a
 // memory-only failure under --race was not excused).
 func summaryLine(text string) string {

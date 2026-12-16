@@ -1,5 +1,5 @@
 // owner: rt
-// Crash bundles on the native backends (core 11.2, task #738 stage 1):
+// Crash bundles on the native backends (toolchain 11.2, task #738 stage 1):
 // a program that ends with an uncaught error or a fault writes
 // `<name>-<time>.xocrash`, the JSON std/rt's writeCrashBundle writes for
 // the Go backend, into $XO_CRASH_DIR or <user cache>/xo/crash, and says

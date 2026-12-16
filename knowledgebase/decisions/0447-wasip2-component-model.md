@@ -1203,7 +1203,7 @@ The owner decides whether to start it.
 ## Stage 5 step 1 results (2026-11-03, Xo Lang 4)
 
 `xo build --targets=wasip3/wasm` builds a program that calls
-`http.serve_component` as a WASI 0.3 component (spec/core.md 12.1): it
+`http.serve_component` as a WASI 0.3 component (spec/toolchain.md 12.1): it
 exports `wasi:http/handler@0.3.0`'s `handle`, lifted async with a
 callback, and imports `wasi:http/types@0.3.0`. Spin 4.2.6 and wasmtime
 50.0.1 accept the `@0.3.0` names (the release candidate's names only

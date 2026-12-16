@@ -105,7 +105,7 @@ fn pg_tls(os: Os, addr: Str, host: Str) -> tls.TlsConn ! Error uses net.dial {
   back).
 - std/http keeps its own `TlsErr` and `with_roots`; a later change may
   make `http.TlsErr` the same type as `tls.TlsErr`.
-- Record and replay (core 11.3): open question. Recording the
+- Record and replay (toolchain 11.3): open question. Recording the
   connection's ciphertext cannot be replayed (the handshake's
   randomness); recording the TlsConn's plaintext reads and writes, as a
   replayed `Conn` is, is the likely answer.

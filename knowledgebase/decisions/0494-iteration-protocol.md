@@ -153,7 +153,7 @@ std's sources become `for` loops with no API change:
   meaning by the element type. The pattern position has no `?` today, so
   `for page? in` is unambiguous.
 - Swift's `for try await x in seq`: `try` is one of the foreign forms Xo
-  rejects with a hint (core 10, `try f()`); `?` is Xo's word for it.
+  rejects with a hint (toolchain 10, `try f()`); `?` is Xo's word for it.
 - An `Iterator` interface with adapters (`map`, `filter`, `take`, as
   Rust's): a much larger surface and closures in hot loops; not needed
   for the asks (paginators, readers). A later decision can add adapters

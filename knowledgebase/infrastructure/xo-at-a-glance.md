@@ -196,7 +196,7 @@ lists the rest.
   Open VSX); the tree-sitter grammar (npm `@xo-lang/tree-sitter-xo`,
   crates.io `tree-sitter-xo`).
 - Targets: `xo build --targets=wasip1/wasm` (a preview 1 module) and
-  `--targets=wasip2/wasm` (core 10, decision 0447): a `wasi:http`
+  `--targets=wasip2/wasm` (toolchain 10, decision 0447): a `wasi:http`
   component for a program that calls `http.serve_component` (served by
   `wasmtime serve`, Spin), else a `wasi:cli/command` component (`wasmtime
   run`) with arguments, environment, stdin, output, files

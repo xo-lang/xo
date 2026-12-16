@@ -70,7 +70,7 @@ Reading:
    written to a crash bundle, or read through `Fault.frames`.
 3. Frames off in release builds: errors from production lose their trail,
    which contradicts design goal 7 (every failure reproducible) and the
-   crash bundle (core 11.2).
+   crash bundle (toolchain 11.2).
 4. Locations only by default, parameters only with `--error-args`
    (the spec's current text).
 

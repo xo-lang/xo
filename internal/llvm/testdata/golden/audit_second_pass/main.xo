@@ -4,7 +4,7 @@ use std/log
 // spec audit (bench/results/spec-audit-2026-10-09.md): a single field
 // variant constructed positionally (core 2.3), `Secret[T]` redacted in
 // Debug output and log fields (core 2.1), `target` read at run time
-// (core 12.2), `Stdio.write` (std.md 3.6), `Fs.cwd` and
+// (toolchain 12.2), `Stdio.write` (std.md 3.6), `Fs.cwd` and
 // `Fs.case_sensitive` (std.md 3.1), and a real `Proc.run` (std.md 3.7).
 
 enum Shape {

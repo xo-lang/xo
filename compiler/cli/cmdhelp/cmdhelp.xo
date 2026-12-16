@@ -4,7 +4,7 @@
 // argument) prints on standard error (exit 2). Every package of the
 // command line (compiler/cli/*, compiler/xo) takes its usage from here,
 // so the texts are the same whichever package parses the flags. The
-// texts follow cmd/xo's usage (the Go reference) and spec/core.md 10.1;
+// texts follow cmd/xo's usage (the Go reference) and spec/toolchain.md 10.1;
 // internal flags (xo1's --std, --wd, --cc, --asm, --go-tree,
 // --phase-times) and hidden commands stay out of them.
 
@@ -305,8 +305,8 @@ http.serve_component as a wasi:http 0.2 component (decision 0447);
 --targets=wasip3/wasm builds it as a WASI 0.3 one (stage 5).
 Request scoped arenas for HTTP handlers are on by default (decision
 0066); --no-arenas (also on run and test) turns them off. --ci fails
-before building when a .xo file is not formatted (core 10.5) or dbg(...)
-is left in code (core 11.4). --release is a preset (decision 0354):
+before building when a .xo file is not formatted (toolchain 10.5) or dbg(...)
+is left in code (toolchain 11.4). --release is a preset (decision 0354):
 it turns off --debug-contracts (requires(debug) and ensures(debug)
 compiled out), --dbg (dbg(x) is x), --debug-info, --profile-support (the
 runtime's XO_PROF) and --trace-support (XO_TRACE's recorder), and sets
@@ -327,7 +327,7 @@ also writes NAME.dSYM); -s leaves them and the local symbols out.
 --ld picks the native
 linker: macho (Xo's own; the default on darwin/arm64) or cc. --race (also
 on run and test) builds with ThreadSanitizer on the LLVM backend. --ring
-(core 11.3) builds a binary that honors XO_RING=N on linux and darwin:
+(toolchain 11.3) builds a binary that honors XO_RING=N on linux and darwin:
 it keeps the last N effects of main and of each accepted connection in
 memory and puts main's and the failing connection's into its crash
 bundle; a binary built without it says so on standard error when XO_RING
@@ -498,7 +498,7 @@ fn fmt_text() -> Str {
   """
 usage: xo fmt [--check] [--json] [files or dirs...]
 
-Rewrite .xo files in the one canonical layout (core 10.5; no options)
+Rewrite .xo files in the one canonical layout (toolchain 10.5; no options)
 and print the names of the files changed. --check changes nothing, lists
 the unformatted files, and exits 1 if there are any. Files with syntax
 errors are reported and left alone (exit 1). Default: .
@@ -566,7 +566,7 @@ fn edit_text() -> Str {
   """
 usage: xo edit [--dry-run] [--dir=<dir>] <op> <args...>
 
-Semantic edits (core 10.4) through the checker's resolved symbols:
+Semantic edits (toolchain 10.4) through the checker's resolved symbols:
   rename <name> <new name>           function, method, constant, type,
                                      field or variant (Type.member), or
                                      interface method (Iface.m, with every
@@ -851,7 +851,7 @@ fn dump_text() -> Str {
   """
 usage: xo dump [--timeout=5s] <pid>
 
-Print the task tree of a running Xo program (core 11.4): sends it
+Print the task tree of a running Xo program (toolchain 11.4): sends it
 SIGQUIT and prints the dump it writes to $XO_DUMP_DIR or the system
 temporary directory (xo-dump-<pid>.txt). The program goes on running.
 """

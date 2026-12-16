@@ -1,6 +1,6 @@
 // owner: rt
 // The effect rings of a `xo build --ring` binary run with XO_RING=N
-// (core 11.3, task #844; std/rt replay.go's ring before decision 0746
+// (toolchain 11.3, task #844; std/rt replay.go's ring before decision 0746
 // stage 4): each ring keeps the trace lines of the last N effects of
 // main and its tasks (ring 0) or of one accepted connection, its serve
 // task and their children (hserve.xo hc_new makes it, hc_free drops its

@@ -13,7 +13,7 @@ it.
 
 ## Cause
 
-The prelude declares `struct Target` (core 12.2, the type of the
+The prelude declares `struct Target` (toolchain 12.2, the type of the
 predeclared `target`). The SSA builders (internal/ssa and compiler/ssa)
 name a lowered type by its declared name, and treat the prelude's
 `Target` as an opaque std handle (the std_opaque list in named_type,

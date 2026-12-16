@@ -10,7 +10,7 @@ import (
 )
 
 // TestCrossCompile builds a program for linux/amd64, darwin/arm64,
-// windows/amd64, and wasip1/wasm (core 12.1) with the default (native)
+// windows/amd64, and wasip1/wasm (toolchain 12.1) with the default (native)
 // backend. internal/gen ran it on the Go backend until it was removed
 // (decision 0746 stage 4).
 func TestCrossCompile(t *testing.T) {

@@ -44,7 +44,7 @@ record; zap (`With`) and zerolog (`With().Logger()`) do the same. The
 ## Alternatives
 
 - Context-carried fields (a task-local field set that every log call
-  reads): rejected for now; implicit, and core 11.6's request id is the
+  reads): rejected for now; implicit, and toolchain 11.6's request id is the
   planned answer for the one field everybody wants.
 - slog's `With(args ...any)` key/value list: Xo has map literals, which
   the module functions already take.

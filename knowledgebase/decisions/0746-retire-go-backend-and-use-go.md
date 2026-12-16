@@ -79,7 +79,7 @@ users do) and the website's documentation in the same change.
   it is native on linux and darwin since 2026-11-23 for a program with
   no `use go` (decision 0350 stage 5; owner, xw decision #321).
 - Missing from this decision's list until 2026-11-22, and needed before
-  stage 4: native programs write no crash bundle (core 11.2, decision
+  stage 4: native programs write no crash bundle (toolchain 11.2, decision
   0085), and XO_RING's effect rings, `xo replay FILE.xocrash` and `xo
   why` exist only on the Go backend (task #738). Stage 1 (38e69ee63c) writes native bundles;
   stage 2 (2026-11-24) puts a recorded native run's effect trace in its
@@ -89,7 +89,7 @@ users do) and the website's documentation in the same change.
   which the native recorder cannot keep without request boundaries
   (the Go recorder's per request rings).
   XO_RING (task #844, 2026-11-24): a native binary keeps rings only
-  when built with `xo build --ring` (core 11.3), one for main and one
+  when built with `xo build --ring` (toolchain 11.3), one for main and one
   per accepted connection (the Go recorder's were per request); stage
   4 (task #821) lands with XO_RING still open, and #844 closes it
   before the release tag (lead decision #370). Left: an isolated

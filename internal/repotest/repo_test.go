@@ -101,18 +101,19 @@ func explainCodes(t *testing.T) (map[string]string, string) {
 	return out, string(data)
 }
 
-// specSection returns the text of the core.md section that starts with
-// heading, up to the next `### ` or `## ` heading.
+// specSection returns the text of the spec/toolchain.md section (sections
+// 10 to 12, decision 0830) that starts with heading, up to the next `### `
+// or `## ` heading.
 func specSection(t *testing.T, heading string) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(root, "spec", "core.md"))
+	data, err := os.ReadFile(filepath.Join(root, "spec", "toolchain.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := string(data)
 	i := strings.Index(s, "\n"+heading+"\n")
 	if i < 0 {
-		t.Fatalf("core.md has no heading %q", heading)
+		t.Fatalf("toolchain.md has no heading %q", heading)
 	}
 	s = s[i+len(heading)+2:]
 	if j := regexp.MustCompile(`\n##+ `).FindStringIndex(s); j != nil {
@@ -121,7 +122,7 @@ func specSection(t *testing.T, heading string) string {
 	return s
 }
 
-// TestSpecListsEveryCode keeps the code table of core 10.6 equal to the
+// TestSpecListsEveryCode keeps the code table of toolchain 10.6 equal to the
 // code table xo reports from (explain_data.xo): every code listed once,
 // with its severity, and no code in the spec the table does not have.
 func TestSpecListsEveryCode(t *testing.T) {
@@ -130,7 +131,7 @@ func TestSpecListsEveryCode(t *testing.T) {
 	listed := map[string]string{}
 	for _, m := range row.FindAllStringSubmatch(sec, -1) {
 		if _, dup := listed[m[1]]; dup {
-			t.Errorf("core 10.6 lists %s twice", m[1])
+			t.Errorf("toolchain 10.6 lists %s twice", m[1])
 		}
 		listed[m[1]] = m[2]
 	}
@@ -138,16 +139,16 @@ func TestSpecListsEveryCode(t *testing.T) {
 	for c, sev := range codes {
 		got, ok := listed[c]
 		if !ok {
-			t.Errorf("%s is not listed in core 10.6", c)
+			t.Errorf("%s is not listed in toolchain 10.6", c)
 			continue
 		}
 		if got != sev {
-			t.Errorf("core 10.6 gives %s severity %s, xo reports %s", c, got, sev)
+			t.Errorf("toolchain 10.6 gives %s severity %s, xo reports %s", c, got, sev)
 		}
 		delete(listed, c)
 	}
 	for c := range listed {
-		t.Errorf("core 10.6 lists %s, which explain_data.xo does not define", c)
+		t.Errorf("toolchain 10.6 lists %s, which explain_data.xo does not define", c)
 	}
 }
 
@@ -162,7 +163,7 @@ func TestExplanationsNoEmDash(t *testing.T) {
 	}
 }
 
-// TestSpecListsEveryFaultCode keeps the fault code table of core 10.6
+// TestSpecListsEveryFaultCode keeps the fault code table of toolchain 10.6
 // equal to the `XO-Fnnn` codes the runtimes (std/llrt, std/native) and
 // the compiler's emitted code (compiler/ssa) raise.
 func TestSpecListsEveryFaultCode(t *testing.T) {
@@ -208,12 +209,12 @@ func TestSpecListsEveryFaultCode(t *testing.T) {
 	}
 	for c := range used {
 		if !listed[c] {
-			t.Errorf("the runtime raises %s, which core 10.6 does not list", c)
+			t.Errorf("the runtime raises %s, which toolchain 10.6 does not list", c)
 		}
 	}
 	for c := range listed {
 		if !used[c] {
-			t.Errorf("core 10.6 lists %s, which no runtime raises", c)
+			t.Errorf("toolchain 10.6 lists %s, which no runtime raises", c)
 		}
 	}
 }
@@ -426,7 +427,8 @@ func TestRawAddrKeepsBuffer(t *testing.T) {
 // TestSpecDraftFollowsVersion keeps the spec's draft number one minor
 // ahead of the toolchain between releases (decision 0089: a minor release
 // moves spec/core.md's and spec/std.md's "Status: draft 0.N" header to the
-// next draft, with an empty "Changes in 0.N" section in core.md). Nothing
+// next draft, with an empty "Changes in 0.N" section in spec/changes.md,
+// decision 0830). Nothing
 // did it from 2026-10-10 to v0.39.0, and the headers sat at draft 0.10 and
 // 0.8 through 29 releases (lead, 2026-11-05).
 func TestSpecDraftFollowsVersion(t *testing.T) {
@@ -454,9 +456,14 @@ func TestSpecDraftFollowsVersion(t *testing.T) {
 		if n, _ := strconv.Atoi(string(d[1])); n != want {
 			t.Errorf("spec/%s is draft 0.%d; std/VERSION is %s, so the draft is 0.%d (decision 0089: each minor release moves the draft on)", f, n, strings.TrimSpace(string(v)), want)
 		}
-		if f == "core.md" && !strings.Contains(string(b), fmt.Sprintf("\n## Changes in 0.%d\n", want)) {
-			t.Errorf("spec/core.md has no \"## Changes in 0.%d\" section", want)
-		}
+	}
+	// the draft's changes section, in spec/changes.md (decision 0830)
+	b, err := os.ReadFile(filepath.Join(root, "spec", "changes.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), fmt.Sprintf("\n## Changes in 0.%d\n", want)) {
+		t.Errorf("spec/changes.md has no \"## Changes in 0.%d\" section", want)
 	}
 }
 

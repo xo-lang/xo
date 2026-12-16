@@ -1,4 +1,4 @@
-// `xo edit` (core 10.4): a port of internal/edit and cmd/xo runEdit.
+// `xo edit` (toolchain 10.4): a port of internal/edit and cmd/xo runEdit.
 // Semantic edits find every reference through the checker's resolved
 // symbols, rewrite them all at once, and are rejected (nothing written)
 // unless the edited program checks clean.

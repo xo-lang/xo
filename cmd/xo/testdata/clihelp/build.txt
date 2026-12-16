@@ -37,8 +37,8 @@ http.serve_component as a wasi:http 0.2 component (decision 0447);
 --targets=wasip3/wasm builds it as a WASI 0.3 one (stage 5).
 Request scoped arenas for HTTP handlers are on by default (decision
 0066); --no-arenas (also on run and test) turns them off. --ci fails
-before building when a .xo file is not formatted (core 10.5) or dbg(...)
-is left in code (core 11.4). --release is a preset (decision 0354):
+before building when a .xo file is not formatted (toolchain 10.5) or dbg(...)
+is left in code (toolchain 11.4). --release is a preset (decision 0354):
 it turns off --debug-contracts (requires(debug) and ensures(debug)
 compiled out), --dbg (dbg(x) is x), --debug-info, --profile-support (the
 runtime's XO_PROF) and --trace-support (XO_TRACE's recorder), and sets
@@ -59,7 +59,7 @@ also writes NAME.dSYM); -s leaves them and the local symbols out.
 --ld picks the native
 linker: macho (Xo's own; the default on darwin/arm64) or cc. --race (also
 on run and test) builds with ThreadSanitizer on the LLVM backend. --ring
-(core 11.3) builds a binary that honors XO_RING=N on linux and darwin:
+(toolchain 11.3) builds a binary that honors XO_RING=N on linux and darwin:
 it keeps the last N effects of main and of each accepted connection in
 memory and puts main's and the failing connection's into its crash
 bundle; a binary built without it says so on standard error when XO_RING

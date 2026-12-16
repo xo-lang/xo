@@ -14,7 +14,7 @@ program could do:
   `serve stop|status` and the forwarding of `check` and `query` dial it.
   `Net` was TCP only (decision 0071).
 - `xo dump <pid>` sends SIGQUIT to a running Xo program, which writes
-  its task tree to a file (core 11.4). `Proc` could kill only children
+  its task tree to a file (toolchain 11.4). `Proc` could kill only children
   it started (`Child.kill`, decision 0161).
 
 Both are authority over things outside the program, so they must be

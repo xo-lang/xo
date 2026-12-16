@@ -81,7 +81,7 @@ Peers: Go's `exec.Cmd` (a struct with fields set before `Start`), Rust's
 - `Proc` gains `cmd` and `pipeline`; the prelude gains `Cmd` and
   `Child`. User code implementing `Proc` (rare: capabilities come from
   `main`) must add them.
-- Record and replay (core 11.3) records `output`, `run`, and
+- Record and replay (toolchain 11.3) records `output`, `run`, and
   `pipeline` like `run` (as effects `proc.output`, `proc.run_cmd`,
   `proc.pipeline`); a `Child`'s streaming reads are not recorded yet.
 - A `Child` whose two pipes are both read must have them read from

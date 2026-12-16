@@ -132,7 +132,7 @@ pub fn ci_check(os: Os, ctx: Ctx, dirs: List[Str], as_json: Bool) -> Int uses (f
     b.write("\n")
   }
   for p in unformatted {
-    b.write("${p}: not formatted; run `xo fmt` (core 10.5)\n")
+    b.write("${p}: not formatted; run `xo fmt` (toolchain 10.5)\n")
   }
   b.write("xo build: --ci: nothing built\n")
   os.stdio.eprint(b.freeze())

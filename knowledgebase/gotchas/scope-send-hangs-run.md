@@ -19,7 +19,7 @@ Fix: give the channel a buffer (`Chan[T].new(cap: 1)`) or receive inside
 the scope. When a golden program hangs, list its processes and stop only
 the binary that this session started (`kill <PID>`), never by name.
 
-Update (2026-10-08): real runs now have a deadlock monitor (core 11.4,
+Update (2026-10-08): real runs now have a deadlock monitor (toolchain 11.4,
 std/rt/sched.go). When every task is blocked on another task (channel,
 mutex, await, scope end) for 200 ms, the program prints
 `fault: XO-F001: deadlock: every task is blocked` with each task, what it

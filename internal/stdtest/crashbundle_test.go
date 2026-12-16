@@ -19,7 +19,7 @@ import (
 	"github.com/xo-lang/xo/internal/xotool"
 )
 
-// TestNativeCrashBundle (task #738 stage 1, core 11.2): a native program
+// TestNativeCrashBundle (task #738 stage 1, toolchain 11.2): a native program
 // that ends with an uncaught error or a fault writes a crash bundle into
 // $XO_CRASH_DIR and names it on stderr. The bundle's stage 1 fields
 // (kind, error or fault, code, location, detail, the arguments after the
@@ -149,7 +149,7 @@ func sorted(xs []string) []string {
 
 func timeParse(s string) (time.Time, error) { return time.Parse(time.RFC3339Nano, s) }
 
-// TestNativeCrashBundleReplay (task #738 stage 2, core 11.2 and 11.3): a
+// TestNativeCrashBundleReplay (task #738 stage 2, toolchain 11.2 and 11.3): a
 // recorded native run (a deterministic build, XO_RECORD) that crashes
 // writes its effect trace into the bundle, and XO_REPLAY of the bundle
 // replays to the same crash with the recorded output, saying

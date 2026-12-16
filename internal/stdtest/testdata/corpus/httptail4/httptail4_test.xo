@@ -2,7 +2,7 @@
 // net/http serve_test.go (119 tests). The rows below run std/http's server
 // and client in-process; the rest are cited with the reason. Handler-panic
 // tests are cited, not ported: a faulting Xo handler is isolated as a 500
-// and writes a crash bundle to the user cache (core 11.2, XO_CRASH_DIR),
+// and writes a crash bundle to the user cache (toolchain 11.2, XO_CRASH_DIR),
 // outside the worktree.
 //
 // Rows below: TestServerNoDate (a Response with `Date: ""` sends no Date),

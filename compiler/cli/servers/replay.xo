@@ -1,4 +1,4 @@
-// `xo replay <file>` (core 11.3, cmd/xo replay.go): rebuilds the program
+// `xo replay <file>` (toolchain 11.3, cmd/xo replay.go): rebuilds the program
 // of a trace (.xotrace) or crash bundle (.xocrash) with the options it
 // was recorded with and runs it with XO_REPLAY set, so every effect
 // result and interleaving comes from the trace.
@@ -226,7 +226,7 @@ pub fn run_replay(os: Os, ex: Exec, args: List[Str]) -> Int uses (stdio, proc, e
   let bin = join(temp_dir(os), "xo-replay-${os.rand.int(0, 1000000000)}${if hostpath.windows() { ".exe" } else { "" }}")
   // a native recording (std/native/llrt fxrec.xo; decision 0350 stage
   // 4) replays in a native deterministic build: --seed makes one, and the
-  // picks come from the trace. A --ring binary's crash bundle (core 11.3,
+  // picks come from the trace. A --ring binary's crash bundle (toolchain 11.3,
   // task #844) carries the binary's own build information, whose backend
   // is arm64, amd64 or llvm and which names no directory.
   let be = jstr_of(h.build, "backend")

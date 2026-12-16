@@ -82,7 +82,7 @@ Civil.to_time and Civil.format fault on overflow. In a std/http handler a
 fault is isolated (spec/std.md, http: a 500, a log record and a crash
 bundle; the server keeps serving), so each such request cost a 500 and
 a crash bundle, not the process; a program outside a handler stopped. (Crash
-bundles are bounded: native builds write none, core 11.2; the Go
+bundles are bounded: native builds write none, toolchain 11.2; the Go
 backend writes at most 100 for isolated faults per process, std/rt
 main.go maxIsolatedBundles, and the default directory keeps the newest
 100. Go's net/http logs one line per recovered panic.)

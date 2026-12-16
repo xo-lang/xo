@@ -72,7 +72,7 @@ func RunWatched(cmd *exec.Cmd, xo []string, out *bytes.Buffer) error {
 // HangReport is what to know about the hung xo process pid, while it
 // still runs: its child processes (a build waiting on a clang that runs
 // on looks like a hang of xo: 2026-11-07, pass_const_edges), `xo dump`
-// (the task tree of a native program, core 11.4: which task waits on
+// (the task tree of a native program, toolchain 11.4: which task waits on
 // what), lsof (its descriptors), and where it can, sample (macOS) for 3
 // seconds of stacks.
 func HangReport(xo []string, pid int) string {

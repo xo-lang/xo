@@ -219,7 +219,7 @@ Option (a), with the owner's answers to the open points (xw decision
 
 ## Consequences
 
-- spec core 2.6 states main's forms and the status; core 10.6 lists
+- spec core 2.6 states main's forms and the status; toolchain 10.6 lists
   XO0611 and XO0610's narrower meaning; spec std 2.9 `ExitCode`.
 - A failing main exits 1 after the runtime's end where it exited at once:
   `--check=leak` reports on that path (cmd/xo TestCheckLeakFailingMain)
@@ -234,7 +234,7 @@ Option (a), with the owner's answers to the open points (xw decision
 ## Consequences as drafted (before the owner's choice)
 
 - spec core 2.6: main's forms gain `-> ExitCode` and `-> ExitCode ! E`;
-  core 10.6 XO0610's meaning narrows; spec std: `ExitCode`.
+  toolchain 10.6 XO0610's meaning narrows; spec std: `ExitCode`.
 - compiler/ssa main_wrapper, llrt entry.xo, the wasm runtime's exit, the
   checker's check_main_sig; tests: a golden per backend that returns
   status 3 after a defer that prints, and the leak check running after a

@@ -18,7 +18,7 @@ pub enum TyKind {
   Param
   /// An inference variable, bound when ref >= 0.
   Var
-  /// The `<error>` type, compatible with everything (core 10.2).
+  /// The `<error>` type, compatible with everything (toolchain 10.2).
   Bad
   /// An effect set in the type arguments of a type with an effect
   /// parameter (eff is the set).

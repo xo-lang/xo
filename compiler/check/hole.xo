@@ -1,4 +1,4 @@
-// Holes (core 11.1): `???` checks against any expected type and is
+// Holes (toolchain 11.1): `???` checks against any expected type and is
 // reported as the warning XO0900 (expr.go hole).
 
 /// A hole `???`: the warning XO0900 with its expected type, the values in

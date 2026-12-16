@@ -7,7 +7,7 @@ Symptom: a generated `const` table written as pairs per line
 1420.
 
 Cause: the canonical layout splits a bracketed list that breaks after its
-opening bracket into one element per line (core 10.5, `internal/format`).
+opening bracket into one element per line (toolchain 10.5, `internal/format`).
 There is no table layout.
 
 Fix: generators emit one element per line (`IsPrintTable` in
