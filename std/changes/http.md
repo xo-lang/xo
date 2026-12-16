@@ -3870,3 +3870,13 @@ A response trailer with a pseudo-header (`:colon`), an empty or upper case name,
 - Shipped in: unreleased (task #2349)
 
 Three new `TraceEvent` variants on HTTP/1.1: `Got1xxResponse(code, headers)` for each interim response but 101 (a 100 Continue too), `Wait100Continue` when an expect-continue head is written, and `WroteHeaderField(key, values)` for each field of the head in write order, before `WroteHeaders`. An exhaustive `match` on `TraceEvent` needs their arms.
+
+## 2026-12-16: feature: Client.with_response_header_timeout and with_tls_handshake_timeout
+
+- Kind: feature
+- Commit: this commit
+- Go reference: net/http go1.26.11 Transport.ResponseHeaderTimeout, Transport.TLSHandshakeTimeout
+- Test: corpus http1transport TestTransportResponseHeaderTimeout (with a body slower than the limit), TestTransportTLSHandshakeTimeout
+- Shipped in: unreleased (task #2349)
+
+`Client.with_response_header_timeout(d)` bounds the wait for the response's head once the request is written (HTTP/1.1); `Client.with_tls_handshake_timeout(d)` bounds a new connection's TLS handshake. Past either the request fails as `ClientErr.Timeout`; the request's own timeout still bounds the whole call.

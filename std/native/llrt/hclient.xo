@@ -2884,12 +2884,12 @@ pub fn cl_deadline(timeout: Int) -> Int { hconn.deadline(timeout) }
 /// Xo reads the response, and end closes. A failure sets r's error. The
 /// method, target, Host and header are the writers' (request,
 /// h2_exchange).
-pub fn cl_start(https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roots: rthttp.Roots, prefix: Str, pool: Bool, h2c: Bool = false, alpn: List[Str] = [], cfg: List[Int] = [], max_idle: Int = 0, tr: List[fn(Int, Str) uses sync] = [], share: Bool = false) -> rthttp.CResp {
+pub fn cl_start(https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roots: rthttp.Roots, prefix: Str, pool: Bool, h2c: Bool = false, alpn: List[Str] = [], cfg: List[Int] = [], max_idle: Int = 0, tr: List[fn(Int, Str) uses sync] = [], share: Bool = false, tlst: Int = 0) -> rthttp.CResp {
   if target.arch == TargetArch.Wasm32 {
     let w = rt.wasi_handle_new(R_SIZE, rt.wasi_hook("cresp_free"))
     st(w, R_PREFIX, cstr_dup(prefix))
     st(w, R_MAX_IDLE, max_idle)
-    start_wasm(w, https, addr, tls_host, body, dl, rt.obj_addr(roots), prefix, pool, h2c, alpn, cfg, tr)
+    start_wasm(w, https, addr, tls_host, body, dl, rt.obj_addr(roots), prefix, pool, h2c, alpn, cfg, tr, tlst)
     let hw = rt.obj_at[rthttp.CResp](w)
     tasks.h_release(w)
     return hw
@@ -2897,7 +2897,7 @@ pub fn cl_start(https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roo
   let r = tasks.new_handle(R_SIZE, rt.fn_addr("cresp_free"))
   st(r, R_PREFIX, cstr_dup(prefix))
   st(r, R_MAX_IDLE, max_idle)
-  start(r, https, addr, tls_host, body, dl, rt.obj_addr(roots), prefix, pool, h2c, alpn, cfg, tr, share)
+  start(r, https, addr, tls_host, body, dl, rt.obj_addr(roots), prefix, pool, h2c, alpn, cfg, tr, share, tlst: tlst)
   let h = rt.obj_at[rthttp.CResp](r)
   tasks.h_release(r)
   h
@@ -2992,7 +2992,17 @@ fn trace_tls(tr: List[fn(Int, Str) uses sync], started: tlsio.Start, ver: Str, a
 /// for https (R2e), and HTTP/2 when ALPN chooses it or with prior
 /// knowledge (R2f: conn_new and an exchange, as start); an idle pooled
 /// connection first, as start (R2g).
-fn start_wasm(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roots: Int, prefix: Str, pool: Bool, h2c: Bool, alpn: List[Str], cfg: List[Int], tr: List[fn(Int, Str) uses sync]) {
+/// The TLS handshake's deadline: the request's dl, or tlst ns from now
+/// when sooner (Go's Transport.TLSHandshakeTimeout; 0: none).
+fn tls_deadline(dl: Int, tlst: Int) -> Int {
+  if tlst <= 0 {
+    return dl
+  }
+  let t = cl_deadline(tlst)
+  if dl != 0 && dl < t { dl } else { t }
+}
+
+fn start_wasm(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roots: Int, prefix: Str, pool: Bool, h2c: Bool, alpn: List[Str], cfg: List[Int], tr: List[fn(Int, Str) uses sync], tlst: Int = 0) {
   if scan.find(addr, "\u{1}", 0) >= 0 {
     fail(r, 2, prefix + ": proxyconnect: a CONNECT tunnel is not supported on wasm")
     return
@@ -3041,7 +3051,7 @@ fn start_wasm(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: In
   if https {
     // tlsio reads and writes the Conn itself on wasm (its pd)
     trace(tr, TR_TLS_START, "")
-    let started = tlsio.client_with(cna, tls_host, roots, dl, if alpn.is_empty() { ["h2", "http/1.1"] } else { alpn }, tlsio.VERIFY_FULL)
+    let started = tlsio.client_with(cna, tls_host, roots, tls_deadline(dl, tlst), if alpn.is_empty() { ["h2", "http/1.1"] } else { alpn }, tlsio.VERIFY_FULL)
     trace_tls(tr, started, if started.status == CC_OK { tlsio.version_of(started.conn) } else { "" }, if started.status == CC_OK { tlsio.alpn_of(started.conn) } else { "" })
     if started.status != CC_OK {
       rt.wasi_sock_close(rt.obj_at[Conn](cna))
@@ -3055,6 +3065,9 @@ fn start_wasm(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: In
         fail_tls(r, prefix, started.msg, started.why)
       }
       return
+    }
+    if tlst > 0 {
+      tlsio.set_when(started.conn, dl)
     }
     st(c, C_TLS, started.conn)
     if tlsio.alpn_h2(started.conn) {
@@ -3082,7 +3095,7 @@ fn start_h2_wasm(r: Int, c: Int, cna: Int, https: Bool, addr: Str, tls_host: Str
   exchange_start(r, pc, 0, raw.bytes_addr(body), body.len(), dl)
 }
 
-fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roots: Int, prefix: Str, pool: Bool, h2c: Bool, alpn: List[Str], cfg: List[Int], tr: List[fn(Int, Str) uses sync], share: Bool = false, dial_tried: Bool = false) {
+fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roots: Int, prefix: Str, pool: Bool, h2c: Bool, alpn: List[Str], cfg: List[Int], tr: List[fn(Int, Str) uses sync], share: Bool = false, dial_tried: Bool = false, tlst: Int = 0) {
   // an idle HTTP/2 connection to the same address, server name, and
   // roots (a tunnel's addr names the target, the proxy and its
   // credentials, so its connections pool apart: tunnel_addr)
@@ -3111,7 +3124,7 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
       return
     }
     if d != 0 {
-      start(r, https, addr, tls_host, body, dl, roots, prefix, pool, h2c, alpn, cfg, tr, share: true, dial_tried: true)
+      start(r, https, addr, tls_host, body, dl, roots, prefix, pool, h2c, alpn, cfg, tr, share: true, dial_tried: true, tlst: tlst)
       let x = ld(r, R_H2)
       if x != 0 && ld(x, X_SHARED) == 2 {
         // ended when the connection is published or the exchange ends
@@ -3223,13 +3236,19 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
     // the TLS handshake (tlsio.xo): its failures are
     // Protocol errors with crypto/tls's texts, or Timeout and Canceled
     trace(tr, TR_TLS_START, "")
+    // Go's TLSHandshakeTimeout (task #2349): the handshake's deadline
+    let hdl = tls_deadline(dl, tlst)
     // a replay runs the handshake too, on the recording's bytes and
     // entropy (tlsio.xo: tls.in, tls.out, fxrec.rand_bytes)
     let started = if ptls != 0 {
       // through an https proxy: the target's records go inside the
       // proxy's TLS connection, which the new one owns (tlsio.free)
-      tlsio.client_nested(ptls, tls_host, roots, dl, if alpn.is_empty() { ["h2", "http/1.1"] } else { alpn })
-    } else if alpn.is_empty() { tlsio.client(pd, tls_host, roots, dl) } else { tlsio.client_with(pd, tls_host, roots, dl, alpn, tlsio.VERIFY_FULL) }
+      tlsio.client_nested(ptls, tls_host, roots, hdl, if alpn.is_empty() { ["h2", "http/1.1"] } else { alpn })
+    } else if alpn.is_empty() { tlsio.client(pd, tls_host, roots, hdl) } else { tlsio.client_with(pd, tls_host, roots, hdl, alpn, tlsio.VERIFY_FULL) }
+    if started.status == CC_OK && hdl != dl {
+      // the handshake's own limit ends with it: the request's again
+      tlsio.set_when(started.conn, dl)
+    }
     let tver = if started.status == CC_OK { tlsio.version_of(started.conn) } else { "" }
     let talpn = if started.status == CC_OK { tlsio.alpn_of(started.conn) } else { "" }
     trace_tls(tr, started, tver, talpn)

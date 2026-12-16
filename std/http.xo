@@ -887,6 +887,17 @@ fn (c: Client) with_compression(on: Bool) -> Client
 /// (Go's Transport.DisableKeepAlives, task #2349); true, the default,
 /// keeps idle connections.
 fn (c: Client) with_keep_alives(on: Bool) -> Client
+/// The longest wait for the response's head once the request is written
+/// (Go's Transport.ResponseHeaderTimeout, task #2349): past it the
+/// request fails as Timeout and its connection is closed; the body then
+/// reads within the request's own timeout. Zero or less: none (the
+/// default). HTTP/1.1.
+fn (c: Client) with_response_header_timeout(d: Duration) -> Client
+/// The longest a new connection's TLS handshake may take (Go's
+/// Transport.TLSHandshakeTimeout, task #2349): past it the request fails
+/// as Timeout. Zero or less: none (the default; the request's timeout
+/// still bounds it).
+fn (c: Client) with_tls_handshake_timeout(d: Duration) -> Client
 /// The fields every proxy CONNECT carries (Go's
 /// Transport.ProxyConnectHeader, task #2349): a User-Agent replaces
 /// Go-http-client/1.1 ("" sends none); the proxy URL's user sets

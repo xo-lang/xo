@@ -54,9 +54,8 @@
 // returning Go's error, and a peek error is std/native/http's parser's.
 //
 // Timeouts, DNS, IDNA and request sanitization:
-// go: TestTransportResponseHeaderTimeout, TestTransportTLSHandshakeTimeout, TestTransportEventTraceRealDNS, TestTransportIDNA, TestInvalidHeaderResponse, TestTransportEventTrace_NoHooks, TestRequestSanitization
-// No ResponseHeaderTimeout or TLS handshake timeout option (grep: 0);
-// with_timeout is the whole call. RealDNS uses the real resolver and no
+// go: TestTransportEventTraceRealDNS, TestTransportIDNA, TestInvalidHeaderResponse, TestTransportEventTrace_NoHooks, TestRequestSanitization
+// RealDNS uses the real resolver and no
 // fake resolver is injectable; IDNA needs a resolver hook and punycoding,
 // and std has no IDNA (grep: idna 0). InvalidHeaderResponse and
 // RequestSanitization assert Go's head parser and its request rewriting

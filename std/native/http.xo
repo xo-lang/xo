@@ -255,6 +255,10 @@ struct Client {
   /// with_keep_alives(false) (Go's DisableKeepAlives): each request asks
   /// to close its connection
   no_keepalive: Bool = false
+  /// with_response_header_timeout (Go's ResponseHeaderTimeout), ns; 0 none
+  rht: Int = 0
+  /// with_tls_handshake_timeout (Go's TLSHandshakeTimeout), ns; 0 none
+  tls_to: Int = 0
 }
 
 /// http.Response with its streamed body's function, hidden from Xo code:
@@ -4784,6 +4788,10 @@ fn (c: Client) with_compression(on: Bool) -> Client { c with {no_gzip: !on} }
 
 fn (c: Client) with_keep_alives(on: Bool) -> Client { c with {no_keepalive: !on} }
 
+fn (c: Client) with_response_header_timeout(d: Duration) -> Client { c with {rht: if d.nanos() > 0 { d.nanos() } else { 0 }} }
+
+fn (c: Client) with_tls_handshake_timeout(d: Duration) -> Client { c with {tls_to: if d.nanos() > 0 { d.nanos() } else { 0 }} }
+
 fn (c: Client) with_max_response_header_bytes(n: Int) -> Client { c with {max_resp_head: if n > 0 { n } else { 0 }} }
 
 fn (c: Client) with_dial_addr(addr: Str) -> Client { c with {dial_addr: addr} }
@@ -5436,7 +5444,7 @@ fn (c: Client) open(req0: Request) -> http.ClientStream ! http.ClientErr uses ne
   let dsrc = if duplex.is_empty() || ta.src.is_empty() { ta.src } else { [ta.src[0], poll_source(ta.src[0], duplex[0], req.src_written)] }
   let tracer = tracer_of(req)
   let tr = tracer_rec(tracer)
-  let r = http1.client_do(req.method, raw, names, values, ta.body, timeout, c.roots, c.lists, c.redirects, true, dsrc, duplex, h2c: client_h2c(c), alpn: client_alpn(c), tnames: ta.names, tfn: ta.fns, h2cfg: client_h2cfg(c), proxy: c.proxy, jar_get: c.jar_get, jar_put: c.jar_put, max_idle: c.max_idle, tr: tr, dial_addr: c.dial_addr, max_head: c.max_resp_head, no_gzip: c.no_gzip, proxy_hdr: proxy_hdr_of(c))
+  let r = http1.client_do(req.method, raw, names, values, ta.body, timeout, c.roots, c.lists, c.redirects, true, dsrc, duplex, h2c: client_h2c(c), alpn: client_alpn(c), tnames: ta.names, tfn: ta.fns, h2cfg: client_h2cfg(c), proxy: c.proxy, jar_get: c.jar_get, jar_put: c.jar_put, max_idle: c.max_idle, tr: tr, dial_addr: c.dial_addr, max_head: c.max_resp_head, no_gzip: c.no_gzip, proxy_hdr: proxy_hdr_of(c), rht: c.rht, tlst: c.tls_to)
   // the trace's events up to the head (decision 0677); the rest at the
   // body's end or close
   trace_deliver(tracer)
@@ -6090,7 +6098,7 @@ fn (c: Client) h2_connect(url: Str, timeout: Duration? = None) -> () ! http.Clie
   if testworld.fake(4) || wasiworld.component() {
     return Err(http.ClientErr.Connect(msg: "http2: h2_connect needs the real network"))
   }
-  let r = http1.client_do("GET", url, [], [], b"", (timeout ?? c.timeout).nanos(), c.roots, c.lists, 0, false, [], h2c: client_h2c(c), alpn: client_alpn(c), h2cfg: client_h2cfg(c), proxy: c.proxy, max_idle: c.max_idle, dial_addr: c.dial_addr, connect_only: true, proxy_hdr: proxy_hdr_of(c))
+  let r = http1.client_do("GET", url, [], [], b"", (timeout ?? c.timeout).nanos(), c.roots, c.lists, 0, false, [], h2c: client_h2c(c), alpn: client_alpn(c), h2cfg: client_h2cfg(c), proxy: c.proxy, max_idle: c.max_idle, dial_addr: c.dial_addr, connect_only: true, proxy_hdr: proxy_hdr_of(c), rht: c.rht, tlst: c.tls_to)
   match r.err {
     0 => Ok(())
     1 => Err(http.ClientErr.InvalidUrl(msg: r.msg))
@@ -6139,7 +6147,7 @@ fn (c: Client) send(req0: Request) -> http.Response ! http.ClientErr uses net.di
   // a wasi:http component sends a whole body (decision 0447)
   let ta = trailer_args(if wasiworld.component() { src_whole(req)? } else { req })
   let tracer = tracer_of(req)
-  let r = http1.client_do(req.method, raw, names, values, ta.body, timeout, c.roots, c.lists, c.redirects, false, ta.src, h2c: client_h2c(c), alpn: client_alpn(c), tnames: ta.names, tfn: ta.fns, h2cfg: client_h2cfg(c), expect: req.expect_ns, proxy: c.proxy, jar_get: c.jar_get, jar_put: c.jar_put, max_idle: c.max_idle, tr: tracer_rec(tracer), dial_addr: c.dial_addr, max_head: c.max_resp_head, no_gzip: c.no_gzip, proxy_hdr: proxy_hdr_of(c))
+  let r = http1.client_do(req.method, raw, names, values, ta.body, timeout, c.roots, c.lists, c.redirects, false, ta.src, h2c: client_h2c(c), alpn: client_alpn(c), tnames: ta.names, tfn: ta.fns, h2cfg: client_h2cfg(c), expect: req.expect_ns, proxy: c.proxy, jar_get: c.jar_get, jar_put: c.jar_put, max_idle: c.max_idle, tr: tracer_rec(tracer), dial_addr: c.dial_addr, max_head: c.max_resp_head, no_gzip: c.no_gzip, proxy_hdr: proxy_hdr_of(c), rht: c.rht, tlst: c.tls_to)
   // the trace's events, the body read and the connection pooled (decision 0677)
   trace_deliver(tracer)
   // done with the request: its body's reader closes (net/http closes

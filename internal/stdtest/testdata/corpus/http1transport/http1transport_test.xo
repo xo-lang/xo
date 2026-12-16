@@ -449,3 +449,85 @@ test "each interim response reaches the trace as Got1xxResponse, as Go's TestTra
     s.cancel()
   }
 }
+
+/// A raw server: each connection's request read, then head (when not
+/// empty) written, body after delay; the connection is read to its end.
+fn ht_slow_server(clock: Clock, l: Listener, head: Bytes, body: Bytes, delay: Duration) -> () uses (net, clock) {
+  scope s {
+    while {
+      let c = match l.accept() {
+        Ok(c) => c
+        Err(_) => break
+      }
+      s.spawn_background(fn() {
+        var got = ""
+        while !got.contains("\r\n\r\n") {
+          match c.read(4096) {
+            Ok(Some(b)) => got = got + b.to_str_lossy()
+            _ => break
+          }
+        }
+        if !head.is_empty() {
+          c.write(head).ignore_err("client gone")
+          clock.sleep(delay)
+          c.write(body).ignore_err("client gone")
+        }
+        // hold the connection until the client closes it
+        while {
+          match c.read(4096) {
+            Ok(Some(_)) => {}
+            _ => break
+          }
+        }
+        c.close()
+      })
+    }
+  }
+}
+
+// go: TestTransportResponseHeaderTimeout
+// Also: a body slower than the limit still arrives, the limit being the
+// head's alone (task #2349).
+test "a response head later than with_response_header_timeout fails as Timeout, as Go's TestTransportResponseHeaderTimeout" uses (net, clock) {
+  let silent = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let slow_body = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    s.spawn_background(fn() { ht_slow_server(os.clock, silent, b"", b"", 0s) })
+    s.spawn_background(fn() { ht_slow_server(os.clock, slow_body, b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n", b"ok", 600ms) })
+    let c = http.client(os.net, timeout: 10s).with_response_header_timeout(200ms)
+    let t0 = os.clock.now()
+    let r = c.send(http.new_request("GET", "http://${silent.addr()}/slow"))
+    let waited = os.clock.since(t0)
+    let timed = match r {
+      Err(e) => e is http.ClientErr.Timeout
+      Ok(_) => false
+    }
+    expect(timed) == true
+    expect(waited < 5s) == true
+    let ok = c.send(http.new_request("GET", "http://${slow_body.addr()}/body")).or_fault("slow body")
+    expect((ok.status, ok.body)) == (200, b"ok")
+    silent.close()
+    slow_body.close()
+    s.cancel()
+  }
+}
+
+// go: TestTransportTLSHandshakeTimeout
+test "a TLS handshake longer than with_tls_handshake_timeout fails as Timeout, as Go's TestTransportTLSHandshakeTimeout" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    s.spawn_background(fn() { ht_slow_server(os.clock, l, b"", b"", 0s) })
+    let c = http.client(os.net, timeout: 10s).with_tls_handshake_timeout(250ms)
+    let t0 = os.clock.now()
+    let r = c.send(http.new_request("GET", "https://${l.addr()}/"))
+    let waited = os.clock.since(t0)
+    let timed = match r {
+      Err(e) => e is http.ClientErr.Timeout
+      Ok(_) => false
+    }
+    expect(timed) == true
+    expect(waited < 5s) == true
+    l.close()
+    s.cancel()
+  }
+}
