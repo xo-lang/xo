@@ -396,9 +396,48 @@ fn (var c: Checker) run() -> () ! Str {
     if !c.mods[m].is_std && !c.lazy_mod(m) {
       // a lazy module's imports are used in bodies not checked yet
       c.check_unused_imports(m)
+      c.check_main_sig(m)
     }
   }
   c.mod_cache_replay()
+}
+
+/// Reports XO0610 for a `main` of module m whose signature is not one of
+/// the program entry's forms (core 2.6, 6.3): no parameters or one `Os`,
+/// and a result of `()`, failing or not (`fn main(os: Os) !`). Nothing
+/// reads another result or another parameter: `fn main(os: Os) -> Int`
+/// compiled and the process exited 0 whatever it returned (decision
+/// 0825, task #2310).
+/// Std modules are not programs (llrt's C entry `main(argc, argv, envp)
+/// -> Int`, decision 0234).
+fn (var c: Checker) check_main_sig(m: Int) {
+  // native/... is std's own even when checked as a root (xo check
+  // std/native/llrt, the gate's checkall): cabi_c's C entry is there
+  if c.mods[m].path.starts_with("native/") {
+    return
+  }
+  let o = c.mods[m].members.get(b"main") ?? -1
+  if o < 0 || c.objs[o].kind != ObjKind.Func || c.objs[o].recv >= 0 || c.objs[o].fn_decl.is_empty() {
+    return
+  }
+  let ps = c.objs[o].params
+  let params_ok = ps.is_empty() || (ps.len() == 1 && c.is_prelude(ps[0].ty, "Os"))
+  let result_ok = c.objs[o].result < 0 || c.is_unit(c.objs[o].result)
+  if params_ok && result_ok && c.objs[o].tparams.is_empty() {
+    return
+  }
+  let sp = c.objs[o].fn_decl[0].name.span
+  let why = if !c.objs[o].tparams.is_empty() {
+    "`main` has type parameters"
+  } else if !params_ok {
+    "`main` takes ${ps.len()} parameter(s); it takes none or one `Os`"
+  } else {
+    "`main` returns `${c.show(c.objs[o].result)}`; nothing reads it, so the process would exit 0"
+  }
+  let d = c.report(c.objs[o].file, "XO0610", sp, "${why} (a program's entry is `fn main(os: Os)`, `fn main(os: Os) !`, or `fn main()`)")
+  if !result_ok {
+    c.note(d, "to set the exit status, call `os.proc.exit(code)` (it does not return; defer blocks do not run), or fail with `!` for status 1")
+  }
 }
 
 /// Reports XO0110 for the imports of module m never referenced, except in

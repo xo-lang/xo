@@ -1280,6 +1280,9 @@ pub interface Store {
   `Result[User, LoadErr]` to its caller.
 - `!` with no type means `! Error`, the builtin open error interface.
   `fn main(os: Os) !` is `fn main(os: Os) -> () ! Error`.
+  A program's `main` takes one `Os` (or nothing) and returns `()`,
+  failing or not; any other signature is `XO0610` (decision 0825). The exit status is
+  0, or 1 when main fails; `os.proc.exit(code)` sets another.
 - `T ! Never` is the same type as `T`: a function that cannot fail.
 - **Returning.** In a function declared `-> T ! E`, a returned value (a tail
   expression or `return x`) may be:
@@ -4486,6 +4489,7 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO0607` | error | checker | `break` or `continue` outside a loop, or an unknown label (core 3.5) |
 | `XO0608` | error | checker | two C ABI export modules of the native std (std/native/llrt/cabi*.xo) define the same function name, one symbol `xo_x_<name>` (decision 0207) |
 | `XO0609` | error | checker | a merged std module calls an intrinsic of native/rt that is not portable (decision 0597: only `rt.cast`) |
+| `XO0610` | error | checker | a program's `main` takes parameters other than one `Os`, returns a value, or has type parameters (core 2.6, 6.3) |
 | `XO0701` | error | checker | effect performed outside the declared set, including `sync` for a closure that captures shared state (core 6.1, 6.2) |
 | `XO0702` | error | checker | unknown effect label (core 6.1) |
 | `XO0703` | warning | vet | effect declared in `uses` is never performed (core 6.2) |

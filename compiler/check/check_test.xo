@@ -1271,3 +1271,33 @@ test "an error type a closure got from a `?` inside it is noted there when the c
   expect(inner("XO0401")) == [23]
 }
 
+
+// A program's main takes one Os (or nothing) and returns (), failing or
+// not; nothing reads another result, so `-> Int` compiled and the process
+// exited 0 (task #2310). XO0610.
+test "a main that returns a value or takes other parameters is XO0610" {
+  for (src, why) in [
+    ("fn main(os: Os) -> Int {\n  3\n}\n", "returns `Int`"),
+    ("fn main(os: Os) -> Str ! Error {\n  \"x\"\n}\n", "returns `Str`"),
+    ("fn main(os: Os, n: Int) {\n}\n", "takes 2 parameter(s)"),
+    ("fn main(n: Int) {\n}\n", "takes 1 parameter(s)"),
+    ("fn main[T](os: Os) {\n}\n", "has type parameters"),
+  ] {
+    let out = check_files(os, "s", [("s/main.xo", src)])?
+    expect(lines(out).any(fn(l) { l.contains("\"XO0610\"") && l.contains(why) && l.contains("\"line\":1") })) == true
+  }
+}
+
+test "the program entry's forms are not XO0610" {
+  for src in [
+    "fn main(os: Os) {\n}\n",
+    "fn main() {\n}\n",
+    "fn main(os: Os) ! {\n}\n",
+    "fn main(os: Os) -> () ! Error {\n}\n",
+    "enum AppErr {\n  Bad\n}\nfn main(os: Os) -> () ! AppErr {\n}\n",
+    "fn helper(os: Os) -> Int {\n  3\n}\nfn main(os: Os) {\n  let _n = helper(os)\n}\n",
+  ] {
+    let out = check_files(os, "s", [("s/main.xo", src)])?
+    expect(out.contains("XO0610")) == false
+  }
+}
