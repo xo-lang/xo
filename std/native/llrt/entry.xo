@@ -155,8 +155,11 @@ pub fn main(argc: Int, argv: Int, envp: Int, entry: Int, n: Int) -> Int {
   }
   stdio.flush()
   // main returned: a recording's end, a replay's report (fxrec.xo,
-  // through cabi.xo; os.proc.exit reaches it from process.xo exit)
-  let _fx = rt.call_c2(rt.fn_addr("fxrec_finish"), 0, 0)
+  // through cabi.xo; os.proc.exit reaches it from process.xo exit), with
+  // the status main left (its ExitCode, 1 when it failed: exitst.xo,
+  // decision 0826); a hard-coded 0 wrote "code":0 for a failing main
+  // (task #2327)
+  let _fx = rt.call_c2(rt.fn_addr("fxrec_finish"), exitst.get(), 0)
   stop.end()
   rt_stats()
   // std/http's streamed responses and client state, and the values the
