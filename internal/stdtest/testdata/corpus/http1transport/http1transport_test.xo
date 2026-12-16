@@ -531,3 +531,48 @@ test "a TLS handshake longer than with_tls_handshake_timeout fails as Timeout, a
     s.cancel()
   }
 }
+
+/// Whether each request's GotConn said reused, for three GETs: two at
+/// once, the third after pause.
+fn ht_reuse(clock: Clock, c: http.Client, url: Str, pause: Duration) -> List[Bool] uses (net.dial, clock) {
+  var out: List[Bool] = []
+  for i in 0..3 {
+    if i == 2 {
+      clock.sleep(pause)
+    }
+    let events = Mutex[List[http.TraceEvent]].new([])
+    c.send(http.new_request("GET", url).with_trace(fn(e) { events.with(fn(var l) { l.push(e) }) })).or_fault("get")
+    for e in events.with_read(fn(l) { l }) {
+      if let http.TraceEvent.GotConn(reused: r, ..) = e {
+        out.push(r)
+      }
+    }
+  }
+  out
+}
+
+// go: TestTransportIdleConnTimeout
+// Over HTTP/1.1 and h2c (http2's IdleConnTimeout too): a connection idle
+// past the client's limit is not reused, one within it is, and a client
+// without the limit reuses it after the same pause (task #2349).
+test "a connection idle past with_idle_conn_timeout is not reused, as Go's TestTransportIdleConnTimeout" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /idle", fn(_req) { http.text(200, "ok") })
+  let l1 = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let l2 = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    s.spawn_background(fn() { ht_serve(os.net, os.clock, l1, rt) })
+    s.spawn_background(fn() {
+      http.server(l2, rt).with_protocols(#{http.Protocol.UnencryptedHttp2}).serve().ignore_err("serve")
+    })
+    let h1 = http.client(os.net, timeout: 10s)
+    let h2 = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    for (c, addr) in [(h1, l1.addr()), (h2, l2.addr())] {
+      expect(ht_reuse(os.clock, c.with_idle_conn_timeout(150ms), "http://${addr}/idle", 400ms)) == [false, true, false]
+      expect(ht_reuse(os.clock, c, "http://${addr}/idle", 400ms).last()) == Some(true)
+    }
+    l1.close()
+    l2.close()
+    s.cancel()
+  }
+}

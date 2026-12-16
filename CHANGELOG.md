@@ -14,6 +14,7 @@ the text of every entry is unchanged).
 - Added (std/grpc, task #2353): `AuthInfo.spiffe_id()`, the peer certificate's SPIFFE ID as grpc-go's `TLSInfo.SPIFFEID`, and `spiffe_id_from_uris`.
 - Added (std/websocket, task #2352): `dial(..., proxy:)` connects through an HTTP CONNECT or SOCKS5 proxy, as gorilla's `Dialer.Proxy`.
 - Added (std/x509, task #2351): `Name.extra_names` (Go's `ExtraNames`), and `raw_tbs_certificate_request`, `raw_subject_public_key_info` and `signature` on `CertificateRequest`, `raw_tbs_revocation_list` and `signature` on `RevocationList`.
+- Added (task #2349): std/http `Client.with_idle_conn_timeout` (Go's IdleConnTimeout, up to the pool's 90 s).
 - Added (task #2349): std/http `Client.with_response_header_timeout` and `Client.with_tls_handshake_timeout` (Go's ResponseHeaderTimeout and TLSHandshakeTimeout).
 - Breaking (task #2349): std/http `TraceEvent` has three new variants, `Got1xxResponse`, `Wait100Continue` and `WroteHeaderField` (HTTP/1.1, Go's httptrace hooks); an exhaustive `match` on it needs their arms (or a `_` arm). std/metrics `InstrumentTrace` gains `wait_100_continue`.
 - Added (task #2349): std/http `ReverseProxy.with_error_handler` (httputil's ErrorHandler).

@@ -898,6 +898,12 @@ fn (c: Client) with_response_header_timeout(d: Duration) -> Client
 /// as Timeout. Zero or less: none (the default; the request's timeout
 /// still bounds it).
 fn (c: Client) with_tls_handshake_timeout(d: Duration) -> Client
+/// The longest a pooled connection may sit idle and still serve this
+/// client's next request (Go's Transport.IdleConnTimeout, and
+/// http2.Transport's, task #2349): an older one closes and the request
+/// dials. Zero or less, or longer than 90 s: the pool's own 90 s (Go's
+/// DefaultTransport value), which ends every idle connection.
+fn (c: Client) with_idle_conn_timeout(d: Duration) -> Client
 /// The fields every proxy CONNECT carries (Go's
 /// Transport.ProxyConnectHeader, task #2349): a User-Agent replaces
 /// Go-http-client/1.1 ("" sends none); the proxy URL's user sets

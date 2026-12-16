@@ -3880,3 +3880,13 @@ Three new `TraceEvent` variants on HTTP/1.1: `Got1xxResponse(code, headers)` for
 - Shipped in: unreleased (task #2349)
 
 `Client.with_response_header_timeout(d)` bounds the wait for the response's head once the request is written (HTTP/1.1); `Client.with_tls_handshake_timeout(d)` bounds a new connection's TLS handshake. Past either the request fails as `ClientErr.Timeout`; the request's own timeout still bounds the whole call.
+
+## 2026-12-16: feature: Client.with_idle_conn_timeout
+
+- Kind: feature
+- Commit: this commit
+- Go reference: net/http go1.26.11 Transport.IdleConnTimeout; x/net/http2 Transport.IdleConnTimeout
+- Test: corpus http1transport TestTransportIdleConnTimeout (HTTP/1.1 and h2c)
+- Shipped in: unreleased (task #2349)
+
+`Client.with_idle_conn_timeout(d)`: a pooled connection idle longer than d is closed instead of serving this client's next request. The pool's own 90 s limit still ends every idle connection, so a longer d acts as 90 s.

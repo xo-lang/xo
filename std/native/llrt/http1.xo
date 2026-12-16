@@ -6053,7 +6053,7 @@ fn h2cfg_with_list(cfg: List[Int], max_head: Int) -> List[Int] {
 }
 
 /// defaultCheckRedirect, the headers a redirect drops, refererForURL).
-pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: Bytes, timeout: Int, roots: rthttp.Roots, lists: Str, max_redirects: Int = 10, stream: Bool = false, src0: List[fn(Int) -> BodyPart uses sync] = [], duplex: List[fn(fn() -> () uses sync) uses sync] = [], h2c: Bool = false, alpn: List[Str] = [], tnames: Str = "", tfn: List[fn() -> List[Str]] = [], h2cfg: List[Int] = [], expect: Int = 0, proxy: List[fn(Str) -> Str] = [], jar_get: List[fn(Str) -> Str] = [], jar_put: List[fn(Str, List[Str])] = [], max_idle: Int = 0, tr: List[fn(Int, Str) uses sync] = [], dial_addr: Str = "", max_head: Int = 0, connect_only: Bool = false, no_gzip: Bool = false, proxy_hdr: List[fn(Str, Str) -> List[Str] ! Str] = [], rht: Int = 0, tlst: Int = 0) -> CResult {
+pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: Bytes, timeout: Int, roots: rthttp.Roots, lists: Str, max_redirects: Int = 10, stream: Bool = false, src0: List[fn(Int) -> BodyPart uses sync] = [], duplex: List[fn(fn() -> () uses sync) uses sync] = [], h2c: Bool = false, alpn: List[Str] = [], tnames: Str = "", tfn: List[fn() -> List[Str]] = [], h2cfg: List[Int] = [], expect: Int = 0, proxy: List[fn(Str) -> Str] = [], jar_get: List[fn(Str) -> Str] = [], jar_put: List[fn(Str, List[Str])] = [], max_idle: Int = 0, tr: List[fn(Int, Str) uses sync] = [], dial_addr: Str = "", max_head: Int = 0, connect_only: Bool = false, no_gzip: Bool = false, proxy_hdr: List[fn(Str, Str) -> List[Str] ! Str] = [], rht: Int = 0, tlst: Int = 0, idle_ns: Int = 0) -> CResult {
   // the response head cap: Client.with_max_response_header_bytes, MAX_HEAD
   // when 0 (Go's Transport.MaxResponseHeaderBytes; decision #764)
   let head_cap = if max_head > 0 { max_head } else { MAX_HEAD }
@@ -6343,7 +6343,7 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
       // pinger takes from the idle pool, keep a connection of their own for
       // now)
       let share = target.arch != TargetArch.Wasm32 && tnames.is_empty() && !((h2cfg.get(4) ?? 0) > 0 && (h2cfg.get(6) ?? 0) != 0)
-      var r = hclient.cl_start(conn_https, conn_addr, conn_name, body, when, roots, prefix, true, hop_h2c, alpn, h2cfg, max_idle, tr, share, tlst: tlst)
+      var r = hclient.cl_start(conn_https, conn_addr, conn_name, body, when, roots, prefix, true, hop_h2c, alpn, h2cfg, max_idle, tr, share, tlst: tlst, idle: idle_ns)
       // the handshake's outcome, read while r holds its connection (an
       // HTTP/2 exchange that is not streamed ends inside h2_run)
       neg = hclient.tls_neg(r)
@@ -6374,7 +6374,7 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
         if hclient.retry(r) {
           // the server did not take the request on the pooled connection:
           // it goes on a new one, as Transport retries it
-          r = hclient.cl_start(conn_https, conn_addr, conn_name, body, when, roots, prefix, false, hop_h2c, alpn, h2cfg, max_idle, tr, tlst: tlst)
+          r = hclient.cl_start(conn_https, conn_addr, conn_name, body, when, roots, prefix, false, hop_h2c, alpn, h2cfg, max_idle, tr, tlst: tlst, idle: idle_ns)
           neg = hclient.tls_neg(r)
           if hclient.h2(r) {
             h2x = h2_run(r, stream, method, target_of, sent_host, hk, hv, body.len(), src, tnames, tfn, tr, nogz: no_gzip)
@@ -6396,7 +6396,7 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
           // the pooled connection was dead (the server closed it): the
           // request goes once more on a new one, as Transport retries it
           // (decision 0303)
-          r = hclient.cl_start(conn_https, conn_addr, conn_name, body, when, roots, prefix, false, hop_h2c, alpn, h2cfg, max_idle, tr, tlst: tlst)
+          r = hclient.cl_start(conn_https, conn_addr, conn_name, body, when, roots, prefix, false, hop_h2c, alpn, h2cfg, max_idle, tr, tlst: tlst, idle: idle_ns)
           h1 = hclient.reading(r)
           neg = hclient.tls_neg(r)
           if hclient.h2(r) {

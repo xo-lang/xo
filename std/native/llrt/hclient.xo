@@ -1264,8 +1264,8 @@ fn conn_is(pc: Int, h1: Int, roots: Int, kp: Int, kn: Int) -> Bool { ld4(pc, P_H
 /// connection that stays usable, so a request during the PING reuses it
 /// (task #474: http_idle_pings dialed twice when a request came while
 /// the PING was out).
-pub fn pool_take(roots: Int, kp: Int, kn: Int) -> Int {
-  let pc = pool_take_kind(0, roots, kp, kn)
+pub fn pool_take(roots: Int, kp: Int, kn: Int, lim: Int = IDLE_NS) -> Int {
+  let pc = pool_take_kind(0, roots, kp, kn, lim)
   if pc != 0 {
     return pc
   }
@@ -1290,13 +1290,13 @@ pub fn pool_take(roots: Int, kp: Int, kn: Int) -> Int {
     } else if poll.sleep_until(now + step) != poll.TIMEOUT {
       return 0
     }
-    let q = pool_take_kind(0, roots, kp, kn)
+    let q = pool_take_kind(0, roots, kp, kn, lim)
     if q != 0 {
       return q
     }
     if pinging(roots, kp, kn) == 0 {
       // its PING failed and closed it, or a request took it
-      return pool_take_kind(0, roots, kp, kn)
+      return pool_take_kind(0, roots, kp, kn, lim)
     }
   }
   0
@@ -1419,7 +1419,9 @@ pub fn idle_ping_start(pc: Int) -> rthttp.CResp {
 }
 
 /// pool_take of kind h1 (1 HTTP/1.1, 0 HTTP/2): the newest idle one.
-fn pool_take_kind(h1: Int, roots: Int, kp: Int, kn: Int) -> Int {
+/// Those idle longer than lim ns (IDLE_NS, or a client's shorter
+/// with_idle_conn_timeout, task #2349) close instead.
+fn pool_take_kind(h1: Int, roots: Int, kp: Int, kn: Int, lim: Int = IDLE_NS) -> Int {
   let now = fxrec.mono_ns()
   let pl = h2pool()
   var found = 0
@@ -1429,7 +1431,7 @@ fn pool_take_kind(h1: Int, roots: Int, kp: Int, kn: Int) -> Int {
   var pc = ld(pl, PL_FIRST)
   while pc != 0 {
     let next = ld(pc, P_NEXT)
-    let old = now - ld(pc, P_IDLE) > IDLE_NS
+    let old = now - ld(pc, P_IDLE) > IDLE_NS || (conn_is(pc, h1, roots, kp, kn) && now - ld(pc, P_IDLE) > lim)
     if old || (found == 0 && conn_is(pc, h1, roots, kp, kn)) {
       if prev == 0 {
         st(pl, PL_FIRST, next)
@@ -1734,9 +1736,9 @@ fn h1_put(a: Int, roots: Int, kp: Int, kn: Int) -> Str {
 /// An idle HTTP/1.1 connection for key and roots moved into r (reading,
 /// R_REUSED set), with the deadline dl: whether there was a usable one
 /// (the others found close).
-fn h1_take(a: Int, roots: Int, kp: Int, kn: Int, dl: Int, tr: List[fn(Int, Str) uses sync] = []) -> Bool {
+fn h1_take(a: Int, roots: Int, kp: Int, kn: Int, dl: Int, tr: List[fn(Int, Str) uses sync] = [], lim: Int = IDLE_NS) -> Bool {
   while true {
-    let pc = pool_take_kind(1, roots, kp, kn)
+    let pc = pool_take_kind(1, roots, kp, kn, lim)
     if pc == 0 {
       return false
     }
@@ -2131,10 +2133,10 @@ fn waiter_unlink(hp: Int, w: Int) {
 /// results for a deadline or a cancel. spread (H2Config.conns_per_host):
 /// while fewer connections and dials than it exist for the key, a request
 /// with no idle stream slot dials a connection of its own.
-fn shared_or_dial(roots: Int, kp: Int, kn: Int, dl: Int, strict: Bool = false, spread: Int = 1) -> (Int, Int) {
+fn shared_or_dial(roots: Int, kp: Int, kn: Int, dl: Int, strict: Bool = false, spread: Int = 1, lim: Int = IDLE_NS) -> (Int, Int) {
   let pl = h2pool()
   while true {
-    let sc = shared_take(roots, kp, kn, strict: strict, spread: spread)
+    let sc = shared_take(roots, kp, kn, strict: strict, spread: spread, lim: lim)
     if sc != 0 {
       return (sc, 0)
     }
@@ -2245,7 +2247,7 @@ fn shared_unlink(pl: Int, pc: Int) {
 /// spread above 1 (H2Config.conns_per_host) the least loaded one, or 0
 /// while it has a stream and fewer than spread connections and dials
 /// exist for the key (the request dials another).
-pub fn shared_take(roots: Int, kp: Int, kn: Int, strict: Bool = false, spread: Int = 1) -> Int {
+pub fn shared_take(roots: Int, kp: Int, kn: Int, strict: Bool = false, spread: Int = 1, lim: Int = IDLE_NS) -> Int {
   let now = fxrec.mono_ns()
   let pl = h2pool()
   var found = 0
@@ -2254,7 +2256,7 @@ pub fn shared_take(roots: Int, kp: Int, kn: Int, strict: Bool = false, spread: I
   var pc = ld(shead(pl), SH_FIRST)
   while pc != 0 {
     let next = ld(pc, P_SNEXT)
-    if ld(pc, P_REFS) == 0 && (!shared_ok(pc) || now - ld(pc, P_IDLE) > IDLE_NS || idle_closed(pc + P_C)) {
+    if ld(pc, P_REFS) == 0 && (!shared_ok(pc) || now - ld(pc, P_IDLE) > IDLE_NS || (now - ld(pc, P_IDLE) > lim && conn_is(pc, 0, roots, kp, kn)) || idle_closed(pc + P_C)) {
       // an idle connection whose peer already closed it (idle_closed reads
       // what waits and finds the end: Transport's background read notices
       // the same) closes here, before a request can take it (tasks #2262,
@@ -2884,12 +2886,12 @@ pub fn cl_deadline(timeout: Int) -> Int { hconn.deadline(timeout) }
 /// Xo reads the response, and end closes. A failure sets r's error. The
 /// method, target, Host and header are the writers' (request,
 /// h2_exchange).
-pub fn cl_start(https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roots: rthttp.Roots, prefix: Str, pool: Bool, h2c: Bool = false, alpn: List[Str] = [], cfg: List[Int] = [], max_idle: Int = 0, tr: List[fn(Int, Str) uses sync] = [], share: Bool = false, tlst: Int = 0) -> rthttp.CResp {
+pub fn cl_start(https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roots: rthttp.Roots, prefix: Str, pool: Bool, h2c: Bool = false, alpn: List[Str] = [], cfg: List[Int] = [], max_idle: Int = 0, tr: List[fn(Int, Str) uses sync] = [], share: Bool = false, tlst: Int = 0, idle: Int = 0) -> rthttp.CResp {
   if target.arch == TargetArch.Wasm32 {
     let w = rt.wasi_handle_new(R_SIZE, rt.wasi_hook("cresp_free"))
     st(w, R_PREFIX, cstr_dup(prefix))
     st(w, R_MAX_IDLE, max_idle)
-    start_wasm(w, https, addr, tls_host, body, dl, rt.obj_addr(roots), prefix, pool, h2c, alpn, cfg, tr, tlst)
+    start_wasm(w, https, addr, tls_host, body, dl, rt.obj_addr(roots), prefix, pool, h2c, alpn, cfg, tr, tlst, idle)
     let hw = rt.obj_at[rthttp.CResp](w)
     tasks.h_release(w)
     return hw
@@ -2897,7 +2899,7 @@ pub fn cl_start(https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roo
   let r = tasks.new_handle(R_SIZE, rt.fn_addr("cresp_free"))
   st(r, R_PREFIX, cstr_dup(prefix))
   st(r, R_MAX_IDLE, max_idle)
-  start(r, https, addr, tls_host, body, dl, rt.obj_addr(roots), prefix, pool, h2c, alpn, cfg, tr, share, tlst: tlst)
+  start(r, https, addr, tls_host, body, dl, rt.obj_addr(roots), prefix, pool, h2c, alpn, cfg, tr, share, tlst: tlst, idle: idle)
   let h = rt.obj_at[rthttp.CResp](r)
   tasks.h_release(r)
   h
@@ -2992,6 +2994,10 @@ fn trace_tls(tr: List[fn(Int, Str) uses sync], started: tlsio.Start, ver: Str, a
 /// for https (R2e), and HTTP/2 when ALPN chooses it or with prior
 /// knowledge (R2f: conn_new and an exchange, as start); an idle pooled
 /// connection first, as start (R2g).
+/// The idle limit of a client's with_idle_conn_timeout of idle ns (Go's
+/// IdleConnTimeout, task #2349): the pool's IDLE_NS when none or longer.
+fn idle_lim(idle: Int) -> Int { if idle > 0 && idle < IDLE_NS { idle } else { IDLE_NS } }
+
 /// The TLS handshake's deadline: the request's dl, or tlst ns from now
 /// when sooner (Go's Transport.TLSHandshakeTimeout; 0: none).
 fn tls_deadline(dl: Int, tlst: Int) -> Int {
@@ -3002,7 +3008,8 @@ fn tls_deadline(dl: Int, tlst: Int) -> Int {
   if dl != 0 && dl < t { dl } else { t }
 }
 
-fn start_wasm(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roots: Int, prefix: Str, pool: Bool, h2c: Bool, alpn: List[Str], cfg: List[Int], tr: List[fn(Int, Str) uses sync], tlst: Int = 0) {
+fn start_wasm(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roots: Int, prefix: Str, pool: Bool, h2c: Bool, alpn: List[Str], cfg: List[Int], tr: List[fn(Int, Str) uses sync], tlst: Int = 0, idle: Int = 0) {
+  let lim = idle_lim(idle)
   if scan.find(addr, "\u{1}", 0) >= 0 {
     fail(r, 2, prefix + ": proxyconnect: a CONNECT tunnel is not supported on wasm")
     return
@@ -3010,14 +3017,14 @@ fn start_wasm(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: In
   trace(tr, TR_GET_CONN, addr)
   let key = pool_key(https, addr, tls_host) + cfg_key(cfg)
   if (https || h2c) && pool && (alpn.is_empty() || alpn.contains("h2")) {
-    let pc = pool_take(roots, raw.data(key), key.len())
+    let pc = pool_take(roots, raw.data(key), key.len(), lim)
     if pc != 0 {
       trace_reused(tr, pc)
       exchange_start(r, pc, 1, raw.bytes_addr(body), body.len(), dl)
       return
     }
   }
-  if pool && !h2c && h1_take(r, roots, raw.data(key), key.len(), dl, tr) {
+  if pool && !h2c && h1_take(r, roots, raw.data(key), key.len(), dl, tr, lim) {
     return
   }
   let d = if dl != 0 { dl - fxrec.mono_ns() } else { 0 }
@@ -3095,7 +3102,8 @@ fn start_h2_wasm(r: Int, c: Int, cna: Int, https: Bool, addr: Str, tls_host: Str
   exchange_start(r, pc, 0, raw.bytes_addr(body), body.len(), dl)
 }
 
-fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roots: Int, prefix: Str, pool: Bool, h2c: Bool, alpn: List[Str], cfg: List[Int], tr: List[fn(Int, Str) uses sync], share: Bool = false, dial_tried: Bool = false, tlst: Int = 0) {
+fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roots: Int, prefix: Str, pool: Bool, h2c: Bool, alpn: List[Str], cfg: List[Int], tr: List[fn(Int, Str) uses sync], share: Bool = false, dial_tried: Bool = false, tlst: Int = 0, idle: Int = 0) {
+  let lim = idle_lim(idle)
   // an idle HTTP/2 connection to the same address, server name, and
   // roots (a tunnel's addr names the target, the proxy and its
   // credentials, so its connections pool apart: tunnel_addr)
@@ -3108,7 +3116,7 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
   if share && !dial_tried && (https || h2c) && pool && (alpn.is_empty() || alpn.contains("h2")) {
     // a stream on a shared connection with a free slot (ADR 0803), after
     // another request's dial for the key if one is in flight
-    let (sc, d) = shared_or_dial(roots, raw.data(key), key.len(), dl, strict: cfg.len() > 7 && cfg[7] > 0, spread: if cfg.len() > 8 { cfg[8] } else { 1 })
+    let (sc, d) = shared_or_dial(roots, raw.data(key), key.len(), dl, strict: cfg.len() > 7 && cfg[7] > 0, spread: if cfg.len() > 8 { cfg[8] } else { 1 }, lim: lim)
     raw.alive_str(key)
     if sc < 0 {
       fail(r, if sc == -1 { 3 } else { 5 }, "")
@@ -3124,7 +3132,7 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
       return
     }
     if d != 0 {
-      start(r, https, addr, tls_host, body, dl, roots, prefix, pool, h2c, alpn, cfg, tr, share: true, dial_tried: true, tlst: tlst)
+      start(r, https, addr, tls_host, body, dl, roots, prefix, pool, h2c, alpn, cfg, tr, share: true, dial_tried: true, tlst: tlst, idle: idle)
       let x = ld(r, R_H2)
       if x != 0 && ld(x, X_SHARED) == 2 {
         // ended when the connection is published or the exchange ends
@@ -3137,7 +3145,7 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
   }
   if !share && (https || h2c) && pool && (alpn.is_empty() || alpn.contains("h2")) {
     while true {
-      let pc = pool_take(roots, raw.data(key), key.len())
+      let pc = pool_take(roots, raw.data(key), key.len(), lim)
       if pc == 0 {
         break
       }
@@ -3152,7 +3160,7 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
     }
   }
   // an idle HTTP/1.1 connection (decision 0303)
-  if pool && !h2c && h1_take(r, roots, raw.data(key), key.len(), dl, tr) {
+  if pool && !h2c && h1_take(r, roots, raw.data(key), key.len(), dl, tr, lim) {
     return
   }
   let d = if dl != 0 { dl - fxrec.mono_ns() } else { 0 }
