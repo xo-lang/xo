@@ -974,18 +974,46 @@ fn (var g: G) set(v: Int, ws: List[Int]) {
 // Functions and blocks
 
 /// The SSA blocks of the function in reverse postorder from the entry
-/// (rpo: a depth first walk over the successors last to first).
+/// (rpo: a depth first walk over the successors last to first), then the
+/// landings reached only by unwinding, each in reverse postorder from its
+/// check block (task #2367: a callee inlined at a call with a landing
+/// that never returns leaves the call's check block, the only edge into
+/// the landing, with no predecessor; left out, the landing had no
+/// machine block, and a fault in the inlined body went to the function's
+/// own fault exit instead of the landing).
 fn rpo_of(f: ssa.Func) -> List[Int] {
   let n = f.blocks.len()
   var seen: List[Bool] = []
   for _ in 0..n {
     seen.push(false)
   }
+  var out = rpo_from(f, 0, seen)
+  var k = 0
+  while k < out.len() {
+    for v in f.blocks[out[k]].instrs {
+      let w = ssa.pad_of(f.values[v].pi)
+      if w >= 0 {
+        let lb = ssa.block_of(f.values[w].tb)
+        if lb >= 0 && !seen[lb] {
+          for b in rpo_from(f, lb, seen) {
+            out.push(b)
+          }
+        }
+      }
+    }
+    k += 1
+  }
+  out
+}
+
+/// The blocks not yet seen that start reaches, in reverse postorder (a
+/// depth first walk over the successors last to first), marked seen.
+fn rpo_from(f: ssa.Func, start: Int, var seen: List[Bool]) -> List[Int] {
   var post: List[Int] = []
   // the walk's frames: a block and the successor index to try next
   var stack: List[(Int, Int)] = []
-  seen[0] = true
-  stack.push((0, rpo_succs(f, 0).len() - 1))
+  seen[start] = true
+  stack.push((start, rpo_succs(f, start).len() - 1))
   while !stack.is_empty() {
     let top = stack.len() - 1
     let (b, i) = stack[top]

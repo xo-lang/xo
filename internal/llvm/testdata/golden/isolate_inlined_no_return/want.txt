@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+caught Faulted(info: Fault{msg: "boom", location: "main.xo:8:3", frames: []})
+caught Faulted(info: Fault{msg: "boom", location: "main.xo:8:3", frames: []})
+end
+--- stderr

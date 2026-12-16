@@ -1,0 +1,26 @@
+// An inlined callee that never returns, at a call with a landing that
+// catches (task #2367): on arm64 the landing's check block had no
+// predecessor, so it and the landing had no machine block, and the
+// fault went to main's own fault exit, uncaught.
+use std/task
+
+fn boom(x: Int) -> Int {
+  fault("boom")
+}
+
+fn twice(x: Int) -> Int {
+  boom(x) + 1
+}
+
+fn main(os: Os) {
+  let n = os.env.args().len() + 5
+  match task.isolate(fn() -> Int ! () { boom(n) }) {
+    Ok(v) => os.stdio.println("ok ${v}")
+    Err(e) => os.stdio.println("caught ${e}")
+  }
+  match task.isolate(fn() -> Int ! () { twice(n) }) {
+    Ok(v) => os.stdio.println("ok ${v}")
+    Err(e) => os.stdio.println("caught ${e}")
+  }
+  os.stdio.println("end")
+}
