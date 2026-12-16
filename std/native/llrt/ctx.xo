@@ -237,6 +237,23 @@ pub fn root() -> Int {
   c
 }
 
+/// A scheduler context for the thread that runs the root loop (`entry.xo`
+/// run_main_fiber): a zeroed context and cancellation node, not set
+/// current here and not counted as a root by the deadlock check nor kept
+/// in the dump's roots. The generated code of the loop and its runtime
+/// calls checks the thread's current context after calls (fault.cont):
+/// with main's context current there, a fault main's fiber raised on a
+/// worker was re-raised on the root thread's stack with main's boundary
+/// on the wrong stack, escaping task.isolate (task #2302).
+pub fn scheduler() -> Int {
+  let c = rt.heap_large(C_SIZE)
+  rt.mem_set(c, 0, C_SIZE)
+  let n = rt.heap_large(N_BYTES)
+  rt.mem_set(n, 0, N_BYTES)
+  rt.mem_store(c, C_NODE, n, 8)
+  c
+}
+
 /// Records root context c for `xo dump` (the first is main's; at most
 /// ROOTS_MAX are kept).
 fn add_root(c: Int) {

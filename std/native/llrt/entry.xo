@@ -269,11 +269,16 @@ pub fn run_main_fiber(rec: Int) {
   }
   let c = ctx.cur()
   stop.set_root(rt.mem_load(c, ctx.C_NODE, 8))
+  // the loop's own context: main's stays main's fiber's (ctx.xo scheduler,
+  // task #2302)
+  let sc = ctx.scheduler()
+  rt.tlocal_set(0, sc)
   let p = ctx.pool()
   poolsetup.ready(p)
   let w = poolsetup.root_worker(p)
   let mf = pool.main_fiber(p, w, rt.mem_load(rec, 0, 8), c, rt.mem_load(rec, 8, 8), rt.mem_load(rec, 16, 8))
   pool.root_main(p, w, mf)
+  rt.tlocal_set(0, c)
 }
 
 /// Main's body on its fiber f (cabi.xo fiber_run_task; decision 0286 step
