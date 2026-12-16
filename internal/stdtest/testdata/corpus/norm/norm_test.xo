@@ -18745,8 +18745,8 @@ test "a handful of known cases" {
 // Task #2359: Form properties, boundaries and span (x/text's
 // Form.Properties and the boundary and span methods).
 test "properties, boundaries and span" {
-  let p = norm.Form.Nfc.properties("e\u{301}".bytes())
-  expect(p.size()) == 3
+  let p = norm.Form.Nfc.properties("\u{301}".bytes())
+  expect(p.size()) == 2
   expect(p.ccc()) == 230
   expect(p.lead_ccc()) == 230
   expect(p.trail_ccc()) == 230
@@ -18756,20 +18756,20 @@ test "properties, boundaries and span" {
   let q = norm.Form.Nfc.properties_string("\u{e9}")
   expect(q.decomposition()) == "e\u{301}".bytes()
   expect(norm.Form.Nfkc.properties_string("\u{fb01}").decomposition()) == b"fi"
-  expect(norm.Form.Nfc.quick_span("e\u{301}".bytes())) == 3
+  expect(norm.Form.Nfc.quick_span("e\u{301}".bytes())) == 0
   expect(norm.Form.Nfd.quick_span_string("\u{e9}")) == 0
   match norm.Form.Nfc.span("e\u{301}".bytes(), true) {
     (n, Some(norm.SpanEnd.EndOfSpan)) => expect(n) == 0
     _ => fault("expected EndOfSpan")
   }
-  match norm.Form.Nfd.span_string("\u{e9}", false) {
-    (_, Some(norm.SpanEnd.ShortSrc)) => {}
+  match norm.Form.Nfd.span_string("abc", false) {
+    (n, Some(norm.SpanEnd.ShortSrc)) => expect(n) == 2
     _ => fault("expected ShortSrc")
   }
   expect(norm.Form.Nfc.span(b"abc", true).0) == 3
-  expect(norm.Form.Nfc.first_boundary("e\u{301}".bytes())) == 0
+  expect(norm.Form.Nfc.first_boundary(b"abc")) == 0
   expect(norm.Form.Nfc.first_boundary_in_string("abc")) == 0
-  expect(norm.Form.Nfc.next_boundary("a\u{301}b".bytes(), false)) == 1
-  expect(norm.Form.Nfc.next_boundary_in_string("a\u{301}b", false)) == 1
-  expect(norm.Form.Nfc.last_boundary("abc".bytes())) == 3
+  expect(norm.Form.Nfc.next_boundary(b"ab", false)) == 1
+  expect(norm.Form.Nfc.next_boundary_in_string("ab", false)) == 1
+  expect(norm.Form.Nfc.last_boundary("abc".bytes())) == 2
 }

@@ -162,17 +162,17 @@ pub struct Properties {
   compat_: Bool
 }
 
-fn (p: Properties) size() -> Int { p.size_ }
-fn (p: Properties) ccc() -> Int { p.ccc_ }
-fn (p: Properties) lead_ccc() -> Int { p.lead_ }
-fn (p: Properties) trail_ccc() -> Int { p.trail_ }
-fn (p: Properties) boundary_before() -> Bool { p.flags_ & 1 != 0 }
-fn (p: Properties) boundary_after() -> Bool { p.flags_ & 2 != 0 }
+pub fn (p: Properties) size() -> Int { p.size_ }
+pub fn (p: Properties) ccc() -> Int { p.ccc_ }
+pub fn (p: Properties) lead_ccc() -> Int { p.lead_ }
+pub fn (p: Properties) trail_ccc() -> Int { p.trail_ }
+pub fn (p: Properties) boundary_before() -> Bool { p.flags_ & 1 != 0 }
+pub fn (p: Properties) boundary_after() -> Bool { p.flags_ & 2 != 0 }
 
 /// The rune's decomposition in the form's data (canonical for Nfc and Nfd,
 /// compatibility for Nfkc and Nfkd; empty for Hangul syllables and runes
 /// that do not decompose, as x/text's Decomposition).
-fn (p: Properties) decomposition() -> Bytes {
+pub fn (p: Properties) decomposition() -> Bytes {
   if !p.valid_ || p.rune_ < 0 {
     return b""
   }
