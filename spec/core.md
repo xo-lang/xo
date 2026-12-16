@@ -46,6 +46,12 @@ None.
 
 ### 1.1 Source files
 
+```
+File        = { UseDecl } { TopDecl } .
+TopDecl     = { DocComment } [ "pub" ] ( FnDecl | StructDecl | EnumDecl | IfaceDecl
+            | TypeDecl | ConstDecl ) | TestDecl .
+```
+
 - Encoding: UTF-8. Extension: `.xo`.
 - A **module** is a directory. All `.xo` files in a directory belong to the
   same module and share one namespace. There is no module declaration in the
@@ -136,6 +142,10 @@ same rule as Go). Write `if (p == Point{x: 0, y: 0}) { ... }`.
 - Exported names are marked with `pub`, not by capitalization.
 
 ### 1.6 Literals
+
+```
+Literal     = int | float | duration | string | rawstring | bytes | rune | "true" | "false" .
+```
 
 ```
 42  1_000_000  0xff  0b1010  0o755        // Int
@@ -1101,7 +1111,39 @@ Stmt        = LetStmt | VarStmt | ConstDecl | DeferStmt | ForStmt | WhileStmt
 SimpleStmt  = "return" [ Expr ] | "break" [ ident ] | "continue" [ ident ]
             | Assignment | Expr .
 DeferStmt   = "defer" ( SimpleStmt | Block ) .
+Block       = "{" { Stmt } "}" .
+
+Expr        = Binary .
+Binary      = Operand { BinOp Operand } [ "??" ( Exit | ErrArm ) ] .
+BinOp       = "??" | "||" | "&&" | "==" | "!=" | "<" | "<=" | ">" | ">=" | ".." | "..="
+            | "+" | "-" | "|" | "^" | "*" | "/" | "%" | "<<" | ">>" | "&" .
+Exit        = "return" [ Expr ] | "break" [ ident ] | "continue" [ ident ] .   // type Never
+ErrArm      = ident "=>" SimpleStmt .                  // r ?? e => body (2.6)
+Operand     = Unary [ "is" Pattern ] .
+Unary       = { "-" | "!" | "~" } Postfix .
+Postfix     = Primary { "." ident | "." int | TypeArgs | Call | Index | "?"
+            | "with" FieldInits | FieldInits } .       // FieldInits: after a type name
+TypeArgs    = "[" TypeArg { "," TypeArg } "]" .
+Call        = "(" [ Arg { "," Arg } ] ")" .
+Arg         = [ ident ":" ] Expr .
+FieldInits  = "{" [ FieldInit { "," FieldInit } ] "}" .
+FieldInit   = ident ":" Expr .
+Primary     = ident | Literal | "???"
+            | "(" ")" | "(" Expr ")" | "(" Expr "," [ Expr { "," Expr } ] ")"
+            | "[" [ Expr { "," Expr } ] "]"            // List
+            | "{" [ MapEntry { "," MapEntry } ] "}"     // Map
+            | "#{" [ Expr { "," Expr } ] "}"           // Set
+            | Block | IfExpr | MatchExpr | ScopeExpr | SelectExpr | FnLit
+            | "while" Block .                         // infinite loop, type Never
+MapEntry    = Expr ":" Expr .
 ```
+
+Operator precedence, highest first: postfix (`. () [] ?`), unary
+(`- ! ~`), `* / % << >> &`, `+ - | ^`, `.. ..=`, `== != < <= > >= is`,
+`&&`, `||`, `??`. Each level is left associative except `??`, which
+groups to the right. A `Postfix` is `TypeArgs` or an `Index` by the rule
+of section 15, and `FieldInits` follows only a type name (a struct
+literal, 2.2).
 
 Inside a block, a declaration other than `const` is an error: a local
 function is a closure bound with `let` (3.3).
@@ -1283,6 +1325,12 @@ pub fn fetch_user(db: Db, id: Int) -> User ! LoadErr
 ### 3.3 Closures
 
 ```
+FnLit       = "fn" "(" [ LParam { "," LParam } ] ")" [ "->" Type ] [ ErrSpec ]
+              [ EffectClause ] Block .
+LParam      = [ "var" ] ident [ ":" Type ] .
+```
+
+```
 let double = fn(x: Int) -> Int { x * 2 }
 xs.map(fn(x) { x * 2 })                         // types inferred from context
 srv.handle("GET /hi", fn(req) { http.text(200, "hi") })
@@ -1328,7 +1376,24 @@ pub fn (var a: Account) deposit(amt: Money) requires amt > 0 {
 ForStmt     = [ ident ":" ] "for" Pattern [ "?" ] "in" Expr [ "bound" Expr ] Block .
 WhileStmt   = [ ident ":" ] "while" [ ( Expr | "let" Pattern "=" Expr ) [ "bound" Expr ] ]
               Block .
+IfExpr      = "if" ( Expr | "let" Pattern "=" Expr ) Block [ "else" ( IfExpr | Block ) ] .
+MatchExpr   = "match" Expr "{" { MatchArm } "}" .
+MatchArm    = Pattern [ "if" Expr ] "=>" SimpleStmt .
+Pattern     = PatAlt { "|" PatAlt } .
+PatAlt      = "_" | ident | [ "-" ] Literal [ ( ".." | "..=" ) [ "-" ] Literal ]
+            | "(" ")" | "(" Pattern ")" | "(" Pattern "," [ Pattern { "," Pattern } ] ")"
+            | ident { "." ident } [ "(" PatFields ")" ]          // variant
+            | ident { "." ident } "{" PatFields "}"              // struct
+            | "[" [ PatElem { "," PatElem } ] "]" .               // ".." at most once
+PatElem     = Pattern | ".." .
+PatFields   = ".." | PatField { "," PatField } [ "," ".." ] .
+PatField    = [ ident ":" ] Pattern .
 ```
+
+Match arms are separated by newlines or commas. In `PatAlt`, a lone
+lowercase name binds, and a name starting with an uppercase letter, or a
+dotted path, is a variant; a struct pattern's last name starts with an
+uppercase letter.
 
 A struct literal in the condition or iterated value of `if`, `for`,
 `while` or `match`, before the block, is parenthesized, as in
@@ -1483,6 +1548,10 @@ matching, so it is `XO0303` here): every name it binds is mutable,
 as one `var` per name would be.
 
 ### 3.6 Indexing and slicing
+
+```
+Index       = "[" ( Expr | [ Expr ] ( ".." | "..=" ) [ Expr ] ) "]" .
+```
 
 - `xs[i]` on `List`, `Bytes`: faults when out of range. `xs.get(i)` returns `T?`.
 - The index (in a read, an assignment, and `get`) and the bounds of a slice
@@ -3038,6 +3107,10 @@ the uses clause but is not an effect: callers do not declare it.
 ### 7.1 Scopes and tasks
 
 ```
+ScopeExpr   = "scope" ident Block .
+```
+
+```
 let page = scope s {
   let a = s.spawn(fn() { fetch_user(db, id) })
   let b = s.spawn(fn() { fetch_orders(db, id) })
@@ -3136,6 +3209,11 @@ let page = scope s {
 - `defer` blocks run shielded (3.5).
 
 ### 7.3 Channels
+
+```
+SelectExpr  = "select" "{" { SelectArm } "}" .
+SelectArm   = ( [ ident "=" ] Expr | "after" Expr ) "=>" SimpleStmt .
+```
 
 ```
 let ch = Chan[Job].new(cap: 64)
@@ -3653,64 +3731,36 @@ specified in `spec/std.md`. Modules:
 
 ---
 
-## 15. Grammar summary (informal EBNF)
+## 15. Notation and parsing rules
 
-Every comma separated list allows a trailing comma and may span lines. The
-parser of `xo` (`compiler/parser`)
-is the reference implementation of this grammar. Productions move into
-the sections that define their constructs, as Go's specification gives
-them; this summary keeps the rest. In their sections: `UseDecl`,
-`ImportPath`, `PathSeg` and `PathChar` (4.1); `CUseDecl`, `CClause`,
-`FailCond` and `FailSource` (4.5); `Type`, `BaseType`, `TypeArg`,
-`FnType`, `FnTParam`, `QualName` and `TypeName` (2); `StructDecl`,
-`Field`, `FieldFormat` and `Invariant` (2.2); `EnumDecl`, `Variant` and
-`VField` (2.3); `IfaceDecl` (2.4); `TypeParams` and `TypeParam` (2.7);
-`TypeDecl` (2.8); `Derive`, `DeriveItem` and `DeriveArg` (2.9);
-`FnSig` (2.4); `ErrSpec` (2.6); `ConstDecl` (3.1); `FnDecl`, `Params`,
-`Param` and `FnClause` (3.2); `Receiver` (3.4); `EffectClause`,
-`EffectList` and `Effect` (6.1); `TestDecl` (9.2); `Stmt`,
-`SimpleStmt` and `DeferStmt` (3); `LetStmt` and `VarStmt` (3.1);
-`ForStmt` and `WhileStmt` (3.5); `Assignment`, `AssignOp`, `Target`,
-`TargetField`, `TargetElem` and `Place` (5.2).
+The syntax is given in Extended Backus-Naur Form in the section that
+defines each construct, as Go's specification gives it: `=` defines a
+production, `|` separates alternatives, `[ ]` is optional, `{ }` repeats
+zero or more times, `( )` groups, a quoted string is a token, and a
+lowercase name (`ident`, `int`, `float`, `duration`, `string`,
+`rawstring`, `bytes`, `rune`, `letter`, `digit`) is a token class of
+section 1. Every comma separated list allows a trailing comma and may span
+lines. The parser of `xo` (`compiler/parser`) is the reference
+implementation.
 
-```
-File        = { UseDecl } { TopDecl } .                // UseDecl: 4.1
-TopDecl     = { DocComment } [ "pub" ] ( FnDecl | StructDecl | EnumDecl | IfaceDecl
-            | TypeDecl | ConstDecl ) | TestDecl .
-
-Expr        = IfExpr | MatchExpr | ScopeExpr | SelectExpr | Block | FnLit | Binary
-            | "while" Block | "???" .      // infinite loop as an expression, type Never
-Binary      = Operand { BinOp Operand } [ "??" ( Exit | ErrArm ) ] .
-ErrArm      = ident "=>" ( Expr | Stmt ) .   // r ?? e => body
-Exit        = "return" [ Expr ] | "break" [ ident ] | "continue" [ ident ] .   // type Never
-Operand     = Unary [ "is" Pattern ] .            // `is` binds like `==`
-FnLit       = "fn" "(" [ LParam { "," LParam } ] ")" [ "->" Type ] [ ErrSpec ]
-              [ "uses" ( EffectList | "(" EffectList ")" ) ] Block .
-LParam      = [ "var" ] ident [ ":" Type ] .
-IfExpr      = "if" ( Expr | "let" Pattern "=" Expr ) Block [ "else" ( IfExpr | Block ) ] .
-MatchExpr   = "match" Expr "{" { Pattern [ "if" Expr ] "=>" ( Expr | Stmt ) } "}" .
-ScopeExpr   = "scope" ident Block .
-SelectExpr  = "select" "{" { SelectArm } "}" .
-SelectArm   = ( [ ident "=" ] Expr | "after" Expr ) "=>" ( Expr | Stmt ) .
-Postfix     = Primary { "." ident | "." int | Call | Index | "?" | "with" StructLit } .
-Index       = "[" ( Expr | [ Expr ] ( ".." | "..=" ) [ Expr ] ) "]" .
-Call        = [ "[" TypeArg { "," TypeArg } "]" ] "(" [ Arg { "," Arg } ] ")" .
-Arg         = [ ident ":" ] Expr .
-Literal     = int | float | duration | string | rawstring | bytes | rune | "true" | "false" .
-
-Pattern     = PatAlt { "|" PatAlt } .
-PatAlt      = "_" | ident | [ "-" ] Literal [ ( ".." | "..=" ) [ "-" ] Literal ]
-            | "(" ")" | "(" Pattern ")" | "(" Pattern "," [ Pattern { "," Pattern } ] ")"
-            | [ QualName "." ] ident [ "(" ( ".." | PatFields ) ")" ]   // variant
-            | QualName "{" PatFields "}"
-            | "[" [ PatElem { "," PatElem } ] "]" .               // ".." at most once
-PatElem     = Pattern | ".." .
-PatFields   = PatField { "," PatField } [ "," ".." ] .
-PatField    = [ ident ":" ] Pattern .
-```
-
-Operator precedence, highest first: postfix (`. () [] ?`), unary (`- ! ~`),
-`* / % << >> &`, `+ - | ^`, `.. ..=`, `== != < <= > >= is`, `&&`, `||`, `??`.
+Where each production is: `File` and `TopDecl` (1.1); `Literal` (1.6);
+`Type`, `BaseType`, `TypeArg`, `FnType`, `FnTParam`, `QualName` and
+`TypeName` (2); `StructDecl`, `Field`, `FieldFormat` and `Invariant`
+(2.2); `EnumDecl`, `Variant` and `VField` (2.3); `IfaceDecl` and `FnSig`
+(2.4); `ErrSpec` (2.6); `TypeParams` and `TypeParam` (2.7); `TypeDecl`
+(2.8); `Derive`, `DeriveItem` and `DeriveArg` (2.9); `Stmt`,
+`SimpleStmt`, `DeferStmt`, `Block`, `Expr`, `Binary`, `BinOp`, `Exit`,
+`ErrArm`, `Operand`, `Unary`, `Postfix`, `TypeArgs`, `Call`, `Arg`,
+`FieldInits`, `FieldInit`, `Primary`, `MapEntry` and the operator
+precedence (3); `ConstDecl`, `LetStmt` and `VarStmt` (3.1); `FnDecl`,
+`Params`, `Param` and `FnClause` (3.2); `FnLit` and `LParam` (3.3);
+`Receiver` (3.4); `ForStmt`, `WhileStmt`, `IfExpr`, `MatchExpr`,
+`MatchArm`, `Pattern`, `PatAlt`, `PatElem`, `PatFields` and `PatField`
+(3.5); `Index` (3.6); `UseDecl`, `ImportPath`, `PathSeg` and `PathChar`
+(4.1); `CUseDecl`, `CClause`, `FailCond` and `FailSource` (4.5);
+`Assignment`, `AssignOp`, `Target`, `TargetField`, `TargetElem` and
+`Place` (5.2); `EffectClause`, `EffectList` and `Effect` (6.1);
+`ScopeExpr` (7.1); `SelectExpr` and `SelectArm` (7.3); `TestDecl` (9.2).
 
 Parsing rules the grammar alone does not settle:
 
