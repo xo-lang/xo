@@ -662,9 +662,9 @@ fn check_view_walk(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], dirs
 
 /// check_std_view: checks std module m (check.Checker.std_test, as `xo
 /// test --std-module` does: with its test file and implementation) with
-/// the open std files as the overlay, for their diagnostics (task #898).
-/// Requests never read it (check_key: a std file's are answered by ALL),
-/// so it keeps no resolution.
+/// the open std files as the overlay, for their diagnostics (task #898)
+/// and for requests in the open std files (task #2314): it keeps the
+/// check's keys and resolution, as check_view_walk does for user files.
 fn check_std_view(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], m: Str) -> View uses (fs, env) {
   var v = View{}
   var c = new_lsp_checker(os, std_dir, wd, overlay, true)
@@ -678,10 +678,18 @@ fn check_std_view(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], m: St
       return v
     }
   }
-  for f in c.files {
+  for (i, f) in c.files.indexed() {
+    let std = f.module >= 0 && c.mods[f.module].is_std
+    // the key convention of check_view_walk: std files by their path in
+    // std ("std/sse.xo"), which file_at finds by std_key
+    let k = if std { f.path } else { abs_of(wd, f.path) }
+    if !v.keys.contains(k) {
+      v.keys[k] = i
+    }
     let p = std_abs(std_dir, wd, f.path)
     v.files[p] = overlay.get(p) ?? f.src
   }
+  v.res = [new_res(c)]
   for d in c.diags {
     v.diags.update(std_abs(std_dir, wd, d.file), [], fn(var l) { l.push(d) })
   }
@@ -1226,16 +1234,24 @@ enum Ev {
   End(err: Str)
 }
 
-/// The check a request reads: "" for none, ALL, or its open directory.
+/// The check a request reads: "" for none, ALL, a std module's view
+/// (STD_VIEW + module), or its open directory.
 fn (s: Session) check_key(method: Str, params: J, has_params: Bool) -> Str {
   let reads = method is "textDocument/hover" | "textDocument/definition" | "textDocument/typeDefinition" | "textDocument/references" | "textDocument/prepareRename" | "textDocument/rename" | "textDocument/codeAction" | "textDocument/semanticTokens/full" | "textDocument/completion" | "textDocument/signatureHelp"
   if !reads || !has_params {
     return ""
   }
+  let path = uri_to_path(uri_of(params))
+  // a file of the checker's own std is answered by its std module's check
+  // (check_std_view, which keeps the module's keys and resolution): ALL
+  // checks only user directories and has no std file (task #2314)
+  let m = s.std_module_of(path)
+  if !m.is_empty() {
+    return STD_VIEW + m
+  }
   if method is "textDocument/references" | "textDocument/rename" {
     return ALL
   }
-  let path = uri_to_path(uri_of(params))
   let d = dir_of(path)
   if s.is_std_copy(path) || !s.groups().contains(d) {
     return ALL
@@ -1258,6 +1274,9 @@ fn (s: Session) fresh_view(key: Str, gen: Int) -> Bool {
 /// The patched text a completion or signatureHelp request checks, if any.
 fn (s: Session) patch_for(w: Waiting) -> (Str, Bytes)? {
   let path = uri_to_path(uri_of(w.params))
+  if s.is_std_copy(path) {
+    return None
+  }
   let src = match s.docs.get(path) {
     Some(b) => b
     None => return None
@@ -1294,7 +1313,8 @@ fn (s: Session) job_for(w: Waiting) -> Job? {
   if s.fresh_view(w.key, w.gen) {
     return None
   }
-  let ov = s.overlay()
+  // a std module's view reads the open std files, not the user overlay
+  let ov = if w.key.starts_with(STD_VIEW) { s.std_overlay() } else { s.overlay() }
   Some(Job{key: w.key, gen: s.gen, overlay: ov, dirs: if w.key == ALL { dirs_of(ov) } else { [w.key] }})
 }
 

@@ -146,6 +146,36 @@ func lspPos(uri string, line, ch int) map[string]any {
 	return map[string]any{"textDocument": map[string]any{"uri": uri}, "position": map[string]any{"line": line, "character": ch}}
 }
 
+// requestErr sends a request that must answer an LSP error and returns
+// the error object.
+func (c *lspClient) requestErr(method string, params any) map[string]any {
+	c.t.Helper()
+	c.nextID++
+	id := c.nextID
+	m := map[string]any{"id": id, "method": method}
+	if params != nil {
+		m["params"] = params
+	}
+	c.send(m)
+	timeout := time.After(3 * time.Minute)
+	for {
+		select {
+		case msg, ok := <-c.msgs:
+			if !ok {
+				c.t.Fatalf("%s: server closed its output", method)
+			}
+			if got, ok := msg["id"].(float64); ok && int(got) == id {
+				if e, ok := msg["error"].(map[string]any); ok {
+					return e
+				}
+				c.t.Fatalf("%s: result %v, want an error", method, msg["result"])
+			}
+		case <-timeout:
+			c.t.Fatalf("%s: no reply", method)
+		}
+	}
+}
+
 // lspAt is the position of the end of the first occurrence of mark in
 // src (0 based line and character).
 func lspAt(t *testing.T, src, mark string) (int, int) {
@@ -430,6 +460,127 @@ func TestLSPUseCNative(t *testing.T) {
 	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "xo", "version": 1, "text": main}})
 	if d := c.diagnostics(uri); len(d) != 0 {
 		t.Fatalf("main.xo (xo check passes): %v", d)
+	}
+}
+
+// TestLSPStdFilePositionQueries: a file of the checker's own std, open
+// from the repository root (std/sse.xo), answers hover, definition,
+// references and rename from its std module's check (task #2314). Before,
+// a std file's requests were answered from ALL, which checks only user
+// directories and holds no std file: hover, definition, references and
+// rename answered null while diagnostics and documentSymbol worked.
+func TestLSPStdFilePositionQueries(t *testing.T) {
+	t.Parallel()
+	std := xoStdDir(t)
+	b, err := os.ReadFile(filepath.Join(std, "sse.xo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	lineOf := func(text, mark string) int {
+		i := strings.Index(text, mark)
+		if i < 0 {
+			t.Fatalf("no %q", mark)
+		}
+		return strings.Count(text[:i], "\n")
+	}
+	uri := fileURL(filepath.Join(std, "sse.xo"))
+	c := startLSP(t, repoRoot)
+	c.request("initialize", map[string]any{"processId": nil, "rootUri": fileURL(repoRoot), "capabilities": map[string]any{}})
+	c.notify("initialized", map[string]any{})
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "xo", "version": 1, "text": src}})
+
+	hoverText := func(line, ch int) string {
+		t.Helper()
+		hov, _ := c.request("textDocument/hover", lspPos(uri, line, ch)).(map[string]any)
+		if hov == nil {
+			t.Fatalf("hover at sse.xo:%d:%d = null", line, ch)
+		}
+		return fmt.Sprint(hov["contents"])
+	}
+	// the use parser(max_line) (line 380) and the declaration pub fn encode
+	pl, pc := lspAt(t, src, "var p = pars")
+	if h := hoverText(pl, pc); !strings.Contains(h, "parser(") || !strings.Contains(h, "MAX_LINE") {
+		t.Errorf("hover on parser(max_line) = %q, want its signature", h)
+	}
+	el, ec := lspAt(t, src, "pub fn encod")
+	if h := hoverText(el, ec); !strings.Contains(h, "encode(data: Str") {
+		t.Errorf("hover on pub fn encode = %q, want its signature", h)
+	}
+
+	// definition: the declarations in std/sse.xo
+	defLine := func(method string, line, ch int) (string, int) {
+		t.Helper()
+		loc, _ := c.request(method, lspPos(uri, line, ch)).(map[string]any)
+		if loc == nil {
+			t.Fatalf("%s at sse.xo:%d:%d = null", method, line, ch)
+		}
+		u, _ := loc["uri"].(string)
+		rng, _ := loc["range"].(map[string]any)
+		start, _ := rng["start"].(map[string]any)
+		l, _ := start["line"].(float64)
+		return u, int(l)
+	}
+	if u, l := defLine("textDocument/definition", pl, pc); !strings.HasSuffix(u, "/sse.xo") || l != lineOf(src, "pub fn parser(") {
+		t.Errorf("definition of parser = %s:%d, want sse.xo:%d", u, l, lineOf(src, "pub fn parser("))
+	}
+	if u, l := defLine("textDocument/definition", el, ec); !strings.HasSuffix(u, "/sse.xo") || l != lineOf(src, "pub fn encode(") {
+		t.Errorf("definition of encode = %s:%d, want sse.xo:%d", u, l, lineOf(src, "pub fn encode("))
+	}
+
+	// references: the declaration and uses in sse.xo and its test file
+	refLines := func(line, ch int) map[string][]int {
+		t.Helper()
+		res, _ := c.request("textDocument/references", map[string]any{
+			"textDocument": map[string]any{"uri": uri},
+			"position":     map[string]any{"line": line, "character": ch},
+			"context":      map[string]any{"includeDeclaration": true},
+		}).([]any)
+		out := map[string][]int{}
+		for _, x := range res {
+			loc, _ := x.(map[string]any)
+			u, _ := loc["uri"].(string)
+			rng, _ := loc["range"].(map[string]any)
+			start, _ := rng["start"].(map[string]any)
+			l, _ := start["line"].(float64)
+			base := filepath.Base(u)
+			out[base] = append(out[base], int(l))
+		}
+		return out
+	}
+	has := func(xs []int, want int) bool {
+		for _, x := range xs {
+			if x == want {
+				return true
+			}
+		}
+		return false
+	}
+	if got := refLines(pl, pc); !has(got["sse.xo"], lineOf(src, "pub fn parser(")) || !has(got["sse.xo"], lineOf(src, "var p = parser(max_line)")) {
+		t.Errorf("references of parser = %v, want sse.xo:%d and sse.xo:%d", got, lineOf(src, "pub fn parser("), lineOf(src, "var p = parser(max_line)"))
+	}
+	if got := refLines(el, ec); !has(got["sse.xo"], lineOf(src, "pub fn encode(")) || len(got["sse_test.xo"]) == 0 {
+		t.Errorf("references of encode = %v, want sse.xo:%d and its use in sse_test.xo", got, lineOf(src, "pub fn encode("))
+	}
+
+	// rename of a std declaration is refused, not null
+	for _, method := range []string{"textDocument/prepareRename", "textDocument/rename"} {
+		params := lspPos(uri, el, ec)
+		if method == "textDocument/rename" {
+			params["newName"] = "encode2"
+		}
+		e := c.requestErr(method, params)
+		if code, _ := e["code"].(float64); code != -32803 || !strings.Contains(fmt.Sprint(e["message"]), "cannot rename") {
+			t.Errorf("%s on pub fn encode = %v, want -32803 cannot rename", method, e)
+		}
+	}
+
+	// an unsaved edit in the std file is what the queries see
+	edited := src + "\nfn xw2314_probe(v: Int) -> Int {\n  v + 1\n}\n"
+	c.notify("textDocument/didChange", map[string]any{"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{map[string]any{"text": edited}}})
+	nl, nc := lspAt(t, edited, "fn xw2314_pro")
+	if h := hoverText(nl, nc); !strings.Contains(h, "xw2314_probe(v: Int) -> Int") {
+		t.Errorf("hover on an unsaved std addition = %q, want its signature", h)
 	}
 }
 

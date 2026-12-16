@@ -377,7 +377,19 @@ fn (var s: Session) type_definition(os: Os, params: J) -> J ! Str uses (stdio, f
 
 /// refs: every identifier of the user files that names what tg names, by
 /// file key, in walk order.
-fn (var s: Session) refs(tg: LspTarget) -> List[(Int, Site)] { s.refs_in(tg, false) }
+fn (var s: Session) refs(tg: LspTarget, with_std: Bool) -> List[(Int, Site)] { s.refs_in(tg, with_std) }
+
+/// Whether the checked file f is a std module's file: requests in a std
+/// file answer from a std module view, so its references include std's
+/// own files (task #2314).
+fn (s: Session) in_std(f: Int) -> Bool {
+  if f < 0 || s.res.is_empty() {
+    return false
+  }
+  let c = s.res[0].c
+  let m = c.files[f].module
+  m >= 0 && c.mods[m].is_std
+}
 
 /// refs, in the std modules' files too when with_std (`xo refs` of a std
 /// declaration, decision 0289).
@@ -467,18 +479,19 @@ fn decl_site(sites: List[Site], tg: LspTarget) -> Site? {
 }
 
 /// The references of tg as (file, start, end, location), in the wide
-/// session when there is one (wide_session).
-fn (var s: Session) ref_locations(os: Os, tg: LspTarget) -> List[(Str, Int, Int, J)] uses (stdio, fs, env) {
+/// session when there is one (wide_session); with_std also searches the
+/// std files of a std module view (in_std).
+fn (var s: Session) ref_locations(os: Os, tg: LspTarget, with_std: Bool) -> List[(Str, Int, Int, J)] uses (stdio, fs, env) {
   if let Some((w0, wt)) = s.wide_session(os, tg) {
     var w = w0
-    return w.ref_locations_here(os, wt)
+    return w.ref_locations_here(os, wt, with_std)
   }
-  s.ref_locations_here(os, tg)
+  s.ref_locations_here(os, tg, with_std)
 }
 
-fn (var s: Session) ref_locations_here(os: Os, tg: LspTarget) -> List[(Str, Int, Int, J)] uses fs {
+fn (var s: Session) ref_locations_here(os: Os, tg: LspTarget, with_std: Bool) -> List[(Str, Int, Int, J)] uses fs {
   var out: List[(Str, Int, Int, J)] = []
-  for (f, r) in s.refs(tg) {
+  for (f, r) in s.refs(tg, with_std) {
     let file = s.res[0].c.files[f].path
     let sp = r.id.span
     if let Some(loc) = s.span_location(os, file, sp.start.offset, sp.end.offset) {
@@ -500,7 +513,8 @@ fn (var s: Session) references(os: Os, params: J) -> J ! Str uses (stdio, fs, en
       return Ok(jarr([]))
     }
     var out: List[J] = []
-    for (file, a, b, loc) in s.ref_locations(os, tg) {
+    let with_std = s.in_std(at.f)
+    for (file, a, b, loc) in s.ref_locations(os, tg, with_std) {
       if !with_decl && file == tg.def_file && a == tg.def_start && b == tg.def_end {
         continue
       }
@@ -570,7 +584,8 @@ fn (var s: Session) rename(os: Os, params: J) -> J ! (Int, Str) uses (stdio, fs,
     }
     var uris: List[Str] = []
     var edits: Map[Str, List[J]] = {}
-    for (_, _, _, loc) in s.ref_locations(os, tg) {
+    let with_std = s.in_std(at.f)
+    for (_, _, _, loc) in s.ref_locations(os, tg, with_std) {
       let u = match get(loc, "uri") {
         Some(J.Str(x)) => x
         _ => ""
