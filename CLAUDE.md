@@ -5,9 +5,10 @@ built for AI agents to write, check, cross compile, and debug. The
 compiler and the `xo` toolchain are written in Xo (`compiler/`).
 
 This file holds the rules for anyone working in this repository, person
-or agent. Agents on the xo-lang team's machines also follow
+or agent. Agents on the xo-lang team's machines read
 [agent-workflow.md](knowledgebase/infrastructure/agent-workflow.md)
-(work queue, build runner, gates, push queue, hosts). Why a rule exists
+before their first task in a session (work queue, heavy.sh, gates, push
+queue, hosts, and which tool answers which symptom). Why a rule exists
 is in `knowledgebase/` (decisions/, infrastructure/test-policy.md); this
 file is only the current rules.
 

@@ -1,11 +1,13 @@
 # Agent workflow (xo-lang team machines)
 
-How agents on the team's machines take, build, gate, and push work. The
-repository-wide rules are in `CLAUDE.md`; every tool is in
-[agent-tools.md](agent-tools.md). Your queue, your scope, and the agents
-you work beside are in your resume note and xw, not here.
+The one page to read before your first task in a session: how agents on
+the team's machines take, build, test, gate, and push work, and which
+tool answers which symptom. The repository-wide rules are in
+`CLAUDE.md`; the detail behind each tool is in the topic files that
+[agent-tools.md](agent-tools.md) indexes. Your queue, your scope, and the
+agents you work beside are in your resume note and xw, not here.
 
-Last verified: 2026-12-15.
+Last verified: 2026-12-16.
 
 ## Safety on the team's machines
 
@@ -25,24 +27,36 @@ Last verified: 2026-12-15.
 2. Worktree: `git worktree add -b NAME ~/xo-wt/NAME origin/main`, a new
    one per task (a running gate reads its tree). Never under /tmp, which
    a reboot wipes. Never edit a script while it runs.
-3. Diagnose with the tool agent-tools.md "Symptom to first tool" names;
-   say in your report when a tool falls short.
-4. Run every build, test, benchmark, or repro through heavy.sh:
-   `HEAVY_CLASS=gate ~/xo-lead/agents/heavy.sh NAME CMD...` (stopped at
-   10 minutes; a unique NAME per run). Longer pass/fail runs go to an
-   offload host; `HEAVY_CLASS=bulk HEAVY_DARWIN=1` only for darwin-only
-   work. Never pipe heavy.sh; read its log with `tail` or `grep -E
-   'FAIL|panic|error'` (`~/xo-lead/agents/heavyd logpath NAME-cmd.log`).
-5. Gate: `~/xo-lead/agents/pushq.sh WT --needs` lists the steps; run them
-   with `OFFGATE_AGENT=NAME ~/xo-lead/agents/offload-gate.sh WT STEP...`
-   plus the test that proves the change.
-6. Push only with `pushq.sh WT --gated` and `PUSHQ_RAN` as the gate
+3. Find code with `xo def NAME`, `xo refs NAME`, `xo type FILE:LINE:COL`,
+   `xo doc NAME`, `xo symbols`, `xo query` before grep. Diagnose with the
+   tool "Symptom to first tool" below names; say in your report when a
+   tool falls short.
+4. Build with `go run ./scripts/xobuild` (a compiler edit's type errors
+   without a build: `scripts/xocheck`). Run every build, test, benchmark,
+   or repro through heavy.sh: `HEAVY_CLASS=gate ~/xo-lead/agents/heavy.sh
+   NAME CMD...` (stopped at 10 minutes; a new NAME per run). When it ends
+   it prints `exit N`, its log's path and the log's last 20 lines: read
+   that. Never pipe heavy.sh (ccguard refuses it); for more, grep the log
+   it named (`~/xo-lead/logs/YYYY-MM/NAME-cmd.log`). A long job: start it
+   with the harness's background run and act on the xw message its end
+   brings, or block on it with `heavy.sh --wait NAME`. Longer pass/fail
+   runs go to an offload host; `HEAVY_CLASS=bulk HEAVY_DARWIN=1` only for
+   darwin-only work.
+5. Prove a bug fix's test fails before the fix with a build of the old
+   code (`XO_CLI_STALE_OK=1`, a private `XO_BACKEND_CACHE_DIR` and
+   `XO_CACHE_HOME`), and run it on every backend the change reaches.
+6. Gate: `~/xo-lead/agents/pushq.sh WT --needs` lists the steps. Run
+   `go test -run TestStdChecks ./cmd/xo` and `go test ./internal/repotest`
+   locally first (both fail fast on the host), then the steps with
+   `OFFGATE_AGENT=NAME ~/xo-lead/agents/offload-gate.sh WT STEP...` plus
+   the test that proves the change.
+7. Push only with `pushq.sh WT --gated` and `PUSHQ_RAN` as the gate
    printed it (`--docs` for documentation only). Squash onto your own
    merge base (`git reset --soft "$(git merge-base HEAD origin/main)"`).
    Name the task with `XW_TASK=ID` on the first heavy.sh or gate run; the
    last push is `--done ID`, plus `--tool NAME` (or "none, WHY") for a
    bug or perf task.
-7. Update the knowledgebase in the same change, update your resume note
+8. Update the knowledgebase in the same change, update your resume note
    (branches, worktrees, running jobs, next item), and take the next
    task. `xw task block ID REASON` when blocked; `xw task done ID` for a
    task that ends without a push.
@@ -50,6 +64,31 @@ Last verified: 2026-12-15.
 While a gate or long run goes, work the next task in another worktree.
 An empty queue: tell the lead. Your xw mode overrides this: `single`
 stops after the current task, `paused` stops now.
+
+## Symptom to first tool
+
+Reach for the row's tool first; a hand made diagnostic (a DIAG build,
+ad hoc counters, println) only when it falls short, and say which tool
+you used and, if none, why. A missing tool is an xw task.
+`xw task start ID --kind memory|perf|hang|miscompile|flaky|evidence`
+prints the rows for a kind. Each row's next step:
+[tools/symptoms.md](tools/symptoms.md).
+
+- Wrong output or a miscompile: `xo dev bisect-pass DIR` (`--backend=llvm`), `XO_PASSES=-name`, `XO_LOWER=-name`; inside xo itself `scripts/bisect-pass-self.sh`.
+- A fault that skips a `defer` or misses a landing: `xo dev dump ssa --stage=build|unwind|landings|cleanup|rc FILE` (the SSA after each unwind stage), `xo dev dump asm --ssa=inline FILE` (after inlining), `XO_INLINE_REPORT=PREFIX` (what was inlined and why not).
+- Fails on main, worked before: `scripts/bisect.sh`.
+- Fails on one host only: observe it on that host first ([debugging](tools/debugging.md)).
+- Flaky golden or nondeterministic build: `xo dev repeat DIR`; a rare failure: `stdproven stress` and `race` on the offload hosts.
+- Hang or deadlock: `xo debug -p PID --batch -c tasks`.
+- A native program died on a hardware fault: its crash report, `xo dev symbolize`.
+- A leak at exit, a use after free, an overrun: `xo run --check=all .`, `xo test --check=all ./...`.
+- Resident size larger than the heap explains: `XO_HEAPSTATS=maps PROGRAM`.
+- Memory grows: `xo prof http://HOST/debug/heap`, else `XO_PROF=heap` snapshots and `go tool pprof -base`.
+- Too slow: `XO_PROF=cpu`, callgrind; only `xo bench --ab` proves a speedup.
+- A slow build: `xo build --phase-times`; a hot loop slower than its code: `xo dev spills`.
+- Where a linux run's time goes: `go run ./scripts/proctime -- CMD`; slow on one linux host: `perf record` there.
+- Metal engine slower than another: `XO_METAL_CBLOG=1`.
+- Leftover or stuck processes on the Mac: `python3 scripts/lead/rogueproc.py` (reports only).
 
 ## Reporting
 

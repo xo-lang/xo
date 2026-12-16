@@ -120,26 +120,11 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
   marks, alerts and how each ended; long-wait and lease-blocked fold to
   one line each. Last verified: 2026-11-16.
 
-## xw std
+## xw std (removed)
 
-- `xw std [MODULE] [--since 14d]`: decision 0461's axes over time
-  (Proven/Solid/Early counts, marks moved up or DOWN, new modules).
-  `xw std MODULE` ends with what each axis below Proven lacks (stdcov
-  -json missing lists: Go rows, map.txt gaps, race/stress/fuzz/review
-  evidence, a perf row over 1.05 or no Go twin) and its open tasks; /std
-  shows the same for all, worst first, plus modules no task names
-  (daily `std-uncovered` alert from 07:00). A title credits std/MODULE,
-  three or more bare names ("brotli cbor grpc") or a slash list
-  ("amqp/grpc"), not a lone or paired word.
-- Snapshots in ~/xo-lead/notes/stdcov, taken when main moves, at most
-  hourly (scripts/lead/stdcov-snap.sh, quick job `xw-stdsnap-SHA-*`); a
-  falling axis is an `xw alerts` std-fall. By hand:
-  `HEAVY_CLASS=quick heavy.sh NAME scripts/lead/stdcov-snap.sh [REV...]`
-  (about 15 s; `--site WEBSITE_DIR` for site history).
-- `xw std --next`: modules lacking only race, stress or fuzz evidence,
-  fewest first, then cheapest (stress, race, fuzz). `evidence-stall`
-  names those unchanged 6 h while pass2, pass3 or pass4 has a free slot.
-  Last verified: 2026-11-16.
+- `xw std` and the /std page were removed on 2026-11-23 (workstream
+  328be50, task #764: std tracking left xw). Std maturity now comes from
+  `scripts/stdcov` ([std-tools.md](std-tools.md)).
 
 ## Alerts
 
