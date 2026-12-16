@@ -1247,6 +1247,15 @@ pub fn proc_exec(specs: List[Str], mode: Int) -> List[Str] {
       i += 1 + first_number(specs[i])
     }
     i += 1
+    if (flags & 512) != 0 && i < specs.len() {
+      i += 1
+    }
+    if (flags & 2048) != 0 && i < specs.len() {
+      i += 1
+    }
+    if (flags & 16384) != 0 && i < specs.len() {
+      i += 1
+    }
     let e = proc_find(name)
     if e == 0 {
       return ["1", name]

@@ -988,6 +988,10 @@ pub fn setpgid(pid: Int, pgid: Int) -> Int { rt.sys6(nrf(154, 109, 82), pid, pgi
 /// setsid(2): the new session's id, or the negative errno.
 pub fn setsid() -> Int { rt.sys6(nrf(157, 112, 147), 0, 0, 0, 0, 0, 0) }
 
+/// prctl(2): Linux only (PR_SET_PDEATHSIG is 1); the result, or the
+/// negative errno. arm64/riscv64 167, amd64 157.
+pub fn prctl(op: Int, a2: Int, a3: Int, a4: Int, a5: Int) -> Int { rt.sys6(nr(167, 157), op, a2, a3, a4, a5, 0) }
+
 /// ioctl(2) of fd with request req and argument a: the result, or the
 /// negative errno.
 pub fn ioctl(fd: Int, req: Int, a: Int) -> Int { rt.sys6(nrf(29, 16, 54), fd, req, a, 0, 0, 0) }

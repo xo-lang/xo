@@ -277,6 +277,7 @@ fn (p: FakeProc) ignore(signals: List[Signal]) uses proc   // the process's own,
 fn (p: FakeProc) ignored(s: Signal) -> Bool uses proc
 fn (p: FakeProc) reset(signals: List[Signal]) uses proc
 fn (p: FakeProc) request_stop() uses proc
+fn (p: FakeProc) detach() -> () ! ProcErr uses proc
 fn (p: FakeProc) pid() -> Int uses proc   // decision 0410: 1
 fn (p: FakeProc) ppid() -> Int uses proc   // 0
 fn (p: FakeProc) usage() -> ProcUsage uses proc   // decision 0426: the real process's

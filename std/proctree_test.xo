@@ -345,3 +345,127 @@ test "a FakeProc's stats: NotFound, and an empty list_stats (decision 0810)" {
   expect(stats(os.proc, 42)) == Err(ProcErr.NotFound("pid 42"))
   expect(list_stats(os.proc)) == Ok([])
 }
+
+/// A temporary directory for the Cmd redirection test.
+fn redir_dir(fs: Fs, env: Env) -> Str uses (fs, env) {
+  let base = env.get("TMPDIR") ?? env.get("TEMP") ?? env.get("TMP") ?? "/tmp"
+  create_temp_dir(fs, base, "xoredir").or_fault("temp dir")
+}
+
+test "Cmd.stdin_null gives EOF and stdout_file/stderr_file redirect with append and truncate" uses (proc, fs, env) {
+  let win = target.os == TargetOs.Windows
+  let dir = redir_dir(os.fs, os.env)
+  let out = "${dir}/out.txt"
+  let err = "${dir}/err.txt"
+  let nl = if win { "\r\n" } else { "\n" }
+  let cmd = if win {
+    os.proc.cmd("cmd.exe", ["/c", "echo out & echo err 1>&2 & sort >nul"])
+  } else {
+    os.proc.cmd("/bin/sh", ["-c", "echo out; echo err >&2; cat"])
+  }
+  let o = cmd.stdout_file(out, false).stderr_file(err, false).stdin_null().output()?
+  expect(o.code) == 0
+  expect(o.stdout.len()) == 0
+  expect(o.stderr.len()) == 0
+  expect(os.fs.read_text(out)?) == "out${nl}"
+  expect(os.fs.read_text(err)?) == "err${nl}"
+  // append: the first run stays, the second adds to it
+  let two = if win { os.proc.cmd("cmd.exe", ["/c", "echo two"]) } else { os.proc.cmd("/bin/sh", ["-c", "echo two"]) }
+  two.stdout_file(out, true).output()?
+  expect(os.fs.read_text(out)?) == "out${nl}two${nl}"
+  // truncate: append false starts over
+  let three = if win { os.proc.cmd("cmd.exe", ["/c", "echo three"]) } else { os.proc.cmd("/bin/sh", ["-c", "echo three"]) }
+  three.stdout_file(out, false).output()?
+  expect(os.fs.read_text(out)?) == "three${nl}"
+  // merge_stderr into the stdout file
+  let both = if win {
+    os.proc.cmd("cmd.exe", ["/c", "echo mo & echo me 1>&2"])
+  } else {
+    os.proc.cmd("/bin/sh", ["-c", "echo mo; echo me >&2"])
+  }
+  let o2 = both.stdout_file(out, false).merge_stderr().output()?
+  expect(o2.code) == 0
+  expect(os.fs.read_text(out)?) == "mo${nl}me${nl}"
+  // stderr_file over merge_stderr: the error goes to its own file
+  let o3 = both.stdout_file(out, false).stderr_file(err, false).merge_stderr().output()?
+  expect(o3.code) == 0
+  expect(os.fs.read_text(out)?) == "mo${nl}"
+  expect(os.fs.read_text(err)?) == "me${nl}"
+  // an open failure is an Io error and nothing runs
+  match three.stdout_file("${dir}/no-such-dir/out", false).output() {
+    Err(ProcErr.Io(msg)) => {
+      expect(msg.contains("open ")) == true
+      expect(msg.contains("no-such-dir")) == true
+    }
+    _ => fault("stdout_file open failure is not Io")
+  }
+  // a redirected stream is not a pipe: Child.read is an error
+  let ch = three.stdout_file(out, false).spawn()?
+  expect(ch.read(16).is_err()) == true
+  expect(ch.wait()?) == 0
+}
+
+test "detach on a FakeProc is a no-op" {
+  expect(os.proc.detach().is_ok()) == true
+}
+
+test "Windows: session spawn is outside the job and its tree can be killed" uses (proc, clock) {
+  if target.os != TargetOs.Windows {
+    return
+  }
+  let (t, c) = spawn(os.proc.cmd("cmd.exe", ["/c", "ping -n 60 127.0.0.1 > NUL"]), session: true)?
+  os.clock.sleep(300ms)
+  expect(t.pids()?.contains(c.pid()))
+  t.kill()?
+  expect(c.wait()?) == 137
+  t.close()
+}
+
+test "Cmd.stdin_file streams a file as standard input; an open failure is Io" uses (proc, fs, env) {
+  let win = target.os == TargetOs.Windows
+  let dir = redir_dir(os.fs, os.env)
+  let infile = "${dir}/in.txt"
+  os.fs.write(infile, b"b\na\n")?
+  let o = os.proc.cmd("sort", []).stdin_file(infile).output()?
+  let want = if win { "a\r\nb\r\n" } else { "a\nb\n" }
+  expect(o.code) == 0
+  expect((o.stdout.to_str() ?? "").replace("\r\n", "\n")) == want.replace("\r\n", "\n")
+  match os.proc.cmd("sort", []).stdin_file("${dir}/no-such-dir/in").output() {
+    Err(ProcErr.Io(msg)) => {
+      expect(msg.contains("open ")) == true
+      expect(msg.contains("no-such-dir")) == true
+    }
+    _ => fault("stdin_file open failure is not Io")
+  }
+}
+
+test "Cmd.wait_delay bounds draining output pipes after the child exits" uses (proc, clock, fs, env) {
+  if target.os == TargetOs.Windows {
+    return
+  }
+  let dir = redir_dir(os.fs, os.env)
+  let pf = "${dir}/pid"
+  let t0 = os.clock.now()
+  let o = os.proc.cmd("/bin/sh", ["-c", "sleep 10 & echo $! > '${pf}'; echo done"]).wait_delay(100ms).output()?
+  let ms = os.clock.since(t0).millis()
+  expect(o.code) == 0
+  expect((o.stdout.to_str() ?? "").trim()) == "done"
+  expect(ms < 5000) == true
+  // the background child holds no pipe now; kill it
+  let text = os.fs.read_text(pf).ok() ?? ""
+  os.proc.kill(Int.parse(text.trim()) ?? 0, "KILL").ignore_err("the background sleep may have exited")
+}
+
+test "Cmd.kill_on_parent_exit is supported on Linux and FreeBSD; other systems Io" uses proc {
+  let supported = target.os == TargetOs.Linux || target.os == TargetOs.FreeBSD
+  let cmd = if target.os == TargetOs.Windows { os.proc.cmd("cmd.exe", ["/c", "ver"]) } else { os.proc.cmd("/bin/true", []) }
+  if supported {
+    let o = cmd.kill_on_parent_exit().output()?
+    expect(o.code) == 0
+  } else {
+    match cmd.kill_on_parent_exit().output() {
+      Err(ProcErr.Io(msg)) => expect(msg.contains("not supported")) == true
+      _ => fault("kill_on_parent_exit should be unsupported on this system")
+    }
+  }
+}

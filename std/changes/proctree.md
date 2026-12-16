@@ -1,5 +1,20 @@
 # std/proctree changes
 
+## 2026-12-16: feature: session: true on Windows breaks away from the parent's job
+
+- Kind: feature
+- Commit: this commit
+- Found by: Crosswalk's pty host port (decision 0829, xw #929, task #2340)
+- Go reference: os/exec SysProcAttr.Setsid; CreateProcessW CREATE_BREAKAWAY_FROM_JOB, DETACHED_PROCESS, CREATE_NEW_PROCESS_GROUP
+- Measured: no speed claim
+- Test: std/proctree_test.xo "Windows: session spawn is outside the job and its tree can be killed"
+- Shipped in: not yet released
+
+`proctree.spawn(cmd, session: true)` on Windows starts the child outside the parent's kill-on-close job
+(CREATE_BREAKAWAY_FROM_JOB, DETACHED_PROCESS, CREATE_NEW_PROCESS_GROUP), so the tree outlives the program as
+`session: true` does on Unix. No job is created; `Tree.kill`, `Tree.signal("KILL")` and `Tree.pids` act on the
+root and its descendants in the process listing.
+
 ## 2026-12-10: feature: stats and list_stats, a process's start, CPU time and resident size (decision 0810, task #1946)
 
 - Kind: feature

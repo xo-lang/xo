@@ -51,12 +51,18 @@ pub fn spawn(cmd: Cmd, session: Bool = false) -> (Tree, Child) ! ProcErr uses pr
   }
   var job = 0
   if target.os == TargetOs.Windows && !fake() && !fxrec.replaying() {
-    let (j, e) = windows.job_new()
-    if j == 0 {
-      return Err(ProcErr.Io("CreateJobObject: " + windows.win_text(e)))
+    if session {
+      // outside the kill-on-close job: a child that outlives the
+      // program (decision 0829), as session: true on Unix
+      proc.tree_next(proc.TREE_DETACH, 0)
+    } else {
+      let (j, e) = windows.job_new()
+      if j == 0 {
+        return Err(ProcErr.Io("CreateJobObject: " + windows.win_text(e)))
+      }
+      job = j
+      proc.tree_next(proc.TREE_JOB, j)
     }
-    job = j
-    proc.tree_next(proc.TREE_JOB, j)
   } else {
     proc.tree_next(if session { proc.TREE_SESSION } else { proc.TREE_GROUP }, 0)
   }
@@ -82,9 +88,23 @@ pub fn (t: Tree) kill() -> () ! ProcErr uses proc {
     return t.child.kill_group("KILL")
   }
   if target.os == TargetOs.Windows {
-    return job_op(t, "kill")
+    if t.job.get() != 0 {
+      return job_op(t, "kill")
+    }
+    return win_walk_kill(t.pid)
   }
   walk_kill(t.pid)
+}
+
+/// A Windows session tree has no job (session: true breaks away from
+/// the parent's job, decision 0829): terminate its processes by walking
+/// the listing's descendants of the root.
+fn win_walk_kill(root: Int) -> () ! ProcErr uses proc {
+  let es = entries()?
+  for p in members(to_entries(es), root) {
+    let _m = windows.terminate(p)
+  }
+  Ok(())
 }
 
 /// Stops root's group (SIGSTOP), then in rounds every process descended
@@ -198,6 +218,9 @@ pub fn (t: Tree) signal(signal: Str) -> () ! ProcErr uses proc {
     if signal != "KILL" {
       return Err(ProcErr.Io("signals other than KILL are not supported on this system"))
     }
+    if t.job.get() == 0 {
+      return win_walk_kill(t.pid)
+    }
     return job_op(t, "kill")
   }
   t.child.kill_group(signal)
@@ -208,6 +231,10 @@ pub fn (t: Tree) pids() -> List[Int] ! ProcErr uses proc {
     return Ok([])
   }
   if target.os == TargetOs.Windows {
+    if t.job.get() == 0 {
+      let es = entries()?
+      return Ok(members(to_entries(es), t.pid).sort())
+    }
     let l = job_call(t, "pids")
     let m = l.get(0) ?? ""
     if !m.is_empty() {

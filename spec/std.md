@@ -1909,6 +1909,7 @@ fn (p: Proc) ignore(signals: List[Signal])   // Go's signal.Ignore; none: every 
 fn (p: Proc) ignored(s: Signal) -> Bool      // Go's signal.Ignored
 fn (p: Proc) reset(signals: List[Signal])    // Go's signal.Reset; none: every signal
 fn (p: Proc) request_stop()
+fn (p: Proc) detach() -> () ! ProcErr         // setsid(2) of this process; EPERM is success; no-op on Windows/WASI (decision 0829)
 fn (p: Proc) pid() -> Int                    // this process's ID (0 under WASI); decision 0410
 fn (p: Proc) ppid() -> Int                   // the parent's ID (0 under WASI)
 fn (p: Proc) usage() -> ProcUsage            // this process's CPU time and peak memory; decision 0426
@@ -2003,6 +2004,12 @@ child waited for, each child's is its own. A ProcOutput built as a
 literal, a FakeProc's output, and WASI have zeros; the Go backend's
 `max_rss` is 0 on Windows (os/exec closes the handle first).
 
+`detach()` (decision 0829) starts a new session with no controlling
+terminal from inside the running program (setsid(2)): the process becomes
+a session leader. EPERM (it is already a process group leader) is
+success, another failure is `ProcErr.Io` with the system's text, and it
+is a no-op on Windows and WASI. A test's FakeProc succeeds.
+
 `kill` (decision 0190) sends the named signal to the process `pid`: one
 of `HUP`, `INT`, `QUIT`, `KILL`, `TERM`, `USR1`, `USR2`, `CONT`, `STOP`
 (the names of `kill -l` without `SIG`; another name is
@@ -2063,6 +2070,12 @@ fn (c: Cmd) dir(path: Str) -> Cmd             // working directory (relative: to
 fn (c: Cmd) env(e: Env) -> Cmd uses env       // the child's environment is exactly e.vars()
 fn (c: Cmd) set_env(name: Str, value: Str) -> Cmd
 fn (c: Cmd) stdin(data: Bytes) -> Cmd         // its standard input
+fn (c: Cmd) stdin_null() -> Cmd               // standard input is the null device (decision 0829)
+fn (c: Cmd) stdin_file(path: Str) -> Cmd      // standard input streams from a file (decision 0829)
+fn (c: Cmd) stdout_file(path: Str, append: Bool) -> Cmd // standard output is a file, truncated or appended (decision 0829)
+fn (c: Cmd) stderr_file(path: Str, append: Bool) -> Cmd // standard error is a file, truncated or appended (decision 0829)
+fn (c: Cmd) wait_delay(d: Duration) -> Cmd    // bounds draining output pipes after the child exits (decision 0829)
+fn (c: Cmd) kill_on_parent_exit() -> Cmd      // SIGKILL the child when the parent thread exits: Linux, FreeBSD (decision 0829)
 fn (c: Cmd) inherit() -> Cmd                  // standard streams are the program's (the terminal)
 fn (c: Cmd) merge_stderr() -> Cmd             // standard error into the standard output stream
 fn (c: Cmd) new_group() -> Cmd                // start in its own process group (decision 0739)
@@ -2111,13 +2124,37 @@ fn follow(p: Proc, out: Stdio) -> () ! ProcErr uses (proc, stdio) {
   variables `e.vars()` shows when `env` is called, so an attenuated
   `Env` narrows it: `p.cmd("make").env(os.env.only(["PATH", "HOME"]))`.
   `set_env` adds or replaces one variable on top of either.
-- Standard input: the `stdin` data, else the program's own with
-  `inherit`, else empty for `output` and `run`'s terminal, and a pipe
-  written with `Child.write` for `spawn` (closed by `close_stdin` or
-  `wait`). Standard output and error: collected by `output`, the
-  program's own with `run` or `inherit`, pipes read with `Child.read`
-  and `read_err` for `spawn`. `merge_stderr` sends the error stream
-  into the output stream (`output`'s `stderr` is then empty).
+- Standard input: the `stdin` data, else the file at `stdin_file`
+  (opened read-only before the child starts and read by the child
+  directly, no bytes held in memory; an open failure is `ProcErr.Io`
+  "open PATH: ..." and nothing runs), else the program's own with
+  `inherit`, else the null device with `stdin_null`, else empty for
+  `output` and `run`'s terminal, and a pipe written with `Child.write`
+  for `spawn` (closed by `close_stdin` or `wait`). Standard output and
+  error: collected by `output`, the program's own with `run` or
+  `inherit`, a file with `stdout_file` or `stderr_file` (parent opens
+  path before the child starts: truncated, or appended when `append` is
+  true, mode 0666 before the umask; a failure is `ProcErr.Io` "open
+  PATH: ..." and nothing runs), pipes read with `Child.read` and
+  `read_err` for `spawn`. A redirected stream is not collected and is
+  not a pipe (`Child.read`/`read_err` give the not-a-pipe `Io` error).
+  `merge_stderr` sends the error stream into the output stream
+  (`output`'s `stderr` is then empty) or into the `stdout_file`;
+  `stderr_file` takes precedence over `merge_stderr` (decision 0829).
+- `wait_delay(d)` bounds how long `output`, `run` and `pipeline` drain a
+  child's output pipes after the child has exited (Go's `Cmd.WaitDelay`):
+  when all the children have exited and the pipes are still open (a
+  grandchild inherited them, for example), they are closed after `d` and
+  what was read is returned; `0s`, the default, waits until they close.
+  A canceled task still kills its children and closes the pipes at once
+  (decision 0744). `Proc.set_grace` is the program's stop grace, not a
+  per-command delay.
+- `kill_on_parent_exit()` asks the kernel to send SIGKILL to the child
+  when the parent thread exits (Go's `SysProcAttr.Pdeathsig`): Linux
+  `prctl(PR_SET_PDEATHSIG, SIGKILL)` and FreeBSD `procctl(P_PID, 0,
+  PROC_PDEATHSIG_CTL, SIGKILL)`. On macOS, Windows and WASI the command
+  does not start: it fails with `ProcErr.Io("kill_on_parent_exit is not
+  supported on this system")`.
 - Exit status: the child's exit code; a child ended by a signal is 128
   plus the signal number. On Windows `Child.kill` (and cancellation)
   ends the child with the status 137, as SIGKILL does on Unix.
@@ -8836,7 +8873,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-737 declarations.
+744 declarations.
 
 ### Range
 
@@ -9899,6 +9936,7 @@ fn ignore(self, signals: List[Signal]) uses proc
 fn ignored(self, s: Signal) -> Bool uses proc
 fn reset(self, signals: List[Signal]) uses proc
 fn request_stop(self) uses proc
+fn detach(self) -> () ! ProcErr uses proc
 ```
 
 ### Cmd
@@ -9908,6 +9946,12 @@ fn (c: Cmd) dir(path: Str) -> Cmd
 fn (c: Cmd) env(e: Env) -> Cmd uses env
 fn (c: Cmd) set_env(name: Str, value: Str) -> Cmd
 fn (c: Cmd) stdin(data: Bytes) -> Cmd
+fn (c: Cmd) stdin_null() -> Cmd
+fn (c: Cmd) stdin_file(path: Str) -> Cmd
+fn (c: Cmd) stdout_file(path: Str, append: Bool) -> Cmd
+fn (c: Cmd) stderr_file(path: Str, append: Bool) -> Cmd
+fn (c: Cmd) wait_delay(d: Duration) -> Cmd
+fn (c: Cmd) kill_on_parent_exit() -> Cmd
 fn (c: Cmd) inherit() -> Cmd
 fn (c: Cmd) merge_stderr() -> Cmd
 fn (c: Cmd) new_group() -> Cmd
@@ -14571,8 +14615,11 @@ fn list_stats(p: Proc) -> List[(ProcInfo, ProcStats)] ! ProcErr uses proc
 
 - `spawn` starts the child in a new process group on Unix (as `Cmd.new_group`), or with `session` in a new session
   with no controlling terminal (setsid); on Windows in a new job object with kill-on-close: the child is created
-  suspended, put in the job, then resumed, so none of its processes runs outside it. `session` does nothing on
-  Windows. The Child works as any other, `Child.kill_group` included.
+  suspended, put in the job, then resumed, so none of its processes runs outside it. With `session: true` on Windows
+  the child instead starts outside the parent's job (CREATE_BREAKAWAY_FROM_JOB, DETACHED_PROCESS,
+  CREATE_NEW_PROCESS_GROUP), so the tree outlives the program as it does on Unix; no job is created, and `Tree.kill`,
+  `Tree.signal("KILL")` and `Tree.pids` act on the root and its descendants in the process listing (decision 0829).
+  The Child works as any other, `Child.kill_group` included.
 - `kill` on Unix stops the group (SIGSTOP), then in up to 10 rounds every process descended from a stopped one that
   left the group, so none forks or is handed to init meanwhile, then sends SIGKILL to the group and to each. On
   Windows the job ends with status 137, wherever its processes moved. It may follow the root's wait; a tree with no

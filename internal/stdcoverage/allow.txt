@@ -67,3 +67,14 @@ testing.expect	the checker's builtin in a test (compiler/check call.xo); every c
 ui.client_main  the wasm client's entry, run by the browser runtime
 term.suspend	stops the process with SIGSTOP; cmd/xo TestStdioScreenMode drives it under a pty with a shell that continues it (task #2232)
 smtp.check	tested by std/smtp_test.xo with scripted in-process servers (xo test --std-module=smtp, not a program the sweep checks)
+
+# Process API additions (decision 0829): the std/proctree_test.xo --real
+# tests and cmd/xo tests call them from a test, not a program the sweep
+# checks.
+prelude.Cmd.stdin_null	tested by std/proctree_test.xo --real with real commands; no corpus calls it
+prelude.Cmd.stdin_file	tested by std/proctree_test.xo --real with real commands; no corpus calls it
+prelude.Cmd.stdout_file	tested by std/proctree_test.xo --real with real commands; no corpus calls it
+prelude.Cmd.stderr_file	tested by std/proctree_test.xo --real with real commands; no corpus calls it
+prelude.Cmd.wait_delay	tested by std/proctree_test.xo --real with a background grandchild; no corpus calls it
+prelude.Cmd.kill_on_parent_exit	tested by std/proctree_test.xo --real (Linux/FreeBSD spawn; others Io) and cmd/xo TestKillOnParentExit; no corpus calls it
+prelude.Proc.detach	tested by cmd/xo TestProcDetach and std/proctree_test.xo --real; a process detached from its session ends at once or no corpus calls it

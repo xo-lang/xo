@@ -2658,6 +2658,11 @@ interface Proc {
   /// Starts core 7.5's phase 1 as the first signal does: the stop state
   /// set, `task.stopping()` closed, servers draining.
   fn request_stop(self) uses proc
+  /// Starts a new session with no controlling terminal (setsid(2)): the
+  /// calling process becomes a session leader, detached from the terminal
+  /// and its process group. EPERM (already a process group leader) is
+  /// success; a no-op on Windows and WASI (decision 0829).
+  fn detach(self) -> () ! ProcErr uses proc
 }
 
 /// A signal a program can subscribe to (Proc.notify, decision 0407).
@@ -2680,6 +2685,32 @@ fn (c: Cmd) env(e: Env) -> Cmd uses env
 fn (c: Cmd) set_env(name: Str, value: Str) -> Cmd
 /// The child's standard input.
 fn (c: Cmd) stdin(data: Bytes) -> Cmd
+/// The child's standard input is the null device (/dev/null; NUL on
+/// Windows), on every target (decision 0829).
+fn (c: Cmd) stdin_null() -> Cmd
+/// The child's standard input streams from the file at path, opened
+/// before the command starts and read by the child directly (Go's
+/// Cmd.Stdin = *os.File; no bytes are read into memory); an open failure
+/// is a ProcErr and nothing runs (decision 0829).
+fn (c: Cmd) stdin_file(path: Str) -> Cmd
+/// The child's standard output is the file at path: truncated, or
+/// appended to when append is true, opened before the command starts
+/// (Go's Cmd.Stdout = file); an open failure is a ProcErr and nothing
+/// runs (decision 0829).
+fn (c: Cmd) stdout_file(path: Str, append: Bool) -> Cmd
+/// The child's standard error is the file at path, as stdout_file
+/// (Go's Cmd.Stderr = file; decision 0829).
+fn (c: Cmd) stderr_file(path: Str, append: Bool) -> Cmd
+/// Bounds the time output/run/pipeline waits for the child's output
+/// pipes to close after the child exits (Go's Cmd.WaitDelay): after that
+/// time the pipes are closed and what was read is returned. Zero, the
+/// default, waits until the pipes close (decision 0829).
+fn (c: Cmd) wait_delay(d: Duration) -> Cmd
+/// The kernel sends SIGKILL to the child when the parent thread exits
+/// (Go's SysProcAttr.Pdeathsig; Linux and FreeBSD); macOS, Windows and
+/// WASI return a ProcErr that it is not supported on the system
+/// (decision 0829).
+fn (c: Cmd) kill_on_parent_exit() -> Cmd
 /// The child's standard streams are the program's own (the terminal).
 fn (c: Cmd) inherit() -> Cmd
 /// The child's standard error goes into its standard output stream.

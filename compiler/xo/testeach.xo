@@ -78,6 +78,10 @@ fn (p: ExitProc) ignore(signals: List[Signal]) uses proc { p.inner.ignore(signal
 fn (p: ExitProc) ignored(s: Signal) -> Bool uses proc { p.inner.ignored(s) }
 fn (p: ExitProc) reset(signals: List[Signal]) uses proc { p.inner.reset(signals) }
 fn (p: ExitProc) request_stop() uses proc { p.inner.request_stop() }
+// A no-op like FakeProc's detach: the seed that builds xo has no
+// Proc.detach lowering, so the wrapper cannot call inner.detach here
+// (seedcheck XO1201, task #2340); the worker never needs to detach.
+fn (p: ExitProc) detach() -> () ! ProcErr uses proc { Ok(()) }
 
 /// os with its standard streams kept in b, and an exit that writes them to
 /// the files out and err first.

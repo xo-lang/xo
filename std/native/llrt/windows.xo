@@ -1816,6 +1816,10 @@ pub fn pipe_write(h: Int, a: Int, n: Int) -> Int {
   if put == 0 { -EAGAIN } else { put }
 }
 
+/// Whether process h has exited, without reaping or closing it (WaitDelay,
+/// decision 0829).
+pub fn proc_exited(h: Int) -> Bool { Int(sys_windows.WaitForSingleObject(h, 0)) == 0 }
+
 /// Whether process h exited (waiting for it when block): true, its exit
 /// code, the handle closed, and the child's own usage (decision 0426's addendum): user and
 /// kernel CPU time in nanoseconds and its peak working set in bytes, read
@@ -2049,8 +2053,8 @@ fn env_block(env: List[Str]) -> Bytes {
 /// then has no handle, so the child's console (the ConPTY) serves it.
 /// A job (not 0, std/proctree, decision 0784) gets the child before it
 /// runs: created suspended, assigned, then resumed.
-pub fn spawn(file: Str, cmdline: Str, dir: Str, env: List[Str], has_env: Bool, fds: List[Int], hpcon: Int = 0, job: Int = 0) -> (Int, Int) {
-  spawn_via(file, cmdline, dir, env, has_env, fds, 0, fn(a) { create_at(a) }, hpcon, job)
+pub fn spawn(file: Str, cmdline: Str, dir: Str, env: List[Str], has_env: Bool, fds: List[Int], hpcon: Int = 0, job: Int = 0, cflags: Int = 0) -> (Int, Int) {
+  spawn_via(file, cmdline, dir, env, has_env, fds, cflags, fn(a) { create_at(a) }, hpcon, job)
 }
 
 /// spawn with flags added to CreateProcessW's creation flags, the call
@@ -2171,6 +2175,13 @@ pub fn spawn_via(file: Str, cmdline: Str, dir: Str, env: List[Str], has_env: Boo
 /// CreateProcessW's CREATE_SUSPENDED: the primary thread waits for
 /// ResumeThread.
 const CREATE_SUSPENDED: Int = 4
+
+/// CreateProcessW's CREATE_BREAKAWAY_FROM_JOB, DETACHED_PROCESS and
+/// CREATE_NEW_PROCESS_GROUP (winbase.h): std/proctree's session: true on
+/// Windows (decision 0829).
+pub const CREATE_BREAKAWAY_FROM_JOB: Int = 16777216
+pub const DETACHED_PROCESS: Int = 8
+pub const CREATE_NEW_PROCESS_GROUP: Int = 512
 
 /// The address of kernel32's export name, found at run time, or 0. The
 /// job object functions are not declared in sys_windows.xo: a function

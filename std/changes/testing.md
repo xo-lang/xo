@@ -1,5 +1,15 @@
 # std/testing changes
 
+## 2026-12-16: feature: FakeProc.detach (task #2340, decision 0829)
+
+- Kind: feature
+- Commit: this commit
+- Found by: Proc.detach (decision 0829, task #2340)
+- Go reference: none
+- Change: `FakeProc.detach()` implements Proc's new detach: it records the call no error, as a fake process is already in its own session
+- Test: std/proctree_test.xo "detach on a FakeProc is a no-op"
+- Shipped in: not yet released
+
 ## 2026-12-14: feature: FakeStdio.mouse_mode and pause_modes (task #2232)
 
 - Kind: feature

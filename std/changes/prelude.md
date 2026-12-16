@@ -1,5 +1,25 @@
 # prelude changes
 
+## 2026-12-16: feature: Cmd file redirection, Proc.detach
+
+- Kind: feature
+- Commit: this commit
+- Found by: Crosswalk's pty host port (decision 0829, xw #929 and #930, task #2340)
+- Go reference: os/exec Cmd.Stdin/Stdout/Stderr = nil or *os.File, Cmd.WaitDelay, syscall.SysProcAttr.Pdeathsig, syscall.Setsid; syscall.SysProcAttr
+- Measured: no speed claim
+- Test: std/proctree_test.xo (redirection, append/truncate, stdin_null, stdin_file, wait_delay, kill_on_parent_exit, open failure), cmd/xo TestProcDetach and TestProcDetachLeader, TestKillOnParentExit
+- Shipped in: not yet released
+
+`Cmd.stdin_null()` gives the child the null device as standard input; `Cmd.stdin_file(path)` streams a file as its
+standard input (opened read-only before start, no bytes held in memory); `Cmd.stdout_file(path, append)` and
+`Cmd.stderr_file(path, append)` redirect standard output and error to a file (truncated or appended), on every target.
+The parent opens the file before starting the child; an open failure is a `ProcErr.Io` error and nothing runs.
+`Cmd.wait_delay(d)` bounds how long output/run/pipeline drain pipes held open by a grandchild after the child exits.
+`Cmd.kill_on_parent_exit()` sets Pdeathsig SIGKILL on Linux (PR_SET_PDEATHSIG) and FreeBSD (procctl
+PROC_PDEATHSIG_CTL); macOS, Windows and WASI fail with `ProcErr.Io("kill_on_parent_exit is not supported on this
+system")`. `Proc.detach()` calls setsid(2) in the running process (EPERM when already a process group leader is
+success; a no-op on Windows and WASI).
+
 ## 2026-12-16: feature: ExitCode, the status main returns (decision 0826)
 
 - Kind: feature

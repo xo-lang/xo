@@ -7808,6 +7808,25 @@ fn llrt_proc_killed() -> List[Str] { proc.killed() }
 /// FakeProc.runs, as the SSA builder calls it.
 fn llrt_proc_runs() -> List[Str] { testworld.proc_runs() }
 
+fn proc_detach(p: Proc) -> () ! ProcErr uses proc {
+  if testworld.fake(testworld.REAL_PROC) {
+    return Ok(())
+  }
+  var r: List[Str] = []
+  if fxrec.replaying() {
+    r = fxrec.r_texts(fxrec.next("proc.detach", "", ""))
+  } else {
+    r = proc.detach()
+    if fxrec.keeping() {
+      fxrec.add("proc.detach", "", fxrec.j_texts(r), "")
+    }
+  }
+  match r.get(0) {
+    Some(msg) => Err(ProcErr.Io(msg))
+    None => Ok(())
+  }
+}
+
 fn proc_only(p: Proc, cmds: List[Str]) -> Proc { rt.proc_new(cap_lists_add(rt.proc_lists(p), cmds)) }
 
 /// Whether the lists of an Env admit variable name: on Windows without
@@ -8176,6 +8195,17 @@ struct Cmd {
   inherit: Bool
   merge: Bool
   group: Bool
+  stdin_null: Bool
+  stdout_set: Bool
+  stdout_path: Str
+  stdout_append: Bool
+  stderr_set: Bool
+  stderr_path: Str
+  stderr_append: Bool
+  stdin_file_set: Bool
+  stdin_file_path: Str
+  wait_delay_ns: Int
+  kill_parent: Bool
 }
 
 struct Child {
@@ -8183,7 +8213,7 @@ struct Child {
 }
 
 fn proc_cmd(p: Proc, name: Str, args: List[Str] = []) -> Cmd {
-  Cmd{lists: rt.proc_lists(p), name: name, args: args, dir: "", env: [], env_set: false, extra: [], input: b"", has_input: false, inherit: false, merge: false, group: false}
+  Cmd{lists: rt.proc_lists(p), name: name, args: args, dir: "", env: [], env_set: false, extra: [], input: b"", has_input: false, inherit: false, merge: false, group: false, stdin_null: false, stdout_set: false, stdout_path: "", stdout_append: false, stderr_set: false, stderr_path: "", stderr_append: false, stdin_file_set: false, stdin_file_path: "", wait_delay_ns: 0, kill_parent: false}
 }
 
 fn cmd_dir(c: Cmd, path: Str) -> Cmd {
@@ -8214,6 +8244,47 @@ fn cmd_stdin(c: Cmd, data: Bytes) -> Cmd {
   var x = c
   x.input = data
   x.has_input = true
+  x
+}
+
+fn cmd_stdin_null(c: Cmd) -> Cmd {
+  var x = c
+  x.stdin_null = true
+  x
+}
+
+fn cmd_stdin_file(c: Cmd, path: Str) -> Cmd {
+  var x = c
+  x.stdin_file_set = true
+  x.stdin_file_path = path
+  x
+}
+
+fn cmd_wait_delay(c: Cmd, d: Duration) -> Cmd {
+  var x = c
+  x.wait_delay_ns = if d.nanos() > 0 { d.nanos() } else { 0 }
+  x
+}
+
+fn cmd_kill_on_parent_exit(c: Cmd) -> Cmd {
+  var x = c
+  x.kill_parent = true
+  x
+}
+
+fn cmd_stdout_file(c: Cmd, path: Str, append: Bool) -> Cmd {
+  var x = c
+  x.stdout_set = true
+  x.stdout_path = path
+  x.stdout_append = append
+  x
+}
+
+fn cmd_stderr_file(c: Cmd, path: Str, append: Bool) -> Cmd {
+  var x = c
+  x.stderr_set = true
+  x.stderr_path = path
+  x.stderr_append = append
   x
 }
 
@@ -8252,8 +8323,26 @@ fn cmd_spec(c: Cmd, var out: List[Str]) {
   if c.group {
     flags = flags | 16
   }
+  if c.stdin_null {
+    flags = flags | 256
+  }
+  if c.stdin_file_set {
+    flags = flags | 16384
+  }
+  if c.stdout_set {
+    flags = flags | 512
+    if c.stdout_append {
+      flags = flags | 1024
+    }
+  }
+  if c.stderr_set {
+    flags = flags | 2048
+    if c.stderr_append {
+      flags = flags | 4096
+    }
+  }
   // the environment and the Windows command line (decision 0193 step 6)
-  procspec.spec(c.name, c.dir, flags, c.args, c.env, c.extra, out)
+  procspec.spec(c.name, c.dir, flags, c.args, c.env, c.extra, c.stdout_path, c.stderr_path, c.stdin_file_path, out)
 }
 
 /// The ProcErr of a failed outcome (status st, detail d).
@@ -8293,7 +8382,9 @@ fn proc_fx_spec(spec: List[Str]) -> Str {
   var known = false
   var out: List[Str] = []
   var i = 0
+  var start = 0
   while i + 3 < spec.len() {
+    start = i
     out.push(spec[i])
     out.push(spec[i + 1])
     out.push(spec[i + 2])
@@ -8327,6 +8418,20 @@ fn proc_fx_spec(spec: List[Str]) -> Str {
       }
     }
     i += nx + 2
+    let fl = text.parse_int(spec[start + 2]) ?? 0
+    if (fl & 512) != 0 && i < spec.len() {
+      out.push(spec[i])
+      i += 1
+    }
+    if (fl & 2048) != 0 && i < spec.len() {
+      out.push(spec[i])
+      i += 1
+    }
+    if (fl & 16384) != 0 && i < spec.len() {
+      out.push(spec[i])
+      i += 1
+    }
+    start = i
   }
   fxrec.j_strs(out)
 }
@@ -8349,7 +8454,7 @@ fn proc_inherited_out(r: List[Str], mode: Int) -> List[Str] {
   out
 }
 
-fn proc_exec(spec: List[Str], input: Bytes, has_input: Bool, mode: Int) -> List[Str] {
+fn proc_exec(spec: List[Str], input: Bytes, has_input: Bool, mode: Int, wait_ns: Int = 0, kill_parent: Bool = false) -> List[Str] {
   if !testworld.fake(testworld.REAL_PROC) {
     // a command run to its end, recorded and replayed (fxrec.xo; decision
     // 0350 stage 4): its outcome, exit status, output and usage as the
@@ -8365,16 +8470,17 @@ fn proc_exec(spec: List[Str], input: Bytes, has_input: Bool, mode: Int) -> List[
     // either way. On a terminal the child keeps it, and its output is
     // in no trace. What changes in such a recording: the child's output
     // comes when it has ended, standard output before standard error.
-    if fxrec.recording() && mode == 1 && spec.len() > 2 && !stdinrt.isatty(1) && !stdinrt.isatty(2) {
+    let f1 = if spec.len() > 2 { text.parse_int(spec[2]) ?? 0 } else { 0 }
+    if fxrec.recording() && mode == 1 && spec.len() > 2 && !stdinrt.isatty(1) && !stdinrt.isatty(2) && (f1 & (512 | 2048)) == 0 {
       var held = spec
       // the child still reads this program's standard input (flag 2)
       held[2] = "${(text.parse_int(spec[2]) ?? 0) | 2}"
-      let got = proc.exec(held, input, has_input, 0)
+      let got = proc.exec(held, input, has_input, 0, wait_ns, kill_parent)
       fxrec.add("proc.exec", "[${proc_fx_spec(spec)},${input.len()},${mode}]", fxrec.j_texts(got), "")
       return proc_inherited_out(got, mode)
     }
     // std/native/llrt/proc.xo (work item B25)
-    let r = proc.exec(spec, input, has_input, mode)
+    let r = proc.exec(spec, input, has_input, mode, wait_ns, kill_parent)
     if fxrec.keeping() {
       fxrec.add("proc.exec", "[${proc_fx_spec(spec)},${input.len()},${mode}]", fxrec.j_texts(r), "")
     }
@@ -8403,14 +8509,14 @@ fn cmd_output(c: Cmd) -> ProcOutput ! ProcErr uses proc {
   cmd_check(c)?
   var spec: List[Str] = []
   cmd_spec(c, spec)
-  proc_outcome(proc_exec(spec, c.input, c.has_input, 0))
+  proc_outcome(proc_exec(spec, c.input, c.has_input, 0, c.wait_delay_ns, c.kill_parent))
 }
 
 fn cmd_run(c: Cmd) -> Int ! ProcErr uses proc {
   cmd_check(c)?
   var spec: List[Str] = []
   cmd_spec(c, spec)
-  let out = proc_outcome(proc_exec(spec, c.input, c.has_input, 1))?
+  let out = proc_outcome(proc_exec(spec, c.input, c.has_input, 1, c.wait_delay_ns, c.kill_parent))?
   out.code
 }
 
@@ -8429,10 +8535,10 @@ fn cmd_spawn(c: Cmd) -> Child ! ProcErr uses proc {
     if rst != "0" {
       return Err(proc_err(rst, rr.get(1) ?? ""))
     }
-    return Ok(Child{h: proc.spawn([], b"", false)})
+    return Ok(Child{h: proc.spawn([], b"", false, false)})
   }
   // std/native/llrt/proc.xo's children (work item B25)
-  let h = proc.spawn(spec, c.input, c.has_input)
+  let h = proc.spawn(spec, c.input, c.has_input, c.kill_parent)
   let r = proc.child_start(h)
   if fxrec.keeping() {
     fxrec.add("proc.spawn", "[${proc_fx_spec(spec)},${c.input.len()}]", fxrec.j_texts(r), "")
@@ -8455,16 +8561,24 @@ fn proc_pipeline(p: Proc, cmds: List[Cmd]) -> ProcOutput ! ProcErr uses proc {
     return ProcOutput{code: 0, stdout: b"", stderr: b""}
   }
   var spec: List[Str] = []
+  var wait_ns = 0
+  var kill_parent = false
   for c in cmds {
     if !cap_admits(c.lists, c.name) {
       return Err(ProcErr.Denied(c.name))
     }
     cmd_spec(c, spec)
+    if c.wait_delay_ns > wait_ns {
+      wait_ns = c.wait_delay_ns
+    }
+    if c.kill_parent {
+      kill_parent = true
+    }
   }
   if rt.fs_canceled() {
     return Err(ProcErr.Canceled)
   }
-  proc_outcome(proc_exec(spec, cmds[0].input, cmds[0].has_input, 2))
+  proc_outcome(proc_exec(spec, cmds[0].input, cmds[0].has_input, 2, wait_ns, kill_parent))
 }
 
 fn child_pid(c: Child) -> Int {
