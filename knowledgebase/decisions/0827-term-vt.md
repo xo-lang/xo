@@ -1,6 +1,6 @@
 # 0827: std/term/vt, a terminal emulator in std
 
-Status: Accepted 2026-12-16 (owner, xw decision #922: this API, rows first, term.Color and term.Key reused, enums, events(), internals private; ds-1's working port is the engine, wrapped to it). Earlier: #920 (std/term/vt in std, after 0.63.1) and #921 (the split). Drafted by xo-1 (task #2324); ds-1's draft (task #2323) folded in.
+Status: Accepted 2026-12-16 (owner, xw decision #922: this API, rows first, term.Color and term.Key reused, enums, events(), internals private; ds-1's working port is the engine, wrapped to it). Earlier: #920 (std/term/vt in std, after 0.63.1) and #921 (the split). Drafted by xo-1 (task #2324); ds-1's draft (task #2323) folded in. Amended by 0828 (events opt-in, UTF-8 0x9c in OSC/DCS strings, set_events and scrollback_texts, no fault where vt panics).
 
 ## Context
 

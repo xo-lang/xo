@@ -6748,19 +6748,21 @@ fn suspend(io: Stdio, proc: Proc) -> () ! ProcErr uses (stdio, proc)
 
 ---
 
-### 15.6 std/term/vt (decision 0827)
+### 15.6 std/term/vt (decisions 0827, 0828)
 
 Status: implemented (decision 0827 accepted 2026-12-16; API task #2324,
-port task #2323). A terminal emulator: a port of
-`github.com/charmbracelet/x/vt` v0.1.0 (MIT; THIRD_PARTY_NOTICES), matched
-byte for byte to that library's output on six recorded programs
-(std/term/testdata/term_vt/), its differences from xterm included. The
-library's Go tests are ported to std/term/vt_test.xo.
+port task #2323; amended by 0828, task #2333). A terminal emulator: a port
+of `github.com/charmbracelet/x/vt` v0.1.0 (MIT; THIRD_PARTY_NOTICES),
+matched byte for byte to that library's output on six recorded programs
+(std/term/testdata/term_vt/), its differences from xterm included except
+where decision 0828 says otherwise. The library's Go tests are ported to
+std/term/vt_test.xo.
 
 ```
 pub fn new(rows: Int, cols: Int) -> Emulator           // DEFAULT_SCROLLBACK lines of scrollback
 fn (var e: Emulator) write(b: Bytes)                    // the program's output; sequences may split across calls
-fn (var e: Emulator) replies() -> Bytes                 // what the terminal sent back since the last call
+fn (var e: Emulator) replies() -> Bytes                 // replies and sent input since the last call; the caller drains it
+fn (var e: Emulator) set_events(on: Bool)               // record events (default off); on keeps every one until events() drains
 fn (var e: Emulator) events() -> List[Event]            // bell, title, alternate screen, modes, colors, in order
 fn (var e: Emulator) resize(rows: Int, cols: Int)       // no reflow
 fn (e: Emulator) rows() -> Int
@@ -6775,7 +6777,8 @@ fn (var e: Emulator) set_scrollback(lines: Int)
 fn (e: Emulator) scrollback_len() -> Int
 fn (e: Emulator) scrollback_text(i: Int) -> Str         // i from 0, the oldest
 fn (e: Emulator) scrollback_render(i: Int) -> Str
-fn (e: Emulator) scrollback_cell(i: Int, col: Int) -> Cell?
+fn (e: Emulator) scrollback_cell(i: Int, col: Int) -> Cell?   // past a line's end: the blank width-1 cell
+fn (e: Emulator) scrollback_texts(from: Int, to: Int) -> List[Str]   // [from, to), clamped
 fn (var e: Emulator) clear_scrollback()
 fn (var e: Emulator) send(k: term.Key)                  // encoded as the terminal's modes ask, into replies
 fn (var e: Emulator) send_text(text: Str)
@@ -6803,8 +6806,14 @@ enum Event { Bell, Title(text: Str), IconName(text: Str), WorkingDirectory(url: 
   empty text.
 - `Emulator` is a value that one task owns.
 - `events` returns what the program asked of the terminal in order: vt's
-  callbacks as values. A color event carries the new color (the default on
-  a reset, OSC 110, 111, 112); a Mode event's private is a DEC (`?`) mode.
+  callbacks as values. Recording is off by default: nothing is queued until
+  `set_events(true)`, then every event is kept until `events()` drains it
+  (decision 0828). A color event carries the new color (the default on a
+  reset, OSC 110, 111, 112); a Mode event's private is a DEC (`?`) mode. A
+  caller that turns events on drains them; the queue is not capped.
+- `replies` returns what the terminal sent to the program: replies to
+  queries and `send`/`send_text` input interleaved; the caller drains it
+  (vt's blocking Read is the back pressure; the queue is not capped).
 - `send` encodes a `term.Key` as the terminal's modes ask, into the
   `replies` queue: application cursor keys (?1), application keypad (?66),
   bracketed paste (?2004), focus events (?1004) and mouse tracking (?9,
@@ -6814,9 +6823,22 @@ enum Event { Bell, Title(text: Str), IconName(text: Str), WorkingDirectory(url: 
   and 110, 111 and 112 reset to. `set_palette` sets palette entry 0 to 255,
   which OSC 4 queries answer and sets; `CellStyle.term_style` is the closest
   `term.Style` for drawing on a `term.Screen`, which `draw` paints into.
-- Text widths come from `std/grapheme` instead of uniseg/runewidth, and
-  the oracle captures live below the test file (std/term/testdata/term_vt/)
-  as `embed` requires.
+- OSC and DCS strings decode UTF-8 as xterm does (decision 0828): a 0x9c
+  byte that continues a UTF-8 sequence is text, not ST; a 0x9c outside a
+  sequence still ends the string. This is the port's one deliberate
+  divergence from vt v0.1.0, which ends the string at the 0x9c.
+- SO and SI are ignored, as in vt v0.1.0 (it never registers the C0 codes).
+  Where vt v0.1.0 panics on terminal input (after DECSTBM with a bottom past
+  the screen and a resize), the port returns a screen and does not fault
+  (decision 0828).
+- Text widths come from `std/grapheme` instead of uniseg/runewidth, except
+  that a cluster led by an emoji modifier (U+1F3FB to U+1F3FF) is width 2 as
+  vt measures it with displaywidth (std/grapheme counts it 0). A write
+  flushes the pending grapheme cluster when the write ends, as vt's Write
+  does. The oracle captures live below the test file
+  (std/term/testdata/term_vt/) as `embed` requires, and compare cells'
+  widths, links with their params, and the events as well as text, render,
+  scrollback and replies.
 
 ## 16. std/csv
 

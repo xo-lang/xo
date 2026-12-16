@@ -1,5 +1,26 @@
 # std/term/vt changes
 
+## 2026-12-16: fixed: opt-in events, xterm's UTF-8 0x9c in OSC/DCS, vt widths and no faults on vt's panic streams (decision 0828, task #2333)
+
+- Kind: fixed
+- Commit: this commit
+- Found by: Crosswalk's vt report and xo-1's review of the port (task #2332); owner decision xw #927
+- Go reference: github.com/charmbracelet/x/vt v0.1.0 (vendored at bench/perf/termvt/govendor)
+- Test: std/term/vt_test.xo: 36 passed, 0 failed, 0 skipped: the six captures now also match cell widths, link params and events; the 2,007,040 cursor-toggle flood with events off keeps memory flat; OSC 0 with U+2733 to a BEL and ESC \ terminator gives title "✳ Claude Code" and row 0 "after"; a write split between 👍 and 🏽 keeps the modifier in its own width-2 cell; SO/SI are ignored as vt; the ten seed 1 streams that panic vt v0.1.0 do not fault; send -> decode_key round-trips every key beyond vt's set; scrollback_texts and blank scrollback cells; the differential harness matches vt on all 1,508 seed 1 and 3,978 seed 2 streams it does not panic on
+- Shipped in: not yet released
+
+Events are off until `set_events(true)` and kept until `events()` drains
+them; `replies()` stays uncapped and its doc says the caller drains it
+(it interleaves program replies with `send` and `send_text` input). An OSC
+or DCS string decodes UTF-8 by xterm's rule: a 0x9c byte continuing a
+sequence is text, not ST (the port's one deliberate divergence from vt
+v0.1.0). A cluster led by an emoji modifier is width 2 as vt's displaywidth
+measures it (std/grapheme gives 0); SO/SI are ignored as vt ignores them;
+where vt v0.1.0 panics the port returns a screen. `scrollback_cell` past a
+line's end returns the blank width-1 cell and `scrollback_texts(from, to)`
+reads a range of line texts. `send` encodes F13 to F20. The capture oracle
+gains `widths`, `links` (hex url and params) and `events` fields.
+
 ## 2026-12-16: new: the port of charmbracelet/x/vt v0.1.0 behind the decision 0827 API (task #2323)
 
 - Kind: new

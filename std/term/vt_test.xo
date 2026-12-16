@@ -5,6 +5,7 @@
 // and the replies).
 
 use std/base64
+use std/debug
 use std/embed
 use std/json
 use std/term
@@ -21,6 +22,8 @@ struct VtEvent {
 struct VtLine {
   text as "string": Str
   render: Str
+  widths: Str
+  links: List[Str]
 } derive Json
 
 struct VtSnap {
@@ -32,24 +35,59 @@ struct VtSnap {
   cursor_x: Int
   cursor_y: Int
   cursor_hidden: Bool
+  widths: List[Str]
+  links: List[Str]
 } derive Json
 
 struct VtRef {
   library: Str
   snapshots: List[VtSnap]
   replies: Str
+  events: List[Str]
 } derive Json
 
 fn vt_snap(e: Emulator) -> VtSnap {
   var lines: List[VtLine] = []
   var i = 0
   while i < e.scrollback_len() {
-    lines.push(VtLine{text: e.scrollback_text(i), render: e.scrollback_render(i)})
+    var wb = StrBuilder.new()
+    var links: List[Str] = []
+    match e.main.scrollback.line(i) {
+      Some(l) => {
+        for (x, c) in l.cells.indexed() {
+          wb.write("${c.width}")
+          if c.link.url != "" || c.link.params != "" {
+            links.push("${x},${c.link.url.bytes().to_hex()},${c.link.params.bytes().to_hex()}")
+          }
+        }
+      }
+      None => ()
+    }
+    lines.push(VtLine{text: e.scrollback_text(i), render: e.scrollback_render(i), widths: wb.freeze(), links: links})
     i += 1
   }
+  var widths: List[Str] = []
+  var links: List[Str] = []
+  var y = 0
+  while y < e.rows() {
+    var wb = StrBuilder.new()
+    var x = 0
+    while x < e.cols() {
+      let c = e.cell(y, x) ?? fault("cell ${y},${x}")
+      wb.write("${c.width}")
+      if c.link.url != "" || c.link.params != "" {
+        links.push("${y},${x},${c.link.url.bytes().to_hex()},${c.link.params.bytes().to_hex()}")
+      }
+      x += 1
+    }
+    widths.push(wb.freeze())
+    y += 1
+  }
   let cur = e.cursor()
-  VtSnap{cols: e.cols(), rows: e.rows(), text: e.text(), render: e.render(), scrollback: lines, cursor_x: cur.col, cursor_y: cur.row, cursor_hidden: cur.hidden}
+  VtSnap{cols: e.cols(), rows: e.rows(), text: e.text(), render: e.render(), scrollback: lines, cursor_x: cur.col, cursor_y: cur.row, cursor_hidden: cur.hidden, widths: widths, links: links}
 }
+
+fn bt(b: Bool) -> Str { if b { "true" } else { "false" } }
 
 fn first_diff(a: Str, b: Str) -> Str {
   let ab = a.bytes()
@@ -66,6 +104,57 @@ fn first_diff(a: Str, b: Str) -> Str {
   "at byte ${i} (got ${alen}, want ${blen}): got ${a[i..ae].quote()} want ${b[i..be].quote()}"
 }
 
+fn vt_hex2(n: Int) -> Str {
+  let h = "0123456789abcdef"
+  let lo = n & 15
+  let hi = (n >> 4) & 15
+  "${h[hi..hi + 1]}${h[lo..lo + 1]}"
+}
+
+fn vt_event_color(c: term.Color?) -> Str {
+  match c {
+    None => "default"
+    Some(col) => {
+      match col {
+        term.Color.Default => "default"
+        term.Color.Ansi(n) => {
+          let (r, g, b) = palette_rgb(n)
+          "#${vt_hex2(r)}${vt_hex2(g)}${vt_hex2(b)}"
+        }
+        term.Color.Indexed(n) => {
+          let (r, g, b) = palette_rgb(n)
+          "#${vt_hex2(r)}${vt_hex2(g)}${vt_hex2(b)}"
+        }
+        term.Color.Rgb(r, g, b) => "#${vt_hex2(r)}${vt_hex2(g)}${vt_hex2(b)}"
+      }
+    }
+  }
+}
+
+// The canonical event string the oracle's events field uses (task #2333).
+fn vt_event_str(ev: Event) -> Str {
+  match ev {
+    Event.Bell => "bell"
+    Event.Title(text) => "title\t${text}"
+    Event.IconName(text) => "icon\t${text}"
+    Event.WorkingDirectory(url) => "cwd\t${url}"
+    Event.AltScreen(on) => "alt\t${bt(on)}"
+    Event.CursorVisible(on) => "cursor\t${bt(on)}"
+    Event.CursorShape(shape, blink) => {
+      let s = match shape {
+        CursorShape.Block => "block"
+        CursorShape.Underline => "underline"
+        CursorShape.Bar => "bar"
+      }
+      "shape\t${s}\t${bt(!blink)}"
+    }
+    Event.ForegroundColor(c) => "foreground_color\t${vt_event_color(c)}"
+    Event.BackgroundColor(c) => "background_color\t${vt_event_color(c)}"
+    Event.CursorColor(c) => "cursor_color\t${vt_event_color(c)}"
+    Event.Mode(n, private, on) => "mode\t${n}\t${if private { "1" } else { "0" }}\t${if on { "1" } else { "0" }}"
+  }
+}
+
 test "the synthetic PTY captures match vt v0.1.0 byte for byte" {
   for name in ["colour-and-width", "cursor-erase-scroll", "dashboard", "flood", "less", "vim"] {
     let in_raw = CAPTURES.read("testdata/term_vt/${name}.json") ?? fault("missing ${name}.json")
@@ -80,6 +169,7 @@ test "the synthetic PTY captures match vt v0.1.0 byte for byte" {
         if !started {
           em = new(ev.r, ev.c)
           em.set_scrollback(2000)
+          em.set_events(true)
           started = true
         } else {
           snaps.push(vt_snap(em))
@@ -130,9 +220,42 @@ test "the synthetic PTY captures match vt v0.1.0 byte for byte" {
         if gl.render != wl.render {
           fault("${name} snapshot ${si} scrollback[${li}] render: ${first_diff(gl.render, wl.render)}")
         }
+        if gl.widths != wl.widths {
+          fault("${name} snapshot ${si} scrollback[${li}] widths: got ${gl.widths.quote()} want ${wl.widths.quote()}")
+        }
+        if gl.links != wl.links {
+          fault("${name} snapshot ${si} scrollback[${li}] links: got ${gl.links} want ${wl.links}")
+        }
         li += 1
       }
+      if g.widths != w.widths {
+        var wi = 0
+        while wi < g.widths.len() && wi < w.widths.len() {
+          if g.widths[wi] != w.widths[wi] {
+            fault("${name} snapshot ${si} row ${wi} widths: got ${g.widths[wi]} want ${w.widths[wi]}")
+          }
+          wi += 1
+        }
+        fault("${name} snapshot ${si} widths: ${g.widths.len()} rows, want ${w.widths.len()}")
+      }
+      if g.links != w.links {
+        fault("${name} snapshot ${si} links: got ${g.links} want ${w.links}")
+      }
       si += 1
+    }
+    var gevs: List[Str] = []
+    for ev in em.events() {
+      gevs.push(vt_event_str(ev))
+    }
+    if gevs.len() != ref.events.len() {
+      fault("${name}: ${gevs.len()} events, want ${ref.events.len()}")
+    }
+    var ei = 0
+    while ei < gevs.len() {
+      if gevs[ei] != ref.events[ei] {
+        fault("${name}: event ${ei}: got ${gevs[ei].quote()} want ${ref.events[ei].quote()}")
+      }
+      ei += 1
     }
   }
 }
@@ -150,33 +273,33 @@ const VT_CASES: List[VtCase] = [
   VtCase{name: "CBT Left Beyond First Column", w: 10, h: 1, input: ["\u{1b}[?W", "\u{1b}[10Z", "A"], want: ["A         "], pos_x: 1, pos_y: 0},
   VtCase{name: "CBT Left Starting After Tab Stop", w: 11, h: 1, input: ["\u{1b}[?W", "\u{1b}[1;10H", "X", "\u{1b}[Z", "A"], want: ["        AX "], pos_x: 9, pos_y: 0},
   VtCase{name: "CBT Left Starting on Tabstop", w: 10, h: 1, input: ["\u{1b}[?W", "\u{1b}[1;9H", "X", "\u{1b}[1;9H", "\u{1b}[Z", "A"], want: ["A       X "], pos_x: 1, pos_y: 0},
-  VtCase{name: "CBT Left Margin with Origin Mode", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?W", "\u{1b}[?6h", "\u{1b}[?69h", "\u{1b}[3;6s", "\u{1b}[1;2H", "X", "\u{1b}[Z", "A"], want: ["  AX      "], pos_x: 3, pos_y: 0},
+  VtCase{name: "CBT Left margin with Origin Mode", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?W", "\u{1b}[?6h", "\u{1b}[?69h", "\u{1b}[3;6s", "\u{1b}[1;2H", "X", "\u{1b}[Z", "A"], want: ["  AX      "], pos_x: 3, pos_y: 0},
   VtCase{name: "CHT Right Beyond Last Column", w: 10, h: 1, input: ["\u{1b}[?W", "\u{1b}[100I", "A"], want: ["         A"], pos_x: 9, pos_y: 0},
   VtCase{name: "CHT Right From Before Tabstop", w: 10, h: 1, input: ["\u{1b}[?W", "\u{1b}[1;2H", "A", "\u{1b}[I", "X"], want: [" A      X "], pos_x: 9, pos_y: 0},
-  VtCase{name: "CHT Right Margin", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?W", "\u{1b}[?69h", "\u{1b}[3;6s", "\u{1b}[1;1H", "X", "\u{1b}[I", "A"], want: ["X    A    "], pos_x: 6, pos_y: 0},
+  VtCase{name: "CHT Right margin", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?W", "\u{1b}[?69h", "\u{1b}[3;6s", "\u{1b}[1;1H", "X", "\u{1b}[I", "A"], want: ["X    A    "], pos_x: 6, pos_y: 0},
   VtCase{name: "CR Pending Wrap is Unset", w: 10, h: 2, input: ["\u{1b}[10G", "A", "\r", "X"], want: ["X        A", "          "], pos_x: 1, pos_y: 0},
-  VtCase{name: "CR Left Margin", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?69h", "\u{1b}[2;5s", "\u{1b}[4G", "A", "\r", "X"], want: [" X A      "], pos_x: 2, pos_y: 0},
-  VtCase{name: "CR Left of Left Margin", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?69h", "\u{1b}[2;5s", "\u{1b}[4G", "A", "\u{1b}[1G", "\r", "X"], want: ["X  A      "], pos_x: 1, pos_y: 0},
-  VtCase{name: "CR Left Margin with Origin Mode", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?6h", "\u{1b}[?69h", "\u{1b}[2;5s", "\u{1b}[4G", "A", "\u{1b}[1G", "\r", "X"], want: [" X A      "], pos_x: 2, pos_y: 0},
+  VtCase{name: "CR Left margin", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?69h", "\u{1b}[2;5s", "\u{1b}[4G", "A", "\r", "X"], want: [" X A      "], pos_x: 2, pos_y: 0},
+  VtCase{name: "CR Left of Left margin", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?69h", "\u{1b}[2;5s", "\u{1b}[4G", "A", "\u{1b}[1G", "\r", "X"], want: ["X  A      "], pos_x: 1, pos_y: 0},
+  VtCase{name: "CR Left margin with Origin Mode", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?6h", "\u{1b}[?69h", "\u{1b}[2;5s", "\u{1b}[4G", "A", "\u{1b}[1G", "\r", "X"], want: [" X A      "], pos_x: 2, pos_y: 0},
   VtCase{name: "CUB Pending Wrap is Unset", w: 10, h: 2, input: ["\u{1b}[10G", "A", "\u{1b}[D", "XYZ"], want: ["        XY", "Z         "], pos_x: 1, pos_y: 1},
   VtCase{name: "CUB Leftmost Boundary with Reverse Wrap Disabled", w: 10, h: 2, input: ["\u{1b}[?45l", "A\n", "\u{1b}[10D", "B"], want: ["A         ", "B         "], pos_x: 1, pos_y: 1},
   VtCase{name: "CUB Reverse Wrap", w: 10, h: 2, input: ["\u{1b}[?7h", "\u{1b}[?45h", "\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[10G", "AB", "\u{1b}[D", "X"], want: ["         A", "X         "], pos_x: 1, pos_y: 1},
   VtCase{name: "CUD Cursor Down", w: 10, h: 3, input: ["A", "\u{1b}[2B", "X"], want: ["A         ", "          ", " X        "], pos_x: 2, pos_y: 2},
-  VtCase{name: "CUD Cursor Down Above Bottom Margin", w: 10, h: 4, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\n\n\n\n", "\u{1b}[1;3r", "A", "\u{1b}[5B", "X"], want: ["A         ", "          ", " X        ", "          "], pos_x: 2, pos_y: 2},
-  VtCase{name: "CUD Cursor Down Below Bottom Margin", w: 10, h: 5, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\n\n\n\n\n", "\u{1b}[1;3r", "A", "\u{1b}[4;1H", "\u{1b}[5B", "X"], want: ["A         ", "          ", "          ", "          ", "X         "], pos_x: 1, pos_y: 4},
+  VtCase{name: "CUD Cursor Down Above Bottom margin", w: 10, h: 4, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\n\n\n\n", "\u{1b}[1;3r", "A", "\u{1b}[5B", "X"], want: ["A         ", "          ", " X        ", "          "], pos_x: 2, pos_y: 2},
+  VtCase{name: "CUD Cursor Down Below Bottom margin", w: 10, h: 5, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\n\n\n\n\n", "\u{1b}[1;3r", "A", "\u{1b}[4;1H", "\u{1b}[5B", "X"], want: ["A         ", "          ", "          ", "          ", "X         "], pos_x: 1, pos_y: 4},
   VtCase{name: "CUP Normal Usage", w: 10, h: 2, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[2;3H", "A"], want: ["          ", "  A       "], pos_x: 3, pos_y: 1},
   VtCase{name: "CUP Off the Screen", w: 10, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[500;500H", "A"], want: ["          ", "          ", "         A"], pos_x: 9, pos_y: 2},
   VtCase{name: "CUP Relative to Origin", w: 10, h: 2, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[2;3r", "\u{1b}[?6h", "\u{1b}[1;1H", "X"], want: ["          ", "X         "], pos_x: 1, pos_y: 1},
-  VtCase{name: "CUP Relative to Origin with Margins", w: 10, h: 2, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?69h", "\u{1b}[3;5s", "\u{1b}[2;3r", "\u{1b}[?6h", "\u{1b}[1;1H", "X"], want: ["          ", "  X       "], pos_x: 3, pos_y: 1},
+  VtCase{name: "CUP Relative to Origin with margins", w: 10, h: 2, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?69h", "\u{1b}[3;5s", "\u{1b}[2;3r", "\u{1b}[?6h", "\u{1b}[1;1H", "X"], want: ["          ", "  X       "], pos_x: 3, pos_y: 1},
   VtCase{name: "CUP Limits with Scroll Region and Origin Mode", w: 10, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?69h", "\u{1b}[3;5s", "\u{1b}[2;3r", "\u{1b}[?6h", "\u{1b}[500;500H", "X"], want: ["          ", "          ", "    X     "], pos_x: 5, pos_y: 2},
   VtCase{name: "CUP Pending Wrap is Unset", w: 10, h: 1, input: ["\u{1b}[10G", "A", "\u{1b}[1;1H", "X"], want: ["X        A"], pos_x: 1, pos_y: 0},
   VtCase{name: "CUF Pending Wrap is Unset", w: 10, h: 2, input: ["\u{1b}[10G", "A", "\u{1b}[C", "XYZ"], want: ["         X", "YZ        "], pos_x: 2, pos_y: 1},
   VtCase{name: "CUF Rightmost Boundary", w: 10, h: 1, input: ["A", "\u{1b}[500C", "B"], want: ["A        B"], pos_x: 9, pos_y: 0},
-  VtCase{name: "CUF Left of Right Margin", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?69h", "\u{1b}[3;5s", "\u{1b}[1G", "\u{1b}[500C", "X"], want: ["    X     "], pos_x: 5, pos_y: 0},
-  VtCase{name: "CUF Right of Right Margin", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?69h", "\u{1b}[3;5s", "\u{1b}[6G", "\u{1b}[500C", "X"], want: ["         X"], pos_x: 9, pos_y: 0},
+  VtCase{name: "CUF Left of Right margin", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?69h", "\u{1b}[3;5s", "\u{1b}[1G", "\u{1b}[500C", "X"], want: ["    X     "], pos_x: 5, pos_y: 0},
+  VtCase{name: "CUF Right of Right margin", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[?69h", "\u{1b}[3;5s", "\u{1b}[6G", "\u{1b}[500C", "X"], want: ["         X"], pos_x: 9, pos_y: 0},
   VtCase{name: "CUU Normal Usage", w: 10, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[3;1H", "A", "\u{1b}[2A", "X"], want: [" X        ", "          ", "A         "], pos_x: 2, pos_y: 0},
-  VtCase{name: "CUU Below Top Margin", w: 10, h: 4, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[2;4r", "\u{1b}[3;1H", "A", "\u{1b}[5A", "X"], want: ["          ", " X        ", "A         ", "          "], pos_x: 2, pos_y: 1},
-  VtCase{name: "CUU Above Top Margin", w: 10, h: 5, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[3;5r", "\u{1b}[3;1H", "A", "\u{1b}[2;1H", "\u{1b}[5A", "X"], want: ["X         ", "          ", "A         ", "          ", "          "], pos_x: 1, pos_y: 0},
+  VtCase{name: "CUU Below Top margin", w: 10, h: 4, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[2;4r", "\u{1b}[3;1H", "A", "\u{1b}[5A", "X"], want: ["          ", " X        ", "A         ", "          "], pos_x: 2, pos_y: 1},
+  VtCase{name: "CUU Above Top margin", w: 10, h: 5, input: ["\u{1b}[1;1H", "\u{1b}[2J", "\u{1b}[3;5r", "\u{1b}[3;1H", "A", "\u{1b}[2;1H", "\u{1b}[5A", "X"], want: ["X         ", "          ", "A         ", "          ", "          "], pos_x: 1, pos_y: 0},
   VtCase{name: "DL Simple Delete Line", w: 8, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI", "\u{1b}[2;2H", "\u{1b}[M"], want: ["ABC     ", "GHI     ", "        "], pos_x: 0, pos_y: 1},
   VtCase{name: "DL Cursor Outside Scroll Region", w: 8, h: 3, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI", "\u{1b}[3;4r", "\u{1b}[2;2H", "\u{1b}[M"], want: ["ABC     ", "DEF     ", "GHI     "], pos_x: 1, pos_y: 1},
   VtCase{name: "DL With Top/Bottom Scroll Regions", w: 8, h: 4, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABC\r\n", "DEF\r\n", "GHI\r\n", "123", "\u{1b}[1;3r", "\u{1b}[2;2H", "\u{1b}[M"], want: ["ABC     ", "GHI     ", "        ", "123     "], pos_x: 0, pos_y: 1},
@@ -208,7 +331,7 @@ const VT_CASES: List[VtCase] = [
   VtCase{name: "EL Erase Right Resets Pending Wrap", w: 8, h: 1, input: ["\u{1b}[8G", "A", "\u{1b}[0K", "X"], want: ["       X"], pos_x: 7, pos_y: 0},
   VtCase{name: "EL Erase Right with SGR State", w: 8, h: 1, input: ["ABC", "\u{1b}[2G", "\u{1b}[41m", "\u{1b}[0K"], want: ["A       "], pos_x: 1, pos_y: 0},
   VtCase{name: "EL Erase Right Multi-cell Character", w: 8, h: 1, input: ["AB橋DE", "\u{1b}[4G", "\u{1b}[0K"], want: ["AB      "], pos_x: 3, pos_y: 0},
-  VtCase{name: "EL Erase Right with Left/Right Margins", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABCDE", "\u{1b}[?69h", "\u{1b}[1;3s", "\u{1b}[2G", "\u{1b}[0K"], want: ["A         "], pos_x: 1, pos_y: 0},
+  VtCase{name: "EL Erase Right with Left/Right margins", w: 10, h: 1, input: ["\u{1b}[1;1H", "\u{1b}[2J", "ABCDE", "\u{1b}[?69h", "\u{1b}[1;3s", "\u{1b}[2G", "\u{1b}[0K"], want: ["A         "], pos_x: 1, pos_y: 0},
   VtCase{name: "EL Simple Erase Left", w: 8, h: 1, input: ["ABCDE", "\u{1b}[3G", "\u{1b}[1K"], want: ["   DE   "], pos_x: 2, pos_y: 0},
   VtCase{name: "EL Erase Left with SGR State", w: 8, h: 1, input: ["ABC", "\u{1b}[2G", "\u{1b}[41m", "\u{1b}[1K"], want: ["  C     "], pos_x: 1, pos_y: 0},
   VtCase{name: "EL Erase Left Multi-cell Character", w: 8, h: 1, input: ["AB橋DE", "\u{1b}[3G", "\u{1b}[1K"], want: ["    DE  "], pos_x: 2, pos_y: 0},
@@ -400,6 +523,57 @@ test "utf8: the last character is flushed when the write ends" {
   expect(vt_cell_text(term, 1, 0)) == "i"
 }
 
+test "utf8: a write ending flushes the cluster as vt v0.1.0 does" {
+  var e = new(2, 10)
+  e.write("a\u{1F44D}".bytes())
+  e.write("\u{1F3FD}b".bytes())
+  expect(e.text()) == "a\u{1F44D}\u{1F3FD}b\n"
+  let cur = e.cursor()
+  expect(cur.row) == 0
+  expect(cur.col) == 6
+  let c0 = e.cell(0, 0) ?? fault("cell")
+  expect(c0.text) == "a"
+  expect(c0.width) == 1
+  let c1 = e.cell(0, 1) ?? fault("cell")
+  expect(c1.text) == "\u{1F44D}"
+  expect(c1.width) == 2
+  let c3 = e.cell(0, 3) ?? fault("cell")
+  expect(c3.text) == "\u{1F3FD}"
+  expect(c3.width) == 2
+  let c5 = e.cell(0, 5) ?? fault("cell")
+  expect(c5.text) == "b"
+  expect(c5.width) == 1
+}
+
+test "charsets: SO and SI are ignored as in vt v0.1.0" {
+  var e = new(1, 12)
+  e.write_str("\u{1b})0\u{0e}lqk")
+  expect(e.text()) == "lqk"
+  var f = new(1, 12)
+  f.write_str("\u{1b}(0lqk\u{0e}lqk")
+  expect(f.text()) == "┌─┐┌─┐"
+}
+
+test "OSC and DCS: 0x9c inside a UTF-8 sequence is text (decision 0828)" {
+  let bel = Bytes.from_hex("1b5d303be29cb320436c6175646520436f6465076166746572") ?? fault("hex")
+  var e = new(1, 20)
+  e.write(bel)
+  expect(e.title()) == "✳ Claude Code"
+  expect(e.text()) == "after"
+  let st = Bytes.from_hex("1b5d303be29cb320436c6175646520436f64651b5c6166746572") ?? fault("hex")
+  var e2 = new(1, 20)
+  e2.write(st)
+  expect(e2.title()) == "✳ Claude Code"
+  expect(e2.text()) == "after"
+  var e3 = new(1, 20)
+  e3.write(b"\x1b]0;ab\x9cZ")
+  expect(e3.title()) == "ab"
+  expect(vt_cell_text(e3, 0, 0)) == "Z"
+  var e4 = new(1, 20)
+  e4.write(b"\x1bPq\xe2\x9c\xb3Z\x1b\\x")
+  expect(vt_cell_text(e4, 0, 0)) == "x"
+}
+
 test "utf8: a single shift does not leak past a cluster" {
   let inputs: List[Bytes] = [b"\x1b*0\x8e" + "áb".bytes(), b"\x1b*0\x8eab"]
   let wants: List[List[Str]] = [["á", "b"], ["▒", "b"]]
@@ -570,6 +744,7 @@ test "the alternate screen keeps the main screen and its cursor" {
 
 test "events: bell, title, icon name, working directory and modes" {
   var e = new(4, 20)
+  e.set_events(true)
   expect(e.events().len()) == 0
   e.write_str("\u{7}")
   e.write_str("\u{1b}]0;my title\u{7}")
@@ -598,6 +773,7 @@ test "events: bell, title, icon name, working directory and modes" {
 
 test "events: alternate screen, cursor shape and colors" {
   var e = new(4, 20)
+  e.set_events(true)
   e.write_str("\u{1b}[?1049h")
   e.write_str("\u{1b}[6 q")
   e.write_str("\u{1b}]10;#112233\u{7}")
@@ -623,6 +799,7 @@ test "events: alternate screen, cursor shape and colors" {
 
 test "events: RIS resets modes and reports them" {
   var e = new(4, 20)
+  e.set_events(true)
   e.write_str("\u{1b}[?25l")
   e.replies()
   let _ = e.events()
@@ -755,7 +932,169 @@ test "scrollback text, render and cell accessors" {
   let c = e.scrollback_cell(0, 0) ?? fault("cell")
   expect(c.text) == "h"
   expect(c.style.fg) == term.Color.Ansi(n: 1)
-  expect(e.scrollback_cell(8, 0)) == None
   expect(e.scrollback_cell(2, 0)) == None
-  expect(e.scrollback_cell(0, 8)) == None
+  expect(e.scrollback_cell(0, -1)) == None
+  let b = e.scrollback_cell(0, 8) ?? fault("blank cell")
+  expect(b.text) == " "
+  expect(b.width) == 1
+  expect(e.scrollback_texts(0, 2)) == ["hello", "world"]
+  expect(e.scrollback_texts(1, 99)) == ["world"]
+  expect(e.scrollback_texts(-5, 1)) == ["hello"]
+  expect(e.scrollback_texts(2, 1)) == []
+  expect(e.scrollback_texts(0, 0)) == []
+}
+
+// The ten streams of the differential harness's seed 1 (task #2332) that
+// make Go's charmbracelet/x/vt v0.1.0 panic (index out of range in
+// ultraviolet Buffer.DeleteLineArea through ScrollUp after DECSTBM and a
+// resize): rows cols chunks, a chunk hex bytes or R:rows:cols a resize.
+// std/term/vt must return a screen for every one (decision 0828).
+const VT_VT_PANIC_STREAMS: List[Str] = [
+  "3 3 1b5b333b34721b5b3f 324a1b5b313b3248787878787878781b5b333b33480a0a0a0a0a1b5b304b 78787878787878611b3ec31b371b2842780e61626320646566f09f87baf09f87 b81b441b5b333b33661b5b393b39731b5d383b3b1b5cf09f91a8e2808df09f91a9 e2808df09f91a71b5b343b30481b 5d383b69643d31323b687474703a2f2f782f 31071b5b32641b5b303b3066",
+  "6 16 6162632064656630313233343536373839 R:3:13 1b23381b5b313b323b 333b343b353b363b 373b383b393b31303b31313b31323b31333b31343b31353b 31363b31373b3138 3b31393b32303b32313b32 323b32333b32343b32353b32363b32373b32 383b32393b33303b3331 3b33323b33336d1b5b313b36 721b5b33383b353b31336de4b8961b5b353b 34721b5d303b7469746c652031071b4d1b5b30531b5b2170c31b5d383b3b1b5c",
+  "7 4 1b5b353b38721b5b303b3348f09f9880303132333435363738391b5b3054 0a0a0a0a0a0a0a1b2338 9b33439b 33431b5b21701b5b73",
+  "7 6 e7958c787878787878781b5b303b33729b31431b5b313b38 721b5b333b31661b5b315368656c6c6f1b5b31621b5b323b30661b 5e706d1b5c1b5b21701b4d1b5b33621b4561cc88 cca31b5b3f334a1b5b333b30661b5e706d1b5c1b5b3f 314a61626320646566 R:7:2",
+  "8 7 1b5b303b39720a616263206465661b5b33 3b39731b5b30411b5d383b3b1b5c1b5b30461b 5b 3043ed959c1b5b3f34376c9b33431b5b 324a1b5b3f324a1b5b3f32356c1b5b3230681b3e1b5b304d 1b5b31540cf09f98801b5e706d 1b5c0a68656c6c6f1b5b353b3172cc811b5b315a1b29300e1b5b37 3b3373",
+  "5 10 1b5b31531b3d R:3:12 1b5b304a1b5b323b30661b5b333b35481b5d303b7469746c 65203607e4b896 e4b8961b2830780e611b5b303b34721b5b334d1b23380d",
+  "6 11 1b5b3f314a1b2338cc81787878787878781b4d 1b3e1b5b335a1b5b335a1b5b3f314a1b5b343b3472 R:2:11 1b50312471206d1b5c1b5b313b323b333b343b353b363b373b383b393b31303b31313b31323b31 333b31343b31353b31363b31373b31383b31393b32303b32313b32323b32333b32343b32353b3236 3b32373b32383b32393b33303b33313b33323b33336d1b5b3f304a303132333435363738391b5b 303b37721b5b3354",
+  "4 14 68656c6c6fefbdb11b5b303b35721b5b3354611b5e706d1b5cc3 R:7:5 efbdb1 1b5b335a1b5b333b3373 R:7:18 f09f918df09f8fbd1b5d303b74 69746c6520313007ed959ced959c1b5b386d1b5b31531b5d383b69643d313b687474 703a2f2f782f320778787878787878f09f9880f09f98 80f09f 98801b5b31323b327361 R:1:7 f09f87baf09f87b81b5b21701b5b751b 5b335a1b28 426c716b0f1b5b32501b5d383b69643d31303b687474703a2f2f78 2f32071b5b3f314a1b5b3f 334a303132 33343536373839",
+  "5 6 787878787878780a0a0a0a0a0a1b5b344c1b5b334cc31b5b4a 1b5b4af09f918df09f8fbd1b5b31621b50312471206d1b5c1b5b21701b5b313b323b33 3b343b353b363b373b383b393b31303b31313b31323b 31333b31343b31353b3136 3b31373b31383b31393b32303b32313b32323b32333b32343b3235 3b32363b32373b32383b 3239 3b33303b33313b33323b33336d787878787878780d1b5b323b3672 1b5b 31303b35731b5b35611b5b31531b5b21701b5b2170ed959c1b5d303b7469746c6520 36071b5b3f324a1b37",
+  "7 15 1b5b353b3873 R:4:11 9b3343 61f09f9880f09f988068 656c6c6f R:5:3 1b5b303b37721b5b33393b34396d1b5d383b3b1b5c0a0a0a0a0a610a0a0a0acc81f09f9880f09f98 80f09f9880ed959c1b5d303b7469746c65203132071b5d303b7469746c652037 071b5b731b381b5b373b3130731b5b303b313748 R:1:13 61cc88cca30a0a0a0a0a1b5b313b33 66",
+]
+
+test "streams vt v0.1.0 panics on do not fault" {
+  for line in VT_VT_PANIC_STREAMS {
+    let fs = line.fields()
+    let rows = Int.parse(fs[0]) ?? 1
+    let cols = Int.parse(fs[1]) ?? 1
+    var e = new(rows, cols)
+    e.set_scrollback(50)
+    for chunk in fs[2..] {
+      if chunk.starts_with("R:") {
+        let p = chunk.split(":")
+        e.resize(Int.parse(p[1]) ?? 1, Int.parse(p[2]) ?? 1)
+      } else {
+        let data = Bytes.from_hex(chunk) ?? fault("hex ${chunk}")
+        e.write(data)
+      }
+    }
+    let _ = e.text()
+  }
+}
+
+test "events: off by default, the cursor-toggle flood keeps memory flat" {
+  var e = new(24, 80)
+  let seq = Bytes.from_hex("1b5b3f32356c1b5b3f323568") ?? fault("hex")
+  expect(e.events().len()) == 0
+  let before = debug.mem_peak()
+  var i = 0
+  while i < 2007040 {
+    e.write(seq)
+    i += 1
+  }
+  expect(e.events().len()) == 0
+  let grew = debug.mem_peak() - before
+  expect(grew < 16777216) == true
+  e.set_events(true)
+  e.write(seq)
+  let evs = e.events()
+  expect(evs.len()) == 4
+  expect(evs.contains(Event.CursorVisible(on: false))) == true
+  expect(evs.contains(Event.CursorVisible(on: true))) == true
+  e.set_events(false)
+  e.write(seq)
+  expect(e.events().len()) == 0
+}
+
+fn vt_roundtrip(k: term.Key) {
+  var e = new(4, 20)
+  e.write_str("\u{1b}[?1000h\u{1b}[?1004h\u{1b}[?2004h\u{1b}[?1006h")
+  e.send(k)
+  let b = e.replies()
+  let got = match term.decode_key(b, 0) {
+    Some((d, next)) => {
+      if next != b.len() {
+        fault("send -> decode_key: ${k} encoded ${b.quote()}, decoded ${d} ending at ${next} of ${b.len()}")
+      }
+      d
+    }
+    None => fault("send -> decode_key: ${k} encoded ${b.quote()}, decoded nothing")
+  }
+  if got != k {
+    fault("send -> decode_key: sent ${k}, encoded ${b.quote()}, decoded ${got}")
+  }
+}
+
+test "send: encode is decode_key's inverse for every key beyond vt's set" {
+  let m0 = term.Mods{}
+  let ms = term.Mods{shift: true}
+  let ma = term.Mods{alt: true}
+  let mc = term.Mods{ctrl: true}
+  let msa = term.Mods{shift: true, alt: true}
+  let msc = term.Mods{shift: true, ctrl: true}
+  let msca = term.Mods{shift: true, ctrl: true, alt: true}
+  let keys: List[term.Key] = [
+    term.Key.Up(ms),
+    term.Key.Down(mc),
+    term.Key.Left(ma),
+    term.Key.Right(msa),
+    term.Key.Up(msc),
+    term.Key.Down(msca),
+    term.Key.Home(m0),
+    term.Key.End(m0),
+    term.Key.Home(ms),
+    term.Key.End(mc),
+    term.Key.Home(ma),
+    term.Key.End(msa),
+    term.Key.Home(msca),
+    term.Key.Insert(m0),
+    term.Key.Delete(m0),
+    term.Key.Insert(ms),
+    term.Key.Delete(ma),
+    term.Key.PageUp(m0),
+    term.Key.PageDown(m0),
+    term.Key.PageUp(mc),
+    term.Key.PageDown(msc),
+    term.Key.F(n: 1, mods: m0),
+    term.Key.F(n: 4, mods: m0),
+    term.Key.F(n: 1, mods: ms),
+    term.Key.F(n: 4, mods: ma),
+    term.Key.F(n: 5, mods: m0),
+    term.Key.F(n: 8, mods: m0),
+    term.Key.F(n: 12, mods: m0),
+    term.Key.F(n: 6, mods: mc),
+    term.Key.F(n: 9, mods: msa),
+    term.Key.F(n: 13, mods: m0),
+    term.Key.F(n: 14, mods: m0),
+    term.Key.F(n: 15, mods: m0),
+    term.Key.F(n: 16, mods: m0),
+    term.Key.F(n: 17, mods: m0),
+    term.Key.F(n: 18, mods: m0),
+    term.Key.F(n: 19, mods: m0),
+    term.Key.F(n: 20, mods: m0),
+    term.Key.F(n: 13, mods: ms),
+    term.Key.F(n: 20, mods: mc),
+    term.Key.Rune(r: 'c', mods: mc),
+    term.Key.Rune(r: 'A', mods: ma),
+    term.Key.Rune(r: 'z', mods: term.Mods{ctrl: true, alt: true}),
+    term.Key.Tab(ms),
+    term.Key.Backspace(mc),
+    term.Key.Enter(ma),
+    term.Key.Paste("hi\nthere"),
+    term.Key.Focus(true),
+    term.Key.Focus(false),
+  ]
+  for k in keys {
+    vt_roundtrip(k)
+  }
+  let b0 = term.MouseEvent{button: term.MouseButton.Left, action: term.MouseAction.Press, row: 2, col: 3, mods: m0}
+  let b1 = term.MouseEvent{button: term.MouseButton.Middle, action: term.MouseAction.Press, row: 0, col: 0, mods: ms}
+  let b2 = term.MouseEvent{button: term.MouseButton.Right, action: term.MouseAction.Drag, row: 1, col: 4, mods: msca}
+  let b3 = term.MouseEvent{button: term.MouseButton.None, action: term.MouseAction.Move, row: 3, col: 5, mods: m0}
+  let b4 = term.MouseEvent{button: term.MouseButton.Left, action: term.MouseAction.Release, row: 2, col: 3, mods: mc}
+  let b5 = term.MouseEvent{button: term.MouseButton.None, action: term.MouseAction.WheelUp, row: 1, col: 1, mods: m0}
+  let b6 = term.MouseEvent{button: term.MouseButton.None, action: term.MouseAction.WheelRight, row: 1, col: 1, mods: ma}
+  for m in [b0, b1, b2, b3, b4, b5, b6] {
+    vt_roundtrip(term.Key.Mouse(m))
+  }
 }
