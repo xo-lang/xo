@@ -1,0 +1,230 @@
+// The call hierarchy (task #2317, decision 917): prepareCallHierarchy names
+// the function at a position, callHierarchy/incomingCalls the functions
+// that call it (over the references, importers included: wide_session),
+// callHierarchy/outgoingCalls the functions its body calls. An item is the
+// function's declaration; the incoming and outgoing requests find it again
+// by its name's position (selectionRange), so no data travels with it.
+
+use github.com/xo-lang/xo/compiler/parser
+
+/// A function declaration of a file: its display name (`Type.method` for
+/// a method), symbol kind (12 function, 6 method), whole span and name.
+struct FnAt {
+  name: Str
+  kind: Int
+  whole: parser.Span
+  sel: parser.Span
+}
+
+/// The function declarations of src.
+fn fns_of(path: Str, src: Bytes) -> List[FnAt] {
+  let pr = parser.parse_file(path.bytes(), src, false)
+  var out: List[FnAt] = []
+  for d in pr.file.decls {
+    if let parser.Decl.FnDecl(x) = d {
+      let name = ident_text(x.name)
+      if name.is_empty() {
+        continue
+      }
+      var kind = 12
+      var full = name
+      if let Some(r) = x.recv {
+        kind = 6
+        if let parser.Type.NamedType(_, p, _) = r.typ {
+          if !p.is_empty() {
+            full = ident_text(p[p.len() - 1]) + "." + name
+          }
+        }
+      }
+      out.push(FnAt{name: full, kind: kind, whole: x.span, sel: x.name.span})
+    }
+  }
+  out
+}
+
+/// The function of fns whose body holds offset a, if any.
+fn fn_around(fns: List[FnAt], a: Int) -> FnAt? {
+  for x in fns {
+    if x.whole.start.offset <= a && a < x.whole.end.offset {
+      return Some(x)
+    }
+  }
+  None
+}
+
+/// The function of fns declared by the name at offset a, if any.
+fn fn_named_at(fns: List[FnAt], a: Int) -> FnAt? {
+  for x in fns {
+    if x.sel.start.offset == a {
+      return Some(x)
+    }
+  }
+  None
+}
+
+/// Whether the identifier ending at offset b of src is called: the next
+/// character after any spaces is `(`.
+fn called_at(src: Bytes, b: Int) -> Bool {
+  var i = b
+  while i < src.len() && (src[i] == ' ' || src[i] == '\t') {
+    i += 1
+  }
+  i < src.len() && src[i] == '('
+}
+
+/// A CallHierarchyItem for x of file (a path of the session's check).
+fn (var s: Session) call_item(os: Os, file: Str, x: FnAt) -> J? uses fs {
+  let whole = s.span_location(os, file, x.whole.start.offset, x.whole.end.offset)?
+  let sel = s.span_location(os, file, x.sel.start.offset, x.sel.end.offset)?
+  Some(jobj(["name", "kind", "uri", "range", "selectionRange"], [jstr(x.name), jint(x.kind), get(sel, "uri") ?? J.Null, get(whole, "range") ?? J.Null, get(sel, "range") ?? J.Null]))
+}
+
+/// The function the position params name (a function's name, declared or
+/// called): its target and its declaration's file index and FnAt.
+fn (var s: Session) call_target(os: Os, params: J) -> (LspTarget, Int, FnAt)? ! Str uses (stdio, fs, env) {
+  let at = s.at(os, params)?
+  for site in at.site {
+    let tg = s.resolve(at.f, site)
+    if tg.what != "func" || tg.def_file.is_empty() {
+      return Ok(None)
+    }
+    let f = s.keys.get(tg.def_file) ?? s.keys.get(abs_of(s.wd, tg.def_file)) ?? -1
+    if f < 0 {
+      return Ok(None)
+    }
+    let file = s.res[0].c.files[f]
+    match fn_named_at(fns_of(file.path, file.src), tg.def_start) {
+      Some(x) => return Ok(Some((tg, f, x)))
+      None => return Ok(None)
+    }
+  }
+  Ok(None)
+}
+
+/// The position params of an item (its uri and its name's start).
+fn item_position(params: J) -> J {
+  let item = get(params, "item") ?? J.Null
+  let start = get(get(item, "selectionRange") ?? J.Null, "start") ?? J.Null
+  jobj(["textDocument", "position"], [jobj(["uri"], [get(item, "uri") ?? J.Null]), start])
+}
+
+fn (var s: Session) prepare_call_hierarchy(os: Os, params: J) -> J ! Str uses (stdio, fs, env) {
+  match s.call_target(os, params)? {
+    Some((_, f, x)) => {
+      let file = s.res[0].c.files[f].path
+      match s.call_item(os, file, x) {
+        Some(item) => Ok(jarr([item]))
+        None => Ok(J.Null)
+      }
+    }
+    None => Ok(J.Null)
+  }
+}
+
+fn (var s: Session) incoming_calls(os: Os, params: J) -> J ! Str uses (stdio, fs, env) {
+  let tg = match s.call_target(os, item_position(params))? {
+    Some((t, _, _)) => t
+    None => return Ok(jarr([]))
+  }
+  // the references, in the wide check when there is one (references does
+  // the same: a caller in a package that imports this one)
+  if let Some((w0, wt)) = s.wide_session(os, tg) {
+    var w = w0
+    return Ok(w.incoming_here(os, wt))
+  }
+  Ok(s.incoming_here(os, tg))
+}
+
+fn (var s: Session) incoming_here(os: Os, tg: LspTarget) -> J uses fs {
+  var memo: Map[Int, List[FnAt]] = {}
+  // callers in first call order: (file index, caller), its call ranges
+  var order: List[(Int, FnAt)] = []
+  var ranges: Map[Str, List[J]] = {}
+  for (f, r) in s.refs(tg, false) {
+    let file = s.res[0].c.files[f]
+    let sp = r.id.span
+    if !called_at(file.src, sp.end.offset) {
+      continue
+    }
+    if !memo.contains(f) {
+      memo[f] = fns_of(file.path, file.src)
+    }
+    let caller = match fn_around(memo.get(f) ?? [], sp.start.offset) {
+      Some(x) => x
+      None => continue
+    }
+    // the declaration's own name, followed by its parameters' `(`
+    if caller.sel.start.offset == sp.start.offset {
+      continue
+    }
+    let key = "${f}:${caller.sel.start.offset}"
+    let loc = match s.span_location(os, file.path, sp.start.offset, sp.end.offset) {
+      Some(l) => l
+      None => continue
+    }
+    if !ranges.contains(key) {
+      order.push((f, caller))
+      ranges[key] = []
+    }
+    ranges.update(key, [], fn(var l) { l.push(get(loc, "range") ?? J.Null) })
+  }
+  var out: List[J] = []
+  for (f, caller) in order {
+    if let Some(item) = s.call_item(os, s.res[0].c.files[f].path, caller) {
+      out.push(jobj(["from", "fromRanges"], [item, jarr(ranges.get("${f}:${caller.sel.start.offset}") ?? [])]))
+    }
+  }
+  jarr(out)
+}
+
+fn (var s: Session) outgoing_calls(os: Os, params: J) -> J ! Str uses (stdio, fs, env) {
+  let (f, x) = match s.call_target(os, item_position(params))? {
+    Some((_, f, x)) => (f, x)
+    None => return Ok(jarr([]))
+  }
+  let file = s.res[0].c.files[f]
+  var memo: Map[Int, List[FnAt]] = {}
+  // callees in first call order: (declaring file index, callee), the
+  // ranges of the calls in x's body
+  var order: List[(Int, FnAt)] = []
+  var ranges: Map[Str, List[J]] = {}
+  for site in s.sites_of(f) {
+    let sp = site.id.span
+    if sp.start.offset <= x.sel.end.offset || sp.start.offset >= x.whole.end.offset || !called_at(file.src, sp.end.offset) {
+      continue
+    }
+    let tg = s.resolve(f, site)
+    if tg.what != "func" || tg.def_file.is_empty() {
+      continue
+    }
+    let df = s.keys.get(tg.def_file) ?? s.keys.get(abs_of(s.wd, tg.def_file)) ?? -1
+    if df < 0 {
+      continue
+    }
+    if !memo.contains(df) {
+      let dfile = s.res[0].c.files[df]
+      memo[df] = fns_of(dfile.path, dfile.src)
+    }
+    let callee = match fn_named_at(memo.get(df) ?? [], tg.def_start) {
+      Some(y) => y
+      None => continue
+    }
+    let key = "${df}:${callee.sel.start.offset}"
+    let loc = match s.span_location(os, file.path, sp.start.offset, sp.end.offset) {
+      Some(l) => l
+      None => continue
+    }
+    if !ranges.contains(key) {
+      order.push((df, callee))
+      ranges[key] = []
+    }
+    ranges.update(key, [], fn(var l) { l.push(get(loc, "range") ?? J.Null) })
+  }
+  var out: List[J] = []
+  for (df, callee) in order {
+    if let Some(item) = s.call_item(os, s.res[0].c.files[df].path, callee) {
+      out.push(jobj(["to", "fromRanges"], [item, jarr(ranges.get("${df}:${callee.sel.start.offset}") ?? [])]))
+    }
+  }
+  Ok(jarr(out))
+}

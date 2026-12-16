@@ -1275,7 +1275,8 @@ fn initialize_result(version: Str) -> J {
     tm.push(jstr(x))
   }
   jobj(["capabilities", "serverInfo"], [
-    jobj(["codeActionProvider", "completionProvider", "definitionProvider", "documentFormattingProvider", "documentSymbolProvider", "hoverProvider", "implementationProvider", "positionEncoding", "referencesProvider", "renameProvider", "semanticTokensProvider", "signatureHelpProvider", "textDocumentSync", "typeDefinitionProvider", "workspaceSymbolProvider"], [
+    jobj(["callHierarchyProvider", "codeActionProvider", "completionProvider", "definitionProvider", "documentFormattingProvider", "documentSymbolProvider", "hoverProvider", "implementationProvider", "positionEncoding", "referencesProvider", "renameProvider", "semanticTokensProvider", "signatureHelpProvider", "textDocumentSync", "typeDefinitionProvider", "workspaceSymbolProvider"], [
+      jbool(true),
       jobj(["codeActionKinds"], [jarr([jstr("quickfix")])]),
       jobj(["triggerCharacters"], [jarr([jstr(".")])]),
       jbool(true),
@@ -1311,7 +1312,7 @@ fn (var s: Session) request(os: Os, method: Str, params: J, has_params: Bool) ->
   if method == "shutdown" {
     return Ok(J.Null)
   }
-  let reads = method is "textDocument/hover" | "textDocument/definition" | "textDocument/typeDefinition" | "textDocument/implementation" | "textDocument/references" | "textDocument/prepareRename" | "textDocument/rename" | "textDocument/formatting" | "textDocument/codeAction" | "textDocument/documentSymbol" | "textDocument/semanticTokens/full" | "textDocument/completion" | "textDocument/signatureHelp" | "workspace/symbol"
+  let reads = method is "textDocument/hover" | "textDocument/definition" | "textDocument/typeDefinition" | "textDocument/implementation" | "textDocument/references" | "textDocument/prepareRename" | "textDocument/rename" | "textDocument/formatting" | "textDocument/codeAction" | "textDocument/documentSymbol" | "textDocument/semanticTokens/full" | "textDocument/completion" | "textDocument/signatureHelp" | "workspace/symbol" | "textDocument/prepareCallHierarchy" | "callHierarchy/incomingCalls" | "callHierarchy/outgoingCalls"
   if !reads {
     return Err((-32601, "method not supported: ${method}"))
   }
@@ -1340,6 +1341,9 @@ fn (var s: Session) request(os: Os, method: Str, params: J, has_params: Bool) ->
     "textDocument/references" => s.references(os, params).map_err(failed)
     "textDocument/prepareRename" => s.prepare_rename(os, params)
     "textDocument/rename" => s.rename(os, params)
+    "textDocument/prepareCallHierarchy" => s.prepare_call_hierarchy(os, params).map_err(failed)
+    "callHierarchy/incomingCalls" => s.incoming_calls(os, params).map_err(failed)
+    "callHierarchy/outgoingCalls" => s.outgoing_calls(os, params).map_err(failed)
     _ => Err((-32601, "method not supported: ${method}"))
   }
 }
@@ -1401,14 +1405,15 @@ enum Ev {
 /// The check a request reads: "" for none, ALL, a std module's view
 /// (STD_VIEW + module), or its open directory.
 fn (s: Session) check_key(method: Str, params: J, has_params: Bool) -> Str {
-  let reads = method is "textDocument/hover" | "textDocument/definition" | "textDocument/typeDefinition" | "textDocument/implementation" | "textDocument/references" | "textDocument/prepareRename" | "textDocument/rename" | "textDocument/codeAction" | "textDocument/semanticTokens/full" | "textDocument/completion" | "textDocument/signatureHelp" | "workspace/symbol"
+  let reads = method is "textDocument/hover" | "textDocument/definition" | "textDocument/typeDefinition" | "textDocument/implementation" | "textDocument/references" | "textDocument/prepareRename" | "textDocument/rename" | "textDocument/codeAction" | "textDocument/semanticTokens/full" | "textDocument/completion" | "textDocument/signatureHelp" | "workspace/symbol" | "textDocument/prepareCallHierarchy" | "callHierarchy/incomingCalls" | "callHierarchy/outgoingCalls"
   if !reads || !has_params {
     return ""
   }
   if method == "workspace/symbol" {
     return WORKSPACE
   }
-  let path = uri_to_path(uri_of(params))
+  // a call hierarchy request names its file in the item (lsp_calls.xo)
+  let path = uri_to_path(if method.starts_with("callHierarchy/") { uri_of(item_position(params)) } else { uri_of(params) })
   // a file of the checker's own std is answered by its std module's check
   // (check_std_view, which keeps the module's keys and resolution): ALL
   // checks only user directories and has no std file (task #2314)
@@ -1416,7 +1421,8 @@ fn (s: Session) check_key(method: Str, params: J, has_params: Bool) -> Str {
   if !m.is_empty() {
     return STD_VIEW + m
   }
-  if method is "textDocument/references" | "textDocument/rename" {
+  // callers are in other packages too
+  if method is "textDocument/references" | "textDocument/rename" | "textDocument/prepareCallHierarchy" | "callHierarchy/incomingCalls" | "callHierarchy/outgoingCalls" {
     return ALL
   }
   let d = dir_of(path)

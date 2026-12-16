@@ -782,3 +782,57 @@ fn main(os: Os) {
 		t.Errorf("implementation of Shape.area = %v, want %v", gotMethod, wantMethod)
 	}
 }
+
+// TestLSPCallHierarchy: prepareCallHierarchy names the function at the
+// cursor; incomingCalls lists the functions that call it, each with its
+// call sites, in its own package and the packages that import it (as
+// references reach them, task #2313); outgoingCalls lists the functions
+// it calls (task #2317, decision 917: Claude Code's LSP tool asks for
+// both, and the server answered "method not supported").
+func TestLSPCallHierarchy(t *testing.T) {
+	t.Parallel()
+	lib := "pub fn twice(x: Int) -> Int {\n  add(x, x)\n}\n\nfn add(a: Int, b: Int) -> Int {\n  a + b\n}\n\npub fn four() -> Int {\n  twice(2) + twice(0)\n}\n"
+	main := "use example.com/lspch/lib\n\nfn main(os: Os) uses stdio {\n  os.stdio.println(\"${lib.twice(21)}\")\n}\n"
+	dir := writeFiles(t, map[string]string{"xo.mod": "module example.com/lspch\n", "main.xo": main, "lib/lib.xo": lib})
+	c := startLSP(t, dir)
+	init, _ := c.request("initialize", map[string]any{"processId": nil, "rootUri": fileURL(dir), "capabilities": map[string]any{}}).(map[string]any)
+	if caps, _ := init["capabilities"].(map[string]any); caps["callHierarchyProvider"] != true {
+		t.Errorf("capabilities: callHierarchyProvider %v, want true", caps["callHierarchyProvider"])
+	}
+	c.notify("initialized", map[string]any{})
+	libURI := fileURL(filepath.Join(dir, "lib", "lib.xo"))
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": libURI, "languageId": "xo", "version": 1, "text": lib}})
+	line, ch := lspAt(t, lib, "pub fn tw")
+
+	items, _ := c.request("textDocument/prepareCallHierarchy", lspPos(libURI, line, ch)).([]any)
+	if len(items) != 1 {
+		t.Fatalf("prepareCallHierarchy at twice: %v, want one item", items)
+	}
+	item := items[0].(map[string]any)
+	sel := item["selectionRange"].(map[string]any)["start"].(map[string]any)
+	if item["name"] != "twice" || item["uri"] != libURI || sel["line"] != float64(0) || sel["character"] != float64(7) {
+		t.Errorf("prepareCallHierarchy item: %v, want twice at lib.xo 0:7", item)
+	}
+
+	calls := func(method, key string) []string {
+		res, _ := c.request(method, map[string]any{"item": item}).([]any)
+		var got []string
+		for _, r := range res {
+			m := r.(map[string]any)
+			other := m[key].(map[string]any)
+			var at []string
+			for _, fr := range m["fromRanges"].([]any) {
+				st := fr.(map[string]any)["start"].(map[string]any)
+				at = append(at, fmt.Sprintf("%v:%v", st["line"], st["character"]))
+			}
+			got = append(got, fmt.Sprintf("%s in %s at %s", other["name"], filepath.Base(other["uri"].(string)), strings.Join(at, ",")))
+		}
+		return got
+	}
+	if got, want := strings.Join(calls("callHierarchy/incomingCalls", "from"), "; "), "four in lib.xo at 9:2,9:13; main in main.xo at 3:26"; got != want {
+		t.Errorf("incomingCalls of twice:\n got %s\nwant %s", got, want)
+	}
+	if got, want := strings.Join(calls("callHierarchy/outgoingCalls", "to"), "; "), "add in lib.xo at 1:2"; got != want {
+		t.Errorf("outgoingCalls of twice:\n got %s\nwant %s", got, want)
+	}
+}

@@ -8,7 +8,7 @@ editors/claude-code is a Claude Code plugin marketplace (`xo-lang`)
 with one plugin, `xo-lsp`, which registers `xo lsp` for `.xo` files
 (`lspServers` in `xo-lsp/.lsp.json`). Claude Code then reports Xo's
 diagnostics after each edit and answers its `LSP` tool (definition,
-references, hover types, symbols) from `xo lsp`. The launcher
+references, hover types, symbols, call hierarchy) from `xo lsp`. The launcher
 `xo-lsp/launch/xo-lsp` picks the xo as the VS Code extension does:
 `$XO_LSP_XO`, the project's `bin/xo`, its `.tools/bin/xo`, then PATH.
 Install and checks are in editors/claude-code/README.md;
@@ -124,6 +124,7 @@ runs.
 |---|---|
 | `lsp.xo` | JSON-RPC framing, session loop, document sync, recheck with overlay (debounced 150 ms), diagnostics, code actions, document symbols, workspace symbols (workspace/symbol over the initialize roots' declarations, task #2315), request dispatch. A failed hover, definition, or references answers error -32803 with the load error (a bad `xo.mod`, for example), also sent once as `window/logMessage`. |
 | `lsp_features.xo` | Hover, definition, type definition, implementation (on an interface type its implementing types, on an interface method their implementing methods, task #2316), references, rename, formatting, semantic tokens. References and rename of a declaration named across packages check the modules under the working directory (wide_session, as `xo refs`: only bodies that spell the name), so importers of the open package are found (task #2313). |
+| `lsp_calls.xo` | Call hierarchy (task #2317): prepareCallHierarchy names the function at a position; incomingCalls lists its callers with each call's range, over the references (importing packages included, as references reach them); outgoingCalls lists the functions its body calls, std's included (their items point at the lsp-std copy). An item is found again by its uri and name position, so no `data` travels with it. A call is a reference followed by `(`; a function value passed without a call is not one. |
 | `lsp_complete.xo` | Completion (trigger `.`: fields, methods, variants, statics, package members; else locals in scope, module names, imports, prelude names, keywords; ranked by the expected type) and signature help (trigger `(` and `,`), over a check of the text patched at the cursor (decision 0219). |
 | `resolve.xo` | Every identifier of a file and what it names, and the scope ranges completion reads. |
 
