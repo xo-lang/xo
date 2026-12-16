@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -71,6 +72,30 @@ func TestReadMapRefuses(t *testing.T) {
 		}
 		if _, err := readMap(f); err == nil {
 			t.Errorf("readMap(%q) = nil error, want one", c)
+		}
+	}
+}
+
+// TestMapGapOwners: every gap row names the std module that owns it,
+// `gap(MODULE): what`, so stdcov counts it against that module only
+// (task #2343: a net.Dialer gap dropped dns, netip and udp with the prelude).
+func TestMapGapOwners(t *testing.T) {
+	m, err := readMap("map.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range m {
+		if !strings.HasPrefix(v, "gap") {
+			continue
+		}
+		rest, ok := strings.CutPrefix(v, "gap(")
+		mod, _, ok2 := strings.Cut(rest, "): ")
+		if !ok || !ok2 {
+			t.Errorf("%s = %s: want gap(MODULE): what", k, v)
+			continue
+		}
+		if _, err := os.Stat(filepath.Join("..", "..", "std", filepath.FromSlash(mod)+".xo")); err != nil {
+			t.Errorf("%s: gap owner %s is not a std module", k, mod)
 		}
 	}
 }

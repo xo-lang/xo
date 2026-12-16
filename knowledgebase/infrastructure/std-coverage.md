@@ -256,20 +256,25 @@ public surface (`xo doc` of the builtin types, the type constants of
 std/prelude.xo, `xo symbols --module --pub` of every std module, nested ones
 such as std/term/vt included, with their struct fields). Its mapping file
 scripts/stdaudit/map.txt records each symbol and each field (`pkg.Type.Field`)
-as an Xo name, `not planned: why`, or `gap: what`. Since owner decision 931
+as an Xo name, `not planned: why`, or `gap(MODULE): what`. A gap row names
+the std module that owns it, and stdcov counts it against that module only,
+not every module mapped to the Go package (net.Dialer.KeepAlive is the
+prelude's, not dns's or udp's; TestMapGapOwners, stdcov TestGapOwner; a
+`gap: what` row without an owner still counts against them all). Since owner decision 931
 (xw, 2026-12-16; task #2343) there are no wildcard rows: stdaudit refuses a key
 with `*` or a key given twice (TestMap), and every one of the 2026-11-10
 wildcards (`pkg.*`, `pkg.Type.*`) became one row a symbol with its reason.
 A field of a type that is not planned is not planned with it. A package the
 table above marks not planned as a whole (syscall, debug/*) stays one row;
-syscall.SysProcAttr's fields have their own rows (task #2340's table).
+syscall.SysProcAttr's and syscall.Rusage's fields have their own rows
+(task #2340's table).
 Counts with fields (2026-12-16, go1.26.11, task #2343): 2988 exported fields,
 1086 mapped, 1773 skipped, 128 gaps; over every symbol and field 207
 doc-named, 230 matched, 6103 mapped, 10660 skipped, 176 gaps, 0 unreviewed,
-0 stale. stdcov's Proven features went from 94 modules to 73: amqp, archive,
-cbor, crypto, dns, grpc, http, image, metrics, netip, norm, prelude,
-protoparse, sql, sqlite, tls, udp, websocket, x509, xml and xmlcodec now have
-open gap rows (stdcov -json names them per module). Counts (fourth pass,
+0 stale. stdcov's Proven features went from 94 modules to 78: amqp, archive,
+cbor, grpc, http, image, metrics, norm, prelude, protoparse, sql, sqlite, tls,
+websocket, x509 and xml now have open gap rows of their own (stdcov -json
+names them per module). Counts (fourth pass,
 bench/results/std-audit-2026-11-12.md, origin/main 2baf5826a): 192 named by an
 Xo doc comment, 168 matched by snake_case name, 2008 mapped by hand, 8425
 skipped (packages marked not planned above, or a not planned line), 295 gaps

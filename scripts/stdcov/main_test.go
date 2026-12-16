@@ -117,6 +117,46 @@ func TestFeatAuditGaps(t *testing.T) {
 	}
 }
 
+// TestGapOwner: a `gap(MODULE): what` row counts against MODULE only; a
+// `gap: what` row against every module of its Go package (task #2343:
+// net.Dialer.KeepAlive dropped dns, netip and udp with the prelude).
+func TestGapOwner(t *testing.T) {
+	old := repo
+	t.Cleanup(func() { repo = old })
+	repo = t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, "scripts", "stdaudit"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := "net.Dialer.KeepAlive = gap(prelude): no TCP keep-alive settings\nnet.Foo = gap: shared\nnet.Bar = std/prelude.Net\n"
+	if err := os.WriteFile(filepath.Join(repo, "scripts", "stdaudit", "map.txt"), []byte(m), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gapsByPkg, gapsByMod, npByPkg = map[string][]string{}, map[string][]string{}, map[string][]string{}
+	pkgsByMod = map[string][]string{"prelude": {"net"}, "dns": {"net"}}
+	readAuditGaps()
+	if got := strings.Join(auditGaps("prelude"), ","); got != "net.Dialer.KeepAlive,net.Foo" {
+		t.Errorf("auditGaps(prelude) = %s", got)
+	}
+	if got := strings.Join(auditGaps("dns"), ","); got != "net.Foo" {
+		t.Errorf("auditGaps(dns) = %s, want only the unowned net.Foo", got)
+	}
+	for _, c := range []struct {
+		val, owner string
+		bad        bool
+	}{
+		{"gap(x509): no raw TBS", "x509", false},
+		{"gap: shared", "", false},
+		{"gap(): x", "", true},
+		{"gap(a b): x", "", true},
+		{"gap(x509) no colon", "", true},
+	} {
+		o, err := gapOwner(c.val)
+		if o != c.owner || (err != nil) != c.bad {
+			t.Errorf("gapOwner(%q) = %q, %v; want %q, bad %v", c.val, o, err, c.owner, c.bad)
+		}
+	}
+}
+
 // TestNotPlannedCategory: decision 0655 rule 8's `not planned: CATEGORY:
 // reason`: a known category is resolved, a design choice must name its
 // decision, an older reason has no category.

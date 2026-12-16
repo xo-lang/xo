@@ -74,6 +74,11 @@ var (
 	pkgsByMod = map[string][]string{}
 	// gapsByPkg: the open `gap:` symbols of scripts/stdaudit/map.txt by package
 	gapsByPkg = map[string][]string{}
+	// gapsByMod: the open gaps whose row names their module, `gap(MODULE):`
+	// (task #2343): they count against that module only, not every module
+	// mapped to the Go package (net.Dialer.KeepAlive is the prelude's Net,
+	// not dns, netip or udp)
+	gapsByMod = map[string][]string{}
 	// npByPkg: the `not planned: CATEGORY: reason` symbols (decision 0655
 	// rule 8) by package: resolved, and named in the features text
 	npByPkg = map[string][]string{}
@@ -257,8 +262,12 @@ func readAuditGaps() {
 				continue
 			}
 			np = true
-		} else if !strings.HasPrefix(val, "gap:") {
+		} else if !strings.HasPrefix(val, "gap:") && !strings.HasPrefix(val, "gap(") {
 			continue
+		}
+		owner, err := gapOwner(val)
+		if err != nil {
+			die("scripts/stdaudit/map.txt: %s: %v", strings.TrimSpace(key), err)
 		}
 		key = strings.TrimSpace(key)
 		// a key with an import path (github.com/x/jwt/v5.Parse): the package
@@ -280,8 +289,27 @@ func readAuditGaps() {
 			npByPkg[pkg] = append(npByPkg[pkg], pkg+"."+sym)
 			continue
 		}
+		if owner != "" {
+			gapsByMod[owner] = append(gapsByMod[owner], pkg+"."+sym)
+			continue
+		}
 		gapsByPkg[pkg] = append(gapsByPkg[pkg], pkg+"."+sym)
 	}
+}
+
+// gapOwner is the module a gap row names, `gap(MODULE): what` (task
+// #2343), or "" for a `gap: what` row, which counts against every module
+// mapped to its Go package.
+func gapOwner(val string) (string, error) {
+	rest, ok := strings.CutPrefix(val, "gap(")
+	if !ok {
+		return "", nil
+	}
+	m, _, ok := strings.Cut(rest, "): ")
+	if !ok || m == "" || strings.ContainsAny(m, " ()") {
+		return "", fmt.Errorf("a gap row is `gap(MODULE): what` or `gap: what`")
+	}
+	return m, nil
 }
 
 // auditNotPlanned counts module m's rule 8 not planned symbols.
@@ -297,7 +325,8 @@ func auditNotPlanned(m string) int {
 	return n
 }
 
-// auditGaps are the open stdaudit gaps of module m's Go packages, sorted.
+// auditGaps are the open stdaudit gaps of module m, sorted: its own
+// (gap(m): rows) and the unowned ones of its Go packages.
 func auditGaps(m string) []string {
 	seen := map[string]bool{}
 	var gs []string
@@ -308,6 +337,7 @@ func auditGaps(m string) []string {
 		seen[p] = true
 		gs = append(gs, gapsByPkg[p]...)
 	}
+	gs = append(gs, gapsByMod[m]...)
 	sort.Strings(gs)
 	return gs
 }
