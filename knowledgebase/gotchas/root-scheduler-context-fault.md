@@ -2,13 +2,14 @@
 
 Status: Observed (2026-12-15, task #2302)
 
-Symptom: TestStdCorpora llvm/taskfuzz on linux/arm64 failed about once
-in eight runs with `fault: a semaphore ... at taskfuzz_test.xo:71` or
-`fault: fault at ?` escaping `task.isolate`, exit status 70 (ctier
-4d0136b643, host 4; reproduced in Docker with `XO_THREADS=4
-XO_DEFER_WAKE=0`, about 9 in 100 runs of the corpus and 352 in 500 of a
-`map_concurrent` then `isolate` loop; with 1 thread and with deferred
-wakes on, 0 in 100).
+Symptom: TestStdCorpora llvm/taskfuzz on linux/arm64 failed with
+`fault: a semaphore ... at taskfuzz_test.xo:71` or `fault: fault at ?`
+escaping `task.isolate`, exit status 70 (ctier 4d0136b643, host 4).
+Reproduced in Docker on linux/arm64: 11 of 100 runs of taskfuzz on llvm
+with XO_THREADS=4 (1 of 100 on arm64), and 352 of 500 runs of a
+`map_concurrent` then `isolate` loop with XO_THREADS=4 XO_DEFER_WAKE=0
+(0 of 500 of an isolate-only loop; 0 of 100 of taskfuzz llvm after the
+fix).
 
 Cause: `entry.run_main_fiber` made main's context (`ctx.cur()`) current
 on the root thread, and `pool.fiber_run` restores that thread's context
