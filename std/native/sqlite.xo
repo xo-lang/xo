@@ -670,7 +670,7 @@ fn (c: SqliteConn) bind(st: c3.Sqlite3Stmt, args: List[sql.SqlValue]) -> () ! sq
       sql.SqlValue.JsonText(s) => c3.xo_sq_bind_text(st, i, s)
       sql.SqlValue.At(t) => c3.xo_sq_bind_text(st, i, t.format_rfc3339())
       sql.SqlValue.Blob(b) => c3.xo_sq_bind_blob(st, i, b)
-      sql.SqlValue.Array(_) => return Err(sql.SqlErr.Param(msg: "sqlite: argument ${a}: SQLite has no array type"))
+      sql.SqlValue.Array(_, _) => return Err(sql.SqlErr.Param(msg: "sqlite: argument ${a}: SQLite has no array type"))
     }
     if rc != OK {
       return Err(err_of(c.db))

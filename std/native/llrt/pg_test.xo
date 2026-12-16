@@ -53,14 +53,19 @@ test "an attenuated Net: an address outside its list is Conn with the spec's tex
 
 // go: TestArrayCodecDecodeTextArrayWithTextOfNULL
 test "values: arrays, bytea, json, floats, timestamps" {
-  expect(decode_text(1007, "{1,NULL,3}")) == sql.SqlValue.Array(items: [sql.SqlValue.Integer(n: 1), sql.SqlValue.Null, sql.SqlValue.Integer(n: 3)])
-  expect(decode_text(1009, "{\"a b\",\"c\\\"d\",x}")) == sql.SqlValue.Array(items: [sql.SqlValue.Text(s: "a b"), sql.SqlValue.Text(s: "c\"d"), sql.SqlValue.Text(s: "x")])
-  // a multi-dimensional array reads as nested Arrays (task #1776, pgtype's
-  // TestArrayCodecDecodeValue rows); explicit bounds stay Text
   let n = fn(x: Int) { sql.SqlValue.Integer(n: x) }
-  let a = fn(xs: List[sql.SqlValue]) { sql.SqlValue.Array(items: xs) }
-  expect(decode_text(1007, "{{1,2},{3,4}}")) == a([a([n(1), n(2)]), a([n(3), n(4)])])
-  expect(decode_text(1007, "{{{1},{NULL}},{{3},{4}}}")) == a([a([a([n(1)]), a([sql.SqlValue.Null])]), a([a([n(3)]), a([n(4)])])])
+  let d = fn(len: Int, lo: Int) { sql.ArrayDimension{length: len, lower_bound: lo} }
+  let a = fn(xs: List[sql.SqlValue], ds: List[sql.ArrayDimension]) { sql.SqlValue.Array(items: xs, dims: ds) }
+  expect(decode_text(1007, "{1,NULL,3}")) == a([n(1), sql.SqlValue.Null, n(3)], [d(3, 1)])
+  expect(decode_text(1009, "{\"a b\",\"c\\\"d\",x}")) == a([sql.SqlValue.Text(s: "a b"), sql.SqlValue.Text(s: "c\"d"), sql.SqlValue.Text(s: "x")], [d(3, 1)])
+  // multi-dimensional arrays and explicit bounds are flat elements with
+  // their dimensions (decision 0938, pgtype's Array.Elements and Dims)
+  expect(decode_text(1007, "{{1,2},{3,4}}")) == a([n(1), n(2), n(3), n(4)], [d(2, 1), d(2, 1)])
+  expect(decode_text(1007, "{{{1},{NULL}},{{3},{4}}}")) == a([n(1), sql.SqlValue.Null, n(3), n(4)], [d(2, 1), d(2, 1), d(1, 1)])
+  expect(decode_text(1007, "[1:2]={1,2}")) == a([n(1), n(2)], [d(2, 1)])
+  expect(decode_text(1007, "[0:2]={4,5,6}")) == a([n(4), n(5), n(6)], [d(3, 0)])
+  expect(decode_text(1007, "[-4:-2]={1,2,3}")) == a([n(1), n(2), n(3)], [d(3, -4)])
+  expect(decode_text(1009, "[4:5][2:3]={{a,b},{c,d}}")) == a([sql.SqlValue.Text(s: "a"), sql.SqlValue.Text(s: "b"), sql.SqlValue.Text(s: "c"), sql.SqlValue.Text(s: "d")], [d(2, 4), d(2, 2)])
   // a ragged literal is no array to pgtype ("array dimensions describe 2
   // elements but 3 were parsed"), so it stays Text (task #2040, sql fuzz
   // seed 227)
@@ -68,12 +73,13 @@ test "values: arrays, bytea, json, floats, timestamps" {
   expect(decode_text(1007, "{{1},{3,4}}")) == sql.SqlValue.Text(s: "{{1},{3,4}}")
   expect(decode_text(1007, "{{1,2},3}")) == sql.SqlValue.Text(s: "{{1,2},3}")
   expect(decode_text(1007, "{{{1}},{{2},{3}}}")) == sql.SqlValue.Text(s: "{{{1}},{{2},{3}}}")
-  expect(decode_text(1009, "{{\"a,b\",c},{\"}\",NULL}}")) == a([a([sql.SqlValue.Text(s: "a,b"), sql.SqlValue.Text(s: "c")]), a([sql.SqlValue.Text(s: "}"), sql.SqlValue.Null])])
-  expect(decode_text(1007, "[1:2]={1,2}")) == sql.SqlValue.Text(s: "[1:2]={1,2}")
+  // bounds whose cardinality disagrees with the elements stay Text
+  expect(decode_text(1007, "[1:2]={1,2,3}")) == sql.SqlValue.Text(s: "[1:2]={1,2,3}")
+  expect(decode_text(1009, "{{\"a,b\",c},{\"}\",NULL}}")) == a([sql.SqlValue.Text(s: "a,b"), sql.SqlValue.Text(s: "c"), sql.SqlValue.Text(s: "}"), sql.SqlValue.Null], [d(2, 1), d(2, 1)])
   expect(decode_text(1007, "{1,2")) == sql.SqlValue.Text(s: "{1,2")
-  expect(decode_text(1007, "{}")) == a([])
+  expect(decode_text(1007, "{}")) == a([], [])
   // a quoted NULL element is the text "NULL" (TestArrayCodecDecodeTextArrayWithTextOfNULL)
-  expect(decode_text(1009, "{NULL,\"NULL\"}")) == sql.SqlValue.Array(items: [sql.SqlValue.Null, sql.SqlValue.Text(s: "NULL")])
+  expect(decode_text(1009, "{NULL,\"NULL\"}")) == a([sql.SqlValue.Null, sql.SqlValue.Text(s: "NULL")], [d(2, 1)])
   expect(decode_text(17, "\\x00ff")) == sql.SqlValue.Blob(b: b"\x00\xff")
   expect(decode_text(3802, "{\"k\": 1}")) == sql.SqlValue.JsonText(s: "{\"k\": 1}")
   expect(decode_text(701, "Infinity")) == sql.SqlValue.Real(f: Float.parse("inf") ?? 0.0)
@@ -99,7 +105,7 @@ test "values: arrays, bytea, json, floats, timestamps" {
   expect(decode_text(1184, "2024-01-02 03:04:05+00:00:12")) == sql.SqlValue.At(t: Time.parse_rfc3339("2024-01-02T03:03:53Z") ?? Time.UNIX_EPOCH)
   expect(decode_text(1114, "2026-10-20 01:02:03")) == sql.SqlValue.At(t: Time.parse_rfc3339("2026-10-20T01:02:03Z") ?? Time.UNIX_EPOCH)
   expect(decode_text(1184, "2026-10-20 01:02:03+05:30")) == sql.SqlValue.At(t: Time.parse_rfc3339("2026-10-19T19:32:03Z") ?? Time.UNIX_EPOCH)
-  expect(text_param(sql.SqlValue.Array(items: [sql.SqlValue.Text(s: "a\"b"), sql.SqlValue.Null, sql.SqlValue.Integer(n: 2)]))) == Some("{\"a\\\"b\",NULL,2}")
+  expect(text_param(sql.array([sql.SqlValue.Text(s: "a\"b"), sql.SqlValue.Null, n(2)]))) == Some("{\"a\\\"b\",NULL,2}")
   expect(text_param(sql.SqlValue.Real(f: Float.parse("-inf") ?? 0.0))) == Some("-Infinity")
   expect(param_of(sql.SqlValue.Blob(b: b"\x01")).format) == 1
 }
@@ -108,7 +114,7 @@ test "a text value that is not UTF-8 keeps its valid bytes, U+FFFD for the rest 
   expect(decode_row([OID_TEXT, 20, 1009], [Some(b"bad \xff utf8"), Some(b"-9\xb2"), Some(b"{a,b\xffc}")])) == [
     sql.SqlValue.Text(s: "bad \u{FFFD} utf8"),
     sql.SqlValue.Text(s: "-9\u{FFFD}"),
-    sql.SqlValue.Array(items: [sql.SqlValue.Text(s: "a"), sql.SqlValue.Text(s: "b\u{FFFD}c")]),
+    sql.SqlValue.Array(items: [sql.SqlValue.Text(s: "a"), sql.SqlValue.Text(s: "b\u{FFFD}c")], dims: [sql.ArrayDimension{length: 2, lower_bound: 1}]),
   ]
 }
 
@@ -674,6 +680,20 @@ struct NaRow {
   n: Int
   note: Str?
 } derive SqlRow
+
+struct NaArrRow {
+  tags: List[Str]
+  ids: List[Int]
+} derive SqlRow
+
+test "named_args: List[Str] and List[Int] fields become Arrays with one dimension (dims empty for an empty list)" {
+  let m = sql.named_args(NaArrRow{tags: ["a", "b"], ids: [1, 2, 3]})
+  expect(m.get("tags")) == Some(sql.SqlValue.Array(items: [sql.str("a"), sql.str("b")], dims: [sql.ArrayDimension{length: 2, lower_bound: 1}]))
+  expect(m.get("ids")) == Some(sql.SqlValue.Array(items: [sql.int(1), sql.int(2), sql.int(3)], dims: [sql.ArrayDimension{length: 3, lower_bound: 1}]))
+  let e = sql.named_args(NaArrRow{tags: [], ids: []})
+  expect(e.get("tags")) == Some(sql.SqlValue.Array(items: [], dims: []))
+  expect(e.get("ids")) == Some(sql.SqlValue.Array(items: [], dims: []))
+}
 
 // go: TestStructArgs
 // go: TestStrictStructArgs
@@ -1783,8 +1803,33 @@ fn pgtext_render(v: sql.SqlValue) -> Str {
     Text(s) => s
     JsonText(s) => s
     At(t) => t.format_rfc3339()
-    Array(items) => "{" + items.map(fn(e) { pgtext_render(e) }).join(",") + "}"
+    Array(items, dims) => pgtext_array(items, dims, 0, 0)
   }
+}
+
+fn pgtext_array(items: List[sql.SqlValue], dims: List[sql.ArrayDimension], level: Int, start: Int) -> Str {
+  if dims.is_empty() || level >= dims.len() {
+    return "{}"
+  }
+  let n = dims[level].length
+  if level == dims.len() - 1 {
+    var parts: List[Str] = []
+    for k in 0..n {
+      parts.push(pgtext_render(items[start + k]))
+    }
+    return "{" + parts.join(",") + "}"
+  }
+  var inner = 1
+  var j = level + 1
+  while j < dims.len() {
+    inner = inner * dims[j].length
+    j += 1
+  }
+  var parts: List[Str] = []
+  for k in 0..n {
+    parts.push(pgtext_array(items, dims, level + 1, start + k * inner))
+  }
+  "{" + parts.join(",") + "}"
 }
 
 test "text-format results decode as pgx's pgtype codecs (task #1645)" {
@@ -2023,21 +2068,20 @@ const PG_ARRAY: List[(Str, Str)] = [
 	// go: TestParseUntypedTextArray; go: ok 61,62,63,64,65,66,61,62,63,64,65,66
 	("{{{a,b},{c,d},{e,f}},{{a,b},{c,d},{e,f}}}", "ok 61,62,63,64,65,66,61,62,63,64,65,66"),
 	// go: TestParseUntypedTextArray; go: ok 31
-	("[4:4]={1}", "none"),
+	("[4:4]={1}", "ok 31"),
 	// go: TestParseUntypedTextArray; go: ok 61,62,63,64
-	("[4:5][2:3]={{a,b},{c,d}}", "none"),
+	("[4:5][2:3]={{a,b},{c,d}}", "ok 61,62,63,64"),
 	// go: TestParseUntypedTextArray; go: ok 31,32,33
-	("[-4:-2]={1,2,3}", "none"),
+	("[-4:-2]={1,2,3}", "ok 31,32,33"),
 ]
 
-/// The elements of a decoded array in order, nested sub-arrays flattened
-/// (pgx's Elements), each as hex, - for NULL.
+/// The elements of a decoded array in order (pgx's Elements, flat), each
+/// as hex, - for NULL.
 fn pgar_flat(items: List[sql.SqlValue], var parts: List[Str]) {
   for v in items {
     match v {
       Null => parts.push("-")
       Text(s) => parts.push(s.bytes().to_hex())
-      Array(xs) => pgar_flat(xs, parts)
       _ => parts.push("other")
     }
   }
@@ -2045,7 +2089,7 @@ fn pgar_flat(items: List[sql.SqlValue], var parts: List[Str]) {
 
 fn pgar_run(src: Str) -> Str {
   match decode_text(1009, src) {
-    Array(items) => {
+    Array(items, _) => {
       var parts: List[Str] = []
       pgar_flat(items, parts)
       "ok " + parts.join(",")
@@ -2069,17 +2113,24 @@ test "a text array literal parses as pgtype does (task #1668)" {
 }
 // END GENERATED scripts/pgarraytests
 
-// pgtype's multi-dimensional encode (task #1776): a nested Array parameter
-// is written as Postgres's literal, sub-arrays unquoted, and reads back.
-test "a nested array parameter is a multi-dimensional literal" {
+// pgtype's multi-dimensional encode (task #1776, decision 0938): an Array
+// with dimensions is written as Postgres's literal (explicit bounds when a
+// lower bound is not 1), and reads back.
+test "a multi-dimensional array parameter is a Postgres literal with its dims" {
   let n = fn(x: Int) { sql.SqlValue.Integer(n: x) }
-  let a = fn(xs: List[sql.SqlValue]) { sql.SqlValue.Array(items: xs) }
-  let v = a([a([n(1), n(2)]), a([n(3), sql.SqlValue.Null])])
+  let d = fn(len: Int, lo: Int) { sql.ArrayDimension{length: len, lower_bound: lo} }
+  let v = sql.SqlValue.Array(items: [n(1), n(2), n(3), sql.SqlValue.Null], dims: [d(2, 1), d(2, 1)])
   expect(array_elem(v)) == "{{1,2},{3,NULL}}"
   expect(decode_text(1007, array_elem(v))) == v
-  let t = a([a([sql.SqlValue.Text(s: "x y"), sql.SqlValue.Text(s: "q\"")])])
+  let t = sql.SqlValue.Array(items: [sql.SqlValue.Text(s: "x y"), sql.SqlValue.Text(s: "q\"")], dims: [d(1, 1), d(2, 1)])
   expect(array_elem(t)) == "{{\"x y\",\"q\\\"\"}}"
   expect(decode_text(1009, array_elem(t))) == t
+  let b = sql.SqlValue.Array(items: [n(1), n(2)], dims: [d(2, 0)])
+  expect(array_elem(b)) == "[0:1]={1,2}"
+  expect(decode_text(1007, array_elem(b))) == b
+  let b2 = sql.SqlValue.Array(items: [n(1), n(2), n(3), n(4)], dims: [d(2, 4), d(2, -1)])
+  expect(array_elem(b2)) == "[4:5][-1:0]={{1,2},{3,4}}"
+  expect(decode_text(1007, array_elem(b2))) == b2
 }
 // go: TestParseConfigErrorsRedactQueryCredentials
 test "a refused connection string does not print its password" {

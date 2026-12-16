@@ -16,18 +16,20 @@ func TestValArrays(t *testing.T) {
 		in   string
 		want string
 	}{
-		{1007, "{1,2,NULL}", "Array(items: [Integer(n: 1), Integer(n: 2), Null])"},
-		{1007, "{}", "Array(items: [])"},
-		{1007, "{{1,2},{3,4}}", "Array(items: [Array(items: [Integer(n: 1), Integer(n: 2)]), Array(items: [Integer(n: 3), Integer(n: 4)])])"},
-		{1009, `{{"a b",NULL},{"NULL",c}}`, `Array(items: [Array(items: [Text(s: "a b"), Null]), Array(items: [Text(s: "NULL"), Text(s: "c")])])`},
-		{1007, "{{{1},{2}}}", "Array(items: [Array(items: [Array(items: [Integer(n: 1)]), Array(items: [Integer(n: 2)])])])"},
-		{1007, "[1:2]={1,2}", `Text(s: "[1:2]={1,2}")`},
+		{1007, "{1,2,NULL}", "Array(items: [Integer(n: 1), Integer(n: 2), Null], dims: [ArrayDimension{length: 3, lower_bound: 1}])"},
+		{1007, "{}", "Array(items: [], dims: [])"},
+		{1007, "{{1,2},{3,4}}", "Array(items: [Integer(n: 1), Integer(n: 2), Integer(n: 3), Integer(n: 4)], dims: [ArrayDimension{length: 2, lower_bound: 1}, ArrayDimension{length: 2, lower_bound: 1}])"},
+		{1009, `{{"a b",NULL},{"NULL",c}}`, `Array(items: [Text(s: "a b"), Null, Text(s: "NULL"), Text(s: "c")], dims: [ArrayDimension{length: 2, lower_bound: 1}, ArrayDimension{length: 2, lower_bound: 1}])`},
+		{1007, "{{{1},{2}}}", "Array(items: [Integer(n: 1), Integer(n: 2)], dims: [ArrayDimension{length: 1, lower_bound: 1}, ArrayDimension{length: 2, lower_bound: 1}, ArrayDimension{length: 1, lower_bound: 1}])"},
+		{1007, "[1:2]={1,2}", "Array(items: [Integer(n: 1), Integer(n: 2)], dims: [ArrayDimension{length: 2, lower_bound: 1}])"},
+		{1007, "[0:1][-1:0]={{1,2},{3,4}}", "Array(items: [Integer(n: 1), Integer(n: 2), Integer(n: 3), Integer(n: 4)], dims: [ArrayDimension{length: 2, lower_bound: 0}, ArrayDimension{length: 2, lower_bound: -1}])"},
 		{1007, "{", `Text(s: "{")`},
 		// task #2036 (seed 206): a quoted element with no closing quote,
 		// or with more after its quote, is no array to pgtype or std/sql
 		{1009, `{"x\\y#}`, `Text(s: "{\"x\\\\y#}")`},
-		{1009, `{"a"b}`, `Text(s: "{\"a\"b}")`},
-		{1009, `{"a\"b",c}`, `Array(items: [Text(s: "a\"b"), Text(s: "c")])`},
+		{1009, `{"a"b}`, `Array(items: [Text(s: "a"), Text(s: "b")], dims: [ArrayDimension{length: 2, lower_bound: 1}])`},
+		{1009, `{"a\"b",c}`, `Array(items: [Text(s: "a\"b"), Text(s: "c")], dims: [ArrayDimension{length: 2, lower_bound: 1}])`},
+		{1007, "{{1},{3,4}}", `Text(s: "{{1},{3,4}}")`},
 	} {
 		if got := val(c.oid, c.in); got != c.want {
 			t.Errorf("val(%d, %q) = %s, want %s", c.oid, c.in, got, c.want)

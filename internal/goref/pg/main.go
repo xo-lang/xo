@@ -144,27 +144,21 @@ func val(oid uint32, s string) string {
 		}
 	}
 	if e := elemOf(oid); e >= 0 {
-		if a, ok := nestedArray(s, uint32(e)); ok {
+		if a, ok := flatArray(s, uint32(e)); ok {
 			return a
-		}
-		if items, ok := parseArray(s, uint32(e)); ok {
-			return "Array(items: [" + strings.Join(items, ", ") + "])"
 		}
 	}
 	return "Text(s: " + q(s) + ")"
 }
 
-// nestedArray is a multi-dimensional literal ({{1,2},{3,4}}) read through
-// pgtype's public Scan (its elements and dimensions, parseUntypedTextArray),
-// one Array per sub-array, as std/sql reads it since task #1776 (the
-// drawn-result property failed on it at seed 202, task #2017). A literal
-// with bounds ([1:2]={...}) or one pgtype refuses (ragged) is not one.
-func nestedArray(s string, elem uint32) (string, bool) {
-	if !strings.HasPrefix(s, "{{") {
-		return "", false
-	}
+// flatArray reads an array literal ({{1,2},{3,4}}, [0:1]={1,2}, an empty
+// {} and any other literal) through pgtype's public Scan as pgtype's
+// Array[Text]: its flat row-major elements and its dimensions (Dims,
+// each ArrayDimension's Length and LowerBound), as std/sql reads it since
+// decision 0938. A literal pgtype refuses is not an array.
+func flatArray(s string, elem uint32) (string, bool) {
 	var a pgtype.Array[pgtype.Text]
-	if err := pgtype.NewMap().Scan(pgtype.TextArrayOID, pgtype.TextFormatCode, []byte(s), &a); err != nil || !a.Valid || len(a.Dims) < 2 {
+	if err := pgtype.NewMap().Scan(pgtype.TextArrayOID, pgtype.TextFormatCode, []byte(s), &a); err != nil || !a.Valid {
 		return "", false
 	}
 	items := make([]string, len(a.Elements))
@@ -175,73 +169,11 @@ func nestedArray(s string, elem uint32) (string, bool) {
 			items[i] = "Null"
 		}
 	}
-	var nest func(d, off int) (string, int)
-	nest = func(d, off int) (string, int) {
-		parts := make([]string, a.Dims[d].Length)
-		for k := range parts {
-			if d == len(a.Dims)-1 {
-				parts[k] = items[off]
-				off++
-			} else {
-				parts[k], off = nest(d+1, off)
-			}
-		}
-		return "Array(items: [" + strings.Join(parts, ", ") + "])", off
+	dims := make([]string, len(a.Dims))
+	for i, d := range a.Dims {
+		dims[i] = fmt.Sprintf("ArrayDimension{length: %d, lower_bound: %d}", d.Length, d.LowerBound)
 	}
-	out, _ := nest(0, 0)
-	return out, true
-}
-
-func parseArray(s string, elem uint32) ([]string, bool) {
-	if len(s) < 2 || s[0] != '{' || s[len(s)-1] != '}' {
-		return nil, false
-	}
-	out := []string{}
-	if len(s) == 2 {
-		return out, true
-	}
-	i := 1
-	for i < len(s)-1 {
-		if s[i] == '{' {
-			return nil, false
-		}
-		var cur strings.Builder
-		quoted := false
-		if s[i] == '"' {
-			quoted = true
-			i++
-			for i < len(s)-1 && s[i] != '"' {
-				if s[i] == '\\' && i+1 < len(s) {
-					i++
-				}
-				cur.WriteByte(s[i])
-				i++
-			}
-			// a quoted element ends at its quote, then a comma or the
-			// closing brace, as pgtype's arrayParseQuotedValue and std/sql
-			// read it: {"x\\y#} (a changed case, task #2036, seed 206)
-			// was read to the brace and kept as an array
-			if i >= len(s)-1 || s[i] != '"' || (i+1 < len(s)-1 && s[i+1] != ',') {
-				return nil, false
-			}
-			i++
-		} else {
-			for i < len(s)-1 && s[i] != ',' {
-				cur.WriteByte(s[i])
-				i++
-			}
-		}
-		t := cur.String()
-		if !quoted && t == "NULL" {
-			out = append(out, "Null")
-		} else {
-			out = append(out, val(elem, t))
-		}
-		if i < len(s)-1 && s[i] == ',' {
-			i++
-		}
-	}
-	return out, true
+	return "Array(items: [" + strings.Join(items, ", ") + "], dims: [" + strings.Join(dims, ", ") + "])", true
 }
 
 // params is the text form of each argument of a case line (after " ;; ",

@@ -964,7 +964,13 @@ fn bytes(b: Bytes) -> sql.SqlValue { sql.SqlValue.Blob(b: b) }
 
 fn json[T: Json](v: T) -> sql.SqlValue { sql.SqlValue.JsonText(s: js.encode_str(v)) }
 
-fn array(items: List[sql.SqlValue]) -> sql.SqlValue { sql.SqlValue.Array(items: items) }
+fn array(items: List[sql.SqlValue]) -> sql.SqlValue {
+  sql.SqlValue.Array(items: items, dims: if items.is_empty() { [] } else { [sql.ArrayDimension{length: items.len(), lower_bound: 1}] })
+}
+
+fn array_dims(items: List[sql.SqlValue], dims: List[sql.ArrayDimension]) -> sql.SqlValue {
+  sql.SqlValue.Array(items: items, dims: dims)
+}
 
 fn new_db(tables: Map[Str, Table]) -> Db {
   let w: Chan[Bool] = Chan.new(cap: 1)
@@ -2406,7 +2412,7 @@ fn value_debug_text(v: sql.SqlValue) -> Str {
     At(t) => t.debug()
     Blob(x) => x.debug()
     JsonText(s) => s.debug()
-    Array(xs) => "[${xs.map(value_debug_text).join(", ")}]"
+    Array(xs, _) => "[${xs.map(value_debug_text).join(", ")}]"
   }
 }
 
@@ -2419,7 +2425,7 @@ fn type_name(v: sql.SqlValue) -> Str {
     At(_) => "a time"
     Blob(_) => "bytes"
     JsonText(_) => "json"
-    Array(_) => "an array"
+    Array(_, _) => "an array"
     Null => "a value"
   }
 }
@@ -3173,9 +3179,25 @@ fn (r: Row) json[T: Json](name: Str) -> T ! sql.SqlErr {
 
 fn (r: Row) items(name: Str) -> List[sql.SqlValue] ! sql.SqlErr {
   match r.get(name)? {
-    Array(xs) => xs
+    Array(xs, _) => xs
     v => Err(mismatch(name, "an array", v))
   }
+}
+
+fn (r: Row) dims_opt(name: Str) -> List[sql.ArrayDimension]? ! sql.SqlErr {
+  match r.get(name)? {
+    Null => None
+    Array(_, dims) => Some(dims)
+    Text(s) => match arr_split(s) {
+      Some((_, dims)) => Some(dims)
+      None => Err(mismatch(name, "an array", sql.SqlValue.Text(s: s)))
+    }
+    v => Err(mismatch(name, "an array", v))
+  }
+}
+
+fn (r: Row) dims(name: Str) -> List[sql.ArrayDimension] ! sql.SqlErr {
+  r.dims_opt(name)?.or_err(mismatch(name, "an array", sql.SqlValue.Null))
 }
 
 fn (r: Row) ints(name: Str) -> List[Int] ! sql.SqlErr {
@@ -4022,7 +4044,7 @@ fn go_type(v: sql.SqlValue) -> Str {
     At(_) => "rt.Time"
     Blob(_) => "rt.Bytes"
     JsonText(_) => "rt.SqlJSON"
-    Array(_) => "rt.Sql_SqlValue"
+    Array(_, _) => "rt.Sql_SqlValue"
     Null => "<nil>"
   }
 }
@@ -4687,7 +4709,7 @@ fn kind_want(kind: Int) -> Str {
 /// v converted to the column's kind.
 fn coerce(c: Col, v: sql.SqlValue) -> sql.SqlValue ! sql.SqlErr {
   if c.kind == KARR {
-    if let Array(items) = v {
+    if let Array(items, dims) = v {
       // each element to the column's element kind (NULL allowed); a loop,
       // not items.map with a closure: a call through a function value is a
       // point that can be canceled, which made every Mutex.with body that
@@ -4698,7 +4720,7 @@ fn coerce(c: Col, v: sql.SqlValue) -> sql.SqlValue ! sql.SqlErr {
       for x in items {
         out.push(coerce(ec, x)?)
       }
-      return sql.SqlValue.Array(items: out)
+      return sql.SqlValue.Array(items: out, dims: dims)
     }
   }
   match v {
@@ -4741,7 +4763,7 @@ fn coerce(c: Col, v: sql.SqlValue) -> sql.SqlValue ! sql.SqlErr {
         return v
       }
     }
-    Array(_) => {}
+    Array(_, _) => {}
   }
   Err(sql.SqlErr.Constraint(msg: "column ${c.name} expects ${kind_want(c.kind)}, got ${go_type(v)}", code: "42804", name: ""))
 }
@@ -6400,64 +6422,201 @@ fn (t: Tx) lo_close(o: sql.LargeObject) -> () ! sql.SqlErr uses net.dial {
   let _ = t.exec("select lo_close($1)", [sql.SqlValue.Integer(n: o.fd)])?
 }
 
-// Arrays' elements (decision 0679): pgx's array text format
-// (pgtype/array.go parseUntypedTextArray) for one dimension, as
-// std/native/llrt/pg.xo's parse_array reads it.
+// Arrays' elements (decision 0679; dimensions and bounds superseded by
+// decision 0938): pgx's array text format (pgtype/array.go
+// parseUntypedTextArray), any number of dimensions and explicit bounds.
 
-/// A one dimensional array literal's elements ({1,2,NULL}, {"a b",c}),
-/// None (NULL) for an unquoted NULL; None for another shape.
-fn arr_split(s: Str) -> List[Str?]? {
-  let b = s.bytes()
-  if b.len() < 2 || b[0] != 123 || b[b.len() - 1] != 125 {
+/// A signed integer at b[at..] and the index after it.
+fn arr_int(b: Bytes, at: Int) -> (Int, Int)? {
+  var i = at
+  var neg = false
+  if i < b.len() && b[i] == 45 {
+    neg = true
+    i += 1
+  }
+  let start = i
+  while i < b.len() && b[i] >= 48 && b[i] <= 57 {
+    i += 1
+  }
+  if i == start {
     return None
   }
-  var out: List[Str?] = []
-  if b.len() == 2 {
-    return Some(out)
+  let n = Int.parse(b[start..i].to_str() ?? "") ?? 0
+  Some((if neg { -n } else { n }, i))
+}
+
+/// An array literal's elements (None for an unquoted NULL) and dimensions
+/// ({1,2,NULL}, {"a b",c}, [0:1]={1,2}, {{1,2},{3,4}}): a port of pgtype's
+/// parseUntypedTextArray (pgtype/array.go). Explicit bounds are kept,
+/// else each dimension's lower bound is 1; an empty literal has no
+/// dimensions. None when malformed or when the dimensions' cardinality
+/// differs from the elements.
+fn arr_split(s: Str) -> (List[Str?], List[sql.ArrayDimension])? {
+  let b = s.bytes()
+  var i = 0
+  while i < b.len() && arr_space(b[i]) {
+    i += 1
   }
-  var i = 1
-  while i < b.len() - 1 {
-    if b[i] == 123 {
+  if i >= b.len() {
+    return None
+  }
+  var r = b[i]
+  i += 1
+  var explicit: List[sql.ArrayDimension] = []
+  if r == 91 {
+    i -= 1
+    var at_eq = false
+    while i < b.len() {
+      if b[i] == 61 {
+        i += 1
+        at_eq = true
+        break
+      }
+      if b[i] != 91 {
+        return None
+      }
+      i += 1
+      let (lower, j1) = arr_int(b, i)?
+      i = j1
+      if i >= b.len() || b[i] != 58 {
+        return None
+      }
+      i += 1
+      let (upper, j2) = arr_int(b, i)?
+      i = j2
+      if i >= b.len() || b[i] != 93 {
+        return None
+      }
+      i += 1
+      explicit.push(sql.ArrayDimension{length: upper - lower + 1, lower_bound: lower})
+    }
+    if !at_eq || i >= b.len() {
       return None
     }
-    var cur = BytesBuilder.new()
-    var quoted = false
-    if b[i] == 34 {
-      quoted = true
+    r = b[i]
+    i += 1
+  }
+  if r != 123 {
+    return None
+  }
+  var implicit: List[sql.ArrayDimension] = [sql.ArrayDimension{length: 0, lower_bound: 1}]
+  while i < b.len() {
+    if b[i] == 123 {
+      let k = implicit.len() - 1
+      let d = implicit[k]
+      implicit[k] = sql.ArrayDimension{length: 1, lower_bound: d.lower_bound}
+      implicit.push(sql.ArrayDimension{length: 0, lower_bound: 1})
       i += 1
-      while i < b.len() - 1 && b[i] != 34 {
+    } else {
+      break
+    }
+  }
+  var current = implicit.len() - 1
+  var counter = current
+  var out: List[Str?] = []
+  var done = false
+  while i < b.len() {
+    let c = b[i]
+    if c == 123 {
+      if current == counter {
+        let d = implicit[current]
+        implicit[current] = sql.ArrayDimension{length: d.length + 1, lower_bound: d.lower_bound}
+      }
+      current += 1
+      if current >= implicit.len() {
+        return None
+      }
+      i += 1
+      continue
+    }
+    if c == 44 {
+      i += 1
+      continue
+    }
+    if c == 125 {
+      current -= 1
+      if current < counter {
+        counter = current
+      }
+      i += 1
+      if current < 0 {
+        done = true
+        break
+      }
+      continue
+    }
+    if c == 34 {
+      var cur = BytesBuilder.new()
+      i += 1
+      while i < b.len() && b[i] != 34 {
         if b[i] == 92 && i + 1 < b.len() {
           i += 1
         }
         cur.write_byte(b[i])
         i += 1
       }
+      if i >= b.len() {
+        return None
+      }
       i += 1
+      out.push(Some(cur.freeze().to_str() ?? ""))
     } else {
-      while i < b.len() - 1 && b[i] != 44 {
+      var cur = BytesBuilder.new()
+      while i < b.len() && b[i] != 44 && b[i] != 125 {
         cur.write_byte(b[i])
         i += 1
       }
+      let t = cur.freeze().to_str() ?? ""
+      out.push(if t == "NULL" { None } else { Some(t) })
     }
-    let t = cur.freeze().to_str() ?? ""
-    out.push(if !quoted && t == "NULL" { None } else { Some(t) })
-    if i < b.len() - 1 && b[i] == 44 {
-      i += 1
+    if current == counter {
+      let d = implicit[current]
+      implicit[current] = sql.ArrayDimension{length: d.length + 1, lower_bound: d.lower_bound}
     }
   }
-  Some(out)
+  if !done {
+    return None
+  }
+  while i < b.len() && arr_space(b[i]) {
+    i += 1
+  }
+  if i != b.len() {
+    return None
+  }
+  var dims = implicit
+  if explicit.len() > 0 {
+    dims = explicit
+  }
+  var card = 1
+  for d in dims {
+    card = card * d.length
+  }
+  if out.is_empty() {
+    if card == 0 {
+      return Some((out, []))
+    }
+    return None
+  }
+  if card != out.len() {
+    return None
+  }
+  Some((out, dims))
+}
+
+fn arr_space(c: UInt8) -> Bool {
+  c == 32 || c == 9 || c == 10 || c == 13 || c == 11 || c == 12
 }
 
 fn (r: Row) elements_opt(name: Str) -> List[Row]? ! sql.SqlErr {
   let xs = match r.get(name)? {
     Null => return None
-    Array(xs) => xs
+    Array(xs, _) => xs
     Text(s) => match arr_split(s) {
-      Some(ts) => ts.map(fn(t) { match t {
+      Some((ts, _)) => ts.map(fn(t) { match t {
         Some(x) => sql.SqlValue.Text(s: x)
         None => sql.SqlValue.Null
       } })
-      None => return Err(mismatch(name, "a one dimensional array", sql.SqlValue.Text(s: s)))
+      None => return Err(mismatch(name, "an array", sql.SqlValue.Text(s: s)))
     }
     v => return Err(mismatch(name, "an array", v))
   }

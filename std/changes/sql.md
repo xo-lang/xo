@@ -1,5 +1,15 @@
 # std/sql changes
 
+## 2026-12-16: feature: multi-dimensional Postgres arrays and explicit bounds keep their dimensions (task #2356, decision #934, ADR 0830)
+
+- Kind: feature (breaking for SqlValue.Array patterns and constructors)
+- Commit: this commit
+- Found by: decision 931's field audit of std/sql (pgtype.Array.Dims, pgtype.ArrayDimension.LowerBound; decision #934)
+- Go reference: github.com/jackc/pgx/v5 v5.12.0 pgtype (array.go parseUntypedTextArray, encodeTextArrayDimensions, Array.Dims and ArrayDimension.LowerBound)
+- Change: `SqlValue.Array(items: List[SqlValue], dims: List[ArrayDimension])` keeps flat row-major items and dimensions (`ArrayDimension{length, lower_bound}`, lower bound 1 unless explicit); `sql.array(items)` is one-dimensional with lower bound 1, `sql.array_dims(items, dims)` takes explicit dimensions. The Postgres text decoder is a port of pgtype's parseUntypedTextArray (an optional `[lower:upper]...=` prefix keeps bounds, braces nest any depth, cardinality must equal the element count or the value stays Text), and the encoder writes the bounds prefix when a lower bound is not 1 and nests braces per dimension. `Row.items` returns the flat elements, `Row.dims`/`dims_opt` the dimensions, and `Row.elements` flattens multi-dimensional and bounded arrays in row-major order (pgx's FlatArray). PG_ARRAY regenerated from the reference (explicit bounds now ok, not none).
+- Test: std/native/llrt/pg_test.xo "values: arrays, bytea, json, floats, timestamps", "a multi-dimensional array parameter is a Postgres literal with its dims", "a text array literal parses as pgtype does"; internal/goref/pg TestValArrays
+- Shipped in: not yet released
+
 ## 2026-12-16: feature: Stmt.describe gives a prepared statement's result columns and parameter type OIDs (task #2356, decision #934)
 
 - Kind: feature

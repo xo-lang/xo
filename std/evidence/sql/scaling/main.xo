@@ -163,7 +163,7 @@ fn pg_case(os: Os, name: Str, n: Int) uses (net, clock, stdio) {
         s += rows[0].str("t").or_fault("t").len()
       } else if name == "pg_int_array" {
         match rows[0].values()[0] {
-          sql.SqlValue.Array(items) => s += items.len()
+          sql.SqlValue.Array(items, _) => s += items.len()
           _ => fault("pg_int_array: not an array")
         }
       } else {

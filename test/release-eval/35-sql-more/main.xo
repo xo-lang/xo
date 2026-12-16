@@ -27,7 +27,7 @@ fn canon(v: sql.SqlValue) -> Str {
     Flag(b) => "F:${b}"
     At(t) => "@:${t.unix_nanos()}"
     JsonText(s) => "J:${hexs(s)}"
-    Array(items) => "A:[${items.map(fn(i) { canon(i) }).join(",")}]"
+    Array(items, _) => "A:[${items.map(fn(i) { canon(i) }).join(",")}]"
   }
 }
 

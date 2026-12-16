@@ -2469,7 +2469,16 @@ fn (var b: Builder) sql_value_of(x0: Int, ct: Int, svt: Int) -> Int {
     let el = b.call("list.index", et, "", [x, i])
     b.write_var(lv, b.call("list.push", lt, "", [b.read(lv), b.sql_value_of(el, args[0], svt)]))
     b.for_up_to_end(i, iv, head, exit)
-    return b.sqlv(svt, "Array", [b.read(lv)])
+    let vidx = b.m.variant_index(svt, "Array")
+    let dims_ty = b.m.types[svt].variants[vidx].fields[1].ty
+    let ad_ty = b.m.types[dims_ty].elems[0]
+    let dv = b.local()
+    b.write_var(dv, b.call("list.new", dims_ty, "", []))
+    let (dno, djoin) = b.if_then_begin(b.add(Op.Gt, bt, Aux.None, [n, b.cint(0)]))
+    let ad = b.add(Op.Struct, ad_ty, Aux.None, [n, b.cint(1)])
+    b.write_var(dv, b.call("list.push", dims_ty, "", [b.read(dv), ad]))
+    b.if_then_end(dno, djoin)
+    return b.sqlv(svt, "Array", [b.read(lv), b.read(dv)])
   }
   b.unsupported("a `${b.c.show(ct)}` field as a column value (derive SqlRow takes Int, Float, Str, Bool, Time, Bytes, their Options, List[Int] and List[Str])")
   b.sqlv(svt, "Null", [])

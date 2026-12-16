@@ -56,12 +56,7 @@ func main() {
 		if !strings.HasPrefix(ans, "ok ") {
 			check(fmt.Errorf("%q: the reference refused it: %s", src, ans))
 		}
-		want := ans
-		if strings.HasPrefix(src, "[") {
-			// std/sql reads explicit bounds as Text
-			want = "none"
-		}
-		rows = append(rows, row{src: src, want: want, goans: ans})
+		rows = append(rows, row{src: src, want: ans, goans: ans})
 	}
 	out := render(rows)
 	if *write {
@@ -142,14 +137,13 @@ func render(rows []row) string {
 		fmt.Fprintf(&b, "\t(%s, %s),\n", xoStr(r.src), xoStr(r.want))
 	}
 	b.WriteString("]\n\n")
-	b.WriteString(`/// The elements of a decoded array in order, nested sub-arrays flattened
-/// (pgx's Elements), each as hex, - for NULL.
+	b.WriteString(`/// The elements of a decoded array in order (pgx's Elements, flat), each
+/// as hex, - for NULL.
 fn pgar_flat(items: List[sql.SqlValue], var parts: List[Str]) {
   for v in items {
     match v {
       Null => parts.push("-")
       Text(s) => parts.push(s.bytes().to_hex())
-      Array(xs) => pgar_flat(xs, parts)
       _ => parts.push("other")
     }
   }
@@ -157,7 +151,7 @@ fn pgar_flat(items: List[sql.SqlValue], var parts: List[Str]) {
 
 fn pgar_run(src: Str) -> Str {
   match decode_text(1009, src) {
-    Array(items) => {
+    Array(items, _) => {
       var parts: List[Str] = []
       pgar_flat(items, parts)
       "ok " + parts.join(",")

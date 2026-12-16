@@ -21,6 +21,14 @@ use std/uuid
 use std/netip
 use std/big
 
+/// One dimension of a Postgres array: its `length` and `lower_bound`
+/// (pgx's ArrayDimension; the lower bound is 1 unless the server sent
+/// explicit bounds, as in `[0:2]={...}`).
+struct ArrayDimension {
+  length: Int
+  lower_bound: Int
+}
+
 /// A query parameter. `$1` is `args[0]`.
 enum SqlValue {
   Null
@@ -33,8 +41,12 @@ enum SqlValue {
   Blob(b: Bytes)
   /// json and jsonb columns: the JSON text.
   JsonText(s: Str)
-  /// A one dimensional array (Postgres `int8[]`, `text[]`, ...).
-  Array(items: List[SqlValue])
+  /// A Postgres array (`int8[]`, `text[]`, ...): `items` in row-major
+  /// order, one level (pgx's Array.Elements), and `dims` its dimensions
+  /// in order (pgx's Array.Dims); `{{1,2},{3,4}}` has items [1, 2, 3, 4]
+  /// and two dimensions of length 2, lower bound 1. An empty array has
+  /// no dimensions.
+  Array(items: List[SqlValue], dims: List[ArrayDimension])
 }
 
 fn null() -> SqlValue
@@ -46,7 +58,13 @@ fn time(t: Time) -> SqlValue
 fn bytes(b: Bytes) -> SqlValue
 /// JsonText of `json.encode_str(v)`.
 fn json[T: Json](v: T) -> SqlValue
+/// A one dimensional array of items, lower bound 1 (the empty array for
+/// []).
 fn array(items: List[SqlValue]) -> SqlValue
+/// An array with explicit dimensions and lower bounds (pgx's Array with
+/// Dims); the number of items must be the product of the dimensions'
+/// lengths.
+fn array_dims(items: List[SqlValue], dims: List[ArrayDimension]) -> SqlValue
 /// Parameters of the Postgres types the typed readers read (decision
 /// 0679), sent as their Postgres text, which the server parses by the
 /// parameter's type: `uuid` its canonical text, `date` ISO (`0044-03-15
@@ -762,14 +780,21 @@ fn (r: Row) json[T: Json](name: Str) -> T ! SqlErr
 /// An array of integers; a NULL element is Mismatch.
 fn (r: Row) ints(name: Str) -> List[Int] ! SqlErr
 fn (r: Row) strs(name: Str) -> List[Str] ! SqlErr
-/// An array's elements as values.
+/// An array's elements as values, row-major (pgx's Array.Elements); any
+/// number of dimensions (the dimensions are `dims`).
 fn (r: Row) items(name: Str) -> List[SqlValue] ! SqlErr
-/// A one dimensional array's elements, each a Row of one column named
-/// `name`, so every reader reads them (decision 0679, pgx's array
-/// scans): `row.elements("ids")?.map(fn(e) { e.uuid_opt("ids") })` is a
-/// uuid[] (NULL elements None). An array the driver sent as text (uuid[],
-/// numeric[], date[], ranges' arrays, ...) is split as Postgres writes
-/// it; several dimensions or explicit bounds are Mismatch.
+/// An array's dimensions, outermost first (pgx's Array.Dims): length and
+/// lower bound of each (pgx's ArrayDimension), an explicit bound such as
+/// `[0:2]={...}` kept; `[]` for an empty array.
+fn (r: Row) dims(name: Str) -> List[ArrayDimension] ! SqlErr
+fn (r: Row) dims_opt(name: Str) -> List[ArrayDimension]? ! SqlErr
+/// An array's elements, each a Row of one column named `name`, so every
+/// reader reads them (decision 0679, pgx's array scans):
+/// `row.elements("ids")?.map(fn(e) { e.uuid_opt("ids") })` is a uuid[]
+/// (NULL elements None). Multi-dimensional arrays and explicit bounds are
+/// flattened in row-major order, as pgx's FlatArray scans them; read the
+/// dimensions with `dims`. An array the driver sent as text (composite
+/// elements, ...) is split as Postgres writes it.
 fn (r: Row) elements(name: Str) -> List[Row] ! SqlErr
 fn (r: Row) elements_opt(name: Str) -> List[Row]? ! SqlErr
 

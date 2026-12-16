@@ -6,6 +6,7 @@ SELECT 1 AS one, 'two' AS two, NULL::int AS three, 4.5::float4 AS four, 'NaN'::f
 SELECT 12345678901234::int8 AS big, (-32768)::int2 AS small, 1.25::numeric AS num, '2026-10-20'::date AS d, '12:30:00'::time AS tm, '1 day 2 hours'::interval AS iv
 SELECT '2026-10-20 01:02:03'::timestamp AS ts, '2026-10-20 01:02:03+05:30'::timestamptz AS tz, 'infinity'::timestamptz AS tinf
 SELECT ARRAY[true, false] AS bs, ARRAY[1.5, 2.5]::float8[] AS fs, ARRAY['a"b', 'c\d', '']::text[] AS ts, ARRAY[]::int4[] AS empty
+SELECT '{{1,2},{3,4}}'::int8[] AS m, '[0:1]={10,20}'::int4[] AS b, '[2:3][-1:0]={{1,2},{3,4}}'::int8[] AS mb, '[5:4]={}'::int8[] AS empty_b
 SELECT '{"a": "b"}'::json AS js, '[1, "x", null]'::jsonb AS jb, 'é漢😀'::text AS uni
 INSERT INTO t (name) VALUES ('a')
 INSERT INTO t (name, n) VALUES (NULL, 1)

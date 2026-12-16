@@ -1285,7 +1285,7 @@ fn literal_to(var o: BytesBuilder, v: sql.SqlValue, no_backslash: Bool, z: time.
       quote_to(o, b, no_backslash)
     }
     JsonText(s) => quote_to(o, s.bytes(), no_backslash)
-    Array(_) => return Err(param_err("MySQL has no array type"))
+    Array(_, _) => return Err(param_err("MySQL has no array type"))
   }
 }
 
@@ -1552,7 +1552,7 @@ pub fn bin_param(v: sql.SqlValue, z: time.Zone = time.utc()) -> w.BinParam ! sql
     JsonText(s) => Ok(str(s.bytes()))
     Blob(b) => Ok(str(b))
     At(t) => Ok(str(datetime_text(t, z).bytes()))
-    Array(_) => Err(param_err("MySQL has no array type"))
+    Array(_, _) => Err(param_err("MySQL has no array type"))
   }
 }
 

@@ -4379,13 +4379,15 @@ enum SqlValue {
   Null, Integer(n: Int), Text(s: Str), Real(f: Float), Flag(b: Bool), At(t: Time),
   Blob(b: Bytes),                    // bytea, BLOB (decision 0278)
   JsonText(s: Str),                  // json, jsonb: the JSON text
-  Array(items: List[SqlValue]),      // an array; a multi-dimensional one nests an Array per sub-array
+  Array(items: List[SqlValue], dims: List[ArrayDimension]),  // flat row-major elements and their dimensions
 }
+struct ArrayDimension { length: Int, lower_bound: Int }  // pgx's ArrayDimension; lower_bound is 1 unless explicit
 pub fn null() -> SqlValue
 pub fn int(n: Int) -> SqlValue       // also str, float, bool, time
 pub fn bytes(b: Bytes) -> SqlValue
 pub fn json[T: Json](v: T) -> SqlValue             // JsonText of json.encode_str(v)
-pub fn array(items: List[SqlValue]) -> SqlValue
+pub fn array(items: List[SqlValue]) -> SqlValue      // one dimensional, lower bound 1; [] for empty
+pub fn array_dims(items: List[SqlValue], dims: List[ArrayDimension]) -> SqlValue
 ```
 
 Parameters are written `$1`, `$2`, ... and passed as a `List[SqlValue]`
@@ -5054,10 +5056,13 @@ Parameters are sent in text format with the type left to the server
 `Real` as their decimal text (`NaN`, `Infinity`), `Flag` as `true` or
 `false`, `At` as RFC 3339 with nanoseconds, `JsonText` as is, `Array`
 as an array literal (`{1,2,NULL}`, elements quoted as Postgres
-requires; an `Array` of `Array`s as a multi-dimensional one,
-`{{1,2},{3,4}}`). A multi-dimensional array column reads as nested
-`Array`s, one per sub-array (task #1776); one with explicit bounds
-(`[1:2]={1,2}`) reads as Text. By design, arrays use the comma: the
+requires; its `dims` nest the braces and write an explicit bounds
+prefix when a lower bound is not 1, `{{1,2},{3,4}}`, `[0:1]={1,2}`). A
+multi-dimensional array column or one with explicit bounds reads as one
+`Array` whose `items` are flat row-major and whose `dims` hold each
+dimension's length and lower bound (decision 0830, pgx's `Array.Elements`
+and `Array.Dims`); a malformed or ragged literal stays Text. By design,
+arrays use the comma: the
 custom element delimiter pgx supports is only Postgres's `box` type's,
 which std/sql has no type for. A UUID parameter is `sql.str(id)` or `sql.uuid(u)`: the server converts it.
 
@@ -5087,7 +5092,9 @@ fn (r: Row) range_int(name: Str) -> Range[Int] ! SqlErr         // also _opt, ra
 fn (r: Row) multirange_int(name: Str) -> List[Range[Int]] ! SqlErr // also _opt, multirange_date, multirange_time
 pub fn range_int(r: Range[Int]) -> SqlValue                     // also range_date, range_time, multirange_int, ...
 fn (r: Row) fields(name: Str) -> List[Str?] ! SqlErr            // also fields_opt: a composite's fields' texts
-fn (r: Row) elements(name: Str) -> List[Row] ! SqlErr           // also elements_opt: an array's elements, each a one column Row
+fn (r: Row) elements(name: Str) -> List[Row] ! SqlErr           // also elements_opt: flat elements, each a one column Row
+fn (r: Row) items(name: Str) -> List[SqlValue] ! SqlErr        // flat row-major elements (pgx's Elements)
+fn (r: Row) dims(name: Str) -> List[ArrayDimension] ! SqlErr    // also dims_opt: each dimension's length and lower bound
 enum Numeric { Finite(coef: big.BigInt, exp: Int), NaN, Infinity, NegInfinity }  // pgx's Numeric; JSON: a bare number, NaN and infinities null
 fn (r: Row) numeric(name: Str) -> Numeric ! SqlErr              // also numeric_opt, range_num, multirange_num
 pub fn parse_numeric(s: Str) -> Numeric ! SqlErr                // 1.50, 1e-3, NaN, Infinity; Syntax error otherwise
@@ -5115,7 +5122,9 @@ a Row of one column with the array's column name, so the element's
 reader applies (`for e in row.elements("ids")? { ids.push(e.uuid("ids")?) }`;
 `_opt` readers for NULL elements). An array the driver sent as text is
 split as Postgres writes it (quotes, backslash escapes, `NULL` against
-`"NULL"`); several dimensions or explicit bounds are `Mismatch`. A `timetz`'s offset is read with `str`.
+`"NULL"`); several dimensions and explicit bounds flatten in row-major
+order, as pgx's `FlatArray` scans them, and `Row.dims` gives the
+dimensions (decision 0830). A `timetz`'s offset is read with `str`.
 
 The values and accessors are 10.2 and 10.4's.
 

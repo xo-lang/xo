@@ -128,56 +128,182 @@ func val(oid uint32, s string) string {
 		}
 	}
 	if e := elemOf(oid); e >= 0 {
-		if items, ok := parseArray(s, uint32(e)); ok {
-			return "Array(items: [" + strings.Join(items, ", ") + "])"
+		if items, dims, ok := parseArray(s, uint32(e)); ok {
+			var ds []string
+			for _, d := range dims {
+				ds = append(ds, fmt.Sprintf("ArrayDimension{length: %d, lower_bound: %d}", d.length, d.lower))
+			}
+			return "Array(items: [" + strings.Join(items, ", ") + "], dims: [" + strings.Join(ds, ", ") + "])"
 		}
 	}
 	return "Text(s: " + q(s) + ")"
 }
 
-func parseArray(s string, elem uint32) ([]string, bool) {
-	if len(s) < 2 || s[0] != '{' || s[len(s)-1] != '}' {
-		return nil, false
+type adim struct{ length, lower int }
+
+func parseArray(s string, elem uint32) ([]string, []adim, bool) {
+	var dims []adim
+	i := 0
+	explicit := false
+	if len(s) > 0 && s[0] == '[' {
+		explicit = true
+		for i < len(s) && s[i] != '=' {
+			if s[i] != '[' {
+				return nil, nil, false
+			}
+			i++
+			lower, n1, ok := parseIntAt(s, i)
+			if !ok || i+n1 >= len(s) || s[i+n1] != ':' {
+				return nil, nil, false
+			}
+			i += n1 + 1
+			upper, n2, ok := parseIntAt(s, i)
+			if !ok || i+n2 >= len(s) || s[i+n2] != ']' {
+				return nil, nil, false
+			}
+			i += n2 + 1
+			length := upper - lower + 1
+			if length < 0 {
+				return nil, nil, false
+			}
+			dims = append(dims, adim{length, lower})
+		}
+		if i >= len(s) || s[i] != '=' {
+			return nil, nil, false
+		}
+		i++
+	}
+	items, shape, next, ok := parseArrayRange(s, i, elem)
+	if !ok || next != len(s) {
+		return nil, nil, false
+	}
+	if len(items) == 0 {
+		return items, nil, true
+	}
+	if !explicit {
+		for _, n := range shape {
+			dims = append(dims, adim{n, 1})
+		}
+	} else {
+		prod := 1
+		for _, d := range dims {
+			prod *= d.length
+		}
+		if prod != len(items) {
+			return nil, nil, false
+		}
+	}
+	return items, dims, true
+}
+
+func parseIntAt(s string, i int) (int, int, bool) {
+	j := i
+	if j < len(s) && s[j] == '-' {
+		j++
+	}
+	k := j
+	for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+		j++
+	}
+	if j == k {
+		return 0, 0, false
+	}
+	v, err := strconv.Atoi(s[i:j])
+	if err != nil {
+		return 0, 0, false
+	}
+	return v, j - i, true
+}
+
+func parseArrayRange(s string, at int, elem uint32) ([]string, []int, int, bool) {
+	if at >= len(s) || s[at] != '{' {
+		return nil, nil, 0, false
 	}
 	out := []string{}
-	if len(s) == 2 {
-		return out, true
+	var sub []int
+	values := 0
+	i := at + 1
+	if i < len(s) && s[i] == '}' {
+		return out, []int{0}, i + 1, true
 	}
-	i := 1
-	for i < len(s)-1 {
+	count := 0
+	for i < len(s) {
 		if s[i] == '{' {
-			return nil, false
-		}
-		var cur strings.Builder
-		quoted := false
-		if s[i] == '"' {
-			quoted = true
+			si, sh, next, ok := parseArrayRange(s, i, elem)
+			if !ok {
+				return nil, nil, 0, false
+			}
+			if sub != nil && !sameShape(sub, sh) {
+				return nil, nil, 0, false
+			}
+			sub = sh
+			out = append(out, si...)
+			count++
+			i = next
+		} else if s[i] == '"' {
+			var cur strings.Builder
 			i++
-			for i < len(s)-1 && s[i] != '"' {
+			for i < len(s) && s[i] != '"' {
 				if s[i] == '\\' && i+1 < len(s) {
 					i++
 				}
 				cur.WriteByte(s[i])
 				i++
 			}
+			if i >= len(s) {
+				return nil, nil, 0, false
+			}
 			i++
+			out = append(out, val(elem, cur.String()))
+			count++
+			values++
 		} else {
-			for i < len(s)-1 && s[i] != ',' {
+			var cur strings.Builder
+			for i < len(s) && s[i] != ',' && s[i] != '}' {
 				cur.WriteByte(s[i])
 				i++
 			}
+			t := cur.String()
+			if t == "NULL" {
+				out = append(out, "Null")
+			} else {
+				out = append(out, val(elem, t))
+			}
+			count++
+			values++
 		}
-		t := cur.String()
-		if !quoted && t == "NULL" {
-			out = append(out, "Null")
-		} else {
-			out = append(out, val(elem, t))
+		if i >= len(s) {
+			return nil, nil, 0, false
 		}
-		if i < len(s)-1 && s[i] == ',' {
+		if s[i] == ',' {
 			i++
+			continue
+		}
+		if s[i] == '}' {
+			if sub != nil && values > 0 {
+				return nil, nil, 0, false
+			}
+			shape := []int{count}
+			if sub != nil {
+				shape = append(shape, sub...)
+			}
+			return out, shape, i + 1, true
+		}
+		return nil, nil, 0, false
+	}
+	return nil, nil, 0, false
+}
+
+func sameShape(a, b []int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
 		}
 	}
-	return out, true
+	return true
 }
 
 // params is the text form of each argument of a case line (after " ;; ",

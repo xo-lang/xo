@@ -61,7 +61,7 @@ fn (c: FakeConn) query(q: Str, args: List[sql.SqlValue]) -> sql.DriverRows ! sql
   var vals: List[sql.SqlValue] = []
   for (i, t) in q.split(" ;; ").indexed() {
     cols.push("c${i}")
-    vals.push(if t == "NULL" { sql.null() } else if t == "INT" { sql.int(7) } else if t == "FLOAT" { sql.float(1.5) } else if t == "AT" { sql.SqlValue.At(t: Time.from_unix(86400 + 1)) } else if t == "ARR" { sql.SqlValue.Array(items: [sql.SqlValue.Integer(n: 1), sql.SqlValue.Null]) } else { sql.str(t) })
+    vals.push(if t == "NULL" { sql.null() } else if t == "INT" { sql.int(7) } else if t == "FLOAT" { sql.float(1.5) } else if t == "AT" { sql.SqlValue.At(t: Time.from_unix(86400 + 1)) } else if t == "ARR" { sql.SqlValue.Array(items: [sql.SqlValue.Integer(n: 1), sql.SqlValue.Null], dims: [sql.ArrayDimension{length: 2, lower_bound: 1}]) } else { sql.str(t) })
   }
   sql.DriverRows{columns: cols, rows: [vals]}
 }

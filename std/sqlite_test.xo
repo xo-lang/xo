@@ -807,7 +807,7 @@ fn sqtype_render(v: sql.SqlValue) -> Str {
     Blob(b) => "blob:" + b.to_hex()
     JsonText(s) => "text:" + s
     At(_) => "time"
-    Array(_) => "array"
+    Array(_, _) => "array"
   }
 }
 

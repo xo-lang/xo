@@ -31,7 +31,7 @@ fn show(v: sql.SqlValue) -> Str {
     At(t) => "at ${t.unix()}"
     Blob(b) => "blob ${b.len()}"
     JsonText(s) => "json ${s}"
-    Array(items) => "array [${items.map(show).join(", ")}]"
+    Array(items, _) => "array [${items.map(show).join(", ")}]"
   }
 }
 
