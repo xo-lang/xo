@@ -2,13 +2,15 @@
 // (client_golang's promhttp.InstrumentRoundTripperTrace, decision 0677; the
 // Go backend is the reference): each observer gets the seconds from the
 // send's start to its event, in the exchange's order. A fresh connection,
-// then the same one reused; an observer left None sees nothing.
+// then the same one reused, then a POST expecting 100 Continue
+// (wait_100_continue, task #2349); an observer left None sees nothing.
 use std/http
 use std/metrics
 
 fn main(os: Os) ! {
   var r = http.router()
   r.handle("GET /ok", fn(_req) { http.text(200, "ok") })
+  r.handle("POST /ok", fn(req) { http.text(200, "got ${req.body.len()}") })
   let l = os.net.listen("127.0.0.1:0")?
   let srv = http.server(l, r)
   let seen = Mutex[List[(Str, Float)]].new([])
@@ -16,14 +18,15 @@ fn main(os: Os) ! {
     Some(fn(secs: Float) uses sync { seen.with(fn(var s: List[(Str, Float)]) { s.push((name, secs)) }) })
   }
   // promhttp's example observes these; connect_start is left out
-  let it = metrics.InstrumentTrace{got_conn: obs("got_conn"), put_idle_conn: obs("put_idle_conn"), got_first_response_byte: obs("got_first_response_byte"), dns_start: obs("dns_start"), dns_done: obs("dns_done"), connect_done: obs("connect_done"), tls_handshake_start: obs("tls_handshake_start"), tls_handshake_done: obs("tls_handshake_done"), wrote_headers: obs("wrote_headers"), wrote_request: obs("wrote_request")}
+  let it = metrics.InstrumentTrace{got_conn: obs("got_conn"), put_idle_conn: obs("put_idle_conn"), got_first_response_byte: obs("got_first_response_byte"), dns_start: obs("dns_start"), dns_done: obs("dns_done"), connect_done: obs("connect_done"), tls_handshake_start: obs("tls_handshake_start"), tls_handshake_done: obs("tls_handshake_done"), wrote_headers: obs("wrote_headers"), wrote_request: obs("wrote_request"), got_100_continue: obs("got_100_continue"), wait_100_continue: obs("wait_100_continue")}
   let send = metrics.instrument_round_tripper_trace(it, os.clock)
   scope s {
     s.spawn_background(fn() { let _ = srv.serve().is_ok() })
     let c = http.client(os.net, timeout: 10s)
-    for what in ["fresh", "reused"] {
+    for what in ["fresh", "reused", "expect"] {
       let t0 = os.clock.now()
-      let resp = send(c, http.new_request("GET", "http://${srv.addr()}/ok"))?
+      let req = if what == "expect" { http.new_request("POST", "http://${srv.addr()}/ok", {}, b"hi").with_expect_continue() } else { http.new_request("GET", "http://${srv.addr()}/ok") }
+      let resp = send(c, req)?
       let total = os.clock.since(t0).seconds()
       let got = seen.with(fn(var s: List[(Str, Float)]) -> List[(Str, Float)] {
         let o = s

@@ -2798,6 +2798,9 @@ enum TraceEvent {   // Go's ClientTrace hooks; err None for success, else Go's t
   WroteRequest(err: Str?, at: Time)
   GotFirstResponseByte(at: Time)
   Got100Continue(at: Time)
+  Got1xxResponse(code: Int, headers: Map[Str, List[Str]], at: Time)  // each 1xx but 101, a 100 too; HTTP/1.1
+  Wait100Continue(at: Time)                  // an expect-continue head written, its body held
+  WroteHeaderField(key: Str, values: List[Str], at: Time)  // each head field in write order, before WroteHeaders; HTTP/1.1
   PutIdleConn(err: Str?, at: Time)           // none for a connection the response closes, or an HTTP/2 one
 }
 fn (e: TraceEvent) at() -> Time
@@ -10330,10 +10333,10 @@ fn (r: Registry) middleware(clock: Clock, label: fn(http.Request) -> Str) -> fn(
   request traces its exchange (`Request.with_trace`): each field of the
   `InstrumentTrace` it (got_conn, put_idle_conn, got_first_response_byte,
   got_100_continue, dns_start, dns_done, connect_start, connect_done,
-  tls_handshake_start, tls_handshake_done, wrote_headers, wrote_request;
-  each `(fn(Float) uses sync)?`, None unobserved) gets the seconds from
-  the send's start to its event, when send returns. Go's Wait100Continue
-  has no event.
+  tls_handshake_start, tls_handshake_done, wrote_headers, wrote_request,
+  wait_100_continue; each `(fn(Float) uses sync)?`, None unobserved)
+  gets the seconds from the send's start to its event, when send
+  returns.
 - `runtime(r, heap_counts: false)` (decision 0638 step 3) registers the
   runtime's metrics, each read at scrape time through
   `debug.runtime_stat`: the gauges `xo_heap_mapped_bytes`,

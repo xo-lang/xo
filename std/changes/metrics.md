@@ -527,3 +527,13 @@ another payload kept the added NaN's payload on LLVM, which gave the
 add its operands the other way round; the protobuf exposition writes
 the sum's bits. The add now picks the NaN as Go's does (the sum's, then
 the added one's, quieted) on every backend.
+
+## 2026-12-16: feature: InstrumentTrace.wait_100_continue
+
+- Kind: feature
+- Commit: this commit
+- Go reference: client_golang promhttp InstrumentTrace.Wait100Continue
+- Test: golden metrics_client_trace (a POST expecting 100 Continue)
+- Shipped in: unreleased (task #2349)
+
+`InstrumentTrace.wait_100_continue` observes std/http's new `Wait100Continue` event.

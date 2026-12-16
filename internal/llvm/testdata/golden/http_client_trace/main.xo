@@ -25,6 +25,9 @@ fn line(e: http.TraceEvent, addr: Str) -> Str {
     http.TraceEvent.GotFirstResponseByte(..) => "GotFirstResponseByte"
     http.TraceEvent.Got100Continue(..) => "Got100Continue"
     http.TraceEvent.PutIdleConn(err: x, ..) => "PutIdleConn err=${x ?? "none"}"
+    http.TraceEvent.Got1xxResponse(code: c, ..) => "Got1xxResponse ${c}"
+    http.TraceEvent.Wait100Continue(..) => "Wait100Continue"
+    http.TraceEvent.WroteHeaderField(key: k, values: v, ..) => "WroteHeaderField ${k}: ${v.join(", ")}"
   }
   if !s.starts_with(e.name() + " ") && s != e.name() {
     return "name() is ${e.name()} for ${s}"
@@ -53,6 +56,11 @@ fn print(var out: StrBuilder, what: Str, evs: List[http.TraceEvent], addr: Str, 
     }
     prev = e.at()
     let l = line(e, addr)
+    // the head's fields (task #2349) are the corpus's to check
+    // (http1transport_test.xo); wasm's exchange traces none
+    if l.starts_with("WroteHeaderField") {
+      continue
+    }
     if !only_dns || l.starts_with("DNS") {
       out.write("  ${l}\n")
     }

@@ -3860,3 +3860,13 @@ A response trailer with a pseudo-header (`:colon`), an empty or upper case name,
 - Shipped in: unreleased (task #2349)
 
 `ReverseProxy.with_error_handler(f)` answers a failure to reach the target with f's response, given the outgoing request and the client's error; a client's invalid Upgrade reaches it as a Protocol error. Without it the proxy logs `http: proxy error` and answers 502 (504 on a timeout), as before.
+
+## 2026-12-16: feature: TraceEvent Got1xxResponse, Wait100Continue, WroteHeaderField
+
+- Kind: feature
+- Commit: this commit
+- Go reference: net/http/httptrace go1.26.11 ClientTrace.Got1xxResponse, Wait100Continue, WroteHeaderField
+- Test: corpus http1transport TestTransportDoesNotLimitDelivered1xxResponses (with the fields and an expect-continue POST); golden http_client_trace
+- Shipped in: unreleased (task #2349)
+
+Three new `TraceEvent` variants on HTTP/1.1: `Got1xxResponse(code, headers)` for each interim response but 101 (a 100 Continue too), `Wait100Continue` when an expect-continue head is written, and `WroteHeaderField(key, values)` for each field of the head in write order, before `WroteHeaders`. An exhaustive `match` on `TraceEvent` needs their arms.

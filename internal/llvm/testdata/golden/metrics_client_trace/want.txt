@@ -15,4 +15,13 @@ reused: 200
   got_first_response_byte
   put_idle_conn
   seconds in order within the send: true
+expect: 200
+  got_conn
+  wrote_headers
+  wait_100_continue
+  got_first_response_byte
+  got_100_continue
+  wrote_request
+  put_idle_conn
+  seconds in order within the send: true
 --- stderr

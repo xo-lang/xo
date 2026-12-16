@@ -2081,6 +2081,9 @@ pub struct InstrumentTrace {
   pub tls_handshake_done: (fn(Float) uses sync)? = None
   pub wrote_headers: (fn(Float) uses sync)? = None
   pub wrote_request: (fn(Float) uses sync)? = None
+  /// the head of an expect-continue request written, its body held
+  /// (promhttp's Wait100Continue, task #2349)
+  pub wait_100_continue: (fn(Float) uses sync)? = None
 }
 
 /// A client send whose request traces its exchange into it (promhttp's
@@ -2107,7 +2110,10 @@ pub fn instrument_round_tripper_trace(it: InstrumentTrace, clock: Clock[clock]) 
         http.TraceEvent.TlsHandshakeDone(..) => it.tls_handshake_done
         http.TraceEvent.WroteHeaders(..) => it.wrote_headers
         http.TraceEvent.WroteRequest(..) => it.wrote_request
+        http.TraceEvent.Wait100Continue(..) => it.wait_100_continue
         http.TraceEvent.GetConn(..) => None
+        http.TraceEvent.Got1xxResponse(..) => None
+        http.TraceEvent.WroteHeaderField(..) => None
       }
       if let Some(obs) = f {
         obs((e.at() - t0).seconds())

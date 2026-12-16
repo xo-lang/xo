@@ -53,8 +53,10 @@ a POST expecting 100 Continue:
   ConnectDone tcp ADDR err=none
   GotConn reused=false was_idle=false idle=none
   WroteHeaders
+  Wait100Continue
   GotFirstResponseByte
   Got100Continue
+  Got1xxResponse 100
   WroteRequest err=none
   -> 200 hello
 then a new connection:

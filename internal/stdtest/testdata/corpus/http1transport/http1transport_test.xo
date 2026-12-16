@@ -348,3 +348,104 @@ test "a rejected TLS handshake traces start and done once, as Go's TestTransport
     expect(names.contains("GotConn")) == false
   }
 }
+
+/// A raw HTTP/1.1 server for one request per connection: a 100 Continue
+/// when the request expects one (its 2-byte body read after), then three
+/// 123 responses with two X-Header fields each, then 204 and a close.
+fn ht_1xx_server(l: Listener) -> () uses net {
+  scope s {
+    while {
+      let c = match l.accept() {
+        Ok(c) => c
+        Err(_) => break
+      }
+      s.spawn_background(fn() {
+        var got = ""
+        var answered = false
+        while !answered {
+          match c.read(4096) {
+            Ok(Some(b)) => got = got + b.to_str_lossy()
+            _ => break
+          }
+          let i = got.find("\r\n\r\n") ?? -1
+          if i < 0 {
+            continue
+          }
+          let expects = got[..i].to_lower().contains("\r\nexpect: 100-continue")
+          if expects && !got.contains("HTTP-100-SENT") {
+            c.write(b"HTTP/1.1 100 Continue\r\n\r\n").ignore_err("client gone")
+            got = got + "HTTP-100-SENT"
+            continue
+          }
+          if expects && got.len() < i + 4 + 2 + "HTTP-100-SENT".len() {
+            continue
+          }
+          for _ in 0..3 {
+            c.write(b"HTTP/1.1 123 Status\r\nX-Header: a\r\nX-Header: b\r\n\r\n").ignore_err("client gone")
+          }
+          c.write(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n").ignore_err("client gone")
+          answered = true
+        }
+        c.close()
+      })
+    }
+  }
+}
+
+// go: TestTransportDoesNotLimitDelivered1xxResponses
+// Also the trace's WroteHeaderField (in Go's write order), Wait100Continue
+// and Got1xxResponse events (task #2349).
+test "each interim response reaches the trace as Got1xxResponse, as Go's TestTransportDoesNotLimitDelivered1xxResponses" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() { ht_1xx_server(l) })
+    var c = http.client(os.net, timeout: 10s)
+    let events = Mutex[List[http.TraceEvent]].new([])
+    let r = c.send(http.new_request("GET", "http://${addr}/x", {"X-Custom": "v"}).with_trace(fn(e) { events.with(fn(var l) { l.push(e) }) })).or_fault("get")
+    expect(r.status) == 204
+    let evs = events.with_read(fn(l) { l })
+    var fields: List[Str] = []
+    var codes: List[Int] = []
+    var first_1xx: Map[Str, List[Str]] = {}
+    var order: List[Str] = []
+    for e in evs {
+      match e {
+        http.TraceEvent.WroteHeaderField(key: k, values: v, ..) => fields.push("${k}=${v.join(",")}")
+        http.TraceEvent.Got1xxResponse(code: n, headers: h, ..) => {
+          if codes.is_empty() {
+            first_1xx = h
+          }
+          codes.push(n)
+        }
+        _ => {}
+      }
+      if e.name() == "WroteHeaderField" || e.name() == "WroteHeaders" {
+        order.push(e.name())
+      }
+    }
+    expect(fields) == ["Host=${addr}", "User-Agent=Go-http-client/1.1", "X-Custom=v", "Accept-Encoding=gzip"]
+    expect(order.last()) == Some("WroteHeaders")
+    expect(codes) == [123, 123, 123]
+    expect(first_1xx.get("X-Header")) == Some(["a", "b"])
+
+    // an expect-continue POST: Wait100Continue, then the 100 as
+    // Got100Continue and Got1xxResponse
+    let ev2 = Mutex[List[http.TraceEvent]].new([])
+    let r2 = c.send(http.new_request("POST", "http://${addr}/y", {}, b"hi").with_expect_continue().with_trace(fn(e) { ev2.with(fn(var l) { l.push(e) }) })).or_fault("post")
+    expect(r2.status) == 204
+    let names = ht_names(ev2)
+    let wait = names.index_of("Wait100Continue") ?? -1
+    let got = names.index_of("Got100Continue") ?? -1
+    expect(wait >= 0 && got > wait) == true
+    var codes2: List[Int] = []
+    for e in ev2.with_read(fn(l) { l }) {
+      if let http.TraceEvent.Got1xxResponse(code: n, ..) = e {
+        codes2.push(n)
+      }
+    }
+    expect(codes2) == [100, 123, 123, 123]
+    l.close()
+    s.cancel()
+  }
+}

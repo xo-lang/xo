@@ -239,6 +239,18 @@ enum TraceEvent {
   GotFirstResponseByte(at: Time)
   /// The server's `100 Continue` arrived (with_expect_continue).
   Got100Continue(at: Time)
+  /// An informational response (1xx but 101) arrived ahead of the final
+  /// one, a 100 Continue too (Go's Got1xxResponse, task #2349): its code
+  /// and fields, each key's values in order. HTTP/1.1 only.
+  Got1xxResponse(code: Int, headers: Map[Str, List[Str]], at: Time)
+  /// The head of a with_expect_continue request was written and its body
+  /// waits for the server's 100 Continue (Go's Wait100Continue).
+  Wait100Continue(at: Time)
+  /// One field of the request's head was written, its values in order
+  /// (Go's WroteHeaderField): Host, User-Agent, the body's framing fields,
+  /// the request's own, Accept-Encoding; each before WroteHeaders.
+  /// HTTP/1.1 only.
+  WroteHeaderField(key: Str, values: List[Str], at: Time)
   /// The connection went back to the idle pool, or why it did not (a
   /// connection the response closes is never offered).
   PutIdleConn(err: Str?, at: Time)
@@ -248,7 +260,8 @@ fn (e: TraceEvent) at() -> Time
 /// The event's Go hook name: "GetConn", "GotConn", "DNSStart", "DNSDone",
 /// "ConnectStart", "ConnectDone", "TLSHandshakeStart", "TLSHandshakeDone",
 /// "WroteHeaders", "WroteRequest", "GotFirstResponseByte",
-/// "Got100Continue", "PutIdleConn".
+/// "Got100Continue", "Got1xxResponse", "Wait100Continue",
+/// "WroteHeaderField", "PutIdleConn".
 fn (e: TraceEvent) name() -> Str
 /// Every field of name, in order (decision 0288).
 fn (r: Request) header_values(name: Str) -> List[Str]

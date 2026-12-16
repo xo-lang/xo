@@ -41,10 +41,10 @@
 // handshake_timeout 0).
 //
 // Interim responses:
-// go: TestTransportLimits1xxResponses, TestTransportDoesNotLimitDelivered1xxResponses
-// The only 1xx callback is TraceEvent.Got100Continue; other interim
-// responses are skipped and not counted (the TraceEvent set), so Go's
-// limit and delivery count cannot be asserted.
+// go: TestTransportLimits1xxResponses
+// Interim responses reach a trace as Got1xxResponse (the delivered count
+// is ported in http1transport_test.xo), but the client has no
+// MaxResponseHeaderBytes to bound the undelivered ones by.
 //
 // Bodies and trailers:
 // go: TestTransportClosesBodyOnError, TestTransportClosesBodyOnInvalidRequests, TestTransportClosesRequestBody, TestTransportResponseBodyWritableOnProtocolSwitch, TestTransportReturnsPeekError, TestValidateClientRequestTrailers

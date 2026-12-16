@@ -660,7 +660,7 @@ pub fn reading(r: rthttp.CResp) -> Bool { rt.mem_load(rec(r), R_READING, 4) != 0
 /// five), Accept-Encoding gzip unless the header asks for an encoding or
 /// a Range or the method is HEAD, then the body. A failure ends the
 /// exchange: the connection closes and r has the error.
-pub fn request(r: rthttp.CResp, method: Str, target: Str, host: Str, names: List[Str], values: List[Str], body: Bytes, chunked: Bool = false, tnames: Str = "", hold: Bool = false, nogz: Bool = false) {
+pub fn request(r: rthttp.CResp, method: Str, target: Str, host: Str, names: List[Str], values: List[Str], body: Bytes, chunked: Bool = false, tnames: Str = "", hold: Bool = false, nogz: Bool = false, tr: List[fn(Int, Str) uses sync] = []) {
   let a = rec(r)
   let hn = if names.len() < values.len() { names.len() } else { values.len() }
   var head = method + " " + target + " HTTP/1.1\r\nHost: " + host + "\r\n"
@@ -717,6 +717,9 @@ pub fn request(r: rthttp.CResp, method: Str, target: Str, host: Str, names: List
   var at = http1w.put(d, 0, head)
   at = http1w.fields(d, at, ha, hn, http1w.X_HOST | http1w.X_USER_AGENT | http1w.X_CONTENT_LENGTH | http1w.X_TRANSFER_ENCODING | http1w.X_TRAILER)
   at = http1w.put(d, at, tail)
+  if !tr.is_empty() {
+    trace_fields(tr, raw.str_at(d, at))
+  }
   // hold (Expect: 100-continue): the head alone, its Content-Length naming
   // the body that send_body sends once the server agrees
   if bn > 0 && !hold {
@@ -2916,8 +2919,46 @@ pub const TR_WROTE_REQUEST = 10
 pub const TR_FIRST_BYTE = 11
 pub const TR_GOT_100 = 12
 pub const TR_PUT_IDLE = 13
+pub const TR_WROTE_FIELD = 14
+pub const TR_WAIT_100 = 15
+pub const TR_GOT_1XX = 16
 
 /// Records event k with fields f through tr (none: nothing).
+/// WroteHeaderField for each field of the written head (its request line
+/// skipped), in the order written, a key's adjacent lines as one event
+/// (Go's Request.write: Host, User-Agent, the transfer fields, the
+/// header, Accept-Encoding): the key, U+0001, its values joined by U+0002
+/// (task #2349).
+fn trace_fields(tr: List[fn(Int, Str) uses sync], head: Str) {
+  var key = ""
+  var vals: List[Str] = []
+  for (i, line) in head.split("\r\n").indexed() {
+    if i == 0 || line.is_empty() {
+      continue
+    }
+    let c = line.find(": ") ?? line.len()
+    let k = line[..c]
+    let v = if c + 2 <= line.len() { line[c + 2..] } else { "" }
+    if k != key && !key.is_empty() {
+      trace(tr, TR_WROTE_FIELD, key + "\u{1}" + vals.join("\u{2}"))
+      vals = []
+    }
+    key = k
+    vals.push(v)
+  }
+  if !key.is_empty() {
+    trace(tr, TR_WROTE_FIELD, key + "\u{1}" + vals.join("\u{2}"))
+  }
+}
+
+/// Got1xxResponse for an informational response: its code, U+0001, then
+/// its fields (flat key, value pairs) joined by U+0002.
+pub fn trace_1xx(tr: List[fn(Int, Str) uses sync], code: Int, fields: List[Str]) {
+  if !tr.is_empty() {
+    trace(tr, TR_GOT_1XX, "${code}\u{1}" + fields.join("\u{2}"))
+  }
+}
+
 pub fn trace(tr: List[fn(Int, Str) uses sync], k: Int, f: Str) {
   if !tr.is_empty() {
     tr[0](k, f)

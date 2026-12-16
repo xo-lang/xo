@@ -4919,6 +4919,24 @@ fn tr_err(p: List[Str], i: Int) -> Str? {
   if v.is_empty() { None } else { Some(v) }
 }
 
+/// A 1xx response's fields as Go's textproto.MIMEHeader: flat key, value
+/// pairs joined by U+0002, each key's values in order.
+fn tr_mime(f: Str) -> Map[Str, List[Str]] {
+  var m: Map[Str, List[Str]] = {}
+  if f.is_empty() {
+    return m
+  }
+  let kv = f.split("\u{2}")
+  var i = 0
+  while i + 1 < kv.len() {
+    var l = m.get(kv[i]) ?? []
+    l.push(kv[i + 1])
+    m.put(kv[i], l)
+    i += 2
+  }
+  m
+}
+
 /// The TraceEvent of a recorded kind and fields.
 fn trace_event(k: Int, f: Str, at: Time) -> http.TraceEvent {
   let p = f.split("\u{1}")
@@ -4935,6 +4953,9 @@ fn trace_event(k: Int, f: Str, at: Time) -> http.TraceEvent {
     hclient.TR_FIRST_BYTE => http.TraceEvent.GotFirstResponseByte(at: at)
     hclient.TR_GOT_100 => http.TraceEvent.Got100Continue(at: at)
     hclient.TR_PUT_IDLE => http.TraceEvent.PutIdleConn(err: tr_err(p, 0), at: at)
+    hclient.TR_WROTE_FIELD => http.TraceEvent.WroteHeaderField(key: tr_field(p, 0), values: tr_field(p, 1).split("\u{2}"), at: at)
+    hclient.TR_WAIT_100 => http.TraceEvent.Wait100Continue(at: at)
+    hclient.TR_GOT_1XX => http.TraceEvent.Got1xxResponse(code: Int.parse(tr_field(p, 0)) ?? 0, headers: tr_mime(tr_field(p, 1)), at: at)
     _ => http.TraceEvent.GetConn(host_port: tr_field(p, 0), at: at)
   }
 }
@@ -4954,6 +4975,9 @@ fn traceevent_at(e: http.TraceEvent) -> Time {
     http.TraceEvent.GotFirstResponseByte(at: t) => t
     http.TraceEvent.Got100Continue(at: t) => t
     http.TraceEvent.PutIdleConn(at: t, ..) => t
+    http.TraceEvent.WroteHeaderField(at: t, ..) => t
+    http.TraceEvent.Wait100Continue(at: t) => t
+    http.TraceEvent.Got1xxResponse(at: t, ..) => t
   }
 }
 
@@ -4972,6 +4996,9 @@ fn traceevent_name(e: http.TraceEvent) -> Str {
     http.TraceEvent.GotFirstResponseByte(..) => "GotFirstResponseByte"
     http.TraceEvent.Got100Continue(..) => "Got100Continue"
     http.TraceEvent.PutIdleConn(..) => "PutIdleConn"
+    http.TraceEvent.WroteHeaderField(..) => "WroteHeaderField"
+    http.TraceEvent.Wait100Continue(..) => "Wait100Continue"
+    http.TraceEvent.Got1xxResponse(..) => "Got1xxResponse"
   }
 }
 
