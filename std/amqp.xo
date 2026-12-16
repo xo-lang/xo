@@ -377,6 +377,9 @@ pub struct ConnOptions {
   pub clock: Clock[clock]? = None
   /// the longest wait for the peer's next bytes during a call, in milliseconds, 0 for none (needs `clock`)
   pub timeout_ms: Int = 0
+  /// the write deadline for each frame in milliseconds (go-amqp's WriteTimeout; 30000 by default), a negative
+  /// value for no write deadline (needs `clock`)
+  pub write_timeout_ms: Int = 30000
 }
 
 /// The transport, plain or TLS (as std/smtp's Link).
@@ -406,6 +409,7 @@ pub struct ConnState {
   /// timeouts and heartbeats (see ConnOptions); the times are Unix milliseconds
   pub clock: Clock[clock]? = None
   pub timeout_ms: Int = 0
+  pub write_timeout_ms: Int = 0
   pub idle_timeout_ms: Int = 0
   pub last_recv_ms: Int = 0
   pub last_send_ms: Int = 0
@@ -486,12 +490,13 @@ pub fn dial(net: Net, addr: Str, opts: ConnOptions = ConnOptions{}) -> Connectio
   } else {
     Transport.Plain(c: raw)
   }
-  if opts.clock is None && (opts.timeout_ms > 0 || opts.idle_timeout_ms > 0) {
+  if opts.clock is None && (opts.timeout_ms > 0 || opts.idle_timeout_ms > 0 || opts.write_timeout_ms != 30000) {
     t_close(link)
-    return Err(proto_err("timeout_ms and idle_timeout_ms need ConnOptions.clock"))
+    return Err(proto_err("timeout_ms, write_timeout_ms and idle_timeout_ms need ConnOptions.clock"))
   }
+  let wt = if opts.write_timeout_ms > 0 { opts.write_timeout_ms } else if opts.write_timeout_ms < 0 { 0 } else { 30000 }
   var c = ConnState{link: link, max_frame_size: opts.max_frame_size, clock: opts.clock,
-    timeout_ms: opts.timeout_ms, idle_timeout_ms: opts.idle_timeout_ms}
+    timeout_ms: opts.timeout_ms, write_timeout_ms: wt, idle_timeout_ms: opts.idle_timeout_ms}
   match opts.clock {
     Some(k) => {
       c.last_recv_ms = k.now().unix_millis()
@@ -995,6 +1000,10 @@ pub struct LinkState {
   /// sender: transfer ids sent and not yet settled by the peer
   pub unsettled: List[Int] = []
   pub inbox: List[Delivery] = []
+  /// receiver: the options' OnLinkStateProperties callback, and OnDeliveryStateChanged with the deliveries it tracks
+  pub on_link_state_properties: (fn(List[(Str, Value)]) uses sync)? = None
+  pub on_delivery_state_changed: (fn(Delivery, DeliveryState?) uses sync)? = None
+  pub incoming: List[(Int, Delivery)] = []
 }
 
 pub struct SenderOptions {
@@ -1009,6 +1018,24 @@ pub struct SenderOptions {
   pub target_capabilities: List[Str] = []
   /// the Attach frame's desired-capabilities (the link's, not its source's or target's)
   pub desired_capabilities: List[Str] = []
+  /// the Source's durable (go-amqp's Durability: 0 none, 1 configuration, 2 unsettled-state)
+  pub durability: Int = 0
+  /// clear the target address and ask the peer for a dynamic address (the Target's dynamic)
+  pub dynamic_address: Bool = false
+  /// the Source's expiry policy (go-amqp's ExpiryPolicy: link-detach, session-end, connection-close, never)
+  pub expiry_policy: Str = ""
+  /// the Source's expiry timeout in seconds (go-amqp's ExpiryTimeout)
+  pub expiry_timeout: Int = 0
+  /// the Attach frame's rcv-settle-mode (go-amqp's RequestedReceiverSettleMode)
+  pub receiver_settle_mode: ReceiverSettleMode? = None
+  /// the Target's durable (go-amqp's TargetDurability)
+  pub target_durability: Int = 0
+  /// the Target's expiry policy (go-amqp's TargetExpiryPolicy)
+  pub target_expiry_policy: Str = ""
+  /// the Target's expiry timeout in seconds (go-amqp's TargetExpiryTimeout)
+  pub target_expiry_timeout: Int = 0
+  /// called with a received Flow frame's properties when it carries them (go-amqp's OnLinkStateProperties)
+  pub on_link_state_properties: (fn(List[(Str, Value)]) uses sync)? = None
 }
 
 pub struct ReceiverOptions {
@@ -1028,6 +1055,26 @@ pub struct ReceiverOptions {
   pub source_capabilities: List[Str] = []
   /// the Attach frame's desired-capabilities (the link's, not its source's or target's)
   pub desired_capabilities: List[Str] = []
+  /// the Target's durable (go-amqp's Durability: 0 none, 1 configuration, 2 unsettled-state)
+  pub durability: Int = 0
+  /// clear the source address and ask the peer for a dynamic address (the Source's dynamic)
+  pub dynamic_address: Bool = false
+  /// the Target's expiry policy (go-amqp's ExpiryPolicy: link-detach, session-end, connection-close, never)
+  pub expiry_policy: Str = ""
+  /// the Target's expiry timeout in seconds (go-amqp's ExpiryTimeout)
+  pub expiry_timeout: Int = 0
+  /// the Source's durable (go-amqp's SourceDurability)
+  pub source_durability: Int = 0
+  /// the Source's expiry policy (go-amqp's SourceExpiryPolicy)
+  pub source_expiry_policy: Str = ""
+  /// the Source's expiry timeout in seconds (go-amqp's SourceExpiryTimeout)
+  pub source_expiry_timeout: Int = 0
+  /// the Source's distribution mode (go-amqp's SourceDistributionMode: move or copy)
+  pub source_distribution_mode: Str = ""
+  /// called with a received Flow frame's properties when it carries them (go-amqp's OnLinkStateProperties)
+  pub on_link_state_properties: (fn(List[(Str, Value)]) uses sync)? = None
+  /// called when the sender settles or changes the state of an unsettled delivery (go-amqp's OnDeliveryStateChanged)
+  pub on_delivery_state_changed: (fn(Delivery, DeliveryState?) uses sync)? = None
 }
 
 /// A sending link; a handle over its connection.
@@ -1052,7 +1099,18 @@ pub fn (c: Connection) new_sender(s: Session, target: Str, opts: SenderOptions =
   let id = locked(c, fn(var z: ConnState) -> Int ! AmqpErr uses (net.dial, clock) { st_new_sender(z, s, target, opts) })?
   await_cond(c, 0, fn(var z: ConnState) -> Bool? ! AmqpErr uses (net.dial, clock) { step_attached(z, id) })?
   let name = c.st.with_read(fn(z: ConnState) -> Str { z.links[id].name })
-  Ok(Sender{conn: c, id: id, name: name, target: target})
+  let target_addr = if opts.dynamic_address {
+    c.st.with_read(fn(z: ConnState) -> Str {
+      match z.links[id].remote_attach {
+        Some(a) => match a.target {
+          Some(t) => t.address
+          None => ""
+        }
+        None => ""
+      }
+    })
+  } else { target }
+  Ok(Sender{conn: c, id: id, name: name, target: target_addr})
 }
 
 /// Attaches a receiving link on session `s` from `source` and grants the initial credit.
@@ -1061,7 +1119,18 @@ pub fn (c: Connection) new_receiver(s: Session, source: Str, opts: ReceiverOptio
   await_cond(c, 0, fn(var z: ConnState) -> Bool? ! AmqpErr uses (net.dial, clock) { step_attached(z, id) })?
   locked(c, fn(var z: ConnState) -> () ! AmqpErr uses (net.dial, clock) { grant_credit(z, id, opts.credit) })?
   let name = c.st.with_read(fn(z: ConnState) -> Str { z.links[id].name })
-  Ok(Receiver{conn: c, id: id, name: name, source: source})
+  let source_addr = if opts.dynamic_address {
+    c.st.with_read(fn(z: ConnState) -> Str {
+      match z.links[id].remote_attach {
+        Some(a) => match a.source {
+          Some(x) => x.address
+          None => ""
+        }
+        None => ""
+      }
+    })
+  } else { source }
+  Ok(Receiver{conn: c, id: id, name: name, source: source_addr})
 }
 
 /// Sends the message and returns the peer's outcome for it (`Accepted`, `Rejected`, ...), waiting for
@@ -2442,6 +2511,21 @@ fn t_write(l: Transport, data: Bytes) -> () ! AmqpErr uses (net.dial, clock) {
   }
 }
 
+/// t_write with the connection's WriteTimeout deadline set first (when clock is given).
+fn t_write_dl(c: ConnState, data: Bytes) -> () ! AmqpErr uses (net.dial, clock) {
+  match c.clock {
+    Some(k) => {
+      let at = if c.write_timeout_ms > 0 { Some(k.now() + Duration.from_millis(c.write_timeout_ms)) } else { None }
+      match c.link {
+        Plain(x) => x.set_write_deadline(k, at)
+        Tls(t) => t.set_write_deadline(k, at)
+      }
+    }
+    None => {}
+  }
+  t_write(c.link, data)
+}
+
 fn t_close(l: Transport) {
   match l {
     Plain(c) => c.close()
@@ -2558,7 +2642,7 @@ fn st_send(var c: ConnState, f: Frame) -> () ! AmqpErr uses (net.dial, clock) {
     None => {}
   }
   if c.closed { return Err(proto_err("the connection is closed")) }
-  t_write(c.link, encode_frame(f)?)?
+  t_write_dl(c, encode_frame(f)?)?
   match c.clock {
     Some(k) => { c.last_send_ms = k.now().unix_millis() }
     None => {}
@@ -2598,7 +2682,7 @@ fn proto_header(kind: Int) -> Bytes {
 
 /// Sends our protocol header and checks the peer answers with the same one.
 fn exchange_header(var c: ConnState, kind: Int) -> () ! AmqpErr uses (net.dial, clock) {
-  t_write(c.link, proto_header(kind))?
+  t_write_dl(c, proto_header(kind))?
   let got = take(c, 8)?
   if got != proto_header(kind) {
     return Err(proto_err("unsupported protocol header ${got.to_hex()}"))
@@ -3286,6 +3370,12 @@ fn apply_frame(var c: ConnState, f: Frame) -> () ! AmqpErr uses (net.dial, clock
           let li = lk_remote(c, ch, Int(h))
           if li >= 0 {
             var l = c.links[li]
+            if x.properties.len() > 0 {
+              match l.on_link_state_properties {
+                Some(hh) => hh(x.properties)
+                None => {}
+              }
+            }
             match l.role {
               Sender => {
                 let dc = match x.delivery_count {
@@ -3365,7 +3455,11 @@ fn apply_frame(var c: ConnState, f: Frame) -> () ! AmqpErr uses (net.dial, clock
         if x.settled { l.partial_settled = true }
         if !x.more {
           let m = decode_message(l.partial)?
-          l.inbox.push(Delivery{message: m, id: l.partial_id, tag: l.partial_tag, settled: l.partial_settled, link: l.id})
+          let dv = Delivery{message: m, id: l.partial_id, tag: l.partial_tag, settled: l.partial_settled, link: l.id}
+          l.inbox.push(dv)
+          if !l.partial_settled && l.on_delivery_state_changed is Some(..) {
+            l.incoming.push((l.partial_id, dv))
+          }
           l.partial_active = false
           l.partial = b""
           l.delivery_count = m32(l.delivery_count + 1)
@@ -3384,15 +3478,15 @@ fn apply_frame(var c: ConnState, f: Frame) -> () ! AmqpErr uses (net.dial, clock
     Disposition(x) => {
       match x.role {
         Receiver => {
-          if x.settled {
-            let lastid = match x.last {
-              Some(n) => Int(n)
-              None => Int(x.first)
-            }
-            var i = 0
-            while i < c.links.len() {
-              var l = c.links[i]
-              if l.channel == ch && l.unsettled.len() > 0 {
+          let lastid = match x.last {
+            Some(n) => Int(n)
+            None => Int(x.first)
+          }
+          var i = 0
+          while i < c.links.len() {
+            var l = c.links[i]
+            if l.channel == ch && (l.unsettled.len() > 0 || l.incoming.len() > 0) {
+              if x.settled && l.unsettled.len() > 0 {
                 var keep: List[Int] = []
                 for id in l.unsettled {
                   if id >= Int(x.first) && id <= lastid {
@@ -3402,10 +3496,24 @@ fn apply_frame(var c: ConnState, f: Frame) -> () ! AmqpErr uses (net.dial, clock
                   }
                 }
                 l.unsettled = keep
-                put_link(c, l)
               }
-              i += 1
+              if l.incoming.len() > 0 {
+                var keep: List[(Int, Delivery)] = []
+                for p in l.incoming {
+                  if p.0 >= Int(x.first) && p.0 <= lastid {
+                    match l.on_delivery_state_changed {
+                      Some(hh) => hh(p.1, x.state)
+                      None => {}
+                    }
+                  } else {
+                    keep.push(p)
+                  }
+                }
+                l.incoming = keep
+              }
+              put_link(c, l)
             }
+            i += 1
           }
         }
         Sender => {
@@ -3535,19 +3643,33 @@ fn transfer_frame(l: LinkState, id: Int, tag: Bytes, first: Bool, settled: Bool,
     settled: settled, more: more, receiver_settle_mode: None, state: None, payload: payload}))
 }
 
+fn valid_expiry_policy(s: Str) -> Bool {
+  s == "link-detach" || s == "session-end" || s == "connection-close" || s == "never"
+}
+
 fn st_new_sender(var c: ConnState, s: Session, target: Str, opts: SenderOptions) -> Int ! AmqpErr uses (net.dial, clock) {
+  if opts.durability < 0 || opts.durability > 2 { return Err(proto_err("invalid Durability ${opts.durability}")) }
+  if opts.expiry_policy != "" && !valid_expiry_policy(opts.expiry_policy) { return Err(proto_err("unknown expiry-policy \"${opts.expiry_policy}\"")) }
   let id = new_link(c, s, opts.name, Role.Sender)?
-  let l = c.links[id]
+  var l = c.links[id]
+  l.on_link_state_properties = opts.on_link_state_properties
+  put_link(c, l)
+  let tgt = if opts.dynamic_address { "" } else { target }
   st_send(c, frame_on(s.channel, FrameBody.Attach(v: Attach{
     name: l.name, handle: u32w(l.handle), role: Role.Sender, sender_settle_mode: opts.settle_mode,
-    receiver_settle_mode: None, source: Some(Source{address: opts.source, capabilities: opts.capabilities}),
-    target: Some(Target{address: target, capabilities: opts.target_capabilities}),
+    receiver_settle_mode: opts.receiver_settle_mode,
+    source: Some(Source{address: opts.source, durable: opts.durability, expiry_policy: opts.expiry_policy,
+      timeout: opts.expiry_timeout, capabilities: opts.capabilities}),
+    target: Some(Target{address: tgt, durable: opts.target_durability, expiry_policy: opts.target_expiry_policy,
+      timeout: opts.target_expiry_timeout, dynamic: opts.dynamic_address, capabilities: opts.target_capabilities}),
     initial_delivery_count: 0, max_message_size: opts.max_message_size,
     desired_capabilities: opts.desired_capabilities, properties: opts.properties})))?
   Ok(id)
 }
 
 fn st_new_receiver(var c: ConnState, s: Session, source: Str, opts: ReceiverOptions) -> Int ! AmqpErr uses (net.dial, clock) {
+  if opts.durability < 0 || opts.durability > 2 { return Err(proto_err("invalid Durability ${opts.durability}")) }
+  if opts.expiry_policy != "" && !valid_expiry_policy(opts.expiry_policy) { return Err(proto_err("unknown expiry-policy \"${opts.expiry_policy}\"")) }
   let id = new_link(c, s, opts.name, Role.Receiver)?
   var l = c.links[id]
   l.credit_target = opts.credit
@@ -3555,12 +3677,18 @@ fn st_new_receiver(var c: ConnState, s: Session, source: Str, opts: ReceiverOpti
     Some(m) => m == ReceiverSettleMode.Second
     None => false
   }
+  l.on_link_state_properties = opts.on_link_state_properties
+  l.on_delivery_state_changed = opts.on_delivery_state_changed
   put_link(c, l)
+  let src = if opts.dynamic_address { "" } else { source }
   st_send(c, frame_on(s.channel, FrameBody.Attach(v: Attach{
     name: l.name, handle: u32w(l.handle), role: Role.Receiver, sender_settle_mode: opts.sender_settle_mode,
     receiver_settle_mode: opts.settle_mode,
-    source: Some(Source{address: source, filter: opts.filters, capabilities: opts.source_capabilities}),
-    target: Some(Target{address: opts.target, capabilities: opts.capabilities}),
+    source: Some(Source{address: src, durable: opts.source_durability, expiry_policy: opts.source_expiry_policy,
+      timeout: opts.source_expiry_timeout, dynamic: opts.dynamic_address,
+      distribution_mode: opts.source_distribution_mode, filter: opts.filters, capabilities: opts.source_capabilities}),
+    target: Some(Target{address: opts.target, durable: opts.durability, expiry_policy: opts.expiry_policy,
+      timeout: opts.expiry_timeout, capabilities: opts.capabilities}),
     max_message_size: opts.max_message_size, desired_capabilities: opts.desired_capabilities,
     properties: opts.properties})))?
   Ok(id)

@@ -1,5 +1,21 @@
 # std/amqp changes
 
+## 2026-12-16: feature: link options from go-amqp
+
+- Kind: feature (task #2358, decision #931)
+- Go reference: go-amqp v1.7.0 ConnOptions.WriteTimeout, SenderOptions.Durability/DynamicAddress/ExpiryPolicy/ExpiryTimeout/RequestedReceiverSettleMode/TargetDurability/TargetExpiryPolicy/TargetExpiryTimeout/OnLinkStateProperties, ReceiverOptions.Durability/DynamicAddress/ExpiryPolicy/ExpiryTimeout/SourceDurability/SourceExpiryPolicy/SourceExpiryTimeout/SourceDistributionMode/OnLinkStateProperties/OnDeliveryStateChanged
+- Test: std/amqp_test.xo "options: durability, expiry, dynamic addresses, receiver settle mode, and link state and delivery callbacks" (--real); std/amqp_test.xo's existing option tests
+
+ConnOptions.write_timeout_ms sets the write deadline of each frame (go-amqp's WriteTimeout; 30000 by default, a
+negative value for none; needs clock). SenderOptions gains durability (Source.durable), expiry_policy and
+expiry_timeout (Source), target_durability, target_expiry_policy and target_expiry_timeout (Target), receiver_settle_mode
+for the Attach's rcv-settle-mode, dynamic_address (Target.dynamic and an empty address; Sender.target reads the peer's
+assigned address), and on_link_state_properties. ReceiverOptions gains durability, expiry_policy and expiry_timeout
+(Target), source_durability, source_expiry_policy, source_expiry_timeout and source_distribution_mode (Source),
+dynamic_address (Source.dynamic and an empty address; Receiver.source reads the assigned address), on_link_state_properties,
+and on_delivery_state_changed with the Delivery and DeliveryState of a sender's disposition for an unsettled delivery.
+Invalid durability and expiry policy values are Protocol errors with go-amqp's messages.
+
 ## 2026-12-15: fix: a header ttl outside the uint range is refused
 
 - Kind: fix (behavior change)

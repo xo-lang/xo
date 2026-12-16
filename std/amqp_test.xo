@@ -910,6 +910,122 @@ test "a link's desired capabilities go in its Attach, apart from its source's an
   }
 }
 
+fn serve_opts(l: Listener, flow_props: Chan[Str], state_events: Chan[Str]) uses net.listen {
+  let sc = l.accept().or_fault("accept")
+  var buf = peer_header(sc, b"AMQP\x00\x01\x00\x00", b"")
+  let (o, rest) = peer_frame(sc, buf)
+  buf = rest
+  match o.body {
+    Open(_) => {}
+    _ => fault("expected open")
+  }
+  peer_send(sc, 0, FrameBody.Open(v: Open{container_id: "broker"}))
+  var next_handle = 10
+  while true {
+    let (f, rest) = peer_frame(sc, buf)
+    buf = rest
+    let ch = Int(f.channel)
+    match f.body {
+      Begin(_) => peer_send(sc, ch, FrameBody.Begin(v: Begin{remote_channel: Some(f.channel), next_outgoing_id: UInt32(0), incoming_window: UInt32(1000), outgoing_window: UInt32(1000)}))
+      Attach(a) => {
+        match a.name {
+          "s" => {
+            expect(a.receiver_settle_mode) == Some(ReceiverSettleMode.Second)
+            expect(a.source) == Some(Source{address: "src", durable: 1, expiry_policy: "link-detach", timeout: 7, capabilities: ["cap"]})
+            expect(a.target) == Some(Target{address: "q", durable: 2, expiry_policy: "never", timeout: 9, capabilities: ["tcap"]})
+          }
+          "rs" => {
+            expect(a.source) == Some(Source{address: "", durable: 2, expiry_policy: "connection-close", timeout: 5, dynamic: true, distribution_mode: "copy", filter: [], capabilities: ["scap"]})
+            expect(a.target) == Some(Target{address: "rt", durable: 1, expiry_policy: "session-end", timeout: 3, capabilities: ["rcap"]})
+          }
+          "snd_dyn" => {
+            let t = a.target ?? fault("target")
+            expect(t.address) == ""
+            expect(t.dynamic) == true
+          }
+          "cb" => {}
+          _ => fault("unexpected attach ${a.name}")
+        }
+        let h = next_handle
+        next_handle += 1
+        match a.role {
+          Sender => {
+            let tgt = if a.name == "snd_dyn" { Some(Target{address: "assigned-q", dynamic: true}) } else { a.target }
+            peer_send(sc, ch, FrameBody.Attach(v: Attach{name: a.name, handle: UInt32.wrapping_from(h), role: Role.Receiver, sender_settle_mode: None, receiver_settle_mode: None, source: a.source, target: tgt}))
+            peer_send(sc, ch, FrameBody.Flow(v: Flow{next_incoming_id: Some(UInt32(0)), incoming_window: UInt32(1000), next_outgoing_id: UInt32(0), outgoing_window: UInt32(1000), handle: Some(UInt32.wrapping_from(h)), delivery_count: Some(UInt32(0)), link_credit: Some(UInt32(10)), available: None, properties: if a.name == "s" { [("com.microsoft:foo", Value.Str(v: "bar"))] } else { [] }}))
+          }
+          Receiver => {
+            let src = if a.name == "rs" { Some(Source{address: "assigned-src", dynamic: true}) } else { a.source }
+            peer_send(sc, ch, FrameBody.Attach(v: Attach{name: a.name, handle: UInt32.wrapping_from(h), role: Role.Sender, sender_settle_mode: None, receiver_settle_mode: None, source: src, target: a.target, initial_delivery_count: 0}))
+            if a.name == "cb" {
+              peer_send(sc, ch, FrameBody.Flow(v: Flow{next_incoming_id: Some(UInt32(0)), incoming_window: UInt32(1000), next_outgoing_id: UInt32(0), outgoing_window: UInt32(1000), handle: Some(UInt32.wrapping_from(h)), delivery_count: Some(UInt32(0)), link_credit: Some(UInt32(10)), available: None, properties: [("com.microsoft:foo", Value.Str(v: "bar"))]}))
+              let msg = encode_message(Message{body: Body.Data(sections: [b"hello"])}).or_fault("msg")
+              peer_send(sc, ch, FrameBody.Transfer(v: Transfer{handle: UInt32.wrapping_from(h), delivery_id: Some(UInt32(0)), delivery_tag: b"t", message_format: Some(UInt32(0)), more: false, receiver_settle_mode: None, state: None, payload: msg}))
+              peer_send(sc, ch, FrameBody.Disposition(v: Disposition{role: Role.Receiver, first: UInt32(0), last: Some(UInt32(0)), settled: true, state: Some(DeliveryState.Accepted)}))
+            }
+          }
+        }
+      }
+      Flow(_) => {}
+      Detach(d) => peer_send(sc, ch, FrameBody.Detach(v: Detach{handle: UInt32.wrapping_from(Int(d.handle) + 10), closed: true, error: None}))
+      End(_) => peer_send(sc, ch, FrameBody.End(v: End{error: None}))
+      Close(_) => {
+        peer_send(sc, 0, FrameBody.Close(v: Close{error: None}))
+        sc.close()
+        return
+      }
+      _ => {}
+    }
+  }
+}
+
+test "options: durability, expiry, dynamic addresses, receiver settle mode, and link state and delivery callbacks" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let props_c = Chan[Str].new(cap: 8)
+  let state_c = Chan[Str].new(cap: 8)
+    scope s {
+    s.spawn(fn() { serve_opts(l, props_c, state_c) })
+    let c = dial(os.net, l.addr(), ConnOptions{container_id: "tester", clock: Some(os.clock), timeout_ms: 10000}).or_fault("dial")
+    c.keepalive(s.group()).or_fault("keepalive")
+    let sess = c.begin().or_fault("begin")
+    expect(c.new_sender(sess, "q", SenderOptions{durability: 3}).err()) == Some(AmqpErr.Protocol(msg: "invalid Durability 3"))
+    expect(c.new_receiver(sess, "q", ReceiverOptions{durability: 9}).err()) == Some(AmqpErr.Protocol(msg: "invalid Durability 9"))
+    expect(c.new_sender(sess, "q", SenderOptions{expiry_policy: "bogus"}).err()) == Some(AmqpErr.Protocol(msg: "unknown expiry-policy \"bogus\""))
+    expect(c.new_receiver(sess, "q", ReceiverOptions{expiry_policy: "bogus"}).err()) == Some(AmqpErr.Protocol(msg: "unknown expiry-policy \"bogus\""))
+    let sp = Chan[Str].new(cap: 4)
+    let snd = c.new_sender(sess, "q", SenderOptions{name: "s", source: "src", target_capabilities: ["tcap"],
+      capabilities: ["cap"], durability: 1, expiry_policy: "link-detach", expiry_timeout: 7,
+      target_durability: 2, target_expiry_policy: "never", target_expiry_timeout: 9,
+      receiver_settle_mode: Some(ReceiverSettleMode.Second),
+      on_link_state_properties: fn(ps: List[(Str, Value)]) uses sync { sp.send("${ps.len()}") }}).or_fault("sender")
+    let rcv = c.new_receiver(sess, "ignored", ReceiverOptions{name: "rs", target: "rt", dynamic_address: true,
+      capabilities: ["rcap"], source_capabilities: ["scap"], durability: 1, expiry_policy: "session-end",
+      expiry_timeout: 3, source_durability: 2, source_expiry_policy: "connection-close",
+      source_expiry_timeout: 5, source_distribution_mode: "copy"}).or_fault("receiver")
+    expect(rcv.source) == "assigned-src"
+    let dyn = c.new_sender(sess, "q", SenderOptions{name: "snd_dyn", dynamic_address: true}).or_fault("dynamic sender")
+    expect(dyn.target) == "assigned-q"
+    expect(sp.try_recv()?) == "1"
+        let cbr = c.new_receiver(sess, "q", ReceiverOptions{name: "cb", credit: 1,
+      on_link_state_properties: fn(ps: List[(Str, Value)]) uses sync { props_c.send("${ps.len()}") },
+      on_delivery_state_changed: fn(d: Delivery, st: DeliveryState?) uses sync {
+        let ok = st is Some(DeliveryState.Accepted)
+        state_c.send("${(d.message.body is Body.Data(..))} ${ok}")
+      }}).or_fault("callback receiver")
+    let dv = cbr.receive().or_fault("receive")
+    expect(dv.message.body) == Body.Data(sections: [b"hello"])
+    cbr.receive(timeout_ms: 30).ignore_err("timeout")
+    expect(props_c.try_recv()?) == "1"
+    expect(state_c.try_recv()?) == "true true"
+    snd.close().or_fault("close s")
+    rcv.close().or_fault("close r")
+    dyn.close().or_fault("close d")
+    cbr.close().or_fault("close cb")
+    c.end_session(sess).or_fault("end")
+    c.close().or_fault("close")
+  }
+}
+
 test "two receivers and a sender on one connection do not block each other" uses (net, clock, stdio) {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   scope s {

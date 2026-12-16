@@ -12016,7 +12016,7 @@ enum Sasl { None, Plain(user: Str, password: Str), Anonymous, External(response:
 // response, and gives go-amqp's error texts (an empty or unprintable bearer, a user holding \x01, a refused token)
 struct ConnOptions { container_id: Str = "", hostname: Str = "", max_frame_size: Int = 65536, channel_max: Int = 65535,
                      idle_timeout_ms: Int = 0, properties: List[(Str, Value)] = [], sasl: Sasl = Sasl.None,
-                     tls_roots: tls.Roots? = None, tls_verify: tls.Verify = tls.Verify.Full }
+                     tls_roots: tls.Roots? = None, tls_verify: tls.Verify = tls.Verify.Full, write_timeout_ms: Int = 30000 }
 struct Connection { st: Mutex[ConnState] }   // a handle (copies share the connection); peer_container_id(), peer_max_frame_size(), peer_channel_max(), peer_idle_timeout_ms(), peer_properties()
 pub fn dial(net: Net, addr: Str, opts: ConnOptions = ConnOptions{}) -> Connection ! AmqpErr uses net.dial
 fn (c: Connection) send(f: Frame) -> () ! AmqpErr uses net.dial
@@ -12069,10 +12069,17 @@ pub fn decode_message(b: Bytes) -> Message ! AmqpErr
 ```
 struct SenderOptions { name: Str = "", settle_mode: SenderSettleMode? = None, source: Str = "", max_message_size: Int = 0,
                        properties: List[(Str, Value)] = [], capabilities: List[Str] = [], target_capabilities: List[Str] = [],
-                       desired_capabilities: List[Str] = [] }
+                       desired_capabilities: List[Str] = [], durability: Int = 0, dynamic_address: Bool = false,
+                       expiry_policy: Str = "", expiry_timeout: Int = 0, receiver_settle_mode: ReceiverSettleMode? = None,
+                       target_durability: Int = 0, target_expiry_policy: Str = "", target_expiry_timeout: Int = 0,
+                       on_link_state_properties: (fn(List[(Str, Value)]) uses sync)? = None }
 struct ReceiverOptions { name: Str = "", credit: Int = 1, settle_mode: ReceiverSettleMode? = None, target: Str = "",
                          filters: List[(Str, Value)] = [], max_message_size: Int = 0, properties: List[(Str, Value)] = [],
-                         capabilities: List[Str] = [], source_capabilities: List[Str] = [], desired_capabilities: List[Str] = [] }
+                         capabilities: List[Str] = [], source_capabilities: List[Str] = [], desired_capabilities: List[Str] = [],
+                         durability: Int = 0, dynamic_address: Bool = false, expiry_policy: Str = "", expiry_timeout: Int = 0,
+                         source_durability: Int = 0, source_expiry_policy: Str = "", source_expiry_timeout: Int = 0,
+                         source_distribution_mode: Str = "", on_link_state_properties: (fn(List[(Str, Value)]) uses sync)? = None,
+                         on_delivery_state_changed: (fn(Delivery, DeliveryState?) uses sync)? = None }
 struct Sender { conn: Connection, id: Int, name: Str, target: Str }       // handles over the connection
 struct Receiver { conn: Connection, id: Int, name: Str, source: Str }
 struct Delivery { message: Message, id: Int, tag: Bytes, settled: Bool, link: Int }
@@ -12100,6 +12107,18 @@ fn (r: Receiver) close(error: WireError? = None) -> () ! AmqpErr uses net.dial
 - Capabilities: a sender's `capabilities` are its Source's and `target_capabilities` its Target's; a receiver's
   `capabilities` are its Target's and `source_capabilities` its Source's; `desired_capabilities` (either) is the Attach
   frame's desired-capabilities, the link's own (Event Hubs' `com.microsoft:georeplication`).
+- Link options from go-amqp: a sender's `durability`, `expiry_policy` and `expiry_timeout` are its Source's `durable`,
+  `expiry_policy` and `timeout`; `target_durability`, `target_expiry_policy` and `target_expiry_timeout` its Target's;
+  `receiver_settle_mode` is the Attach's rcv-settle-mode. A receiver's `durability`, `expiry_policy` and
+  `expiry_timeout` are its Target's; `source_durability`, `source_expiry_policy`, `source_expiry_timeout` and
+  `source_distribution_mode` its Source's. `dynamic_address` clears the Target's (sender) or Source's (receiver)
+  address and sets its `dynamic` flag; the link's `target`/`source` then reads the address the peer assigned in its
+  Attach. Durability is 0 (none), 1 (configuration) or 2 (unsettled-state); expiry policy is `link-detach`,
+  `session-end`, `connection-close` or `never`, and another value or durability is a Protocol error. `on_link_state_properties`
+  is called with a received Flow frame's properties when it carries them; a receiver's `on_delivery_state_changed` is
+  called with the Delivery and the state of a disposition the sender sends for an unsettled delivery it received.
+  `write_timeout_ms` (go-amqp's `WriteTimeout`, 30000 by default, negative for none) bounds each frame write when
+  `clock` is set.
 - `send(m, settled, message_format)`: `message_format` is the Transfer's message-format (0 for an AMQP message; Azure
   Service Bus batches are one transfer of format 0x80013700, 2147563264, whose data sections are encoded messages).
 - Manual credit: `ReceiverOptions.credit: 0` grants nothing and `receive` never tops up; `r.issue_credit(n)` raises the link
