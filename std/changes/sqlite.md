@@ -1,5 +1,20 @@
 # std/sqlite changes
 
+## 2026-12-16: breaking: follows std/sql SqlErr.Server and SqlValue.Array (task #2356, decision 934)
+
+- Kind: breaking
+- Commit: this commit
+- Found by: task #2356 (decision #934 owner: SqlErr.Server carries PgError fields and SqlValue.Array carries dims)
+- Go reference: none (no sqlite user visible API change; the driver wraps its errors and arrays in std/sql's types)
+- Test: std/sqlite_test.xo, std/native/sqlite_test.xo (existing tests updated to PgError and array dims)
+- Timing: none
+- Shipped in: not yet released
+
+The driver's errors and arrays now construct `sql.SqlErr.Server(err: sql.PgError{...})`
+and `sql.SqlValue.Array(items: ..., dims: ...)`; `sqlite`'s own API and
+error display are unchanged. Users matching `SqlErr.Server(code, msg)` update
+to `SqlErr.Server(err)` and read `err.code` and `err.msg`.
+
 ## 2026-12-11: fix: on Windows _loc takes a zone name (task #2041)
 
 - Kind: fix

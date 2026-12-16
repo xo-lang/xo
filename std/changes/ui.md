@@ -1,5 +1,19 @@
 # std/ui changes
 
+## 2026-12-16: breaking: follows std/sql SqlErr.Server (task #2356, decision 934)
+
+- Kind: breaking
+- Commit: this commit
+- Found by: task #2356 (decision #934 owner: SqlErr.Server carries PgError fields)
+- Go reference: none (std/ui is Xo's; it constructs and formats sql.SqlErr.Server)
+- Test: std/ui_test.xo (updated to sql.PgError in the fake database errors)
+- Timing: none
+- Shipped in: not yet released
+
+std/ui's own API is unchanged; its SQL errors now build
+`sql.SqlErr.Server(err: sql.PgError{code: ..., msg: ...})` and display as
+before.
+
 ## 2026-12-07: perf: a Scope's commit no longer copies its log (task #1671)
 
 - Kind: perf
