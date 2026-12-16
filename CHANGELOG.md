@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+## v0.63.2 (2026-12-16)
+
 - Fixed (task #2327): `xo run --record` wrote `"code":0` at the end of the trace when main returned a nonzero status (an `ExitCode`, or 1 for a failing main) on the native and llvm backends; the trace now ends with the status the process exits with. A regression in 0.63.1 from the `ExitCode` change (#2318).
 - Fixed (std/x509, task #2326): `parse_request` no longer lists a request attribute whose SET of values is empty (Go's ParseCertificateRequest skips it); found by release-eval 36-tls-crypto in the 0.63.1 run.
 - Added (std, decision 0827, task #2324): std/term/vt's API as a stub, a terminal emulator to port from charmbracelet/x/vt v0.1.0 (feed a program's PTY output, read the screen, scrollback, cursor and replies); every function faults "not implemented" until the port lands.
