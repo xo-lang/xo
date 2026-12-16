@@ -454,6 +454,7 @@ test "Cmd.output reads a large stdout promptly while stderr stays quiet (task #2
   let took = os.clock.now() - t0
   expect(o.code) == 0
   expect(o.stdout.len()) == 2621440
+  // wall budget: a latency guard at a fixed size (the 10 ms poll step paid per chunk)
   expect(took < 200ms) == true
 }
 
