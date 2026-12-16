@@ -220,7 +220,10 @@ enum Isolation {
 /// the 1-based statement and internal positions (0 when absent), the
 /// internal query, context (where), and the schema, table, column, data
 /// type and constraint names ("" when absent). Other drivers fill code
-/// and msg, and the detail or constraint when they have one.
+/// and msg, and the detail or constraint when they have one; SQLite also
+/// fills `system_errno`: the OS errno behind an SQLITE_IOERR (not
+/// SQLITE_IOERR_NOMEM) or SQLITE_CANTOPEN, from sqlite3_system_errno
+/// (go-sqlite3's Error.SystemErrno), 0 when not applicable.
 struct PgError {
   code: Str
   msg: Str
@@ -237,6 +240,7 @@ struct PgError {
   column: Str = ""
   data_type: Str = ""
   constraint: Str = ""
+  system_errno: Int = 0
 }
 
 enum SqlErr {

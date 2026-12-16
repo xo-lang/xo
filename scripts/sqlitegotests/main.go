@@ -138,7 +138,7 @@ var cited = []struct {
 		[]string{"TestOpenNoCreate", "TestReadonly"},
 	},
 	{
-		"no SystemErrno field: a mode=ro open of a missing file fails with Conn, as the corpus's open case shows",
+		"an failed open is Conn or Server with PgError.system_errno, not Go's error type: std/sqlite_test.xo's read-only open of a missing file covers TestError_SystemErrno",
 		[]string{"TestError_SystemErrno"},
 	},
 }
@@ -184,7 +184,7 @@ const machinery = `test "std/sqlite answers go-sqlite3's unit tests as mattn doe
         Err(e) => "err " + match e {
           Param(_) => "param"
           Conn(_) => "conn"
-          Server(_, _) => "server"
+          Server(_) => "server"
           _ => "other"
         }
       }

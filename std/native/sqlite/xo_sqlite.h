@@ -63,6 +63,7 @@ long long sqlite3_changes64(sqlite3 *db);
 long long sqlite3_last_insert_rowid(sqlite3 *db);
 int sqlite3_errcode(sqlite3 *db);
 int sqlite3_extended_errcode(sqlite3 *db);
+int sqlite3_system_errno(sqlite3 *db);
 const char *sqlite3_errmsg(sqlite3 *db);
 int sqlite3_busy_timeout(sqlite3 *db, int ms);
 const char *sqlite3_libversion(void);

@@ -15,6 +15,17 @@ and `sql.SqlValue.Array(items: ..., dims: ...)`; `sqlite`'s own API and
 error display are unchanged. Users matching `SqlErr.Server(code, msg)` update
 to `SqlErr.Server(err)` and read `err.code` and `err.msg`.
 
+## 2026-12-16: feature: SQLite's system errno fills PgError.system_errno (task #2357, decision #931)
+
+- Kind: feature
+- Commit: this commit
+- Found by: decision 931's field audit of std/sqlite (one gap row: go-sqlite3.Error.SystemErrno)
+- Go reference: github.com/mattn/go-sqlite3 v1.14.53 sqlite3.go lastError and error_test.go TestError_SystemErrno
+- Change: `sqlite3_system_errno` is declared to the C bindings; `SqlErr.Server(err).system_errno` carries the OS errno behind `SQLITE_CANTOPEN` or `SQLITE_IOERR` except `SQLITE_IOERR_NOMEM` (the rule in mattn's lastError), 0 otherwise. An open that fails with `SQLITE_CANTOPEN` or `SQLITE_IOERR` now returns `Server` with that errno instead of `Conn` (mattn's TestError_SystemErrno opens a missing database read-only and checks os.IsNotExist on the error); other open failures stay `Conn`. Backup step errors fill it from the destination connection.
+- Test: std/sqlite_test.xo "a read-only open of a missing file carries SQLite's OS errno (go-sqlite3's Error.SystemErrno)" (before: Server had no system_errno field and the open failed with Conn)
+- Timing: none
+- Shipped in: not yet released
+
 ## 2026-12-11: fix: on Windows _loc takes a zone name (task #2041)
 
 - Kind: fix

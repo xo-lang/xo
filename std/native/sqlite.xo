@@ -331,7 +331,10 @@ fn open_conn(fs: Fs, dsn: Str, mem: Str) -> SqliteConn ! sql.SqlErr uses fs {
   let (name, flags) = if mem.is_empty() { cfg.open_args(fs)? } else { ("file:/${mem}?vfs=memdb", OPEN_READWRITE | OPEN_CREATE | OPEN_URI | OPEN_NOMUTEX) }
   let db = c3.xo_sq_open(name, Int32(flags), "").or_err(sql.SqlErr.Conn(msg: "sqlite: out of memory opening ${name.quote()}"))?
   if c3.sqlite3_errcode(db) != OK {
-    let e = conn_err(db)
+    // an open that could not read or create the file carries the OS errno
+    // behind SQLITE_CANTOPEN or SQLITE_IOERR (go-sqlite3's Error.SystemErrno)
+    let primary = Int(c3.sqlite3_errcode(db)) & 0xff
+    let e = if primary == 14 || primary == 10 { err_of(db) } else { conn_err(db) }
     c3.sqlite3_close_v2(db)
     return Err(e)
   }
@@ -478,7 +481,18 @@ fn err_of(db: c3.Sqlite3) -> sql.SqlErr {
   if msg.starts_with("incomplete input") {
     return sql.SqlErr.Syntax(msg: msg)
   }
-  sql.SqlErr.Server(err: sql.PgError{code: code_name(code), msg: msg})
+  sql.SqlErr.Server(err: sql.PgError{code: code_name(code), msg: msg, system_errno: system_errno_of(db, code)})
+}
+
+/// go-sqlite3's Error.SystemErrno (lastError): sqlite3_system_errno is
+/// meaningful only for SQLITE_CANTOPEN, or SQLITE_IOERR except
+/// SQLITE_IOERR_NOMEM (10 | 12 << 8).
+fn system_errno_of(db: c3.Sqlite3, code: Int) -> Int {
+  let primary = code & 0xff
+  if primary == 14 || (primary == 10 && code != 3082) {
+    return Int(c3.sqlite3_system_errno(db))
+  }
+  0
 }
 
 /// The name of an extended result code, as sqlite3.h spells it: the
@@ -955,7 +969,7 @@ pub fn (b: Backup) step(pages: Int) -> Bool ! sql.SqlErr uses fs {
     return Ok(true)
   }
   if rc != 0 && rc & 255 != 5 && rc & 255 != 6 {
-    return Err(sql.SqlErr.Server(err: sql.PgError{code: code_name(rc), msg: "sqlite: backup step: ${code_name(rc)}"}))
+    return Err(sql.SqlErr.Server(err: sql.PgError{code: code_name(rc), msg: "sqlite: backup step: ${code_name(rc)}", system_errno: system_errno_of(b.dest.db, rc)}))
   }
   Ok(false)
 }

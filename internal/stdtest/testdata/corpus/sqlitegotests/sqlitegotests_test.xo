@@ -37,8 +37,9 @@
 //     while the SQLite library opens the host path; std/sqlite_test.xo's sub
 //     Fs and read only Fs test covers both, under --real
 //   TestError_SystemErrno:
-//     no SystemErrno field: a mode=ro open of a missing file fails with Conn,
-//     as the corpus's open case shows
+//     an failed open is Conn or Server with PgError.system_errno, not Go's
+//     error type: std/sqlite_test.xo's read-only open of a missing file
+//     covers TestError_SystemErrno
 // Do not edit: regenerate with go run ./scripts/sqlitegotests -write
 
 use std/sql

@@ -1,5 +1,15 @@
 # std/sql changes
 
+## 2026-12-16: feature: PgError.system_errno for SQLite's OS errno (task #2357, decision #931)
+
+- Kind: feature
+- Commit: this commit
+- Found by: decision 931's field audit of std/sqlite (go-sqlite3.Error.SystemErrno)
+- Go reference: github.com/mattn/go-sqlite3 v1.14.53 sqlite3.go lastError (Error.SystemErrno)
+- Change: `PgError` gains `system_errno: Int = 0`, the OS errno SQLite keeps behind an `SQLITE_IOERR` (not `SQLITE_IOERR_NOMEM`) or `SQLITE_CANTOPEN`; 0 for Postgres and the other drivers.
+- Test: std/sqlite_test.xo "a read-only open of a missing file carries SQLite's OS errno (go-sqlite3's Error.SystemErrno)"
+- Shipped in: not yet released
+
 ## 2026-12-16: feature: Postgres OAUTHBEARER authentication through an oauth_token provider (task #2356, decision #934)
 
 - Kind: feature

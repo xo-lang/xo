@@ -4702,7 +4702,7 @@ struct PgError {
   code: Str, msg: Str, detail: Str = "", severity: Str = "", severity_unlocalized: Str = "",
   hint: Str = "", position: Int = 0, internal_position: Int = 0, internal_query: Str = "",
   where: Str = "", schema: Str = "", table: Str = "", column: Str = "",
-  data_type: Str = "", constraint: Str = ""
+  data_type: Str = "", constraint: Str = "", system_errno: Int = 0
 }
 enum SqlErr {
   Syntax(msg: Str), Constraint(msg: Str, code: Str, name: Str), Param(msg: Str), NoTable(name: Str),
@@ -4718,7 +4718,10 @@ SQLSTATE, `msg` the message, `detail`, the localized and unlocalized
 context), and the `schema`, `table`, `column`, `data_type` and
 `constraint` names ("" when absent). Postgres fills every field its
 ErrorResponse carries; other drivers set `code` and `msg` and the
-`detail` or `constraint` when they have one. `Server` is a breaking
+`detail` or `constraint` when they have one. `system_errno` is SQLite's:
+the OS errno SQLite keeps behind an `SQLITE_IOERR` (not
+`SQLITE_IOERR_NOMEM`) or `SQLITE_CANTOPEN` (`sqlite3_system_errno`;
+go-sqlite3's `Error.SystemErrno`), 0 when not applicable. `Server` is a breaking
 change: construct it as `SqlErr.Server(err: PgError{code: ..., msg: ...})`
 and match `Server(err)`, reading `err.code`, `err.msg`, `err.detail`, ...
 

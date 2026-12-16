@@ -215,6 +215,20 @@ test "a sub Fs roots the file, refuses a path that leaves it, and a read only Fs
   os.fs.remove_all(dir).or_fault("remove")
 }
 
+test "a read-only open of a missing file carries SQLite's OS errno (go-sqlite3's Error.SystemErrno)" uses (fs, env, net) {
+  let dir = tmp_dir(os.env, os.fs)
+  let root = os.fs.sub(dir)
+  match sql.open_driver(os.net, driver(root), "file:nonexistent.db?mode=ro") {
+    Err(sql.SqlErr.Server(err)) => {
+      expect(err.code == "SQLITE_CANTOPEN" || err.code.starts_with("SQLITE_CANTOPEN_")) == true
+      expect(err.system_errno != 0) == true
+    }
+    Err(e) => fault("open: ${e.debug()}")
+    Ok(_) => fault("a missing read-only database opened")
+  }
+  os.fs.remove_all(dir).or_fault("remove")
+}
+
 test "many tasks write one WAL database at once" uses (fs, env, net) {
   let dir = tmp_dir(os.env, os.fs)
   let db = sql.open_driver(os.net, driver(os.fs.sub(dir)), "file:w.db?_journal=wal&_busy_timeout=10000", max_open: 4).or_fault("open")
