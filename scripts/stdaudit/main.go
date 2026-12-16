@@ -485,22 +485,8 @@ func report(goFile, xoFile, mapFile, md string) error {
 	}
 	mapped := map[string]string{}
 	if mapFile != "" {
-		ml, err := read(mapFile)
-		if err != nil {
+		if mapped, err = readMap(mapFile); err != nil {
 			return err
-		}
-		for _, l := range ml {
-			if l = strings.TrimSpace(l); l == "" || strings.HasPrefix(l, "#") {
-				continue
-			}
-			k, v, ok := strings.Cut(l, "=")
-			if ok {
-				k = strings.TrimSpace(k)
-				if mapped[k] != "" {
-					return fmt.Errorf("%s: %s is mapped twice", mapFile, k)
-				}
-				mapped[k] = strings.TrimSpace(v)
-			}
 		}
 	}
 	docs := strings.Join(xl, "\n")
@@ -547,6 +533,31 @@ func report(goFile, xoFile, mapFile, md string) error {
 		}
 	}
 	return nil
+}
+
+// readMap reads map.txt: `KEY = VALUE` lines, # comments. A key mapped
+// twice is an error (two html.EscapeString lines stopped -report on main,
+// task #2343).
+func readMap(file string) (map[string]string, error) {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	mapped := map[string]string{}
+	for _, l := range strings.Split(string(b), "\n") {
+		if l = strings.TrimSpace(l); l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(l, "=")
+		if ok {
+			k = strings.TrimSpace(k)
+			if mapped[k] != "" {
+				return nil, fmt.Errorf("%s: %s is mapped twice", file, k)
+			}
+			mapped[k] = strings.TrimSpace(v)
+		}
+	}
+	return mapped, nil
 }
 
 // mapKey is the map.txt key of a Go symbol: `short.Name`, or the full

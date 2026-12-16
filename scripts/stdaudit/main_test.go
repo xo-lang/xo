@@ -52,3 +52,11 @@ func TestPinOf(t *testing.T) {
 		t.Errorf("pin = %+v", p)
 	}
 }
+
+// TestMap: map.txt reads: no key mapped twice (-report refused the whole
+// file on two html.EscapeString lines, task #2343).
+func TestMap(t *testing.T) {
+	if _, err := readMap("map.txt"); err != nil {
+		t.Fatal(err)
+	}
+}
