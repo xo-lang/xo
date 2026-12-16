@@ -227,6 +227,22 @@ b"raw bytes\x00"                          // Bytes, escapes but no interpolation
 
 ## 2. Types
 
+```
+Type        = BaseType { "?" } .
+BaseType    = QualName [ "[" TypeArg { "," TypeArg } "]" ]
+            | "(" ")" | "(" Type ")" | "(" Type "," [ Type { "," Type } ] ")"
+            | FnType .
+TypeArg     = Type | EffectList .                     // effect sets for fx parameters
+FnType      = "fn" "(" [ FnTParam { "," FnTParam } ] ")" [ "->" Type ] [ ErrSpec ]
+              [ "uses" ( Effect | "(" EffectList ")" ) ] .
+FnTParam    = [ "var" ] Type .
+QualName    = [ ident "." ] TypeName .                // optional module prefix
+TypeName    = ident .
+```
+
+A function type's `uses` names one effect, or several in parentheses
+(section 15 says why).
+
 ### 2.1 Builtin types
 
 | Type | Description |
@@ -368,6 +384,19 @@ alignment; every target Xo builds is little endian.
 ### 2.2 Structs
 
 ```
+StructDecl  = "struct" ident [ TypeParams ] "{" { Field } "}" [ Invariant ] [ Derive ] .
+Field       = { DocComment } [ "pub" ] [ "server" ] ident [ "as" ( string | rawstring ) ]
+              { FieldFormat } ":" Type [ "=" Expr ] .
+FieldFormat = ( "json" | "xml" | "yaml" | "cbor" | "proto" | "sql" | "asn1" )
+              ( string | rawstring ) .
+Invariant   = "invariant" Expr .
+```
+
+`server` (section 6) and the format words are contextual: each is a
+marker only where the production puts it, so a field may be named
+`server` or `json`.
+
+```
 pub struct User {
   pub id: Int
   pub name: Str
@@ -467,6 +496,14 @@ pub struct User {
   ```
 
 ### 2.3 Enums (sum types)
+
+```
+EnumDecl    = [ "open" ] "enum" ident [ TypeParams ] [ ":" ident ]   // ident: Int or Str
+              "{" { Variant } "}" [ Derive ] .
+Variant     = { DocComment } ident [ "as" ( string | rawstring ) ]
+              [ "(" VField { "," VField } ")" ] [ "=" Expr ] .
+VField      = ident ":" Type | "from" Type .
+```
 
 ```
 pub enum LoadErr {
@@ -602,6 +639,10 @@ fn parse_money(s: Str) -> Money ! MoneyErr { ... }  // MoneyErr: Display
 ```
 
 ### 2.4 Interfaces
+
+```
+IfaceDecl   = "interface" ident [ TypeParams ] "{" { FnSig } "}" .
+```
 
 ```
 pub interface Store {
@@ -804,6 +845,11 @@ pub interface Store {
 ### 2.7 Generics
 
 ```
+TypeParams  = "[" TypeParam { "," TypeParam } "]" .
+TypeParam   = ident [ ":" ( Type | "Effects" ) ] .
+```
+
+```
 pub fn map[T, U](xs: List[T], f: fn(T) -> U) -> List[U] { ... }
 pub fn largest[T: Ord](a: T, b: T) -> T { if a > b { a } else { b } }
 ```
@@ -816,6 +862,10 @@ pub fn largest[T: Ord](a: T, b: T) -> T { if a > b { a } else { b } }
 - No higher kinded types, no specialization, no variadic generics.
 
 ### 2.8 Type aliases and newtypes
+
+```
+TypeDecl    = "type" ident [ TypeParams ] ( "=" Type | "struct" "(" Type ")" [ Derive ] ) .
+```
 
 ```
 type UserId = Int                   // alias, interchangeable with Int
@@ -860,6 +910,16 @@ fn is_blank(e: Email) -> Bool { e.0.trim() == "" }
 ```
 
 ### 2.9 Derived behavior
+
+```
+Derive      = "derive" DeriveItem { "," DeriveItem } .
+DeriveItem  = QualName [ "(" DeriveArg { "," DeriveArg } ")" ] .
+DeriveArg   = ( ident | "match" ) ":" ( ident | string | rawstring | int | Type ) .
+```
+
+A `derive` may start a line of its own after the type's body. A derive
+argument's value is a type for `via:` only, and each derive names the
+keys and values it takes.
 
 Every type automatically implements:
 
@@ -3526,7 +3586,11 @@ is the reference implementation of this grammar. Productions move into
 the sections that define their constructs, as Go's specification gives
 them; this summary keeps the rest. In their sections: `UseDecl`,
 `ImportPath`, `PathSeg` and `PathChar` (4.1); `CUseDecl`, `CClause`,
-`FailCond` and `FailSource` (4.5).
+`FailCond` and `FailSource` (4.5); `Type`, `BaseType`, `TypeArg`,
+`FnType`, `FnTParam`, `QualName` and `TypeName` (2); `StructDecl`,
+`Field`, `FieldFormat` and `Invariant` (2.2); `EnumDecl`, `Variant` and
+`VField` (2.3); `IfaceDecl` (2.4); `TypeParams` and `TypeParam` (2.7);
+`TypeDecl` (2.8); `Derive`, `DeriveItem` and `DeriveArg` (2.9).
 
 ```
 File        = { UseDecl } { TopDecl } .                // UseDecl: 4.1
@@ -3537,8 +3601,6 @@ FnDecl      = "fn" [ Receiver ] ident [ TypeParams ] Params [ "->" Type ] [ ErrS
               { FnClause } Block .
 FnSig       = "fn" ident [ TypeParams ] Params [ "->" Type ] [ ErrSpec ] { FnClause } .
 Receiver    = "(" [ "var" ] ident ":" Type ")" .
-TypeParams  = "[" TypeParam { "," TypeParam } "]" .
-TypeParam   = ident [ ":" ( Type | "Effects" ) ] .
 Params      = "(" [ Param { "," Param } ] ")" .
 Param       = [ "var" ] ( ident ":" Type [ "=" Expr ] | "self" ) .   // self: interface methods only
 ErrSpec     = "!" [ Type ] .
@@ -3549,26 +3611,6 @@ FnClause    = "uses" ( EffectList | "(" EffectList ")" )
 EffectList  = Effect { "," Effect } .
 Effect      = ident [ "." ident ] .
 
-Type        = BaseType { "?" } .
-BaseType    = QualName [ "[" TypeArg { "," TypeArg } "]" ]
-            | "(" ")" | "(" Type ")" | "(" Type "," [ Type { "," Type } ] ")"
-            | FnType .
-TypeArg     = Type | EffectList .                     // effect sets for fx parameters
-FnType      = "fn" "(" [ FnTParam { "," FnTParam } ] ")" [ "->" Type ] [ ErrSpec ]
-              [ "uses" ( Effect | "(" EffectList ")" ) ] .
-FnTParam    = [ "var" ] Type .
-
-StructDecl  = "struct" ident [ TypeParams ] "{" { Field } "}" [ Invariant ] [ Derive ] .
-Field       = { DocComment } [ "pub" ] ident [ "as" ( string | rawstring ) ] ":" Type [ "=" Expr ] .
-Invariant   = "invariant" Expr .
-Derive      = "derive" DeriveItem { "," DeriveItem } .
-DeriveItem  = QualName [ "(" DeriveArg { "," DeriveArg } ")" ] .
-DeriveArg   = ident ":" ( ident | string | rawstring ) .
-EnumDecl    = [ "open" ] "enum" ident [ TypeParams ] "{" { Variant } "}" [ Derive ] .
-Variant     = { DocComment } ident [ "as" ( string | rawstring ) ] [ "(" VField { "," VField } ")" ] .
-VField      = ident ":" Type | "from" Type .
-IfaceDecl   = "interface" ident [ TypeParams ] "{" { FnSig } "}" .
-TypeDecl    = "type" ident [ TypeParams ] ( "=" Type | "struct" "(" Type ")" [ Derive ] ) .
 ConstDecl   = "const" ident [ ":" Type ] "=" Expr .
 TestDecl    = "test" string [ "for" Param { "," Param } ] [ "seed" int ]
               [ "uses" EffectList ] Block .
@@ -3614,8 +3656,6 @@ PatAlt      = "_" | ident | [ "-" ] Literal [ ( ".." | "..=" ) [ "-" ] Literal ]
 PatElem     = Pattern | ".." .
 PatFields   = PatField { "," PatField } [ "," ".." ] .
 PatField    = [ ident ":" ] Pattern .
-QualName    = [ ident "." ] TypeName .     // optional module prefix
-TypeName    = ident .
 ```
 
 Operator precedence, highest first: postfix (`. () [] ?`), unary (`- ! ~`),
