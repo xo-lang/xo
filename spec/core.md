@@ -1095,10 +1095,23 @@ Everything else, including all numeric conversions, is explicit.
 
 ## 3. Declarations and statements
 
+```
+Stmt        = LetStmt | VarStmt | ConstDecl | DeferStmt | ForStmt | WhileStmt
+            | SimpleStmt .
+SimpleStmt  = "return" [ Expr ] | "break" [ ident ] | "continue" [ ident ]
+            | Assignment | Expr .
+DeferStmt   = "defer" ( SimpleStmt | Block ) .
+```
+
+Inside a block, a declaration other than `const` is an error: a local
+function is a closure bound with `let` (3.3).
+
 ### 3.1 Bindings
 
 ```
 ConstDecl   = "const" ident [ ":" Type ] "=" Expr .
+LetStmt     = "let" Pattern [ ":" Type ] "=" Expr .
+VarStmt     = "var" ( ident | Pattern ) [ ":" Type ] "=" Expr .   // Pattern: tuple, list or struct
 ```
 
 ```
@@ -1310,6 +1323,16 @@ pub fn (var a: Account) deposit(amt: Money) requires amt > 0 {
 - Methods may be declared only in the module that declares the type.
 
 ### 3.5 Control flow and patterns
+
+```
+ForStmt     = [ ident ":" ] "for" Pattern [ "?" ] "in" Expr [ "bound" Expr ] Block .
+WhileStmt   = [ ident ":" ] "while" [ ( Expr | "let" Pattern "=" Expr ) [ "bound" Expr ] ]
+              Block .
+```
+
+A struct literal in the condition or iterated value of `if`, `for`,
+`while` or `match`, before the block, is parenthesized, as in
+`if p == (P{x: 1}) { }` (`XO0163`).
 
 ```
 if cond { ... } else if other { ... } else { ... }   // also an expression
@@ -2356,6 +2379,18 @@ never depend on it, but the time does:
   writes, once per `with`.
 
 ### 5.2 Mutation
+
+```
+Assignment  = Target "=" Expr | Place AssignOp Expr .
+AssignOp    = "+=" | "-=" | "*=" | "/=" | "%=" .
+Target      = Place | "_"
+            | "(" Target "," [ Target { "," Target } ] ")"
+            | QualName "{" TargetField { "," TargetField } [ "," ".." ] "}"
+            | "[" [ TargetElem { "," TargetElem } ] "]" .
+TargetField = ident [ ":" Target ] .
+TargetElem  = Target | ".." .
+Place       = ident { "." ident | "." int | "[" Expr "]" } .
+```
 
 - Only `var` bindings, `var` parameters, and `var` receivers can be mutated.
 - `xs.push(v)` on a `var xs: List[T]` rebinds `xs` to a new persistent list
@@ -3633,24 +3668,15 @@ them; this summary keeps the rest. In their sections: `UseDecl`,
 `TypeDecl` (2.8); `Derive`, `DeriveItem` and `DeriveArg` (2.9);
 `FnSig` (2.4); `ErrSpec` (2.6); `ConstDecl` (3.1); `FnDecl`, `Params`,
 `Param` and `FnClause` (3.2); `Receiver` (3.4); `EffectClause`,
-`EffectList` and `Effect` (6.1); `TestDecl` (9.2).
+`EffectList` and `Effect` (6.1); `TestDecl` (9.2); `Stmt`,
+`SimpleStmt` and `DeferStmt` (3); `LetStmt` and `VarStmt` (3.1);
+`ForStmt` and `WhileStmt` (3.5); `Assignment`, `AssignOp`, `Target`,
+`TargetField`, `TargetElem` and `Place` (5.2).
 
 ```
 File        = { UseDecl } { TopDecl } .                // UseDecl: 4.1
 TopDecl     = { DocComment } [ "pub" ] ( FnDecl | StructDecl | EnumDecl | IfaceDecl
             | TypeDecl | ConstDecl ) | TestDecl .
-
-Stmt        = "let" Pattern [ ":" Type ] "=" Expr
-            | "var" ident [ ":" Type ] "=" Expr
-            | ConstDecl
-            | Place AssignOp Expr
-            | "defer" ( Stmt | Block ) | "return" [ Expr ]
-            | "break" [ ident ] | "continue" [ ident ]
-            | ForStmt | WhileStmt | Expr .
-AssignOp    = "=" | "+=" | "-=" | "*=" | "/=" | "%=" .
-Place       = ident { "." ident | "." int | "[" Expr "]" } .
-ForStmt     = [ ident ":" ] "for" Pattern [ "?" ] "in" Expr [ "bound" Expr ] Block .
-WhileStmt   = [ ident ":" ] "while" [ ( Expr | "let" Pattern "=" Expr ) [ "bound" Expr ] ] Block .
 
 Expr        = IfExpr | MatchExpr | ScopeExpr | SelectExpr | Block | FnLit | Binary
             | "while" Block | "???" .      // infinite loop as an expression, type Never
