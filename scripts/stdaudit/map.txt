@@ -10575,7 +10575,7 @@ pgconn.Config.Host = std/sql.open (the connection string's host)
 pgconn.Config.KerberosSpn = not planned: platform-specific: GSSAPI (Kerberos) needs a system GSS library (cgo in pgx too); password and SCRAM are supported
 pgconn.Config.KerberosSrvName = not planned: platform-specific: GSSAPI (Kerberos) needs a system GSS library (cgo in pgx too); password and SCRAM are supported
 pgconn.Config.LookupFunc = not planned: settings come from the connection string and open's arguments, dialing through its Net (decision 0278)
-pgconn.Config.MaxProtocolMessageBodyLen = gap(sql): a cap on a wire message's body length (pgconn's MaxProtocolMessageBodyLen); the driver reads a message of any length
+pgconn.Config.MaxProtocolMessageBodyLen = not planned: Xo matches Go's default (a wire message body has no configurable cap)
 pgconn.Config.MaxProtocolVersion = std/sql.open (the connection string's max_protocol_version: protocol 3.2 negotiation, PostgreSQL 18)
 pgconn.Config.MinProtocolVersion = std/sql.open (the connection string's min_protocol_version: protocol 3.2 negotiation, PostgreSQL 18)
 pgconn.Config.OAuthTokenProvider = std/sql.open (the oauth_token callback: OAUTHBEARER SASL authentication, PostgreSQL 18)
@@ -10586,7 +10586,7 @@ pgconn.Config.Password = std/sql.open (the connection string's password)
 pgconn.Config.Port = std/sql.open (the connection string's port)
 pgconn.Config.RequireAuth = std/sql.open (the connection string's require_auth)
 pgconn.Config.RuntimeParams = std/sql.open (any other connection string key is sent as a startup parameter: application_name, search_path, options, ...)
-pgconn.Config.SSLCertMode = gap(sql): Postgres client certificates (sslcert and sslkey are Param errors; open takes roots only), so sslcertmode has nothing to control
+pgconn.Config.SSLCertMode = not planned: Postgres client certificates (sslcert and sslkey are Param errors; open takes roots only), so sslcertmode has nothing to control (decision 0278)
 pgconn.Config.SSLNegotiation = std/sql.open (the connection string's sslnegotiation=direct)
 pgconn.Config.TLSConfig = std/sql.open (the connection string's sslmode and open's roots)
 pgconn.Config.User = std/sql.open (the connection string's user)
