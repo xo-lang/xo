@@ -20,9 +20,11 @@ func TestSeedCutTestsPrivateCache(t *testing.T) {
 	}
 	s := string(b)
 	i := strings.Index(s, `step "2. `)
-	j := strings.Index(s, `step "3. `)
+	// steps 2 and 3 (the -short tests run in step 3 beside the fixed point
+	// since 2026-12-16), up to step 4
+	j := strings.Index(s, `step "4. `)
 	if i < 0 || j < i {
-		t.Fatal("scripts/seed-cut.sh: no step 2 before step 3")
+		t.Fatal("scripts/seed-cut.sh: no step 2 before step 4")
 	}
 	n := 0
 	for _, l := range strings.Split(s[i:j], "\n") {
@@ -31,10 +33,10 @@ func TestSeedCutTestsPrivateCache(t *testing.T) {
 		}
 		n++
 		if !strings.Contains(l, `XO_CACHE_HOME="$work/`) {
-			t.Errorf("seed-cut.sh step 2 runs go test without XO_CACHE_HOME under WORKDIR:\n%s", l)
+			t.Errorf("seed-cut.sh steps 2-3 run go test without XO_CACHE_HOME under WORKDIR:\n%s", l)
 		}
 	}
 	if n == 0 {
-		t.Error("seed-cut.sh step 2 runs no go test")
+		t.Error("seed-cut.sh steps 2-3 run no go test")
 	}
 }

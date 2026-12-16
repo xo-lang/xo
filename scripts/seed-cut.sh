@@ -184,8 +184,14 @@ repo=$(git rev-parse --show-toplevel)
 # runs old paths and steps: run it from a checkout of origin/main
 # (2026-10-18: a pre-rename copy read selfhost/ paths and failed)
 git -C "$repo" fetch -q origin
-git -C "$repo" diff --quiet "$ref" -- scripts/seed-cut.sh scripts/seed-pack.sh scripts/seed-upload.sh scripts/win-imports-seed.sh scripts/race-runtime.sh scripts/race-windows.cpp ||
-  die "this checkout's seed scripts differ from $ref's: run seed-cut.sh from a worktree of $ref"
+# XO_SEED_DRY_LOCAL=1 with XO_SEED_DRY_RUN=1: rehearse this checkout's own
+# changed seed scripts (lead, 2026-12-16); a real cut always checks
+if [ "$dry" = 1 ] && [ "${XO_SEED_DRY_LOCAL:-0}" = 1 ]; then
+  echo "seed-cut: XO_SEED_DRY_LOCAL=1: dry run with this checkout's seed scripts" >&2
+else
+  git -C "$repo" diff --quiet "$ref" -- scripts/seed-cut.sh scripts/seed-pack.sh scripts/seed-upload.sh scripts/win-imports-seed.sh scripts/race-runtime.sh scripts/race-windows.cpp ||
+    die "this checkout's seed scripts differ from $ref's: run seed-cut.sh from a worktree of $ref"
+fi
 case "$work" in "$repo"/*) die "WORKDIR must be outside the repository" ;; esac
 mkdir -p "$work"
 work=$(cd "$work" && pwd)
@@ -309,7 +315,16 @@ if [ "$prebumped" = 0 ]; then
 fi
 commit=$(git rev-parse HEAD)
 
-step "2. go test -short ./internal/xotool ./cmd/xo"
+# Steps 2, 3 and 3b (lead, 2026-12-16, owner: a release under an hour): the
+# xobuild first, then the -short tests, hello and the fixed point, and the
+# browser-memory row at once. Each reads bin/xo and writes only its own log
+# and WORKDIR paths; the row's commit waits for all three. Serial, they took
+# 4.7 + 1.3 + 4.4 min of the 0.63.0 cut.
+step "2. xobuild"
+heavy "$log/xobuild.log" go run ./scripts/xobuild || { tail "$log/xobuild.log"; die "xobuild failed"; }
+
+row_step=""; [ -n "$patch_tag" ] || row_step="; browser-memory row for v$version (decision 0615)"
+step "3. at once: go test -short ./internal/xotool ./cmd/xo; hello and fixed point$row_step"
 # the tests run with the caches at their defaults: the cold exports above are
 # for the seed's builds, and tests such as cmd/xo TestLSPModuleCache check the
 # caches themselves (the 0.50.0 cut failed it, 2026-11-12). They start
@@ -318,29 +333,37 @@ step "2. go test -short ./internal/xotool ./cmd/xo"
 # 59acdc8c18, made the seed xo refuse std/native/log.xo:25 (XO1406) and
 # stopped the 0.61.0 cut (task #2158)
 mkdir -p "$work/cache-home" || die "mkdir $work/cache-home"
-env -u XO_BACKEND_CACHE -u XO_FE_CACHE -u XO_CHK_CACHE -u XO_BIN_CACHE XO_CACHE_HOME="$work/cache-home" XO_SELF_DRIVER=0 GOMAXPROCS=4 go test -short -p 2 ./internal/xotool ./cmd/xo > "$log/short.log" 2>&1 &&
-  env -u XO_BACKEND_CACHE -u XO_FE_CACHE -u XO_CHK_CACHE -u XO_BIN_CACHE XO_CACHE_HOME="$work/cache-home" go test -count=1 ./internal/repotest -run '^TestSpecDraftFollowsVersion$' >> "$log/short.log" 2>&1 ||
-  { grep -E '^(FAIL|--- FAIL)' "$log/short.log" | head; die "-short failed ($log/short.log)"; }
-
-step "3. gate: xobuild, hello, fixed point"
-heavy "$log/xobuild.log" go run ./scripts/xobuild || { tail "$log/xobuild.log"; die "xobuild failed"; }
-hello=$work/hello
-mkdir -p "$hello"
-printf 'module example.com/hello\nedition preview\n' > "$hello/xo.mod"
-printf 'fn main(os: Os) {\n  os.stdio.println("hi")\n}\n' > "$hello/main.xo"
-( cd "$hello" && "$tree/bin/xo" run --backend=arm64 . ) > "$log/hello.log" 2>&1 || { tail "$log/hello.log"; die "hello failed"; }
-grep -qx hi "$log/hello.log" || die "hello printed no hi ($log/hello.log)"
-GOMAXPROCS=6 heavy "$log/boot.log" sh scripts/bootstrap-xo.sh "$tree/bin/xo" "$work/boot" ||
-  { tail -20 "$log/boot.log"; die "fixed point failed"; }
-grep -q 'fixed point: s2 and s3 binaries identical' "$log/boot.log" || die "fixed point not reached ($log/boot.log)"
+(
+  env -u XO_BACKEND_CACHE -u XO_FE_CACHE -u XO_CHK_CACHE -u XO_BIN_CACHE XO_CACHE_HOME="$work/cache-home" XO_SELF_DRIVER=0 GOMAXPROCS=4 go test -short -p 2 ./internal/xotool ./cmd/xo > "$log/short.log" 2>&1 &&
+    env -u XO_BACKEND_CACHE -u XO_FE_CACHE -u XO_CHK_CACHE -u XO_BIN_CACHE XO_CACHE_HOME="$work/cache-home" go test -count=1 ./internal/repotest -run '^TestSpecDraftFollowsVersion$' >> "$log/short.log" 2>&1
+) & p_short=$!
+(
+  hello=$work/hello
+  mkdir -p "$hello" &&
+    printf 'module example.com/hello\nedition preview\n' > "$hello/xo.mod" &&
+    printf 'fn main(os: Os) {\n  os.stdio.println("hi")\n}\n' > "$hello/main.xo" &&
+    ( cd "$hello" && "$tree/bin/xo" run --backend=arm64 . ) > "$log/hello.log" 2>&1 &&
+    grep -qx hi "$log/hello.log" &&
+    GOMAXPROCS=6 heavy "$log/boot.log" sh scripts/bootstrap-xo.sh "$tree/bin/xo" "$work/boot" &&
+    grep -q 'fixed point: s2 and s3 binaries identical' "$log/boot.log"
+) & p_boot=$!
+p_row=""
+if [ -z "$patch_tag" ]; then
+  heavy "$log/browser-memory.log" bash scripts/browser-memory.sh --record "v$version" "$site" & p_row=$!
+fi
+rc_short=0; wait $p_short || rc_short=$?
+rc_boot=0; wait $p_boot || rc_boot=$?
+rc_row=0; [ -z "$p_row" ] || wait $p_row || rc_row=$?
+step "3. done: -short rc=$rc_short, hello and fixed point rc=$rc_boot${p_row:+, browser-memory rc=$rc_row}"
+[ $rc_short = 0 ] || { grep -E '^(FAIL|--- FAIL)' "$log/short.log" | head; die "-short failed ($log/short.log)"; }
+[ $rc_boot = 0 ] || { tail -20 "$log/hello.log" "$log/boot.log" 2>/dev/null; die "hello or fixed point failed ($log/hello.log, $log/boot.log)"; }
 
 if [ -z "$patch_tag" ]; then
   # the row goes in its own commit on the version commit, before the push
   # and the tag: an amend would rewrite main's commit when main already
   # carries the version; the row is no input of xo, so the xo built above
   # is this commit's
-  step "3b. browser-memory row for v$version (decision 0615)"
-  heavy "$log/browser-memory.log" bash scripts/browser-memory.sh --record "v$version" "$site" ||
+  [ $rc_row = 0 ] ||
     { tail -20 "$log/browser-memory.log"; die "browser-memory.sh --record v$version failed ($log/browser-memory.log): a FAIL row is a budget passed (decision 0615), not a step to skip"; }
   grep -Eq "^\| v$version \|.*\| ok \|\$" bench/results/browser-memory.md ||
     die "bench/results/browser-memory.md has no ok row for v$version after the run ($log/browser-memory.log)"
@@ -393,14 +416,18 @@ step "6. cross builds"
 # releases (decision 0362; the Linux ones with compiler/macho's ELF link
 # and no C library); XO_SEED_CROSS_BACKEND=go builds them all with the Go
 # backend as before
-for p in linux/arm64 linux/amd64 windows/amd64 darwin/amd64 windows/arm64; do
+# the five platforms build at once (lead, 2026-12-16: 6 to 7 min serial);
+# each writes only its own cross/PLAT, race-PLAT and logs; seed-pack.sh,
+# which adds to the shared out/, runs after them one at a time
+cross_one() {
+  local p=$1 plat exe d be ld
   plat=${p/\//-}; exe=xo; [ "${p%/*}" = windows ] && exe=xo.exe
   d=$work/cross/$plat
   mkdir -p "$d/bin"
   be=${XO_SEED_CROSS_BACKEND:-${p#*/}}
   ld=(); [ "$p" = linux/arm64 ] && [ "$be" = arm64 ] && ld=(--ld=macho)
   bin/xo build --backend="$be" ${ld[@]+"${ld[@]}"} --targets="$p" --std="$tree/std" -o "$d/bin/$exe" compiler/xo > "$log/cross-$plat.log" 2>&1 ||
-    { tail "$log/cross-$plat.log"; die "cross build $plat failed"; }
+    { tail "$log/cross-$plat.log"; echo "cross build $plat failed"; return 1; }
   (git ls-files -z -- std | tar -c -f - --null -T -) | tar -xf - -C "$d"
   # ThreadSanitizer's runtime for native --race (decision 0273's linux,
   # amd64 and Windows addenda) into $d/lib/xo/race, which seed-pack.sh
@@ -413,8 +440,19 @@ for p in linux/arm64 linux/amd64 windows/amd64 darwin/amd64 windows/arm64; do
   # XO_RACE_REMOTE_LINUX_AMD64 (the 0.46.0 cut's second try, 2026-11-10)
   if [ "$plat" != windows-arm64 ]; then
     bash "$repo/scripts/race-runtime.sh" "$work/race-$plat" "$d" "$plat" > "$log/race-runtime-$plat.log" 2>&1 ||
-      { tail "$log/race-runtime-$plat.log"; die "race-runtime.sh $plat failed"; }
+      { tail "$log/race-runtime-$plat.log"; echo "race-runtime.sh $plat failed"; return 1; }
   fi
+}
+cross_plats="linux/arm64 linux/amd64 windows/amd64 darwin/amd64 windows/arm64"
+cross_pids=""
+for p in $cross_plats; do cross_one "$p" & cross_pids="$cross_pids $!"; done
+cross_bad=0
+for pid in $cross_pids; do wait "$pid" || cross_bad=1; done
+[ $cross_bad = 0 ] || die "a cross build failed (logs in $log: cross-*.log, race-runtime-*.log)"
+for p in $cross_plats; do
+  plat=${p/\//-}; exe=xo; [ "${p%/*}" = windows ] && exe=xo.exe
+  d=$work/cross/$plat
+  be=${XO_SEED_CROSS_BACKEND:-${p#*/}}
   XO_SEED_VERSION=$version XO_SEED_PLATFORM=$plat XO_SEED_COMMIT=$commit \
     XO_SEED_NOTE="cross built by the darwin-arm64 $version xo with --backend=$be --targets=$p (seed-cut.sh)" \
     bash scripts/seed-pack.sh "$d/bin/$exe" "$out" > "$log/pack-$plat.log"

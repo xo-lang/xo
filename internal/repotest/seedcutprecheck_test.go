@@ -65,7 +65,7 @@ func TestSeedCutPrechecks(t *testing.T) {
 		for _, e := range os.Environ() {
 			k, _, _ := strings.Cut(e, "=")
 			switch k {
-			case "XO_HEAVY_SLOT", "XO_SEED_DRY_RUN", "XO_SEED_TAG", "XO_SEED_PATCH_FROM", "XO_HEAVY", "XO_SEED_SITE_REPO", "XO_SITE_REPO", "XO_RACE_REMOTE_LINUX_AMD64", "PATH":
+			case "XO_HEAVY_SLOT", "XO_SEED_DRY_RUN", "XO_SEED_DRY_LOCAL", "XO_SEED_TAG", "XO_SEED_PATCH_FROM", "XO_HEAVY", "XO_SEED_SITE_REPO", "XO_SITE_REPO", "XO_RACE_REMOTE_LINUX_AMD64", "PATH":
 				continue
 			}
 			env = append(env, e)

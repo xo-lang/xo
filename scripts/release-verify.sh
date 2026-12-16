@@ -318,7 +318,14 @@ export PATH=$gopath_env
 unset XO_STD XO_RTPACK XO_CLI XO_GO
 if command -v go >/dev/null 2>&1; then
   export XO_NO_SERVE=1 GOMAXPROCS=${GOMAXPROCS:-4}
-  ( cd "$root" && XO_CLI="$xo" go test -count=1 -p 1 -parallel 2 -timeout 120m ./cmd/xo -v ) > "$out/cmdxo.log" 2>&1
+  # RELEASE_VERIFY_PARALLEL (default 2): the lead's release kit runs 8 on
+  # the Mac (2026-12-16: 628 s against 931 s at 2, the same tests passing)
+  # RELEASE_VERIFY_SKIP: a go test -skip pattern (default none); the lead's
+  # kit skips TestSupplyChainAttacks (owner 2026-12-16: up to 238 s of
+  # source behavior that main's full suites check on every commit,
+  # nothing of the archive's own)
+  skip=(); [ -z "${RELEASE_VERIFY_SKIP:-}" ] || skip=(-skip "$RELEASE_VERIFY_SKIP")
+  ( cd "$root" && XO_CLI="$xo" go test -count=1 -p 1 -parallel "${RELEASE_VERIFY_PARALLEL:-2}" ${skip[@]+"${skip[@]}"} -timeout 120m ./cmd/xo -v ) > "$out/cmdxo.log" 2>&1
   grep -E '^(--- |ok|FAIL|panic)' "$out/cmdxo.log" > "$out/cmdxo.txt"
   p=$(grep -c '^--- PASS' "$out/cmdxo.txt"); f=$(grep -c '^--- FAIL' "$out/cmdxo.txt"); s=$(grep -c '^--- SKIP' "$out/cmdxo.txt")
   echo "cmd/xo against the archive's xo: pass $p fail $f skip $s"
