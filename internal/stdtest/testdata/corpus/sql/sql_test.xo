@@ -1169,9 +1169,9 @@ test "array_dims, Row.dims, Row.dims_opt and Stmt.describe on the in memory Db" 
   let dims = [sql.ArrayDimension{length: 2, lower_bound: 0}, sql.ArrayDimension{length: 2, lower_bound: 1}]
   c.exec("INSERT INTO t (a) VALUES ($1)", [sql.array_dims([sql.int(1), sql.int(2), sql.int(3), sql.int(4)], dims)])?
   let r = c.query_one("SELECT a FROM t")?
-  expect(r.dims("a")) == dims
-  expect(r.dims_opt("a")) == Some(dims)
-  expect(r.items("a")) == [sql.int(1), sql.int(2), sql.int(3), sql.int(4)]
+  expect(r.dims("a")?) == dims
+  expect(r.dims_opt("a")?) == Some(dims)
+  expect(r.items("a")?) == [sql.int(1), sql.int(2), sql.int(3), sql.int(4)]
   let st = c.prepare("SELECT a FROM t WHERE a = $1")?
   let d = st.describe()?
   expect(d.fields.len()) == 0
