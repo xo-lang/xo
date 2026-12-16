@@ -98,11 +98,11 @@ type ServiceSummary struct {
 }
 
 type serviceAgg struct {
-	total   int64
-	levels  map[string]int64
-	first   int64
-	last    int64
-	msgs    map[string]int64
+	total  int64
+	levels map[string]int64
+	first  int64
+	last   int64
+	msgs   map[string]int64
 }
 
 // Aggregator holds per service metrics. It is safe for concurrent use.

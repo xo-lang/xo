@@ -2,9 +2,6 @@ package main
 
 import (
 	"bytes"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"crypto/hmac"
 	"crypto/sha1"
 	"crypto/sha256"
@@ -15,8 +12,11 @@ import (
 	"fmt"
 	"hash"
 	"math/rand"
-	"sort"
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 )

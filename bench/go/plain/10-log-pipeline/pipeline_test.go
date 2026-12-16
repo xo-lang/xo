@@ -543,4 +543,3 @@ func TestMainRun(t *testing.T) {
 		t.Fatalf("bad flags exit %d", code)
 	}
 }
-

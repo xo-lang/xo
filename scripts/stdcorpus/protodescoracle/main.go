@@ -12,8 +12,8 @@ import (
 	"strings"
 
 	"google.golang.org/grpc/health/grpc_health_v1"
-	reflpb "google.golang.org/grpc/reflection/grpc_reflection_v1"
 	"google.golang.org/grpc/interop/grpc_testing"
+	reflpb "google.golang.org/grpc/reflection/grpc_reflection_v1"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"

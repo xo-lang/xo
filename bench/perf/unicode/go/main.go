@@ -18,8 +18,8 @@ import (
 const (
 	ascii = "The Quick Brown Fox Jumps Over The Lazy Dog; HTTP/1.1 200 OK, Content-Type: text/plain. 0123456789 mixed CASE words\n"
 	mixed = "Ελληνικά ΚΕΙΜΕΝΟ Кириллица ТЕКСТ Ünïcödé ÀÉÎÕÜ straße İstanbul ǅemal ﬁne 日本語 ﾃｷｽﾄ Ⅻ ⓐⓑ 𐐀𐐨 ascii Words\n"
-	reps = 200
-	mod  = 1000000007
+	reps  = 200
+	mod   = 1000000007
 	// letters is dense in letters, so ToLower and ToUpper change every byte
 	// of each word rather than finding gaps between them.
 	letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"

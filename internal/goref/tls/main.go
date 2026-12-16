@@ -298,10 +298,11 @@ func curveIDs(s string) []tls.CurveID {
 // negotiate answers the server/client negotiation cases the std/tls inline
 // tables state (task #2209): the same configs on both sides, a real
 // handshake over net.Pipe, Go's negotiated answer or its error text.
-//   alpn <serverprotos|- > <clientprotos|->   -> ok <protocol>
-//   suite <id> <version>                      -> ok <name> | err <text>
-//   curve <servercurves|-> <clientcurves|->   -> ok <CurveID> | err <text>
-//   sni <name>                                -> ok <server name seen>
+//
+//	alpn <serverprotos|- > <clientprotos|->   -> ok <protocol>
+//	suite <id> <version>                      -> ok <name> | err <text>
+//	curve <servercurves|-> <clientcurves|->   -> ok <CurveID> | err <text>
+//	sni <name>                                -> ok <server name seen>
 func negotiate(spec string) string {
 	f := strings.Fields(spec)
 	if len(f) == 0 {

@@ -660,7 +660,7 @@ func kit(kind string, in []byte) (string, bool) {
 		}
 		type twentyfour struct {
 			A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W int
-			X                                                                    int `cbor:",omitempty"`
+			X                                                                   int `cbor:",omitempty"`
 		}
 		var v any
 		switch string(in) {

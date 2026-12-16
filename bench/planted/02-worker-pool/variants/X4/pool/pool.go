@@ -122,7 +122,7 @@ func RunWithOptions[T, R any](ctx context.Context, jobs []Job[T], workers int, t
 			}
 			go func(i int) {
 				v, err := f(runCtx, jobs[i].Input)
-			done[i] = true
+				done[i] = true
 				// Deliver the outcome before freeing the slot.
 				outcomes <- outcome[R]{index: i, value: v, err: err}
 				<-sem

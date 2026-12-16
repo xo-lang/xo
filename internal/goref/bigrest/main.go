@@ -69,7 +69,7 @@ func fail(line string) {
 	os.Exit(2)
 }
 
-func parts(in string) []string	{ return strings.Split(in, "|") }
+func parts(in string) []string { return strings.Split(in, "|") }
 
 func want(kind, in string) (string, bool) {
 	switch kind {

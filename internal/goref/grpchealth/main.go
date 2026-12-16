@@ -31,8 +31,8 @@ import (
 	"strings"
 
 	"google.golang.org/grpc/health"
-	"google.golang.org/protobuf/proto"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/protobuf/proto"
 )
 
 func answer(kind string, b []byte) string {

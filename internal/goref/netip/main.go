@@ -190,7 +190,6 @@ func prefixSpec(s string) (netip.Prefix, string) {
 	return netip.Prefix{}, "bad spec"
 }
 
-
 // addrSpec builds an Addr: t: ParseAddr, z: WithZone, zero.
 func addrSpec(s string) (netip.Addr, string) {
 	switch {

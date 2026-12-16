@@ -215,7 +215,7 @@ func goWhereMapCases() []whereCase {
 		{whereTenRunes(unicode.MaxRune), 5}, // shrink
 		{"a to zed", 1},                     // rot13
 		{"n gb mrq", 1},                     // rot13 again
-		{"Hello, 세계", 2},          // drop
+		{"Hello, 세계", 2},                    // drop
 		{"Input string that we expect not to be copied.", 0}, // identity
 		{"Hello�World", 6}, // a malformed byte, as U+FFFD
 		{string(rune(utf8.RuneSelf)) + string(unicode.MaxRune), 8},

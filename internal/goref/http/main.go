@@ -24,6 +24,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	cryptotls "crypto/tls"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -37,7 +38,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	cryptotls "crypto/tls"
 )
 
 // line reads the next "ID KIND HEX" from r and answers it.

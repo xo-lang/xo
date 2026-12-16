@@ -608,8 +608,8 @@ func x509CreateCorpus() string {
 	o.WriteString("\n/// (name, key, template, Go's error)\nfn template_errors() -> List[(Str, x509.Template, Str, Str)] {\n  [\n")
 	for _, r := range ctErrRows() {
 		if t := map[string]string{
-			"RSA key, MD5":         "TestCreateCertificateLegacy",
-			"max path length -2":   "TestCreateCertificateNegativeMaxPathLength",
+			"RSA key, MD5":       "TestCreateCertificateLegacy",
+			"max path length -2": "TestCreateCertificateNegativeMaxPathLength",
 		}[r.name]; t != "" {
 			fmt.Fprintf(&o, "    // go: %s\n", t)
 		}
