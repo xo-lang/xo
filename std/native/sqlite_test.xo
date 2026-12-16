@@ -108,9 +108,9 @@ test "Server errors name the extended result code as sqlite3.h does" {
   db.exec("CREATE TABLE t (n INTEGER)", [])?
   db.exec("CREATE TRIGGER no_neg BEFORE INSERT ON t WHEN NEW.n < 0 BEGIN SELECT RAISE(ABORT, 'negative'); END", [])?
   match db.exec("INSERT INTO t (n) VALUES ($1)", [sql.int(-1)]) {
-    Err(Server(code, msg)) => {
-      expect(code) == "SQLITE_CONSTRAINT_TRIGGER"
-      expect(msg) == "negative"
+    Err(Server(err)) => {
+      expect(err.code) == "SQLITE_CONSTRAINT_TRIGGER"
+      expect(err.msg) == "negative"
     }
     _ => expect(false) == true
   }

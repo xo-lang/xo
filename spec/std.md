@@ -4664,7 +4664,7 @@ modes asked for, in that order) right after `begin`, nothing for the
 defaults; an error there rolls back and is `begin`'s error. The in memory
 driver is serializable whatever the level, and in a read only transaction
 refuses every statement but a SELECT with
-`Server(code: "25006", msg: "cannot execute INSERT in a read-only transaction")`,
+`Server(err: PgError{code: "25006", msg: "cannot execute INSERT in a read-only transaction"})`,
 as Postgres does. `deferrable` (pgx's `TxOptions.DeferrableMode`, decision
 0648 item 14) adds `DEFERRABLE` last; Postgres uses it for a serializable
 read only transaction, MySQL's server refuses it, the in memory driver
@@ -4683,17 +4683,35 @@ outer one drops them). Once an outer transaction ends, the nested one is
 ### 10.6 Errors and the in memory driver
 
 ```
+struct PgError {
+  code: Str, msg: Str, detail: Str = "", severity: Str = "", severity_unlocalized: Str = "",
+  hint: Str = "", position: Int = 0, internal_position: Int = 0, internal_query: Str = "",
+  where: Str = "", schema: Str = "", table: Str = "", column: Str = "",
+  data_type: Str = "", constraint: Str = ""
+}
 enum SqlErr {
   Syntax(msg: Str), Constraint(msg: Str, code: Str, name: Str), Param(msg: Str), NoTable(name: Str),
   NoRows, NoColumn(name: Str), Mismatch(column: Str, msg: Str),
-  Conn(msg: Str), Driver(msg: Str), Server(code: Str, msg: Str), TxDone, Closed, Canceled
+  Conn(msg: Str), Driver(msg: Str), Server(err: PgError), TxDone, Closed, Canceled
 }
 ```
+
+`PgError` (pgconn's `PgError`) is a server error's fields: `code` the
+SQLSTATE, `msg` the message, `detail`, the localized and unlocalized
+`severity`, `hint`, the 1-based `position` in the statement and
+`internal_position` in `internal_query` (0 when absent), `where` (the
+context), and the `schema`, `table`, `column`, `data_type` and
+`constraint` names ("" when absent). Postgres fills every field its
+ErrorResponse carries; other drivers set `code` and `msg` and the
+`detail` or `constraint` when they have one. `Server` is a breaking
+change: construct it as `SqlErr.Server(err: PgError{code: ..., msg: ...})`
+and match `Server(err)`, reading `err.code`, `err.msg`, `err.detail`, ...
 
 `display` prints plain messages (decision 0358): `syntax error: MSG`, MSG for
 `Constraint`, `Param` and `Driver`, `no such table: NAME`, `no rows in result
 set`, `no such column: NAME`, `column COL: MSG`, `connection: MSG`, `MSG
-(SQLSTATE CODE)` for `Server`, `transaction already committed or rolled back`,
+(SQLSTATE CODE)` for `Server` (with the detail on a line after MSG when it
+has one), `transaction already committed or rolled back`,
 `database is closed`, and `canceled`. `Debug` keeps the variant form.
 
 `Conn` is a lost or refused connection, `Driver` any other driver failure
@@ -4963,7 +4981,7 @@ D, `query` gave the last).
 Transactions run `BEGIN`, `COMMIT`, and `ROLLBACK` on one connection
 held from `begin` to its end; a statement that fails inside a
 Postgres transaction aborts it (later statements are
-`Server("25P02", ...)` until `rollback`), unlike the in memory driver.
+`Server(err: PgError{code: "25P02", ...})` until `rollback`), unlike the in memory driver.
 
 **Pool.** `max_open` operations in flight at most, `max_idle` kept open when
 unused, each closed after `max_lifetime` plus a random `max_lifetime_jitter`,
@@ -4981,7 +4999,7 @@ as pgx and libpq before 17), so the server stops the statement: shielded
 from the cancellation, its dial limited to 1 s and the exchange to 2 s
 after it, its failure ignored. Deadlines are `task.with_timeout`.
 A COMMIT of a transaction that had failed is
-`Server("25P02", "commit unexpectedly resulted in rollback")` (pgx's
+`Server(err: PgError{code: "25P02", msg: "commit unexpectedly resulted in rollback"})` (pgx's
 ErrTxCommitRollback).
 
 ### 10.9 Values by Postgres type
@@ -5225,7 +5243,7 @@ value.
 (name the key), 1451, 1452, 1216 and 1217 (the foreign key), 1048 and
 1364 (not null) and 3819 (the check); `Syntax` for 1064 and 1149;
 `NoTable(name)` for 1146 (`schema.table`); `Canceled` for 1317 and 3024;
-`Server(code, msg)` for the rest.
+`Server(err: PgError{code: ..., msg: ...})` for the rest.
 
 ### 10.11 Values by MySQL type
 
@@ -12376,8 +12394,8 @@ let db = sql.open_driver(os.net, sqlite.driver(os.fs), "file:app.db?_busy_timeou
   `Param`.
 - Errors: a UNIQUE or PRIMARY KEY violation is `Constraint(code: "23505")`, FOREIGN KEY "23503", NOT NULL
   "23502", CHECK "23514" (the memory driver's and Postgres's codes, with SQLite's message); a missing table is
-  `NoTable`, a parse error `Syntax`, anything else `Server(code: the extended result code's name, such as
-  "SQLITE_BUSY", msg)`. After an I/O error or a corrupt file the connection is dropped by the pool.
+  `NoTable`, a parse error `Syntax`, anything else `Server(err: PgError{code: the extended result code's name, such as
+  "SQLITE_BUSY", msg: ...})`. After an I/O error or a corrupt file the connection is dropped by the pool.
 - A text of several statements runs them in order; arguments bind to the last, whose rows and changes are
   the result. `exec`'s `last_insert_id` is `sqlite3_last_insert_rowid`.
 - Transactions are SQLite's (BEGIN, COMMIT, ROLLBACK; serializable); a read only transaction runs with

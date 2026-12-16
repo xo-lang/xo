@@ -16,7 +16,7 @@ fn err_line(e: sql.SqlErr) -> Str {
     Constraint(msg, code, _) => "error ${code} ${first_line(msg)}"
     Syntax(msg) => "error 42601 ${first_line(msg)}"
     NoTable(name) => "error 42P01 relation \"${name}\" does not exist"
-    Server(code, msg) => "error ${code} ${first_line(msg)}"
+    Server(err) => "error ${err.code} ${first_line(err.msg)}"
     other => "error ${other}"
   }
 }
@@ -420,7 +420,7 @@ fn lo_say[T: Display](what: Str, r: Result[T, sql.SqlErr]) -> Str {
 
 fn lo_err(what: Str, e: sql.SqlErr) -> Str {
   match e {
-    Server(code, _) => "${what}: error ${code}"
+    Server(err) => "${what}: error ${err.code}"
     other => "${what}: error ${other}"
   }
 }

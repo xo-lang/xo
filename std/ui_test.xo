@@ -1123,13 +1123,13 @@ struct RaceConn {
 fn (c: RaceConn) query(q: Str, args: List[sql.SqlValue]) -> sql.DriverRows[()] ! sql.SqlErr uses net.dial { Ok(sql.DriverRows{columns: [], rows: []}) }
 fn (c: RaceConn) exec(q: Str, args: List[sql.SqlValue]) -> sql.ExecResult ! sql.SqlErr uses net.dial {
   if q.starts_with("CREATE TABLE IF NOT EXISTS xo_ui_log ") {
-    return Err(sql.SqlErr.Server(code: "42710", msg: "type \"xo_ui_log\" already exists"))
+    return Err(sql.SqlErr.Server(err: sql.PgError{code: "42710", msg: "type \"xo_ui_log\" already exists"}))
   }
   if q.starts_with("CREATE TABLE IF NOT EXISTS xo_ui_log_snap") {
-    return Err(sql.SqlErr.Server(code: "42P07", msg: "relation \"xo_ui_log_snap\" already exists"))
+    return Err(sql.SqlErr.Server(err: sql.PgError{code: "42P07", msg: "relation \"xo_ui_log_snap\" already exists"}))
   }
   if q.starts_with("CREATE") {
-    return Err(sql.SqlErr.Server(code: "42501", msg: "permission denied"))
+    return Err(sql.SqlErr.Server(err: sql.PgError{code: "42501", msg: "permission denied"}))
   }
   Ok(sql.ExecResult{rows_affected: 0, last_insert_id: 0})
 }

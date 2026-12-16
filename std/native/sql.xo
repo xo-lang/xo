@@ -37,7 +37,7 @@ fn sqlerr_display(e: sql.SqlErr) -> Str {
     Mismatch(column, msg) => "column ${column}: ${msg}"
     Conn(msg) => "connection: ${msg}"
     Driver(msg) => msg
-    Server(code, msg) => "${msg} (SQLSTATE ${code})"
+    Server(err) => if err.detail != "" { "${err.msg}\n${err.detail} (SQLSTATE ${err.code})" } else { "${err.msg} (SQLSTATE ${err.code})" }
     TxDone => "transaction already committed or rolled back"
     Closed => "database is closed"
     Canceled => "canceled"
@@ -1156,7 +1156,7 @@ fn read_only_refusal(q: Str) -> sql.SqlErr? {
   if word == "SELECT" {
     return None
   }
-  Some(sql.SqlErr.Server(code: "25006", msg: "cannot execute ${word} in a read-only transaction"))
+  Some(sql.SqlErr.Server(err: sql.PgError{code: "25006", msg: "cannot execute ${word} in a read-only transaction"}))
 }
 
 fn (t: Tx) query(q: Str, args: List[sql.SqlValue] = []) -> List[Row] ! sql.SqlErr uses net.dial {

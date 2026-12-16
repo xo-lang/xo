@@ -84,7 +84,7 @@ test "std/sqlite answers go-sqlite3's unit tests as mattn does (task #1745)" {
         Err(e) => "err " + match e {
           Param(_) => "param"
           Conn(_) => "conn"
-          Server(_, _) => "server"
+          Server(_) => "server"
           _ => "other"
         }
       }

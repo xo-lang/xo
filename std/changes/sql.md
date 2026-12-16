@@ -1,5 +1,15 @@
 # std/sql changes
 
+## 2026-12-16: feature: SqlErr.Server carries Go's PgError fields in a PgError record (task #2356, decision #934)
+
+- Kind: feature
+- Commit: this commit
+- Found by: decision 931's field audit of std/sql (decision #934)
+- Go reference: github.com/jackc/pgx/v5 v5.12.0 pgconn (PgError, ErrorResponseToPgError)
+- Change: `SqlErr.Server(err: PgError)` replaces `Server(code, msg)` (breaking): the record has `code`, `msg`, `detail`, `severity`, `severity_unlocalized`, `hint`, `position`, `internal_position`, `internal_query`, `where`, `schema`, `table`, `column`, `data_type` and `constraint`, filled from the Postgres ErrorResponse's S, V, C, M, D, H, P, p, q, W, s, t, c, d and n fields. Other drivers set code, msg and detail or constraint when they have one. `display` is unchanged (MSG, the detail on the next line when present, then `(SQLSTATE CODE)`).
+- Test: std/native/llrt/pg_test.xo "a Server error carries every PgError field the ErrorResponse sends" (before: no PgError record, fields dropped)
+- Shipped in: not yet released
+
 ## 2026-12-16: feature: Postgres channel binding, require_auth, sslnegotiation=direct, allowed_keys and pgxpool minimums and jitter (task #2356)
 
 - Kind: feature

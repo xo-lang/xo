@@ -1153,10 +1153,10 @@ fn sql_create[fx: Effects](db: sql.Db[fx], q: Str) -> () ! Str uses (net.dial, f
   match db.exec(q) {
     Ok(_) => Ok(())
     Err(sql.SqlErr.Constraint(..)) => Ok(())
-    Err(sql.SqlErr.Server(code, msg)) => if code == "42710" || code == "42P07" {
+    Err(sql.SqlErr.Server(err)) => if err.code == "42710" || err.code == "42P07" {
       Ok(())
     } else {
-      Err(sql_msg(sql.SqlErr.Server(code: code, msg: msg)))
+      Err(sql_msg(sql.SqlErr.Server(err: err)))
     }
     Err(e) => Err(sql_msg(e))
   }

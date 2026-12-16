@@ -159,11 +159,35 @@ test "server errors: a wrong parameter count is Param, other protocol violations
   let bind: Map[Str, Str] = {"C": "08P01", "M": "bind message supplies 1 parameters, but prepared statement \"\" requires 2"}
   expect(server_err(bind)) == sql.SqlErr.Param(msg: "statement has 2 placeholders but 1 arguments were given")
   let other: Map[Str, Str] = {"C": "08P01", "M": "invalid message format"}
-  expect(server_err(other)) == sql.SqlErr.Server(code: "08P01", msg: "invalid message format")
+  expect(server_err(other)) == sql.SqlErr.Server(err: sql.PgError{code: "08P01", msg: "invalid message format"})
   let none: Map[Str, Str] = {"C": "42P02", "M": "there is no parameter $1"}
   expect(server_err(none)) == sql.SqlErr.Param(msg: "there is no parameter $1")
   let lost: Map[Str, Str] = {"C": "08006", "M": "connection failure"}
   expect(server_err(lost)) == sql.SqlErr.Conn(msg: "connection failure")
+}
+
+test "a Server error carries every PgError field the ErrorResponse sends" {
+  // pgconn's PgError: S, V, C, M, D, H, P, p, q, W, s, t, c, d, n
+  let g: Map[Str, Str] = {
+    "S": "ERROR", "V": "ERROR", "C": "P0001", "M": "relation \"t\" does not exist",
+    "D": "There is a table named \"t\".", "H": "Check the table name.",
+    "P": "15", "p": "7", "q": "SELECT * FROM t", "W": "PL/pgSQL function f() line 3",
+    "s": "public", "t": "t", "c": "col", "d": "integer", "n": "t_pkey",
+  }
+  expect(server_err(g)) == sql.SqlErr.Server(err: sql.PgError{
+    code: "P0001", msg: "relation \"t\" does not exist", detail: "There is a table named \"t\".",
+    severity: "ERROR", severity_unlocalized: "ERROR", hint: "Check the table name.",
+    position: 15, internal_position: 7, internal_query: "SELECT * FROM t",
+    where: "PL/pgSQL function f() line 3", schema: "public", table: "t", column: "col",
+    data_type: "integer", constraint: "t_pkey",
+  })
+  // a missing field is empty or 0; a position that is not a number is 0;
+  // the display is the message, then the detail on its own line, then the
+  // SQLSTATE
+  let bare: Map[Str, Str] = {"C": "P0001", "M": "boom", "D": "more"}
+  let e = server_err(bare)
+  expect(e.display()) == "boom\nmore (SQLSTATE P0001)"
+  expect(server_err({"C": "P0001", "M": "boom", "P": "x"})) == sql.SqlErr.Server(err: sql.PgError{code: "P0001", msg: "boom"})
 }
 
 test "a fake server: errors by SQLSTATE" {
@@ -174,7 +198,7 @@ test "a fake server: errors by SQLSTATE" {
     expect(db.exec("dup").err()) == Some(sql.SqlErr.Constraint(msg: "duplicate key value violates unique constraint \"t_name_key\"", code: "23505", name: "t_name_key"))
     expect(db.exec("syntax").err()) == Some(sql.SqlErr.Syntax(msg: "syntax error at or near \"SELEC\""))
     expect(db.exec("table").err()) == Some(sql.SqlErr.NoTable(name: "nope"))
-    expect(db.exec("zero").err()) == Some(sql.SqlErr.Server(code: "22012", msg: "division by zero"))
+    expect(db.exec("zero").err()) == Some(sql.SqlErr.Server(err: sql.PgError{code: "22012", msg: "division by zero", severity: "ERROR"}))
     expect(db.exec("other").map(fn(r) { r.rows_affected })) == Ok(0)
     s.cancel()
   }
@@ -1407,7 +1431,7 @@ fn pp_err_line(e: sql.SqlErr) -> Str {
     Constraint(msg, code, _) => "error ${code} ${pp_first_line(msg)}"
     Syntax(msg) => "error 42601 ${pp_first_line(msg)}"
     NoTable(name) => "error 42P01 relation \"${name}\" does not exist"
-    Server(code, msg) => "error ${code} ${pp_first_line(msg)}"
+    Server(err) => "error ${err.code} ${pp_first_line(err.msg)}"
     other => "error ${other}"
   }
 }

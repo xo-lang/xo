@@ -937,7 +937,7 @@ fn server_err(e: w.ErrPacket) -> sql.SqlErr {
     1064 | 1149 => sql.SqlErr.Syntax(msg: msg)
     1146 => sql.SqlErr.NoTable(name: quoted_after(e.msg, "Table "))
     1317 | 3024 => sql.SqlErr.Canceled
-    _ => sql.SqlErr.Server(code: e.state, msg: msg)
+    _ => sql.SqlErr.Server(err: sql.PgError{code: e.state, msg: msg})
   }
 }
 

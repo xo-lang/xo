@@ -35,7 +35,7 @@ fn err_text(e: sql.SqlErr) -> Str {
     Constraint(msg, code, _) => "err constraint ${code} ${msg}"
     NoTable(name) => "err notable ${name}"
     Syntax(msg) => "err syntax ${msg}"
-    Server(code, msg) => "err server ${code} ${msg}"
+    Server(err) => "err server ${err.code} ${err.msg}"
     _ => "err other ${e.display()}"
   }
 }

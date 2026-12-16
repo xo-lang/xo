@@ -84,7 +84,7 @@ fn (c: FakeConn) copy_from(table: Str, columns: List[Str], rows: fn() -> List[sq
 fn (c: FakeConn) copy_to(q: Str, out: fn(Bytes) -> () ! sql.SqlErr uses sync) -> Int ! sql.SqlErr uses net.dial {
   c.log.add("conn ${c.id} copy_to ${q}")
   if !q.contains("TO STDOUT") {
-    return Err(sql.SqlErr.Server(code: "42601", msg: "syntax error"))
+    return Err(sql.SqlErr.Server(err: sql.PgError{code: "42601", msg: "syntax error"}))
   }
   out(b"1\ta\n")?
   out(b"2\t\\N\n")?

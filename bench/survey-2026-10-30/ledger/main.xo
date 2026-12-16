@@ -250,7 +250,7 @@ fn view(a: Account) -> AccountView {
 
 fn retryable(e: LedgerErr) -> Bool {
   // serialization_failure and deadlock_detected
-  e is Db(sql.SqlErr.Server(code: "40001", ..)) || e is Db(sql.SqlErr.Server(code: "40P01", ..))
+  match e { Db(sql.SqlErr.Server(err)) => err.code == "40001" || err.code == "40P01", _ => false }
 }
 
 fn serializable[T, fx: Effects](db: sql.Db, clock: Clock, rand: Rand, f: fn(sql.Tx) -> T ! LedgerErr uses fx) -> T ! LedgerErr

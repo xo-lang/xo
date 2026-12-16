@@ -13,7 +13,7 @@ fn err_line(e: sql.SqlErr) -> Str {
     Syntax(msg) => "error Syntax ${first_line(msg)}"
     NoTable(name) => "error NoTable ${name}"
     Canceled => "error Canceled"
-    Server(code, msg) => "error Server ${code} ${first_line(msg)}"
+    Server(err) => "error Server ${err.code} ${first_line(err.msg)}"
     _ => "error conn"
   }
 }

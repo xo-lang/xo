@@ -535,7 +535,7 @@ fn (d: PgDriver) connect(net: Net, dsn: Str) -> sql.DriverConn ! sql.SqlErr uses
       Ok(c) => return Ok(c)
       Err(Canceled) => return Err(sql.SqlErr.Canceled)
       // an authentication or server error is final, as pgconn's
-      Err(Server(code, msg)) => return Err(sql.SqlErr.Server(code: code, msg: msg))
+      Err(Server(err)) => return Err(sql.SqlErr.Server(err: err))
       Err(e) => last = e
     }
   }
@@ -562,7 +562,7 @@ fn connect_one(net: Net, cfg: Config, roots: Bytes, host: Str, port: Int) -> PgC
     // pgconn's order for allow: plain first, then TLS without checks
     return match connect_link(net, cfg, roots, host, addr, "disable") {
       Ok(p) => Ok(p)
-      Err(Server(code, msg)) => connect_link(net, cfg, roots, host, addr, "require").map_err(fn(_) { sql.SqlErr.Server(code: code, msg: msg) })
+      Err(Server(err)) => connect_link(net, cfg, roots, host, addr, "require").map_err(fn(_) { sql.SqlErr.Server(err: err) })
       Err(e) => Err(e)
     }
   }
@@ -981,6 +981,28 @@ fn tls_cert_hash(t: tls.TlsConn) -> (Bytes?, Str) {
 // ---------------------------------------------------------------------------
 // Errors (pgconn PgError, mapped to SqlErr)
 
+/// The ErrorResponse's fields as pgconn's PgError (S, V, C, M, D, H, P,
+/// p, q, W, s, t, c, d, n); a position that is absent or not a number is 0.
+fn pg_error(f: Map[Str, Str]) -> sql.PgError {
+  sql.PgError{
+    code: f.get("C") ?? "",
+    msg: f.get("M") ?? "",
+    detail: f.get("D") ?? "",
+    severity: f.get("S") ?? "",
+    severity_unlocalized: f.get("V") ?? "",
+    hint: f.get("H") ?? "",
+    position: Int.parse(f.get("P") ?? "") ?? 0,
+    internal_position: Int.parse(f.get("p") ?? "") ?? 0,
+    internal_query: f.get("q") ?? "",
+    where: f.get("W") ?? "",
+    schema: f.get("s") ?? "",
+    table: f.get("t") ?? "",
+    column: f.get("c") ?? "",
+    data_type: f.get("d") ?? "",
+    constraint: f.get("n") ?? "",
+  }
+}
+
 fn server_err(f: Map[Str, Str]) -> sql.SqlErr {
   let code = f.get("C") ?? ""
   var msg = f.get("M") ?? ""
@@ -1008,7 +1030,7 @@ fn server_err(f: Map[Str, Str]) -> sql.SqlErr {
       }
     }
     // a protocol violation is a server error; the connection is still there
-    return sql.SqlErr.Server(code: code, msg: msg)
+    return sql.SqlErr.Server(err: pg_error(f))
   }
   if code == "42P02" {
     // there is no parameter $1 (a statement with placeholders and no arguments)
@@ -1020,7 +1042,7 @@ fn server_err(f: Map[Str, Str]) -> sql.SqlErr {
   if code == "57014" {
     return sql.SqlErr.Canceled
   }
-  sql.SqlErr.Server(code: code, msg: msg)
+  sql.SqlErr.Server(err: pg_error(f))
 }
 
 // ---------------------------------------------------------------------------
@@ -2171,7 +2193,7 @@ fn (p: PgConn) commit() -> () ! sql.SqlErr uses net.dial {
   let r = p.run("COMMIT", [])?
   if r.tag == "ROLLBACK" {
     // pgconn's ErrTxCommitRollback: the transaction had failed
-    return Err(sql.SqlErr.Server(code: "25P02", msg: "commit unexpectedly resulted in rollback"))
+    return Err(sql.SqlErr.Server(err: sql.PgError{code: "25P02", msg: "commit unexpectedly resulted in rollback"}))
   }
 }
 

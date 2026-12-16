@@ -478,7 +478,7 @@ fn err_of(db: c3.Sqlite3) -> sql.SqlErr {
   if msg.starts_with("incomplete input") {
     return sql.SqlErr.Syntax(msg: msg)
   }
-  sql.SqlErr.Server(code: code_name(code), msg: msg)
+  sql.SqlErr.Server(err: sql.PgError{code: code_name(code), msg: msg})
 }
 
 /// The name of an extended result code, as sqlite3.h spells it: the
@@ -955,7 +955,7 @@ pub fn (b: Backup) step(pages: Int) -> Bool ! sql.SqlErr uses fs {
     return Ok(true)
   }
   if rc != 0 && rc & 255 != 5 && rc & 255 != 6 {
-    return Err(sql.SqlErr.Server(code: code_name(rc), msg: "sqlite: backup step: ${code_name(rc)}"))
+    return Err(sql.SqlErr.Server(err: sql.PgError{code: code_name(rc), msg: "sqlite: backup step: ${code_name(rc)}"}))
   }
   Ok(false)
 }

@@ -197,6 +197,30 @@ enum Isolation {
   Serializable
 }
 
+/// A Postgres server error's fields (pgconn's PgError): the SQLSTATE
+/// code, message, detail, severity (localized and unlocalized), hint,
+/// the 1-based statement and internal positions (0 when absent), the
+/// internal query, context (where), and the schema, table, column, data
+/// type and constraint names ("" when absent). Other drivers fill code
+/// and msg, and the detail or constraint when they have one.
+struct PgError {
+  code: Str
+  msg: Str
+  detail: Str = ""
+  severity: Str = ""
+  severity_unlocalized: Str = ""
+  hint: Str = ""
+  position: Int = 0
+  internal_position: Int = 0
+  internal_query: Str = ""
+  where: Str = ""
+  schema: Str = ""
+  table: Str = ""
+  column: Str = ""
+  data_type: Str = ""
+  constraint: Str = ""
+}
+
 enum SqlErr {
   Syntax(msg: Str)
   /// A key, uniqueness, NOT NULL, check, or type violation: code is the
@@ -215,8 +239,9 @@ enum SqlErr {
   Mismatch(column: Str, msg: Str)
   Conn(msg: Str)
   Driver(msg: Str)
-  /// Any other error the server reports with an SQLSTATE code.
-  Server(code: Str, msg: Str)
+  /// Any other error the server reports with an SQLSTATE code: err
+  /// carries the server's fields (PgError).
+  Server(err: PgError)
   /// The transaction was already committed or rolled back.
   TxDone
   Closed
@@ -226,7 +251,8 @@ enum SqlErr {
 /// Plain text (decision 0358): `syntax error: MSG`, MSG for a Constraint,
 /// Param or Driver, `no such table: NAME`, `no rows in result set`,
 /// `no such column: NAME`, `column COL: MSG`, `connection: MSG`,
-/// `MSG (SQLSTATE CODE)`, `transaction already committed or rolled back`,
+/// `MSG (SQLSTATE CODE)` (a Server error's detail on a line after MSG
+/// when it has one), `transaction already committed or rolled back`,
 /// `database is closed`, `canceled`.
 fn (e: SqlErr) display() -> Str
 
