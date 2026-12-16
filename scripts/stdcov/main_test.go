@@ -418,12 +418,11 @@ func TestHowTested(t *testing.T) {
 	got := howTested(facts, 3, 2)
 	for _, want := range []string{
 		"0774-continuous-testing-replaces-proven.md",
-		"| Own tests (`xo test --std-module`) | 3 |",
-		"| Go's tests ported (`internal/stdtest/testdata/corpus`) | 1 |",
-		"| A Go differential, or Go's test tables run through Go and the module | 1 |",
-		"| Own tests only | 1 |",
-		"| Fuzz harnesses | 1 |",
-		"| A stress program checked against Go | 1 |",
+		"- **own**: the module's own tests, `xo test --std-module` (3; 1 have only these).",
+		"- **Go**: Go's tests ported, `internal/stdtest/testdata/corpus` (1).",
+		"- **T**N: N cases of Go's test tables run through Go and the module (1).",
+		"(0, 1, 0)",
+		"- **F**: a fuzz harness in the fuzz rotation, or a recorded fuzz run (1).",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("howTested: no %q in\n%s", want, got)
@@ -432,13 +431,53 @@ func TestHowTested(t *testing.T) {
 	if regexp.MustCompile(`\d+ Proven`).MatchString(got) {
 		t.Errorf("howTested counts Proven modules:\n%s", got)
 	}
-	if s := facts["json"].short(); s != "Go's tests, fuzz" {
-		t.Errorf("json short: %q", s)
+	// task #2381: compact marks; a recorded run's date only when stale
+	if s := facts["json"].marks(); s != "own Go S* F" {
+		t.Errorf("json marks: %q", s)
 	}
-	if s := facts["cron"].short(); s != "Go differential" {
-		t.Errorf("cron short: %q", s)
+	j := facts["json"]
+	j.fresh = map[string]bool{"stress": true}
+	if s := j.marks(); s != "own Go S F" {
+		t.Errorf("json marks, stress fresh: %q", s)
 	}
-	if l := facts["json"].long(); !strings.Contains(l, "Earlier evidence runs, kept as history: stress 2026-12-01") {
-		t.Errorf("json long: %q", l)
+	if s := facts["cron"].marks(); s != "own T40" {
+		t.Errorf("cron marks: %q", s)
+	}
+	if s := facts["deque"].marks(); s != "own" {
+		t.Errorf("deque marks: %q", s)
+	}
+}
+
+// TestWriteModules: task #2381's condensed table: one row per module with
+// its anchor, Status, full Go package names, the open gaps counted and
+// named under the table, and a note only for a module off the pattern.
+func TestWriteModules(t *testing.T) {
+	saveGaps, savePkgs := gapsByMod, pkgsByMod
+	defer func() { gapsByMod, pkgsByMod = saveGaps, savePkgs }()
+	gapsByMod = map[string][]string{"xml": {"xml.Decoder.DefaultSpace"}}
+	pkgsByMod = map[string][]string{"xml": {"xml"}, "csv": {"csv"}, "big": {"big"}}
+	var b strings.Builder
+	w := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
+	writeModules(w, []modRow{
+		{m: "xml", f: mark{"Solid", "all 1 mapped Go rows done, 1 open stdaudit gaps (xml.Decoder.DefaultSpace)", ""}, p: mark{"Solid", "no committed row", ""}, rel: "v0.30.0"},
+		{m: "csv", f: mark{"Proven", "all 1 mapped Go rows done, no open stdaudit gap", ""}, p: mark{"Solid", "no committed row", ""}, rel: "v0.31.0"},
+		{m: "big", f: mark{"Proven", "all 2 mapped Go rows done, no open stdaudit gap (3 not planned by category, decision 0655 rule 8)", ""}, p: mark{"Solid", "no committed row", ""}, rel: "unreleased"},
+	})
+	got := b.String()
+	for _, want := range []string{
+		"| {{< anchor \"mod-xml\" >}}`xml` | Solid | [1](#gaps-xml) | own | none | 0.30.0 |",
+		"| {{< anchor \"mod-csv\" >}}`csv` | Proven | 0 | own | none | 0.31.0 |",
+		"| unreleased |\n{.stdcov}\n",
+		"- {{< anchor \"gaps-xml\" >}}[`std/xml`](#mod-xml): `xml.Decoder.DefaultSpace`",
+		"- {{< anchor \"note-big\" >}}[`std/big`](#mod-big): 3 Go symbols not planned by category (rule 8).",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("writeModules: no %q in\n%s", want, got)
+		}
+	}
+	for _, bad := range []string{"[`std/csv`](#mod-csv):", "[`std/xml`](#mod-xml): All", "mapped Go rows"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("writeModules: a note for a module on the pattern (%q) in\n%s", bad, got)
+		}
 	}
 }

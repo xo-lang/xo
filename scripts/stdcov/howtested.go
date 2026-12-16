@@ -11,13 +11,14 @@ import (
 	"strings"
 )
 
-// testFacts: what tests module m has, short (for the per module table) and
-// long (for its note), and the path of the first one for a link.
+// testFacts: what tests module m has (marks, for the per module table),
+// and the path of the first one for a link.
 type testFact struct {
 	ported, diff, tables bool
-	fuzz                 []string // fuzz harness file names
-	stress               bool     // a stress program under std/evidence/m/stress
-	history              []string // "race 2026-12-01" for each passing evidence file
+	fuzz                 []string        // fuzz harness file names
+	stress               bool            // a stress program under std/evidence/m/stress
+	history              []string        // "race 2026-12-01" for each passing evidence file
+	fresh                map[string]bool // the kinds of history that still count (ev: decision 0820)
 	diffText, tablesText string
 	link                 string
 	m                    string
@@ -51,6 +52,10 @@ func testFacts(m string) testFact {
 		f.stress = true
 	}
 	f.history = evHistory(m)
+	f.fresh = map[string]bool{}
+	for k := range ev(m) {
+		f.fresh[k] = true
+	}
 	return f
 }
 
@@ -79,91 +84,46 @@ func evHistory(m string) []string {
 	return out
 }
 
-func (f testFact) short() string {
-	var s []string
-	if f.ported {
-		s = append(s, "Go's tests")
-	} else if f.diff || f.tables {
-		s = append(s, "Go differential")
-	} else {
-		s = append(s, "own tests")
-	}
-	if len(f.fuzz) > 0 {
-		s = append(s, "fuzz")
-	}
-	return strings.Join(s, ", ") // every module has a stress program; the note says so
-}
-
-func (f testFact) long() string {
-	s := []string{"its own tests (`xo test --std-module`)"}
-	if f.ported {
-		s = append(s, "Go's tests ported")
-	}
-	if f.diff {
-		s = append(s, "a Go differential ("+f.diffText+")")
-	}
-	if f.tables {
-		s = append(s, "Go's test tables run through Go and the module ("+strings.TrimPrefix(f.tablesText, "Go test tables: ")+")")
-	}
-	if len(f.fuzz) > 0 {
-		q := make([]string, len(f.fuzz))
-		for i, n := range f.fuzz {
-			q[i] = "`" + n + "`"
-		}
-		s = append(s, "fuzz harnesses in the fuzz rotation ("+strings.Join(q, ", ")+")")
-	}
-	if f.stress {
-		s = append(s, "a stress program checked against Go (`std/evidence/"+f.m+"/stress`), run by hand")
-	}
-	t := strings.Join(s, "; ")
-	if len(f.history) > 0 {
-		t += ". Earlier evidence runs, kept as history: " + strings.Join(f.history, ", ")
-	}
-	return t
-}
-
-// howTested: the page's "How std is tested" section, with counts of the
-// modules (prelude included) that have each kind of test at this commit.
+// howTested: the page's "How std is tested" section: how and when std is
+// tested, and the legend of the per module table's test marks with the
+// number of modules (prelude included) that have each (task #2381: it was
+// a list of the schedules and a table of counts).
 func howTested(facts map[string]testFact, total, nmods int) string {
-	var ported, diff, fz, stress, owned int
+	var ported, diff, tables, fz, owned int
+	runs := map[string]int{}
 	for _, f := range facts {
 		if f.ported {
 			ported++
 		}
-		if f.diff || f.tables {
+		if f.diff {
 			diff++
 		}
-		if len(f.fuzz) > 0 {
-			fz++
+		if f.tables {
+			tables++
 		}
-		if f.stress {
-			stress++
+		if len(f.fuzz) > 0 || strings.Contains(" "+strings.Join(f.history, " "), " fuzz ") {
+			fz++
 		}
 		if !f.ported && !f.diff && !f.tables {
 			owned++
 		}
+		for _, h := range f.history {
+			k, _, _ := strings.Cut(h, " ")
+			runs[k]++
+		}
 	}
 	var b strings.Builder
 	w := func(s string, a ...any) { fmt.Fprintf(&b, s+"\n", a...) }
-	w("Std is tested the way Go's standard library is: continuously, on every change and on a schedule, rather than by certifying modules one by one ([decision 0774](%sknowledgebase/decisions/0774-continuous-testing-replaces-proven.md)). A release ships when main is green on every target.", gh)
+	w("Std is tested the way Go's standard library is: every push runs the checks its change needs, main runs every backend's full suites, race and long tests on a schedule, a fuzz rotation runs on idle hosts, and every bug fix lands with a test that fails before it ([decision 0774](%sknowledgebase/decisions/0774-continuous-testing-replaces-proven.md)). A release ships when main is green on every target.", gh)
 	w("")
-	w("- **Every push** runs the checks its change needs: an xo build with the change, the module's own tests and the std checks, and the tests that prove the change.")
-	w("- **On main, on a schedule**: the full test suites on every backend, and race and long tests across targets.")
-	w("- **Fuzzing** runs as a rotation over the std fuzz harnesses on idle host time; a crash is filed as a bug and its input becomes a regression test.")
-	w("- **Stress** runs by hand when a flake or concurrency bug is suspected, and for a new concurrency heavy module, with the module's stress program checking every result against Go's answer.")
-	w("- **Every bug fix** lands with a test that fails before the fix and passes after it.")
+	w("The table's test codes, with how many of the %d (the prelude and %d modules) have each:", total, nmods)
 	w("")
-	w("What the %d (the prelude and %d modules) have at this commit:", total, nmods)
-	w("")
-	w("| Tests | Modules |")
-	w("|---|---|")
-	w("| Own tests (`xo test --std-module`) | %d |", total)
-	w("| Go's tests ported (`internal/stdtest/testdata/corpus`) | %d |", ported)
-	w("| A Go differential, or Go's test tables run through Go and the module | %d |", diff)
-	w("| Own tests only | %d |", owned)
-	w("| Fuzz harnesses | %d |", fz)
-	w("| A stress program checked against Go | %d |", stress)
-	w("")
-	b.WriteString("Earlier releases graded each module Early, Solid or Proven from committed race, stress, fuzz and review runs (decisions 0461, 0616 and 0760). Those grades no longer gate a release; the runs stay under `std/evidence/` as history and are listed in each module's note.")
+	w("- **own**: the module's own tests, `xo test --std-module` (%d; %d have only these).", total, owned)
+	w("- **Go**: Go's tests ported, `internal/stdtest/testdata/corpus` (%d).", ported)
+	w("- **D**: a differential test against Go (%d).", diff)
+	w("- **T**N: N cases of Go's test tables run through Go and the module (%d).", tables)
+	w("- **R**, **S**, **V**: a recorded race, stress or review run under `std/evidence/` (%d, %d, %d). Every module also has a stress program checked against Go, run by hand.", runs["race"], runs["stress"], runs["review"])
+	w("- **F**: a fuzz harness in the fuzz rotation, or a recorded fuzz run (%d).", fz)
+	b.WriteString("- **\\***: after R, S, F or V, the recorded run is older than the module's code, kept as history.")
 	return b.String()
 }

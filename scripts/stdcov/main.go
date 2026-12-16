@@ -1446,38 +1446,13 @@ func main() {
 	w("")
 	w("### Per module")
 	w("")
-	w("Each module's coverage of its Go packages (mapped rows done of all), its tests, and its time against Go; times are multiples of Go's time, so lower is faster and 0.47x is better than Go. The prose behind each (which rows are partial, the timings, the test files) is under [Module notes](#module-notes); each module name links to its note.")
+	w("One row per `std/NAME` module and the prelude. Status is the module's features against Go: **Proven** when every Go package it covers is done and the field audit has no open gap, else **Solid**. Gaps counts the open ones, named under the table. vs Go is a multiple of Go's time (lower is faster). Added is the first release with the module. The test codes are explained [above](#how-std-is-tested); the Go packages each module covers are under [Go packages](#go-packages).")
 	w("")
-	w("| Module | Go rows | Tests | Time against Go |")
-	w("|---|---|---|---|")
-	name := func(m string) string {
-		if m == "prelude" {
-			return "prelude"
-		}
-		return "std/" + m
-	}
+	var mrows []modRow
 	for _, r := range rows {
-		w("| [`%s`](#mod-%s) | %s | %s | %s |", name(r.m), r.m, shortFeat(r.f), facts[r.m].short(), shortPerf(r.p))
+		mrows = append(mrows, modRow{m: r.m, f: r.f, p: r.p, facts: facts[r.m], rel: r.rel})
 	}
-	w("")
-	w("### Module notes")
-	w("")
-	w("One entry per module: its features against Go, its tests, its time against Go, and when it was added.")
-	w("")
-	for _, r := range rows {
-		w("#### `%s` {#mod-%s}", name(r.m), r.m)
-		w("")
-		w("Added %s (%s).", r.rel, r.d)
-		w("")
-		w("- Features: %s.", r.f.text)
-		if l := link(facts[r.m].link); l != "" {
-			w("- Tests ([files](%s)): %s.", l, facts[r.m].long())
-		} else {
-			w("- Tests: %s.", facts[r.m].long())
-		}
-		w("- Performance: %s.", r.p.text)
-		w("")
-	}
+	writeModules(w, mrows)
 	w("## Go packages")
 	w("")
 	w("All %d packages of `go list std`, by status. A package that maps to a module names it; the repository's coverage table has the notes per row.", len(gopk))
