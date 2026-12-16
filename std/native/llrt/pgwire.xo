@@ -10,6 +10,7 @@
 use std/crypto
 
 pub const PROTOCOL_3_0: Int = 196608 // 3 << 16
+pub const PROTOCOL_3_2: Int = 196610 // 3.2
 pub const SSL_REQUEST_CODE: Int = 80877103
 pub const CANCEL_REQUEST_CODE: Int = 80877102
 
@@ -51,9 +52,9 @@ fn msg(kind: Str, body: Bytes) -> Bytes {
 
 // ---- frontend messages ----
 
-pub fn startup(params: List[(Str, Str)]) -> Bytes {
+pub fn startup(params: List[(Str, Str)], version: Int = PROTOCOL_3_0) -> Bytes {
   var b = BytesBuilder.new()
-  b.write(be32(PROTOCOL_3_0))
+  b.write(be32(version))
   for (k, v) in params {
     b.write(cstr(k))
     b.write(cstr(v))

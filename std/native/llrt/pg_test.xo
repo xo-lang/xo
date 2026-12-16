@@ -2252,6 +2252,44 @@ fn fk_startup_params(body: Bytes) -> List[Str] {
   out
 }
 
+
+/// The NegotiateProtocolVersion message (kind "v"): the server's newest
+/// minor protocol version and the options it did not recognize.
+fn fk_negotiate(minor: Int, opts: List[Str]) -> Bytes {
+  var b = fk_be32(minor) + fk_be32(opts.len())
+  for o in opts {
+    b = b + fk_cs(o)
+  }
+  fk_m("v", b)
+}
+
+/// fk_serve_startup, but each startup packet's protocol version goes to
+/// versions.
+fn fk_serve_proto(l: Listener, hello: Bytes, versions: Mutex[List[Int]], got: Mutex[List[Str]], answer: fn(Str, Bytes) -> Bytes uses sync) -> () ! NetErr {
+  while let Ok(c) = l.accept() {
+    var buf = b""
+    let (_, body, rest) = fk_read_msg(c, buf, true)?
+    buf = rest
+    versions.with(fn(var xs) { xs.push(pgwire.get32(body, 0)) })
+    got.with(fn(var xs) { xs.push(fk_startup_params(body).join(" ")) })
+    c.write(hello)?
+    while {
+      let (kind, body2, rest2) = fk_read_msg(c, buf, false)?
+      buf = rest2
+      if kind.is_empty() || kind == "X" {
+        break
+      }
+      let out = answer(kind, body2)
+      if out.is_empty() {
+        continue
+      }
+      c.write(out)?
+    }
+    c.close()
+  }
+  Ok(())
+}
+
 /// fk_serve, but the startup packet's parameters go to got first.
 fn fk_serve_startup(l: Listener, hello: Bytes, got: Mutex[List[Str]], answer: fn(Str, Bytes) -> Bytes uses sync) -> () ! NetErr {
   while let Ok(c) = l.accept() {
@@ -2276,6 +2314,104 @@ fn fk_serve_startup(l: Listener, hello: Bytes, got: Mutex[List[Str]], answer: fn
     c.close()
   }
   Ok(())
+}
+
+
+// go: TestParseConfigProtocolVersion (pgconn config_test.go)
+test "connection strings: min_protocol_version and max_protocol_version as pgconn parses them" {
+  let v30 = pgwire.PROTOCOL_3_0
+  let v32 = pgwire.PROTOCOL_3_2
+  let get = fn(dsn: Str) { config(dsn).or_fault("config ${dsn}") }
+  let c0 = get("user=jack")
+  expect(c0.min_protocol_version) == v30
+  expect(c0.max_protocol_version) == v30
+  expect(get("user=jack max_protocol_version=3.2").max_protocol_version) == v32
+  let both = get("user=jack min_protocol_version=3.2 max_protocol_version=3.2")
+  expect(both.min_protocol_version) == v32
+  expect(both.max_protocol_version) == v32
+  // min_protocol_version=3.2 (or latest) auto-raises max to latest (3.2)
+  let raised = get("user=jack min_protocol_version=3.2")
+  expect(raised.min_protocol_version) == v32
+  expect(raised.max_protocol_version) == v32
+  expect(get("user=jack min_protocol_version=latest").max_protocol_version) == v32
+  expect(get("user=jack max_protocol_version=latest").max_protocol_version) == v32
+  expect(get("user=jack min_protocol_version=latest max_protocol_version=latest").max_protocol_version) == v32
+  // the URL form reads the same settings
+  expect(get("postgres://app@localhost/test?min_protocol_version=3.2").max_protocol_version) == v32
+  // errors
+  expect(config("user=jack min_protocol_version=2.0").err().map(fn(e) { e.display().contains("invalid min_protocol_version: \"2.0\"") })) == Some(true)
+  expect(config("user=jack max_protocol_version=4.0").err().map(fn(e) { e.display().contains("invalid max_protocol_version: \"4.0\"") })) == Some(true)
+  expect(config("user=jack min_protocol_version=3.2 max_protocol_version=3.0").err().map(fn(e) { e.display().contains("min_protocol_version cannot be greater than max_protocol_version") })) == Some(true)
+  expect(config("user=jack min_protocol_version=latest max_protocol_version=3.0").is_err()) == true
+  expect(config("user=jack max_protocol_version=3.0").err()) == None
+}
+
+test "protocol version negotiation: 3.2 is requested, accepted, and refused below min_protocol_version" {
+  let base = "postgres://app@db.test:5432/app?sslmode=disable"
+  // default: the startup packet asks for 3.0
+  let l1 = os.net.listen("db.test:5432")?
+  let v1: Mutex[List[Int]] = Mutex.new([])
+  let g1: Mutex[List[Str]] = Mutex.new([])
+  scope s1 {
+    s1.spawn_background(fn() { fk_serve_proto(l1, fk_hello_trust(), v1, g1, fk_query_server).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", base)?
+    expect(db.query("SELECT 1").is_ok()) == true
+    expect(v1.with_read(fn(xs) { xs })) == [pgwire.PROTOCOL_3_0]
+    s1.cancel()
+  }
+  // max_protocol_version=3.2 asks for 3.2; a 3.2 server answers normally
+  let l2 = os.net.listen("db.test:5432")?
+  let v2: Mutex[List[Int]] = Mutex.new([])
+  let g2: Mutex[List[Str]] = Mutex.new([])
+  scope s2 {
+    s2.spawn_background(fn() { fk_serve_proto(l2, fk_hello_trust(), v2, g2, fk_query_server).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", base + "&max_protocol_version=3.2")?
+    expect(db.query("SELECT 1").is_ok()) == true
+    expect(v2.with_read(fn(xs) { xs })) == [pgwire.PROTOCOL_3_2]
+    s2.cancel()
+  }
+  // min_protocol_version=3.2 raises max to 3.2 and asks for 3.2
+  let l3 = os.net.listen("db.test:5432")?
+  let v3: Mutex[List[Int]] = Mutex.new([])
+  let g3: Mutex[List[Str]] = Mutex.new([])
+  scope s3 {
+    s3.spawn_background(fn() { fk_serve_proto(l3, fk_hello_trust(), v3, g3, fk_query_server).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", base + "&min_protocol_version=3.2")?
+    expect(db.query("SELECT 1").is_ok()) == true
+    expect(v3.with_read(fn(xs) { xs })) == [pgwire.PROTOCOL_3_2]
+    s3.cancel()
+  }
+  // the server negotiates down to 3.0 (minor 0): fine when min is 3.0
+  let l4 = os.net.listen("db.test:5432")?
+  let v4: Mutex[List[Int]] = Mutex.new([])
+  let g4: Mutex[List[Str]] = Mutex.new([])
+  scope s4 {
+    s4.spawn_background(fn() { fk_serve_proto(l4, fk_negotiate(0, []) + fk_hello_trust(), v4, g4, fk_query_server).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", base + "&max_protocol_version=3.2")?
+    expect(db.query("SELECT 1").is_ok()) == true
+    expect(v4.with_read(fn(xs) { xs })) == [pgwire.PROTOCOL_3_2]
+    s4.cancel()
+  }
+  // the server negotiates down to 3.0 when min is 3.2: refused
+  let l5 = os.net.listen("db.test:5432")?
+  let v5: Mutex[List[Int]] = Mutex.new([])
+  let g5: Mutex[List[Str]] = Mutex.new([])
+  scope s5 {
+    s5.spawn_background(fn() { fk_serve_proto(l5, fk_negotiate(0, []) + fk_hello_trust(), v5, g5, fk_query_server).ignore_err("the server stops when the test ends") })
+    let r = sql.open(os.net, "postgres", base + "&min_protocol_version=3.2")
+    expect(conn_err_text(r).contains("server protocol version too low")) == true
+    s5.cancel()
+  }
+  // the server negotiates to 3.2 (minor 2) with min 3.2: accepted
+  let l6 = os.net.listen("db.test:5432")?
+  let v6: Mutex[List[Int]] = Mutex.new([])
+  let g6: Mutex[List[Str]] = Mutex.new([])
+  scope s6 {
+    s6.spawn_background(fn() { fk_serve_proto(l6, fk_negotiate(2, []) + fk_hello_trust(), v6, g6, fk_query_server).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", base + "&min_protocol_version=3.2")?
+    expect(db.query("SELECT 1").is_ok()) == true
+    s6.cancel()
+  }
 }
 
 // go: TestConnect TestConnectWithOptions

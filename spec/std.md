@@ -4937,7 +4937,7 @@ port=5432 user=app password='x y' dbname=app sslmode=require`. Keys:
 `/var/run/postgresql` dials `unix:/var/run/postgresql/.s.PGSQL.5432`),
 `port` (5432), `user` (required: no environment is read), `password`,
 `dbname` (the user name), `sslmode`, `connect_timeout` (seconds, 0 for
-none), `sslnegotiation`, `channel_binding`, `require_auth`, `application_name`, `search_path`, `timezone`, and
+none), `sslnegotiation`, `channel_binding`, `require_auth`, `min_protocol_version`, `max_protocol_version`, `application_name`, `search_path`, `timezone`, and
 `options`, and any other key are sent as startup parameters (run time
 settings, as pgx does: `statement_timeout=5s`). `sslrootcert`, `sslcert`,
 `sslkey`, `sslpassword`, `sslcrl`, `passfile`, `service`, and
@@ -4948,7 +4948,15 @@ driver also sends `client_encoding=UTF8`, `TimeZone=UTC`, and
 methods (`password`, `md5`, `gss`, `sspi`, `scram-sha-256`, `oauth`,
 `none`, comma separated, or negated with `!`); `sslnegotiation=direct`
 starts TLS at once with no SSLRequest (PostgreSQL 17), offering ALPN
-`postgresql`.
+`postgresql`. `min_protocol_version` and `max_protocol_version` accept
+`3.0`, `3.2` or `latest` (3.2); `min_protocol_version` defaults to 3.0
+and `max_protocol_version` to 3.0, raised to latest when the minimum is
+above 3.0, and a maximum explicitly below the minimum is `Param`. The
+startup packet asks for the maximum; a server's
+`NegotiateProtocolVersion` whose newest minor version is below the
+minimum fails with `Conn("server protocol version too low")`. Postgres
+18 speaks 3.2, whose cancellation key is 32 bytes (both lengths are
+kept).
 Nothing comes from `PG*` variables or `~/.pgpass`: configuration is the
 string and the arguments (read variables with `Env` and build the
 string). The password never appears in errors, logs, or `Debug` of a

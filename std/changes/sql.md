@@ -1,5 +1,15 @@
 # std/sql changes
 
+## 2026-12-16: feature: Postgres protocol 3.2 negotiation (task #2356, decision #934)
+
+- Kind: feature
+- Commit: this commit
+- Found by: decision 931's field audit of std/sql (pgconn.Config.MinProtocolVersion, MaxProtocolVersion; decision #934)
+- Go reference: github.com/jackc/pgx/v5 v5.12.0 pgconn (config.go parseProtocolVersion, pgconn.go NegotiateProtocolVersion) and pgproto3 (ProtocolVersion32, StartupMessage)
+- Change: `min_protocol_version` and `max_protocol_version` connection string keys accept `3.0`, `3.2` or `latest` (3.2), with pgconn's defaults (min 3.0; max 3.0, raised to latest when min is above 3.0) and `Param` errors for an invalid value or a max below min. The startup packet asks for `max_protocol_version`; a `NegotiateProtocolVersion` whose newest minor version is below min fails with `Conn("server protocol version too low")`; Postgres 18's 32-byte cancel key is kept as sent.
+- Test: std/native/llrt/pg_test.xo "connection strings: min_protocol_version and max_protocol_version as pgconn parses them", "protocol version negotiation: 3.2 is requested, accepted, and refused below min_protocol_version" (before: max_protocol_version negotiated 3.0 only)
+- Shipped in: not yet released
+
 ## 2026-12-16: feature: multi-dimensional Postgres arrays and explicit bounds keep their dimensions (task #2356, decision #934, ADR 0830)
 
 - Kind: feature (breaking for SqlValue.Array patterns and constructors)

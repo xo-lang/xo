@@ -193,6 +193,11 @@ struct Config {
   require_auth: RequireAuth = RequireAuth{}
   /// sslnegotiation: "postgres" (default) or "direct".
   ssl_negotiation: Str = ""
+  /// min_protocol_version and max_protocol_version: the acceptable and
+  /// requested protocol versions (pgconn's MinProtocolVersion,
+  /// MaxProtocolVersion), as PROTOCOL_3_0 (3.0) or PROTOCOL_3_2 (3.2).
+  min_protocol_version: Int = 196608
+  max_protocol_version: Int = 196608
 }
 
 /// Keys that name files or services: configuration must come from the
@@ -205,6 +210,15 @@ fn file_key(k: Str) -> Bool {
 /// does not support).
 fn config_key(k: Str) -> Bool {
   k is "host" | "port" | "user" | "password" | "database" | "sslmode" | "connect_timeout" | "target_session_attrs" | "sslnegotiation" | "sslsni" | "channel_binding" | "min_read_buffer_size" | "require_auth" | "sslcertmode" | "min_protocol_version" | "max_protocol_version" | "krbspn" | "krbsrvname"
+}
+
+/// pgconn's parseProtocolVersion: "", "3.0" are 3.0; "3.2", "latest" are 3.2.
+fn parse_protocol_version(s: Str) -> Int? {
+  match s {
+    "" | "3.0" => Some(pgwire.PROTOCOL_3_0)
+    "3.2" | "latest" => Some(pgwire.PROTOCOL_3_2)
+    _ => None
+  }
 }
 
 fn param_err(msg: Str) -> sql.SqlErr { sql.SqlErr.Param(msg: msg) }
@@ -439,6 +453,25 @@ pub fn config_with(dsn: Str, allowed_keys: List[Str]?) -> Config ! sql.SqlErr {
     Ok(x) => x
     Err(e) => return Err(param_err("invalid require_auth: ${e}"))
   }
+  // protocol version negotiation: min_protocol_version and
+  // max_protocol_version (pgconn's ParseConfig)
+  let min_raw = s.get("min_protocol_version") ?? ""
+  let min_pv = match parse_protocol_version(min_raw) {
+    Some(v) => v
+    None => return Err(param_err("invalid min_protocol_version: ${redact(dsn, min_raw).quote()}"))
+  }
+  let max_raw = s.get("max_protocol_version") ?? ""
+  let max_parsed = match parse_protocol_version(max_raw) {
+    Some(v) => v
+    None => return Err(param_err("invalid max_protocol_version: ${redact(dsn, max_raw).quote()}"))
+  }
+  var max_pv = max_parsed
+  if max_raw.is_empty() {
+    // not set: auto-raise to latest only when min_protocol_version is 3.2
+    max_pv = if min_pv > pgwire.PROTOCOL_3_0 { pgwire.PROTOCOL_3_2 } else { pgwire.PROTOCOL_3_0 }
+  } else if min_pv > max_parsed {
+    return Err(param_err("min_protocol_version cannot be greater than max_protocol_version"))
+  }
   // connect_timeout: a non negative number of seconds, 0 for none
   // (pgconn's parseConnectTimeoutSetting); pgconn bounds the dial with it
   var timeout = Duration.from_nanos(0)
@@ -457,7 +490,7 @@ pub fn config_with(dsn: Str, allowed_keys: List[Str]?) -> Config ! sql.SqlErr {
   }
   // no database in the string: pgconn's Config.Database is empty, and the
   // server names the user's database when the startup packet omits it
-  Config{hosts: hosts, ports: ports, user: user, password: s.get("password") ?? "", database: s.get("database") ?? "", sslmode: sslmode, connect_timeout: timeout, params: params, channel_binding: cb, require_auth: ra, ssl_negotiation: sslnegotiation}
+  Config{hosts: hosts, ports: ports, user: user, password: s.get("password") ?? "", database: s.get("database") ?? "", sslmode: sslmode, connect_timeout: timeout, params: params, channel_binding: cb, require_auth: ra, ssl_negotiation: sslnegotiation, min_protocol_version: min_pv, max_protocol_version: max_pv}
 }
 
 // ---------------------------------------------------------------------------
@@ -829,7 +862,7 @@ fn handshake(p: PgConn, cfg: Config) -> () ! sql.SqlErr uses net.dial {
   for kv in cfg.params {
     params.push(kv)
   }
-  p.send(pgwire.startup(params))?
+  p.send(pgwire.startup(params, cfg.max_protocol_version))?
   let auth_policy = cfg.require_auth
   let require_auth_fail = fn(err: Str) -> sql.SqlErr {
     conn_err("require_auth check failed: ${err}")
@@ -936,6 +969,17 @@ fn handshake(p: PgConn, cfg: Config) -> () ! sql.SqlErr uses net.dial {
         s.finish(data.to_str() ?? "").map_err(fn(e) { conn_err("${e}") })?
         if scram_plus {
           channel_bound = true
+        }
+      }
+      Other(kind, body) => {
+        if kind == "v" {
+          // NegotiateProtocolVersion: the server's newest minor version is
+          // the low 16 bits of the protocol version (pgconn)
+          let minor = pgwire.get32(body, 0) & 65535
+          let server_version = (pgwire.PROTOCOL_3_0 / 65536) * 65536 + minor
+          if server_version < cfg.min_protocol_version {
+            return Err(conn_err("server protocol version too low"))
+          }
         }
       }
       AuthOther(code) => return Err(conn_err("unsupported authentication method ${code}"))
