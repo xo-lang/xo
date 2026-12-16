@@ -54,9 +54,23 @@ func TestPinOf(t *testing.T) {
 }
 
 // TestMap: map.txt reads: no key mapped twice (-report refused the whole
-// file on two html.EscapeString lines, task #2343).
+// file on two html.EscapeString lines) and no wildcard key (decision 931;
+// task #2343).
 func TestMap(t *testing.T) {
 	if _, err := readMap("map.txt"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestReadMapRefuses: a key mapped twice and a wildcard key are errors.
+func TestReadMapRefuses(t *testing.T) {
+	for _, c := range []string{"a.B = x\na.B = y\n", "a.T.* = x\n", "a.* = not planned: z\n"} {
+		f := filepath.Join(t.TempDir(), "map.txt")
+		if err := os.WriteFile(f, []byte(c), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readMap(f); err == nil {
+			t.Errorf("readMap(%q) = nil error, want one", c)
+		}
 	}
 }

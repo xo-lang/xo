@@ -251,11 +251,25 @@ Each module's change log is `std/changes/MODULE.md` (decision 0276 item
 ## Function level gaps (2026-11-12, scripts/stdaudit)
 
 `go run ./scripts/stdaudit` compares every exported symbol (functions, methods,
-types, consts, vars) of the Go packages above with Xo's public surface (`xo
-doc` of the builtin types, the type constants of std/prelude.xo, `xo symbols
---module --pub` of every std module). Its mapping file scripts/stdaudit/map.txt
-records each symbol (or a package or type with `pkg.*`, `pkg.Type.*`) as an
-Xo name, `not planned: why`, or `gap: what`. Counts (fourth pass,
+exported struct fields, types, consts, vars) of the Go packages above with Xo's
+public surface (`xo doc` of the builtin types, the type constants of
+std/prelude.xo, `xo symbols --module --pub` of every std module, nested ones
+such as std/term/vt included, with their struct fields). Its mapping file
+scripts/stdaudit/map.txt records each symbol and each field (`pkg.Type.Field`)
+as an Xo name, `not planned: why`, or `gap: what`. Since owner decision 931
+(xw, 2026-12-16; task #2343) there are no wildcard rows: stdaudit refuses a key
+with `*` or a key given twice (TestMap), and every one of the 2026-11-10
+wildcards (`pkg.*`, `pkg.Type.*`) became one row a symbol with its reason.
+A field of a type that is not planned is not planned with it. A package the
+table above marks not planned as a whole (syscall, debug/*) stays one row;
+syscall.SysProcAttr's fields have their own rows (task #2340's table).
+Counts with fields (2026-12-16, go1.26.11, task #2343): 2988 exported fields,
+1086 mapped, 1773 skipped, 128 gaps; over every symbol and field 207
+doc-named, 230 matched, 6103 mapped, 10660 skipped, 176 gaps, 0 unreviewed,
+0 stale. stdcov's Proven features went from 94 modules to 73: amqp, archive,
+cbor, crypto, dns, grpc, http, image, metrics, netip, norm, prelude,
+protoparse, sql, sqlite, tls, udp, websocket, x509, xml and xmlcodec now have
+open gap rows (stdcov -json names them per module). Counts (fourth pass,
 bench/results/std-audit-2026-11-12.md, origin/main 2baf5826a): 192 named by an
 Xo doc comment, 168 matched by snake_case name, 2008 mapped by hand, 8425
 skipped (packages marked not planned above, or a not planned line), 295 gaps

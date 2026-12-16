@@ -4,8 +4,8 @@
 //
 //	go run ./scripts/stdaudit -go [-md FILE] [PKG...]
 //
-// one line a symbol: `PKG KIND NAME` (KIND: func, method, type, const, var;
-// a method's NAME is Type.Method). The packages are the rows of the
+// one line a symbol: `PKG KIND NAME` (KIND: func, method, field, type,
+// const, var; a method's or a struct field's NAME is Type.Name). The packages are the rows of the
 // "Go packages" table of std-coverage.md (the first column), or PKG
 // arguments. Test files, internal and vendor packages are skipped.
 package main
@@ -263,6 +263,9 @@ func api(pkg string) ([]string, error) {
 		}
 		for _, t := range d.Types {
 			out = append(out, pkg+" type "+t.Name)
+			for _, f := range fields(t) {
+				out = append(out, pkg+" field "+t.Name+"."+f)
+			}
 			for _, c := range t.Consts {
 				for _, n := range c.Names {
 					out = append(out, pkg+" const "+n)
@@ -285,6 +288,55 @@ func api(pkg string) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// fields are the exported fields of a struct type (go/doc has dropped
+// the unexported ones), an embedded field by its type's name (decision 931:
+// the audit diffs fields as it diffs methods); none for other types.
+func fields(t *doc.Type) []string {
+	var out []string
+	for _, sp := range t.Decl.Specs {
+		ts, ok := sp.(*ast.TypeSpec)
+		if !ok || ts.Name.Name != t.Name {
+			continue
+		}
+		st, ok := ts.Type.(*ast.StructType)
+		if !ok {
+			continue
+		}
+		for _, f := range st.Fields.List {
+			if len(f.Names) == 0 {
+				if n := embeddedName(f.Type); ast.IsExported(n) {
+					out = append(out, n)
+				}
+				continue
+			}
+			for _, n := range f.Names {
+				if ast.IsExported(n.Name) {
+					out = append(out, n.Name)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// embeddedName is the field name of an embedded type: T, *T, pkg.T,
+// T[A] all give T.
+func embeddedName(e ast.Expr) string {
+	switch x := e.(type) {
+	case *ast.Ident:
+		return x.Name
+	case *ast.StarExpr:
+		return embeddedName(x.X)
+	case *ast.SelectorExpr:
+		return x.Sel.Name
+	case *ast.IndexExpr:
+		return embeddedName(x.X)
+	case *ast.IndexListExpr:
+		return embeddedName(x.X)
+	}
+	return ""
 }
 
 // xoSide prints Xo's surface, one line a symbol: `NAME<TAB>DOC`, where
@@ -324,10 +376,18 @@ func xoSide(xo, stdDir string) error {
 			fmt.Printf("%s\t%s\n", name, strings.TrimSpace(text))
 		}
 	}
+	// the modules: std/NAME.xo and a nested module's std/DIR/NAME.xo
+	// (std/term/vt; not native/ or testdata/)
 	files, _ := filepath.Glob(filepath.Join(stdDir, "*.xo"))
+	nested, _ := filepath.Glob(filepath.Join(stdDir, "*", "*.xo"))
+	for _, f := range nested {
+		if d := filepath.Base(filepath.Dir(f)); d != "native" && d != "testdata" {
+			files = append(files, f)
+		}
+	}
 	sort.Strings(files)
 	for _, f := range files {
-		m := strings.TrimSuffix(filepath.Base(f), ".xo")
+		m := strings.TrimSuffix(filepath.ToSlash(strings.TrimPrefix(f, stdDir+string(filepath.Separator))), ".xo")
 		if strings.HasSuffix(m, "_test") {
 			continue
 		}
@@ -341,10 +401,9 @@ func xoSide(xo, stdDir string) error {
 		if json.Unmarshal(out, &res) != nil {
 			continue
 		}
+		// fields too (Type.field): a field-level row maps a Go field to one
+		// and the stale check needs it listed (decision 931, task #2343)
 		for _, s := range res.Symbols {
-			if s.Kind == "field" {
-				continue
-			}
 			doc, _, _ := strings.Cut(s.Doc, "\n")
 			fmt.Printf("std/%s.%s\t%s\n", m, s.Name, doc)
 		}
@@ -518,16 +577,6 @@ func report(goFile, xoFile, mapFile, md string) error {
 			fmt.Printf("doc-named\t%s\t\n", l)
 		case seedMatch(xoset, pkg, kind, name) != "":
 			fmt.Printf("seeded\t%s\t%s\n", l, seedMatch(xoset, pkg, kind, name))
-		case wildKey(mapped, pkg, short, name) != "":
-			v := mapped[wildKey(mapped, pkg, short, name)]
-			switch {
-			case strings.HasPrefix(v, "gap"):
-				fmt.Printf("gap\t%s\t%s\n", l, v)
-			case strings.HasPrefix(v, "not planned"):
-				fmt.Printf("skipped\t%s\t%s\n", l, v)
-			default:
-				fmt.Printf("mapped\t%s\t%s\n", l, v)
-			}
 		default:
 			fmt.Printf("unmapped\t%s\t%s\n", l, kind)
 		}
@@ -551,6 +600,11 @@ func readMap(file string) (map[string]string, error) {
 		k, v, ok := strings.Cut(l, "=")
 		if ok {
 			k = strings.TrimSpace(k)
+			// every symbol and field has its own row (decision 931): a
+			// wildcard hid os.ProcessState's methods and every field
+			if strings.Contains(k, "*") {
+				return nil, fmt.Errorf("%s: %s: no wildcard keys; give each symbol its row", file, k)
+			}
 			if mapped[k] != "" {
 				return nil, fmt.Errorf("%s: %s is mapped twice", file, k)
 			}
@@ -567,23 +621,6 @@ func mapKey(mapped map[string]string, pkg, short, name string) string {
 		return pkg + "." + name
 	}
 	return short + "." + name
-}
-
-// wildKey is the wildcard key covering a symbol no exact line, doc
-// comment or seed names: the type's methods (`short.Type.*`), else the
-// package (`short.*`); "" when none is mapped.
-func wildKey(mapped map[string]string, pkg, short, name string) string {
-	var keys []string
-	if t, _, ok := strings.Cut(name, "."); ok {
-		keys = append(keys, pkg+"."+t+".*", short+"."+t+".*")
-	}
-	keys = append(keys, pkg+".*", short+".*")
-	for _, k := range keys {
-		if mapped[k] != "" {
-			return k
-		}
-	}
-	return ""
 }
 
 // rank counts, over the Go files under the corpus directories (non test,
