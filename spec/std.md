@@ -5076,7 +5076,7 @@ requires; its `dims` nest the braces and write an explicit bounds
 prefix when a lower bound is not 1, `{{1,2},{3,4}}`, `[0:1]={1,2}`). A
 multi-dimensional array column or one with explicit bounds reads as one
 `Array` whose `items` are flat row-major and whose `dims` hold each
-dimension's length and lower bound (decision 0830, pgx's `Array.Elements`
+dimension's length and lower bound (decision 0831, pgx's `Array.Elements`
 and `Array.Dims`); a malformed or ragged literal stays Text. By design,
 arrays use the comma: the
 custom element delimiter pgx supports is only Postgres's `box` type's,
@@ -5140,7 +5140,7 @@ reader applies (`for e in row.elements("ids")? { ids.push(e.uuid("ids")?) }`;
 split as Postgres writes it (quotes, backslash escapes, `NULL` against
 `"NULL"`); several dimensions and explicit bounds flatten in row-major
 order, as pgx's `FlatArray` scans them, and `Row.dims` gives the
-dimensions (decision 0830). A `timetz`'s offset is read with `str`.
+dimensions (decision 0831). A `timetz`'s offset is read with `str`.
 
 The values and accessors are 10.2 and 10.4's.
 
