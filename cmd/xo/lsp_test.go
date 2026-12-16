@@ -630,3 +630,68 @@ func TestLSPRefsImporters(t *testing.T) {
 		t.Errorf("rename of twice: main.xo gets %d edits, want 1", len(edits))
 	}
 }
+
+// TestLSPWorkspaceSymbol: workspace/symbol answers the declarations of
+// the workspace's files (the modules under the initialize roots) filtered
+// by the query, as SymbolInformation with the file and range (task #2315).
+// Before, the request was -32601 method not supported.
+func TestLSPWorkspaceSymbol(t *testing.T) {
+	t.Parallel()
+	main := "struct Point {\n  x: Int\n}\n\nfn twice(x: Int) -> Int {\n  x * 2\n}\n\nfn main(os: Os) {\n  os.stdio.println(\"${twice(1)}\")\n}\n"
+	lib := "pub fn triple(x: Int) -> Int {\n  x * 3\n}\n\npub struct Shape {\n  w: Int\n}\n"
+	dir := writeFiles(t, map[string]string{"xo.mod": "module example.com/lspws\nedition preview\n", "main.xo": main, "lib/lib.xo": lib})
+	c := startLSP(t, dir)
+	initRes, _ := c.request("initialize", map[string]any{"processId": nil, "rootUri": fileURL(dir), "capabilities": map[string]any{}}).(map[string]any)
+	caps, _ := initRes["capabilities"].(map[string]any)
+	if caps["workspaceSymbolProvider"] != true {
+		t.Errorf("workspaceSymbolProvider = %v, want true", caps["workspaceSymbolProvider"])
+	}
+	c.notify("initialized", map[string]any{})
+	query := func(q string) []map[string]any {
+		t.Helper()
+		res, _ := c.request("workspace/symbol", map[string]any{"query": q}).([]any)
+		var out []map[string]any
+		for _, x := range res {
+			m, _ := x.(map[string]any)
+			out = append(out, m)
+		}
+		return out
+	}
+	byName := func(syms []map[string]any, name string) map[string]any {
+		for _, s := range syms {
+			if s["name"] == name {
+				return s
+			}
+		}
+		return nil
+	}
+	all := query("")
+	for _, name := range []string{"Point", "Point.x", "twice", "triple", "Shape", "Shape.w"} {
+		s := byName(all, name)
+		if s == nil {
+			t.Errorf("empty query has no %q: %d symbols", name, len(all))
+			continue
+		}
+		loc, _ := s["location"].(map[string]any)
+		if u, _ := loc["uri"].(string); !strings.HasSuffix(u, ".xo") {
+			t.Errorf("%s: location.uri = %q, want a .xo file", name, u)
+		}
+	}
+	tri := query("TRI")
+	if len(tri) != 1 || tri[0]["name"] != "triple" {
+		t.Errorf("query TRI = %v, want only triple", tri)
+	} else {
+		loc, _ := tri[0]["location"].(map[string]any)
+		u, _ := loc["uri"].(string)
+		start, _ := loc["range"].(map[string]any)["start"].(map[string]any)
+		if !strings.HasSuffix(u, "/lib/lib.xo") || start["line"] != float64(0) {
+			t.Errorf("triple location = %s line %v, want lib/lib.xo line 0", u, start["line"])
+		}
+		if k, _ := tri[0]["kind"].(float64); k != 12 {
+			t.Errorf("triple kind = %v, want 12 (Function)", tri[0]["kind"])
+		}
+	}
+	if none := query("no-such-name"); len(none) != 0 {
+		t.Errorf("query no-such-name = %v, want none", none)
+	}
+}

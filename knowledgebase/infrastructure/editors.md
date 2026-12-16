@@ -122,7 +122,7 @@ runs.
 
 | File | Purpose |
 |---|---|
-| `lsp.xo` | JSON-RPC framing, session loop, document sync, recheck with overlay (debounced 150 ms), diagnostics, code actions, document symbols, request dispatch. A failed hover, definition, or references answers error -32803 with the load error (a bad `xo.mod`, for example), also sent once as `window/logMessage`. |
+| `lsp.xo` | JSON-RPC framing, session loop, document sync, recheck with overlay (debounced 150 ms), diagnostics, code actions, document symbols, workspace symbols (workspace/symbol over the initialize roots' declarations, task #2315), request dispatch. A failed hover, definition, or references answers error -32803 with the load error (a bad `xo.mod`, for example), also sent once as `window/logMessage`. |
 | `lsp_features.xo` | Hover, definition, references, rename, formatting, semantic tokens. References and rename of a declaration named across packages check the modules under the working directory (wide_session, as `xo refs`: only bodies that spell the name), so importers of the open package are found (task #2313). |
 | `lsp_complete.xo` | Completion (trigger `.`: fields, methods, variants, statics, package members; else locals in scope, module names, imports, prelude names, keywords; ranked by the expected type) and signature help (trigger `(` and `,`), over a check of the text patched at the cursor (decision 0219). |
 | `resolve.xo` | Every identifier of a file and what it names, and the scope ranges completion reads. |
@@ -132,10 +132,19 @@ starts `xo lsp` in a `t.TempDir()` module (`cmd.Dir` and `PWD` both the
 module) and checks initialize's capabilities, completion after `p.`,
 `http.`, and `r.`, a bare prefix, an empty name, the expected type
 ranking, signature help in an open call, and hover and definition into
-std. It is the only Go test of `xo lsp` since decision 0215 (the
-protocol and corpus tests were in `internal/lsp`). Run it alone with
+std. TestLSPWorkspaceSymbol (task #2315) checks workspace/symbol's
+capability and SymbolInformation results from the workspace roots'
+declarations; TestLSPStdFilePositionQueries (task #2314) opens
+std/sse.xo from the repository root. Run one with
 `go test -run TestLSPCompletion ./cmd/xo` (`XO_CLI` to skip the
-rebuild). Last verified: 2026-10-13.
+rebuild). Last verified: 2026-12-16.
+
+workspace/symbol answers SymbolInformation (name, kind, location,
+containerName) from a declarations-only check of the workspace roots
+(workspaceFolders, else rootUri, else the working directory): the
+workspace's own modules, not std or its native implementation files. Its
+query is a case-insensitive substring of the symbol's name or module
+path; empty returns every symbol. Task #2315.
 
 Hand testing without an editor: send `initialize`, `textDocument/didOpen`,
 then a request, each framed as `Content-Length: N\r\n\r\n<json>` on the

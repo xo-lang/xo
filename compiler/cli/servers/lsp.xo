@@ -399,6 +399,9 @@ struct Session {
   version: Str
   std_dir: Str
   wd: Str
+  /// the workspace roots initialize named (workspaceFolders, else
+  /// rootUri, else wd): workspace/symbol checks them (task #2315)
+  roots: List[Str] = []
   /// the editor's session checks by the native backends' rules (xo lsp);
   /// the agent tools' lookups (xo def, refs, doc) keep the default rules,
   /// whose std modules do not load std/native's implementation files
@@ -702,6 +705,13 @@ fn std_abs(std_dir: Str, wd: Str, p: Str) -> Str {
   if p.starts_with("std/") { "${std_dir}/${p.trim_prefix("std/")}" } else { abs_of(wd, p) }
 }
 
+/// workspace_view: the check workspace/symbol reads: the modules under
+/// the workspace roots, declarations only (no bodies parsed or checked),
+/// as check_view_walk builds a user directory's view (task #2315).
+fn workspace_view(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], roots: List[Str]) -> View uses (fs, env) {
+  check_view_walk(os, std_dir, wd, overlay, roots, [], [], false, [], true, true, ("", ""), true)
+}
+
 /// use_view: answer requests from v.
 fn (var s: Session) use_view(v: View) {
   s.dirty = false
@@ -834,6 +844,33 @@ fn uri_of(params: J) -> Str {
     Some(J.Str(u)) => u
     _ => ""
   }
+}
+
+/// The workspace roots initialize names: workspaceFolders' uris, else
+/// rootUri, else the working directory.
+fn workspace_roots(params: J, wd: Str) -> List[Str] {
+  var out: List[Str] = []
+  match get(params, "workspaceFolders") {
+    Some(J.Arr(items, _)) => {
+      for it in items {
+        let p = uri_to_path(jstr_of(it, "uri"))
+        if !p.is_empty() && !out.contains(p) {
+          out.push(p)
+        }
+      }
+    }
+    _ => {}
+  }
+  if out.is_empty() {
+    let p = uri_to_path(jstr_of(params, "rootUri"))
+    if !p.is_empty() {
+      out.push(p)
+    }
+  }
+  if out.is_empty() {
+    out.push(wd)
+  }
+  out
 }
 
 /// The open directories: those of the open documents, std copies aside.
@@ -1108,6 +1145,123 @@ fn (s: Session) symbols(params: J) -> J {
   jarr(out)
 }
 
+/// One workspace/symbol SymbolInformation, when name or container matches
+/// the query (case-insensitive substring; empty matches every symbol).
+fn ws_add(var out: List[J], uri: Str, t: Text, name: Str, sp: parser.Span, kind: Int, container: Str, query: Str) {
+  if !query.is_empty() && !name.to_lower().contains(query) && !container.to_lower().contains(query) {
+    return
+  }
+  out.push(jobj(["name", "kind", "location", "containerName"], [
+    jstr(name),
+    jint(kind),
+    jobj(["uri", "range"], [jstr(uri), span_range(t, sp)]),
+    jstr(container),
+  ]))
+}
+
+/// workspace/symbol: the declarations of the workspace's user files that
+/// match the query, as SymbolInformation, from the declarations-only
+/// check of the workspace roots (task #2315).
+fn (s: Session) workspace_symbol(params: J) -> J {
+  if s.res.is_empty() {
+    return jarr([])
+  }
+  let query = jstr_of(params, "query").to_lower()
+  let c = s.res[0].c
+  var out: List[J] = []
+  for f in s.user_files() {
+    let m = c.files[f].module
+    // native implementation modules load as non-std modules in native
+    // mode (lsp); they are std's, not the workspace's (task #2315)
+    if m >= 0 && (c.mods[m].native || c.mods[m].std_tree) {
+      continue
+    }
+    let fp = c.files[f].path
+    if fp.starts_with("std/") || fp.starts_with("native/") {
+      continue
+    }
+    let src = c.files[f].src
+    let t = new_text(src)
+    let uri = path_to_uri(abs_of(s.wd, fp))
+    let modp = if m >= 0 { c.mods[m].path } else { "" }
+    for d in c.files[f].ast.decls {
+      match d {
+        parser.Decl.FnDecl(x) => {
+          let name = ident_text(x.name)
+          if name.is_empty() {
+            continue
+          }
+          var kind = 12
+          var full = name
+          var container = modp
+          match x.recv {
+            Some(r) => {
+              kind = 6
+              match r.typ {
+                parser.Type.NamedType(_, path, _) => {
+                  if !path.is_empty() {
+                    let rn = ident_text(path[path.len() - 1])
+                    full = rn + "." + name
+                    container = rn
+                  }
+                }
+                _ => {}
+              }
+            }
+            None => {}
+          }
+          ws_add(out, uri, t, full, x.name.span, kind, container, query)
+        }
+        parser.Decl.StructDecl(x) => {
+          let tn = ident_text(x.name)
+          ws_add(out, uri, t, tn, x.name.span, 23, modp, query)
+          for fld in x.fields {
+            let fname = ident_text(fld.name)
+            if !fname.is_empty() {
+              ws_add(out, uri, t, tn + "." + fname, fld.name.span, 8, tn, query)
+            }
+          }
+        }
+        parser.Decl.EnumDecl(x) => {
+          let tn = ident_text(x.name)
+          ws_add(out, uri, t, tn, x.name.span, 10, modp, query)
+          for v in x.variants {
+            let vn = ident_text(v.name)
+            if !vn.is_empty() {
+              ws_add(out, uri, t, tn + "." + vn, v.name.span, 22, tn, query)
+            }
+          }
+        }
+        parser.Decl.InterfaceDecl(x) => {
+          let tn = ident_text(x.name)
+          ws_add(out, uri, t, tn, x.name.span, 11, modp, query)
+          for im in x.methods {
+            let mn = ident_text(im.name)
+            if !mn.is_empty() {
+              ws_add(out, uri, t, tn + "." + mn, im.name.span, 6, tn, query)
+            }
+          }
+        }
+        parser.Decl.TypeDecl(x) => {
+          let tn = ident_text(x.name)
+          if !tn.is_empty() {
+            ws_add(out, uri, t, tn, x.name.span, 5, modp, query)
+          }
+        }
+        parser.Decl.ConstDecl(x) => {
+          let cn = ident_text(x.name)
+          if !cn.is_empty() {
+            ws_add(out, uri, t, cn, x.name.span, 14, modp, query)
+          }
+        }
+        parser.Decl.BadDecl(_) => {}
+        parser.Decl.TestDecl(_) => {}
+      }
+    }
+  }
+  jarr(out)
+}
+
 // ---------------------------------------------------------------------------
 // requests
 
@@ -1121,7 +1275,7 @@ fn initialize_result(version: Str) -> J {
     tm.push(jstr(x))
   }
   jobj(["capabilities", "serverInfo"], [
-    jobj(["codeActionProvider", "completionProvider", "definitionProvider", "documentFormattingProvider", "documentSymbolProvider", "hoverProvider", "positionEncoding", "referencesProvider", "renameProvider", "semanticTokensProvider", "signatureHelpProvider", "textDocumentSync", "typeDefinitionProvider"], [
+    jobj(["codeActionProvider", "completionProvider", "definitionProvider", "documentFormattingProvider", "documentSymbolProvider", "hoverProvider", "positionEncoding", "referencesProvider", "renameProvider", "semanticTokensProvider", "signatureHelpProvider", "textDocumentSync", "typeDefinitionProvider", "workspaceSymbolProvider"], [
       jobj(["codeActionKinds"], [jarr([jstr("quickfix")])]),
       jobj(["triggerCharacters"], [jarr([jstr(".")])]),
       jbool(true),
@@ -1135,6 +1289,7 @@ fn initialize_result(version: Str) -> J {
       jobj(["triggerCharacters"], [jarr([jstr("("), jstr(",")])]),
       jobj(["change", "openClose", "save"], [jint(2), jbool(true), jobj(["includeText"], [jbool(false)])]),
       jbool(true),
+      jbool(true),
     ]),
     jobj(["name", "version"], [jstr("xo"), jstr(version)]),
   ])
@@ -1143,6 +1298,7 @@ fn initialize_result(version: Str) -> J {
 /// A request: Ok(result) or Err((code, message)).
 fn (var s: Session) request(os: Os, method: Str, params: J, has_params: Bool) -> J ! (Int, Str) uses (stdio, fs, env) {
   if method == "initialize" {
+    s.roots = workspace_roots(params, s.wd)
     // initializationOptions.hoverDocLinks false: no xolang.dev link in
     // hovers (the extension's xo.hover.docLinks)
     match get(get(params, "initializationOptions") ?? J.Null, "hoverDocLinks") {
@@ -1154,12 +1310,15 @@ fn (var s: Session) request(os: Os, method: Str, params: J, has_params: Bool) ->
   if method == "shutdown" {
     return Ok(J.Null)
   }
-  let reads = method is "textDocument/hover" | "textDocument/definition" | "textDocument/typeDefinition" | "textDocument/references" | "textDocument/prepareRename" | "textDocument/rename" | "textDocument/formatting" | "textDocument/codeAction" | "textDocument/documentSymbol" | "textDocument/semanticTokens/full" | "textDocument/completion" | "textDocument/signatureHelp"
+  let reads = method is "textDocument/hover" | "textDocument/definition" | "textDocument/typeDefinition" | "textDocument/references" | "textDocument/prepareRename" | "textDocument/rename" | "textDocument/formatting" | "textDocument/codeAction" | "textDocument/documentSymbol" | "textDocument/semanticTokens/full" | "textDocument/completion" | "textDocument/signatureHelp" | "workspace/symbol"
   if !reads {
     return Err((-32601, "method not supported: ${method}"))
   }
   if !has_params {
     return Err((-32602, "unexpected end of JSON input"))
+  }
+  if method == "workspace/symbol" {
+    return Ok(s.workspace_symbol(params))
   }
   if method == "textDocument/codeAction" {
     return Ok(s.code_actions(os, params))
@@ -1192,6 +1351,9 @@ fn (var s: Session) request(os: Os, method: Str, params: J, has_params: Bool) ->
 /// The key of the check over every open directory (references, rename,
 /// and requests in std copies).
 const ALL = "*"
+
+/// The key of the check over the workspace roots for workspace/symbol.
+const WORKSPACE = "*workspace"
 
 /// The view key prefix of an open std module's check (std_groups).
 const STD_VIEW = "std:"
@@ -1237,9 +1399,12 @@ enum Ev {
 /// The check a request reads: "" for none, ALL, a std module's view
 /// (STD_VIEW + module), or its open directory.
 fn (s: Session) check_key(method: Str, params: J, has_params: Bool) -> Str {
-  let reads = method is "textDocument/hover" | "textDocument/definition" | "textDocument/typeDefinition" | "textDocument/references" | "textDocument/prepareRename" | "textDocument/rename" | "textDocument/codeAction" | "textDocument/semanticTokens/full" | "textDocument/completion" | "textDocument/signatureHelp"
+  let reads = method is "textDocument/hover" | "textDocument/definition" | "textDocument/typeDefinition" | "textDocument/references" | "textDocument/prepareRename" | "textDocument/rename" | "textDocument/codeAction" | "textDocument/semanticTokens/full" | "textDocument/completion" | "textDocument/signatureHelp" | "workspace/symbol"
   if !reads || !has_params {
     return ""
+  }
+  if method == "workspace/symbol" {
+    return WORKSPACE
   }
   let path = uri_to_path(uri_of(params))
   // a file of the checker's own std is answered by its std module's check
@@ -1315,7 +1480,8 @@ fn (s: Session) job_for(w: Waiting) -> Job? {
   }
   // a std module's view reads the open std files, not the user overlay
   let ov = if w.key.starts_with(STD_VIEW) { s.std_overlay() } else { s.overlay() }
-  Some(Job{key: w.key, gen: s.gen, overlay: ov, dirs: if w.key == ALL { dirs_of(ov) } else { [w.key] }})
+  let dirs = if w.key == ALL { dirs_of(ov) } else if w.key == WORKSPACE { s.roots } else { [w.key] }
+  Some(Job{key: w.key, gen: s.gen, overlay: ov, dirs: dirs})
 }
 
 /// answer: replies to w from its check.
@@ -1448,7 +1614,7 @@ pub fn run_lsp(os: Os, ex: Exec, version: Str, args: List[Str], chk: (Str, Str))
         if j.patched {
           events.send(Ev.Patched(Pre{path: j.path, text: j.text, res: patched_check(os, std, wd, j.overlay, j.dirs, j.path)}))
         } else {
-          events.send(Ev.Checked(key: j.key, gen: j.gen, v: if j.key == ALL { check_view(os, std, wd, j.overlay, j.dirs, [], true) } else if j.key.starts_with(STD_VIEW) { check_std_view(os, std, wd, j.overlay, j.key.trim_prefix(STD_VIEW)) } else { check_view_cached(os, std, wd, j.overlay, j.dirs, chk) }))
+          events.send(Ev.Checked(key: j.key, gen: j.gen, v: if j.key == ALL { check_view(os, std, wd, j.overlay, j.dirs, [], true) } else if j.key == WORKSPACE { workspace_view(os, std, wd, j.overlay, j.dirs) } else if j.key.starts_with(STD_VIEW) { check_std_view(os, std, wd, j.overlay, j.key.trim_prefix(STD_VIEW)) } else { check_view_cached(os, std, wd, j.overlay, j.dirs, chk) }))
         }
       }
     })
