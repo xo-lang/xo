@@ -3830,3 +3830,13 @@ A response trailer with a pseudo-header (`:colon`), an empty or upper case name,
 - Shipped in: unreleased (task #2349)
 
 `Client.with_compression(false)` sends no Accept-Encoding: gzip of its own and hands back a gzip body as sent, over HTTP/1, HTTP/2 and wasi:http. `Response.uncompressed()` is true when the client asked for gzip and decoded the body.
+
+## 2026-12-16: feature: a proxy CONNECT carries the client's fields, and Go's User-Agent
+
+- Kind: feature
+- Commit: this commit
+- Go reference: net/http go1.26.11 Transport.ProxyConnectHeader, GetProxyConnectHeader, and dialConn's CONNECT (Request.write: Host, User-Agent, the rest sorted)
+- Test: native/http TestTransportProxyConnectHeader and TestTransportProxyGetConnectHeader (the whole CONNECT head, five rows, and the func's error)
+- Shipped in: unreleased (task #2349)
+
+`Client.with_proxy_connect_header(h)` and `with_proxy_connect_header_func(f)` set the fields of an https request's CONNECT to its proxy. Every CONNECT now also sends `User-Agent: Go-http-client/1.1` after Host, as Go's does (before, std sent none); a User-Agent in the fields replaces it, and an empty one sends none.

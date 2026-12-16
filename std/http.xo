@@ -863,6 +863,16 @@ fn (c: Client) with_max_idle_per_host(n: Int) -> Client
 /// of its own) nor decodes a gzip body (Go's Transport.DisableCompression,
 /// task #2349); true, the default, does both.
 fn (c: Client) with_compression(on: Bool) -> Client
+/// The fields every proxy CONNECT carries (Go's
+/// Transport.ProxyConnectHeader, task #2349): a User-Agent replaces
+/// Go-http-client/1.1 ("" sends none); the proxy URL's user sets
+/// Proxy-Authorization over h's.
+fn (c: Client) with_proxy_connect_header(h: Map[Str, Str]) -> Client
+/// f gives each CONNECT's fields from the proxy's URL (without its user)
+/// and the target host:port (Go's GetProxyConnectHeader); it wins over
+/// with_proxy_connect_header, and its Err fails the request as
+/// `Get "URL": MESSAGE`.
+fn (c: Client) with_proxy_connect_header_func(f: fn(Url, Str) -> Map[Str, Str] ! Str) -> Client
 /// The client refusing an HTTP/1 response whose head (status line, fields
 /// and the blank line) is over n bytes (Go's
 /// Transport.MaxResponseHeaderBytes): the request fails with `net/http:

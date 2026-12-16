@@ -1763,8 +1763,9 @@ fn h1_take(a: Int, roots: Int, kp: Int, kn: Int, dl: Int, tr: List[fn(Int, Str) 
 /// The pool key of an exchange: addr and, for https, the server name
 /// (HTTP/2's key; the kinds keep the two apart).
 /// The address of a CONNECT tunnel to target (`host:port`) through the
-/// proxy at proxy (`host:port`), with auth the Proxy-Authorization value
-/// ("" for none) (decision 0617 B), and proxy_tls the proxy's TLS
+/// proxy at proxy (`host:port`), with auth the CONNECT's header lines
+/// after Host (http1.connect_fields: User-Agent, the ProxyConnectHeader
+/// fields and Proxy-Authorization; decision 0617 B), and proxy_tls the proxy's TLS
 /// server name for an https proxy ("" for an http one, task #2087): one
 /// string, so the connection pools keyed by all four (net/http's
 /// connectMethod key, whose proxy URL holds the scheme), and start dials
@@ -1793,12 +1794,11 @@ fn tunnel_parts(addr: Str) -> (Str, Str, Str, Str) {
 /// status line with no reason phrase), whatever follows its head. A 200
 /// proxy sends nothing past the head before the client's first bytes, so
 /// bytes past it are an error rather than the start of the TLS handshake.
-fn tunnel_open(c: Int, target: Str, auth: Str) -> (Int, Str) {
-  var req = "CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\n"
-  if !auth.is_empty() {
-    req = req + "Proxy-Authorization: " + auth + "\r\n"
-  }
-  req = req + "\r\n"
+fn tunnel_open(c: Int, target: Str, fields: Str) -> (Int, Str) {
+  // fields: the header lines after Host (http1.connect_fields: User-Agent,
+  // then the sorted ProxyConnectHeader with Proxy-Authorization), as Go's
+  // Request.write of the CONNECT
+  let req = "CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\n" + fields + "\r\n"
   let ws = send(c, raw.data(req), req.len())
   raw.alive_str(req)
   if ws != CC_OK {

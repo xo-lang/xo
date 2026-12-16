@@ -7041,6 +7041,63 @@ test "a CONNECT reply without a reason phrase is an error, as Go's TestMissingSt
   }
 }
 
+/// The head of the one CONNECT l's proxy reads (up to its blank line),
+/// the connection then closed unanswered, as Go's hijacking handler.
+fn connect_head(l: Listener) -> Str uses net.listen {
+  let c = match l.accept() {
+    Ok(c) => c
+    Err(_) => return ""
+  }
+  var head = ""
+  while !head.contains("\r\n\r\n") {
+    match c.read(4096) {
+      Ok(Some(b)) => head = head + b.to_str_lossy()
+      _ => break
+    }
+  }
+  c.close()
+  head.split("\r\n\r\n").get(0) ?? ""
+}
+
+// net/http's TestTransportProxyConnectHeader and
+// TestTransportProxyGetConnectHeader (go1.26.11, task #2349): a CONNECT
+// carries with_proxy_connect_header's fields (Go's ProxyConnectHeader),
+// User-Agent replacing Go-http-client/1.1, and the func's (Go's
+// GetProxyConnectHeader) win over them; the whole head is net/http's
+// Request.write (Host, User-Agent, the rest sorted, Proxy-Authorization
+// from the proxy URL's user over the fields'), and the func's error fails
+// the request.
+test "a proxy CONNECT carries the client's CONNECT fields, as Go's TestTransportProxyConnectHeader" uses net {
+  let start = "CONNECT dummy.tld:443 HTTP/1.1\r\nHost: dummy.tld:443\r\n"
+  let fixed: Map[Str, Str] = {"User-Agent": "foo", "Other": "bar"}
+  // the func's arguments come back in X-Asked: the proxy URL's scheme and
+  // host (no user) and the target
+  let f = fn(u: http.Url, target: Str) -> Map[Str, Str] ! Str {
+    Ok({"User-Agent": "foo2", "Other": "bar2", "Proxy-Authorization": "x", "X-Asked": "${u.scheme} ${u.user}|${target}"})
+  }
+  let rows: List[(Str, fn(http.Client) -> http.Client, Bool, Str)] = [
+    ("none", fn(c: http.Client) { c }, false, "User-Agent: Go-http-client/1.1"),
+    ("ProxyConnectHeader", fn(c: http.Client) { c.with_proxy_connect_header(fixed) }, false, "User-Agent: foo\r\nOther: bar"),
+    ("GetProxyConnectHeader", fn(c: http.Client) { c.with_proxy_connect_header(fixed).with_proxy_connect_header_func(f) }, false, "User-Agent: foo2\r\nOther: bar2\r\nProxy-Authorization: x\r\nX-Asked: http |dummy.tld:443"),
+    ("proxy user", fn(c: http.Client) { c.with_proxy_connect_header_func(f) }, true, "User-Agent: foo2\r\nOther: bar2\r\nProxy-Authorization: Basic dTpw\r\nX-Asked: http |dummy.tld:443"),
+    ("empty User-Agent", fn(c: http.Client) { c.with_proxy_connect_header({"User-Agent": "", "B": "2", "A": "1\r\nX: y"}) }, false, "A: 1  X: y\r\nB: 2"),
+  ]
+  for (name, set, user, want) in rows {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let proxy = http.parse_url(if user { "http://u:p@${l.addr()}" } else { "http://${l.addr()}" }).or_fault("proxy url")
+    let got: Chan[Str] = Chan.new(1)
+    scope s {
+      s.spawn_background(fn() { got.send(connect_head(l)) })
+      let c = set(http.client(os.net, timeout: 5s).with_proxy(proxy))
+      expect((name, c.get("https://dummy.tld/").is_err())) == (name, true)
+      expect((name, got.recv() ?? "")) == (name, start + want)
+      l.close()
+    }
+  }
+  let bad = http.client(os.net, timeout: 5s).with_proxy(http.parse_url("http://127.0.0.1:1").or_fault("url")).with_proxy_connect_header_func(fn(_u: http.Url, _t: Str) -> Map[Str, Str] ! Str { Err("no headers") })
+  expect(bad.get("https://dummy.tld/").map_err(fn(e: http.ClientErr) { "${e}" })) == Err("Get \"https://dummy.tld/\": no headers")
+}
+
 // net/http's TestTransportCloseResponseBody (go1.26.11, task #1652 part
 // 41): a handler streams without end; the client reads three pieces and
 // closes the stream, and the handler's next writes fail.

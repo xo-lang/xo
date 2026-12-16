@@ -5761,6 +5761,36 @@ pub struct CResult {
   pub uncompressed: Bool = false
 }
 
+/// A proxy CONNECT's header lines after Host (net/http's Request.write):
+/// User-Agent (Go-http-client/1.1 unless hl names one; none when that
+/// is empty), then hl's fields sorted by name, Proxy-Authorization auth
+/// replacing hl's when auth is set; Host and the framing fields are left
+/// out, and a CR or LF in a value is a space (headerNewlineToSpace).
+fn connect_fields(hl: List[Str], auth: Str) -> Str {
+  var ua = "Go-http-client/1.1"
+  var vals: Map[Str, Str] = {}
+  var i = 0
+  while i + 1 < hl.len() {
+    let k = hl[i]
+    let v = hl[i + 1].replace("\r", " ").replace("\n", " ").replace("\u{1}", " ")
+    let lk = ascii_lower(k)
+    if lk == "user-agent" {
+      ua = v
+    } else if lk != "host" && lk != "content-length" && lk != "transfer-encoding" && lk != "trailer" && !(lk == "proxy-authorization" && !auth.is_empty()) {
+      vals[k] = v
+    }
+    i += 2
+  }
+  if !auth.is_empty() {
+    vals["Proxy-Authorization"] = auth
+  }
+  var b = if ua.is_empty() { "" } else { "User-Agent: " + ua + "\r\n" }
+  for k in vals.keys().sort() {
+    b = b + k + ": " + (vals.get(k) ?? "") + "\r\n"
+  }
+  b
+}
+
 fn cfail(err: Int, msg: Str) -> CResult { CResult{err: err, msg: msg, status: 0, headers: [], body: b""} }
 
 /// The wasi:http method variant's case of m; 9, `other`, carries the name.
@@ -5985,7 +6015,7 @@ fn h2cfg_with_list(cfg: List[Int], max_head: Int) -> List[Int] {
 }
 
 /// defaultCheckRedirect, the headers a redirect drops, refererForURL).
-pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: Bytes, timeout: Int, roots: rthttp.Roots, lists: Str, max_redirects: Int = 10, stream: Bool = false, src0: List[fn(Int) -> BodyPart uses sync] = [], duplex: List[fn(fn() -> () uses sync) uses sync] = [], h2c: Bool = false, alpn: List[Str] = [], tnames: Str = "", tfn: List[fn() -> List[Str]] = [], h2cfg: List[Int] = [], expect: Int = 0, proxy: List[fn(Str) -> Str] = [], jar_get: List[fn(Str) -> Str] = [], jar_put: List[fn(Str, List[Str])] = [], max_idle: Int = 0, tr: List[fn(Int, Str) uses sync] = [], dial_addr: Str = "", max_head: Int = 0, connect_only: Bool = false, no_gzip: Bool = false) -> CResult {
+pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: Bytes, timeout: Int, roots: rthttp.Roots, lists: Str, max_redirects: Int = 10, stream: Bool = false, src0: List[fn(Int) -> BodyPart uses sync] = [], duplex: List[fn(fn() -> () uses sync) uses sync] = [], h2c: Bool = false, alpn: List[Str] = [], tnames: Str = "", tfn: List[fn() -> List[Str]] = [], h2cfg: List[Int] = [], expect: Int = 0, proxy: List[fn(Str) -> Str] = [], jar_get: List[fn(Str) -> Str] = [], jar_put: List[fn(Str, List[Str])] = [], max_idle: Int = 0, tr: List[fn(Int, Str) uses sync] = [], dial_addr: Str = "", max_head: Int = 0, connect_only: Bool = false, no_gzip: Bool = false, proxy_hdr: List[fn(Str, Str) -> List[Str] ! Str] = []) -> CResult {
   // the response head cap: Client.with_max_response_header_bytes, MAX_HEAD
   // when 0 (Go's Transport.MaxResponseHeaderBytes; decision #764)
   let head_cap = if max_head > 0 { max_head } else { MAX_HEAD }
@@ -6226,7 +6256,16 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
           // a CONNECT tunnel through the proxy, TLS to the target inside;
           // an https proxy's CONNECT runs inside TLS to the proxy, named
           // by its host (Go's Transport since 1.10, task #2087)
-          conn_addr = hclient.tunnel_addr(addr, paddr, pauth, if pu.scheme == "https" { pname } else { "" })
+          // the CONNECT's fields (Go's ProxyConnectHeader or
+          // GetProxyConnectHeader, whose error fails the request)
+          var hl: List[Str] = []
+          if !proxy_hdr.is_empty() {
+            match proxy_hdr[0](purl, addr) {
+              Ok(l) => hl = l
+              Err(e) => return cfail(2, op + " " + q + ": " + e)
+            }
+          }
+          conn_addr = hclient.tunnel_addr(addr, paddr, connect_fields(hl, pauth), if pu.scheme == "https" { pname } else { "" })
         } else {
           // the request to the proxy, its target the absolute URL
           conn_https = pu.scheme == "https"
