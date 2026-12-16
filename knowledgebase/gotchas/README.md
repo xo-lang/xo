@@ -3,6 +3,7 @@
 One file per gotcha: symptom, cause, fix or workaround. Mark each as
 `Observed` (it actually happened) or `Anticipated` (known in advance, not yet hit).
 
+- [poll-wait-first-pipe-starves-others.md](poll-wait-first-pipe-starves-others.md): Observed 2026-12-16, fixed (task #2378): collect waited on the first open pipe (a quiet stderr) with a 10 ms step, so a busy stdout paid up to 10 ms a refill (1.2 MB in 180 ms); waiting on every pipe at once gives 5 ms and keeps exit readiness for proc
 - [root-scheduler-context-fault.md](root-scheduler-context-fault.md): Observed 2026-12-15, fixed (#2302): the root thread's scheduler loop ran with main's context current, so a fault main's fiber raised on a worker was re-raised on the root stack and escaped task.isolate (`fault: fault at ?`); give the loop a context of its own
 - [linux-maxrss-inherited-over-exec.md](linux-maxrss-inherited-over-exec.md): Observed 2026-12-15: a golden measuring its peak RSS growth failed under go test on linux only; ru_maxrss keeps the exec'ing parent's peak, so measure in a self-started child
 - [oracle-count-grep-traps.md](oracle-count-grep-traps.md): Observed 2026-12-14: counting live test oracles gave 112, 95 and "1 file" from one tree; a qualified `testing\.reference\(` misses the bare `reference("big")` form, and Grep/Bash-recursive silently skip `testdata`, where the corpus-hosted properties live

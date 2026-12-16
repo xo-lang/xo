@@ -439,6 +439,24 @@ test "Cmd.stdin_file streams a file as standard input; an open failure is Io" us
   }
 }
 
+test "Cmd.output reads a large stdout promptly while stderr stays quiet (task #2378)" uses (proc, clock) {
+  if target.os == TargetOs.Windows || os.env.get("XO_RACE") != None {
+    return
+  }
+  // a child writes 2.6 MB in 40 chunks with a short pause between them
+  // while its stderr pipe stays open and quiet: before the fix the wait
+  // watched only the first pipe (stderr) with a 10 ms step, so each chunk
+  // waited up to 10 ms (about 430 ms); after, it wakes on the stdout pipe
+  // too (about 130 ms). A time-budget guard at a fixed size.
+  let py = "import time; [print(\"x\"*65536, end=\"\", flush=True) or time.sleep(0.002) for i in range(40)]"
+  let t0 = os.clock.now()
+  let o = os.proc.cmd("python3", ["-c", py]).output()?
+  let took = os.clock.now() - t0
+  expect(o.code) == 0
+  expect(o.stdout.len()) == 2621440
+  expect(took < 200ms) == true
+}
+
 test "Cmd.wait_delay bounds draining output pipes after the child exits" uses (proc, clock, fs, env) {
   if target.os == TargetOs.Windows {
     return

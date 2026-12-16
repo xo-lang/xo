@@ -1001,21 +1001,44 @@ fn collect(l: Int, fds: List[Int], feed: Int, data: Bytes, pids: List[Int], wait
       continue
     }
     stdio.flush()
-    // wait on one, in short steps while another is open too (or input
-    // is left to write)
-    var w = 0
-    while w < n && !open[w] {
-      w += 1
+    // wait for readiness on any open output pipe at once (not only the
+    // first: a quiet stderr held a busy stdout to the step timeout, task
+    // #2378), and on any watched process exit; input left to write is
+    // retried in 1 ms steps, and Windows' PIPE_NOWAIT handles are polled
+    var wl: List[Int] = []
+    var wk: List[Int] = []
+    var any_pd = false
+    for i in 0..n {
+      if open[i] && pds[i] != 0 {
+        wl.push(pds[i])
+        wk.push(-1)
+        any_pd = true
+      }
     }
-    let step = if fin >= 0 { 1000000 } else if left > 1 { 10000000 } else { 0 }
+    if watching && exit_at < 0 && l != 3 {
+      for k in 0..pids.len() {
+        if !pid_gone[k] && wait_pds[k] != 0 {
+          wl.push(wait_pds[k])
+          wk.push(k)
+          any_pd = true
+        }
+      }
+    }
+    let step = if fin >= 0 { 1000000 } else if !any_pd { 1000000 } else { 0 }
     var dl = if step == 0 { 0 } else { sysio.mono_ns() + step }
     if exit_at >= 0 && (dl == 0 || exit_at < dl) {
       dl = exit_at
     }
-    if w < n && pds[w] != 0 {
-      if poll.pd_wait(pds[w], false, dl) == poll.CANCELED {
+    if any_pd {
+      let w = poll.pd_wait_any_read(wl, dl)
+      if w == 0 - poll.CANCELED {
         canceled = true
         break
+      }
+      if w >= 0 && w < wk.len() && wk[w] >= 0 {
+        // the wait took the exit readiness: record it here, since the
+        // poller handed it to this wait and not to a later pd_wait
+        pid_gone[wk[w]] = true
       }
     } else if poll.sleep_until(if dl == 0 { sysio.mono_ns() + 1000000 } else { dl }) == poll.CANCELED {
       canceled = true
