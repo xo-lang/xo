@@ -1,5 +1,15 @@
 # std/metrics changes
 
+## 2026-12-16: feature: native histograms in Registry.histogram, and the handler's created_samples, max_requests_in_flight and process_start_time (task #2360, decision #940)
+
+- Kind: feature
+- Commit: this push
+- Found by: the field audit (decision #931), 10 gap rows in scripts/stdaudit/map.txt (promhttp.InstrumentTrace.Wait100Continue was closed by #2349)
+- Go reference: client_golang v1.23.2 prometheus/histogram.go (the native path: bucket keys from nativeHistogramBounds, getLe, limitBuckets with maybeReset, maybeWidenZeroBucket and doubleBucketWidth, nativeExemplars) and promhttp/http.go (HandlerOpts); prometheus/common v0.73.0 expfmt WithCreatedLines
+- Change: `Registry.histogram(..., native: NativeOpts? = None)`, `NativeOpts` (bucket_factor, zero_threshold, max_bucket_number, min_reset_duration, max_zero_threshold, max_exemplars, exemplar_ttl); the protobuf exposition writes a registered histogram's native buckets and native exemplars (client_model field 16); `handler`/`handler_at` take `created_samples`, `max_requests_in_flight` and `process_start_time`, `open_metrics` takes `created_samples`. Differences from Go: max_exemplars defaults to 10 and 0 keeps none (Go: 0 is 10, below 0 none; decision #940); a zero_threshold of 0.0 is an exact zero bucket (Go's 0 is the default); observe reads no clock, so min_reset_duration is measured on scrape times and a reset Go's timer schedules happens at the first scrape after it is due; an unlabeled native histogram makes its series at registration (Go's histogram exists from NewHistogram); `_created` lines come only from collector samples (the registry's own instruments read no clock when made)
+- Test: std/metrics_test.xo: client_golang's TestNativeHistogram (25 scenarios, the table generated from Go's literals), TestGetLe, TestNativeHistogramExemplar, promhttp's TestHandlerMaxRequestsInFlight, the Process-Start-Time-Unix header, expfmt's created lines, and the native fields in the protobuf bytes
+- Shipped in: not yet released
+
 ## 2026-12-10: fix: PidCollector.update on a system other than Linux says the platform is unsupported (GitHub xo-lang/xo#12)
 
 - Kind: fix

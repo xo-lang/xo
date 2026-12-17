@@ -646,13 +646,13 @@ const citeReasons = `//
 //   TestHistogramConcurrency: a race-detector stress of Histogram; the corpus compares values, not interleavings
 //   TestHistogramVecConcurrency: a race-detector stress of HistogramVec; the corpus compares values, not interleavings
 //   TestHistogramAtomicObserve: Observe with atomic native histogram updates; std builds its NativeHistogram at collection time
-//   TestNativeHistogram: client_golang's live native histogram, its schema limits and errors; std builds a NativeHistogram value at collection (native_histogram), covered by std/metrics_test.xo
+//   TestNativeHistogram: ported to std/metrics_test.xo (its 25 scenarios, Registry.histogram native; task #2360), which reads the series' state, not a dto.Histogram
 //   TestNativeHistogramConcurrency: a live native histogram under concurrency; std builds one at collection
 //   TestHistogramCreatedTimestamp: client_golang's x_time created timestamp on a histogram; std sets Sample.created on observe, covered by std/metrics_test.xo
 //   TestHistogramVecCreatedTimestamp: created timestamps on HistogramVec children; std sets Sample.created per series
 //   TestHistogramVecCreatedTimestampWithDeletes: created timestamps across vec deletes; std's remove drops the series
 //   TestNewConstHistogramWithCreatedTimestamp: NewConstHistogram's created time; std has no const constructor, its collector samples carry created
-//   TestNativeHistogramExemplar: exemplars on native histograms; std's Exemplar attaches to counters and histograms only
+//   TestNativeHistogramExemplar: ported to std/metrics_test.xo (task #2360): NativeOpts max_exemplars and exemplar_ttl
 //   TestWithExemplarsMetric: prometheus.NewMetricWithExemplars; std attaches exemplars with add_with_exemplar and observe_with_exemplar
 //   TestWithExemplarsNativeHistogramMetric: exemplars on a native histogram metric; std has no native histogram exemplar
 //   TestProcessCollector: the Unix process collector; std/metrics has no process collector
@@ -685,7 +685,7 @@ const citeReasons = `//
 //   TestResponseWriterDelegatorUnwrap: promhttp's response writer delegator; std/metrics has no HTTP surface
 //   TestHandlerErrorHandling: promhttp's handler error handling; no HTTP surface
 //   TestInstrumentMetricHandler: promhttp's instrumentation; no HTTP surface
-//   TestHandlerMaxRequestsInFlight: promhttp's max requests in flight; no HTTP surface
+//   TestHandlerMaxRequestsInFlight: ported to std/metrics_test.xo (task #2360): Registry.handler max_requests_in_flight
 //   TestHandlerTimeout: promhttp's handler timeout; no HTTP surface
 //   TestInstrumentMetricHandlerWithCompression: promhttp with compression; no HTTP surface
 //   TestInstrumentTimeToFirstWrite: promhttp's time to first write; no HTTP surface

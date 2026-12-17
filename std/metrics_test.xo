@@ -1035,3 +1035,243 @@ test "100,000 counters register in linear time (scaling guard: counters, task #8
   })
   expect(g.or_fault("growth")) < 24.0
 }
+
+// ---- native histograms: client_golang v1.23.2 histogram_test.go's
+// TestNativeHistogram scenarios (Apache 2.0), the table generated from
+// Go's scenario literals (task #2360). Go's mocked clock advances a minute
+// per observation; Xo's observe reads no clock, so the test scrapes with
+// that time before each observation (NativeOpts: the time a reset waits
+// for is the scrapes'). Go's zero threshold 0 is the default here, its
+// NativeHistogramZeroThresholdZero -1; a factor of 1 is a classic
+// histogram (Go's DefBuckets).
+
+struct NativeCase {
+  name: Str
+  obs: List[Float]
+  factor: Float
+  zt: Float
+  max_buckets: Int
+  min_reset_min: Int
+  max_zt: Float
+  count: Int
+  sum: Float
+  schema: Int?
+  want_zt: Float
+  zero: Int
+  classic: Int
+  pos_spans: List[(Int, Int)]
+  pos_deltas: List[Int]
+  neg_spans: List[(Int, Int)]
+  neg_deltas: List[Int]
+}
+
+const NATIVE_CASES: List[NativeCase] = [
+  NativeCase{name: "no sparse buckets", obs: [1.0, 2.0, 3.0], factor: 1.0, zt: 0.0, max_buckets: 0, min_reset_min: 0, max_zt: 0.0, count: 3, sum: 6.0, schema: None, want_zt: 0.0, zero: 0, classic: 11, pos_spans: [], pos_deltas: [], neg_spans: [], neg_deltas: []},
+  NativeCase{name: "no observations", obs: [], factor: 1.1, zt: 0.0, max_buckets: 0, min_reset_min: 0, max_zt: 0.0, count: 0, sum: 0.0, schema: Some(3), want_zt: 2.938735877055719e-39, zero: 0, classic: 0, pos_spans: [], pos_deltas: [], neg_spans: [], neg_deltas: []},
+  NativeCase{name: "no observations and zero threshold of zero resulting in no-op span", obs: [], factor: 1.1, zt: -1.0, max_buckets: 0, min_reset_min: 0, max_zt: 0.0, count: 0, sum: 0.0, schema: Some(3), want_zt: 0.0, zero: 0, classic: 0, pos_spans: [(0, 0)], pos_deltas: [], neg_spans: [], neg_deltas: []},
+  NativeCase{name: "factor 1.1 results in schema 3", obs: [0.0, 1.0, 2.0, 3.0], factor: 1.1, zt: 0.0, max_buckets: 0, min_reset_min: 0, max_zt: 0.0, count: 4, sum: 6.0, schema: Some(3), want_zt: 2.938735877055719e-39, zero: 1, classic: 0, pos_spans: [(0, 1), (7, 1), (4, 1)], pos_deltas: [1, 0, 0], neg_spans: [], neg_deltas: []},
+  NativeCase{name: "factor 1.2 results in schema 2", obs: [0.0, 1.0, 1.2, 1.4, 1.8, 2.0], factor: 1.2, zt: 0.0, max_buckets: 0, min_reset_min: 0, max_zt: 0.0, count: 6, sum: 7.4, schema: Some(2), want_zt: 2.938735877055719e-39, zero: 1, classic: 0, pos_spans: [(0, 5)], pos_deltas: [1, -1, 2, -2, 2], neg_spans: [], neg_deltas: []},
+  NativeCase{name: "factor 4 results in schema -1", obs: [0.0156251, 0.0625, 0.1, 0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 3.5, 5.0, 6.0, 7.0, 33.33], factor: 4.0, zt: 0.0, max_buckets: 0, min_reset_min: 0, max_zt: 0.0, count: 14, sum: 63.2581251, schema: Some(-1), want_zt: 2.938735877055719e-39, zero: 0, classic: 0, pos_spans: [(-2, 6)], pos_deltas: [2, 0, 0, 2, -1, -2], neg_spans: [], neg_deltas: []},
+  NativeCase{name: "factor 17 results in schema -2", obs: [0.0156251, 0.0625, 0.1, 0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 3.5, 5.0, 6.0, 7.0, 33.33], factor: 17.0, zt: 0.0, max_buckets: 0, min_reset_min: 0, max_zt: 0.0, count: 14, sum: 63.2581251, schema: Some(-2), want_zt: 2.938735877055719e-39, zero: 0, classic: 0, pos_spans: [(-1, 4)], pos_deltas: [2, 2, 3, -6], neg_spans: [], neg_deltas: []},
+  NativeCase{name: "negative buckets", obs: [0.0, -1.0, -1.2, -1.4, -1.8, -2.0], factor: 1.2, zt: 0.0, max_buckets: 0, min_reset_min: 0, max_zt: 0.0, count: 6, sum: -7.4, schema: Some(2), want_zt: 2.938735877055719e-39, zero: 1, classic: 0, pos_spans: [], pos_deltas: [], neg_spans: [(0, 5)], neg_deltas: [1, -1, 2, -2, 2]},
+  NativeCase{name: "negative and positive buckets", obs: [0.0, -1.0, -1.2, -1.4, -1.8, -2.0, 1.0, 1.2, 1.4, 1.8, 2.0], factor: 1.2, zt: 0.0, max_buckets: 0, min_reset_min: 0, max_zt: 0.0, count: 11, sum: 0.0, schema: Some(2), want_zt: 2.938735877055719e-39, zero: 1, classic: 0, pos_spans: [(0, 5)], pos_deltas: [1, -1, 2, -2, 2], neg_spans: [(0, 5)], neg_deltas: [1, -1, 2, -2, 2]},
+  NativeCase{name: "wide zero bucket", obs: [0.0, -1.0, -1.2, -1.4, -1.8, -2.0, 1.0, 1.2, 1.4, 1.8, 2.0], factor: 1.2, zt: 1.4, max_buckets: 0, min_reset_min: 0, max_zt: 0.0, count: 11, sum: 0.0, schema: Some(2), want_zt: 1.4, zero: 7, classic: 0, pos_spans: [(4, 1)], pos_deltas: [2], neg_spans: [(4, 1)], neg_deltas: [2]},
+  NativeCase{name: "Float.nan observation", obs: [0.0, 1.0, 1.2, 1.4, 1.8, 2.0, Float.nan], factor: 1.2, zt: 0.0, max_buckets: 0, min_reset_min: 0, max_zt: 0.0, count: 7, sum: Float.nan, schema: Some(2), want_zt: 2.938735877055719e-39, zero: 1, classic: 0, pos_spans: [(0, 5)], pos_deltas: [1, -1, 2, -2, 2], neg_spans: [], neg_deltas: []},
+  NativeCase{name: "Float.inf observation", obs: [0.0, 1.0, 1.2, 1.4, 1.8, 2.0, Float.inf], factor: 1.2, zt: 0.0, max_buckets: 0, min_reset_min: 0, max_zt: 0.0, count: 7, sum: Float.inf, schema: Some(2), want_zt: 2.938735877055719e-39, zero: 1, classic: 0, pos_spans: [(0, 5), (4092, 1)], pos_deltas: [1, -1, 2, -2, 2, -1], neg_spans: [], neg_deltas: []},
+  NativeCase{name: "(0.0 - Float.inf) observation", obs: [0.0, 1.0, 1.2, 1.4, 1.8, 2.0, (0.0 - Float.inf)], factor: 1.2, zt: 0.0, max_buckets: 0, min_reset_min: 0, max_zt: 0.0, count: 7, sum: (0.0 - Float.inf), schema: Some(2), want_zt: 2.938735877055719e-39, zero: 1, classic: 0, pos_spans: [(0, 5)], pos_deltas: [1, -1, 2, -2, 2], neg_spans: [(4097, 1)], neg_deltas: [1]},
+  NativeCase{name: "limited buckets but nothing triggered", obs: [0.0, 1.0, 1.2, 1.4, 1.8, 2.0], factor: 1.2, zt: 0.0, max_buckets: 4, min_reset_min: 0, max_zt: 0.0, count: 6, sum: 7.4, schema: Some(2), want_zt: 2.938735877055719e-39, zero: 1, classic: 0, pos_spans: [(0, 5)], pos_deltas: [1, -1, 2, -2, 2], neg_spans: [], neg_deltas: []},
+  NativeCase{name: "buckets limited by halving resolution", obs: [0.0, 1.0, 1.1, 1.2, 1.4, 1.8, 2.0, 3.0], factor: 1.2, zt: 0.0, max_buckets: 4, min_reset_min: 0, max_zt: 0.0, count: 8, sum: 11.5, schema: Some(1), want_zt: 2.938735877055719e-39, zero: 1, classic: 0, pos_spans: [(0, 5)], pos_deltas: [1, 2, -1, -2, 1], neg_spans: [], neg_deltas: []},
+  NativeCase{name: "buckets limited by widening the zero bucket", obs: [0.0, 1.0, 1.1, 1.2, 1.4, 1.8, 2.0, 3.0], factor: 1.2, zt: 0.0, max_buckets: 4, min_reset_min: 0, max_zt: 1.2, count: 8, sum: 11.5, schema: Some(2), want_zt: 1.0, zero: 2, classic: 0, pos_spans: [(1, 7)], pos_deltas: [1, 1, -2, 2, -2, 0, 1], neg_spans: [], neg_deltas: []},
+  NativeCase{name: "buckets limited by widening the zero bucket twice", obs: [0.0, 1.0, 1.1, 1.2, 1.4, 1.8, 2.0, 3.0, 4.0], factor: 1.2, zt: 0.0, max_buckets: 4, min_reset_min: 0, max_zt: 1.2, count: 9, sum: 15.5, schema: Some(2), want_zt: 1.189207115002721, zero: 3, classic: 0, pos_spans: [(2, 7)], pos_deltas: [2, -2, 2, -2, 0, 1, 0], neg_spans: [], neg_deltas: []},
+  NativeCase{name: "buckets limited by reset", obs: [0.0, 1.0, 1.1, 1.2, 1.4, 1.8, 2.0, 3.0, 4.0], factor: 1.2, zt: 0.0, max_buckets: 4, min_reset_min: 5, max_zt: 1.2, count: 2, sum: 7.0, schema: Some(2), want_zt: 2.938735877055719e-39, zero: 0, classic: 0, pos_spans: [(7, 2)], pos_deltas: [1, 0], neg_spans: [], neg_deltas: []},
+  NativeCase{name: "limited buckets but nothing triggered, negative observations", obs: [0.0, -1.0, -1.2, -1.4, -1.8, -2.0], factor: 1.2, zt: 0.0, max_buckets: 4, min_reset_min: 0, max_zt: 0.0, count: 6, sum: -7.4, schema: Some(2), want_zt: 2.938735877055719e-39, zero: 1, classic: 0, pos_spans: [], pos_deltas: [], neg_spans: [(0, 5)], neg_deltas: [1, -1, 2, -2, 2]},
+  NativeCase{name: "buckets limited by halving resolution, negative observations", obs: [0.0, -1.0, -1.1, -1.2, -1.4, -1.8, -2.0, -3.0], factor: 1.2, zt: 0.0, max_buckets: 4, min_reset_min: 0, max_zt: 0.0, count: 8, sum: -11.5, schema: Some(1), want_zt: 2.938735877055719e-39, zero: 1, classic: 0, pos_spans: [], pos_deltas: [], neg_spans: [(0, 5)], neg_deltas: [1, 2, -1, -2, 1]},
+  NativeCase{name: "buckets limited by widening the zero bucket, negative observations", obs: [0.0, -1.0, -1.1, -1.2, -1.4, -1.8, -2.0, -3.0], factor: 1.2, zt: 0.0, max_buckets: 4, min_reset_min: 0, max_zt: 1.2, count: 8, sum: -11.5, schema: Some(2), want_zt: 1.0, zero: 2, classic: 0, pos_spans: [], pos_deltas: [], neg_spans: [(1, 7)], neg_deltas: [1, 1, -2, 2, -2, 0, 1]},
+  NativeCase{name: "buckets limited by widening the zero bucket twice, negative observations", obs: [0.0, -1.0, -1.1, -1.2, -1.4, -1.8, -2.0, -3.0, -4.0], factor: 1.2, zt: 0.0, max_buckets: 4, min_reset_min: 0, max_zt: 1.2, count: 9, sum: -15.5, schema: Some(2), want_zt: 1.189207115002721, zero: 3, classic: 0, pos_spans: [], pos_deltas: [], neg_spans: [(2, 7)], neg_deltas: [2, -2, 2, -2, 0, 1, 0]},
+  NativeCase{name: "buckets limited by reset, negative observations", obs: [0.0, -1.0, -1.1, -1.2, -1.4, -1.8, -2.0, -3.0, -4.0], factor: 1.2, zt: 0.0, max_buckets: 4, min_reset_min: 5, max_zt: 1.2, count: 2, sum: -7.0, schema: Some(2), want_zt: 2.938735877055719e-39, zero: 0, classic: 0, pos_spans: [], pos_deltas: [], neg_spans: [(7, 2)], neg_deltas: [1, 0]},
+  NativeCase{name: "buckets limited by halving resolution, then reset", obs: [0.0, 1.0, 1.1, 1.2, 1.4, 1.8, 2.0, 5.0, 5.1, 3.0, 4.0], factor: 1.2, zt: 0.0, max_buckets: 4, min_reset_min: 9, max_zt: 0.0, count: 3, sum: 12.1, schema: Some(2), want_zt: 2.938735877055719e-39, zero: 0, classic: 0, pos_spans: [(7, 4)], pos_deltas: [1, 0, -1, 1], neg_spans: [], neg_deltas: []},
+  NativeCase{name: "buckets limited by widening the zero bucket, then reset", obs: [0.0, 1.0, 1.1, 1.2, 1.4, 1.8, 2.0, 5.0, 5.1, 3.0, 4.0], factor: 1.2, zt: 0.0, max_buckets: 4, min_reset_min: 9, max_zt: 1.2, count: 3, sum: 12.1, schema: Some(2), want_zt: 2.938735877055719e-39, zero: 0, classic: 0, pos_spans: [(7, 4)], pos_deltas: [1, 0, -1, 1], neg_spans: [], neg_deltas: []},
+]
+
+fn span_pairs(ss: List[PbSpan]) -> List[(Int, Int)] {
+  ss.map(fn(s: PbSpan) -> (Int, Int) { (Int(s.offset ?? Int32.wrapping_from(0)), Int(s.length ?? UInt32.wrapping_from(0))) })
+}
+
+fn same_float(a: Float, b: Float) -> Bool {
+  (a.is_nan() && b.is_nan()) || a == b
+}
+
+test "native histograms: client_golang's TestNativeHistogram scenarios (task #2360)" {
+  for c in NATIVE_CASES {
+    let r = registry()
+    let native = if c.factor <= 1.0 { None } else {
+      Some(NativeOpts{bucket_factor: c.factor, zero_threshold: if c.zt == 0.0 { DEF_NATIVE_HISTOGRAM_ZERO_THRESHOLD } else { c.zt }, max_bucket_number: c.max_buckets, min_reset_duration: Duration.from_secs_int(60 * c.min_reset_min), max_zero_threshold: c.max_zt})
+    }
+    let h = r.histogram("name", "help", buckets: if native is None { latency_buckets() } else { [] }, native: native)
+    let start = 1700000000000
+    // made at start (Go's lastResetTime), then a minute per observation
+    let _p = pb_family(h.f, start)
+    var ts = start + 60000
+    for o in c.obs {
+      let _q = pb_family(h.f, ts)
+      h.observe(o)
+      ts += 60000
+    }
+    let got = pb_family(h.f, ts).metric[0].histogram ?? fault("${c.name}: no histogram")
+    expect((c.name, Int(got.sample_count ?? UInt64.wrapping_from(0)))) == (c.name, c.count)
+    expect((c.name, same_float(got.sample_sum ?? 0.0, c.sum))) == (c.name, true)
+    expect(got.bucket.len()) == c.classic
+    match c.schema {
+      None => expect(got.schema is None) == true
+      Some(sc) => {
+        expect((c.name, Int(got.schema ?? Int32.wrapping_from(99)))) == (c.name, sc)
+        expect((c.name, got.zero_threshold ?? -9.0, Int(got.zero_count ?? UInt64.wrapping_from(0)))) == (c.name, c.want_zt, c.zero)
+        expect((c.name, span_pairs(got.positive_span), got.positive_delta)) == (c.name, c.pos_spans, c.pos_deltas)
+        expect((c.name, span_pairs(got.negative_span), got.negative_delta)) == (c.name, c.neg_spans, c.neg_deltas)
+      }
+    }
+  }
+}
+
+// client_golang v1.23.2 histogram_test.go's TestGetLe (Apache 2.0)
+test "native histograms: a bucket key's upper bound, getLe (task #2360)" {
+  let mf = Float.from_bits(0x7FEFFFFFFFFFFFFF)
+  for (key, schema, want) in [
+    (-1, -1, 0.25), (0, -1, 1.0), (1, -1, 4.0), (512, -1, mf), (513, -1, Float.inf),
+    (-1, 0, 0.5), (0, 0, 1.0), (1, 0, 2.0), (1024, 0, mf), (1025, 0, Float.inf),
+    (-1, 2, 0.8408964152537144), (0, 2, 1.0), (1, 2, 1.189207115002721), (4096, 2, mf), (4097, 2, Float.inf),
+  ] {
+    expect((key, schema, native_le(key, schema))) == (key, schema, want)
+  }
+}
+
+fn native_ex_values(h: Histogram) -> List[Float] {
+  let s = series_snapshot(h.f).get("") ?? fault("no series")
+  s.nat[0].with_read(fn(st: NState) -> List[Float] { st.ex.map(fn(e: Exemplar) -> Float { e.value }) })
+}
+
+// client_golang v1.23.2 histogram_test.go's TestNativeHistogramExemplar
+// (Apache 2.0): Go stamps each exemplar with its clock; here each gets the
+// next millisecond, and Go's 11 second jump is 11 seconds
+test "native histograms: exemplars kept spread over the values, the expired first (task #2360)" {
+  let t0 = 1700000000000
+  let tick = Atomic[Int].new(0)
+  let at = fn(jump: Int) -> Time? {
+    Some(Time.from_unix_millis(t0 + tick.add(1) + jump))
+  }
+  let id = {"id": "1"}
+  let r = registry()
+  let h = r.histogram("test", "test help", buckets: [1.0, 2.0, 3.0, 4.0], native: Some(NativeOpts{bucket_factor: 1.1, max_exemplars: 3, exemplar_ttl: 10s}))
+  for v in [1.0, 3.0, 5.0] {
+    h.observe_with_exemplar(v, Exemplar{labels: id, at: at(0)})
+  }
+  expect(native_ex_values(h)) == [1.0, 3.0, 5.0]
+  h.observe_with_exemplar(4.0, Exemplar{labels: id, at: at(0)})
+  expect(native_ex_values(h)) == [1.0, 3.0, 4.0]
+  h.observe_with_exemplar(0.0, Exemplar{labels: id, at: at(0)})
+  expect(native_ex_values(h)) == [0.0, 1.0, 4.0]
+  h.observe_with_exemplar(6.0, Exemplar{labels: id, at: at(11000)})
+  expect(native_ex_values(h)) == [0.0, 4.0, 6.0]
+
+  // a negative ttl: the oldest always goes
+  let r2 = registry()
+  let h2 = r2.histogram("test", "test help", buckets: [1.0, 2.0, 3.0, 4.0], native: Some(NativeOpts{bucket_factor: 1.1, max_exemplars: 3, exemplar_ttl: Duration.from_secs_int(-1)}))
+  for v in [1.0, 3.0, 5.0] {
+    h2.observe_with_exemplar(v, Exemplar{labels: id, at: at(0)})
+  }
+  expect(native_ex_values(h2)) == [1.0, 3.0, 5.0]
+  h2.observe_with_exemplar(4.0, Exemplar{labels: id, at: at(0)})
+  expect(native_ex_values(h2)) == [3.0, 4.0, 5.0]
+  h2.observe_with_exemplar(0.0, Exemplar{labels: id, at: at(0)})
+  expect(native_ex_values(h2)) == [0.0, 4.0, 5.0]
+  h2.observe_with_exemplar(3.0, Exemplar{labels: id, at: at(0)})
+  expect(native_ex_values(h2)) == [0.0, 3.0, 4.0]
+
+  // max_exemplars 0 keeps none (Go's -1; decision #940: Go's 0 is 10)
+  let r3 = registry()
+  let h3 = r3.histogram("test", "test help", buckets: [1.0, 2.0, 3.0, 4.0], native: Some(NativeOpts{bucket_factor: 1.1, max_exemplars: 0}))
+  for v in [1.0, 3.0, 5.0] {
+    h3.observe_with_exemplar(v, Exemplar{labels: id, at: at(0)})
+  }
+  expect(native_ex_values(h3)) == []
+  // the default keeps 10
+  let h4 = r3.histogram("test4", "test help", native: Some(NativeOpts{}))
+  for i in 0..12 {
+    h4.observe_with_exemplar(Float(i + 1), Exemplar{labels: id, at: at(0)})
+  }
+  expect(native_ex_values(h4).len()) == 10
+}
+
+fn scrape_req(accept: Str) -> http.Request {
+  http.Request{method: "GET", path: "/metrics", url: http.Url{scheme: "", host: "", port: None, path: "/metrics", query: {}}, headers: if accept.is_empty() { {} } else { {"Accept": accept} }, body: b"", remote_ip: ""}
+}
+
+// promhttp's TestHandlerMaxRequestsInFlight (client_golang v1.23.2,
+// Apache 2.0): a scrape while another is in flight past the limit is 503
+// with Go's text; here the second scrape is made from inside the first
+// (a gauge read), where Go blocks a collector
+test "handler: max_requests_in_flight answers a scrape past the limit 503 (task #2360)" {
+  let r = registry()
+  // the handler reads the families at scrape time, so it is made first
+  // and the probe below scrapes it from inside a scrape
+  let h = r.handler(max_requests_in_flight: 1)
+  let nested = Mutex[List[(Int, Str)]].new([])
+  r.gauge_func("in_flight_probe", "help", fn() -> Float {
+    let rsp = h(scrape_req(""))
+    nested.with(fn(var l: List[(Int, Str)]) { l.push((rsp.status, rsp.body.to_str() ?? "")) })
+    1.0
+  })
+  expect(h(scrape_req("")).status) == 200
+  // the slot is free again after the scrape: a second one is served too
+  expect(h(scrape_req("")).status) == 200
+  let want = (503, "Limit of concurrent requests reached (1), try again later.\n")
+  expect(nested.with_read(fn(l: List[(Int, Str)]) -> List[(Int, Str)] { l })) == [want, want]
+}
+
+// promhttp's ProcessStartTime: the Process-Start-Time-Unix header
+test "handler: process_start_time sets Process-Start-Time-Unix (task #2360)" {
+  let r = registry()
+  let start = Time.from_unix_millis(1700000000999)
+  let rsp = r.handler(process_start_time: Some(start))(scrape_req(""))
+  expect(rsp.headers.get("Process-Start-Time-Unix")) == Some("1700000000")
+  expect(r.handler()(scrape_req("")).headers.get("Process-Start-Time-Unix")) == None
+}
+
+// expfmt's WithCreatedLines (prometheus/common v0.73.0
+// openmetrics_create_test.go, Apache 2.0): a counter's, summary's and
+// histogram's created time follows its sample as NAME_created
+test "open_metrics: created_samples writes the _created lines (task #2360)" {
+  let r = registry()
+  let created = Time.from_unix_nanos(12345600000000)
+  r.collector("foos_total", "Number of foos.", Kind.Counter, [], fn() -> List[Sample] { [Sample{values: [], value: 42.0, created: Some(created)}] })
+  r.collector("summary_name", "summary docstring", Kind.Summary, [], fn() -> List[Sample] { [Sample{values: [], count: 42, sum: -3.4567, quantiles: [(0.5, -1.23)], created: Some(created)}] })
+  r.collector("request_duration_microseconds", "The response latency.", Kind.Histogram, [], fn() -> List[Sample] { [Sample{values: [], count: 2693, sum: 1756047.3, buckets: [(100.0, 123)], created: Some(created)}] })
+  r.collector("plain_gauge", "a gauge", Kind.Gauge, [], fn() -> List[Sample] { [Sample{values: [], value: 1.0, created: Some(created)}] })
+  let with = r.open_metrics(created_samples: true)
+  expect(with.contains("foos_total 42.0\nfoos_created 12345.6\n")) == true
+  expect(with.contains("summary_name_count 42\nsummary_name_created 12345.6\n")) == true
+  expect(with.contains("request_duration_microseconds_count 2693\nrequest_duration_microseconds_created 12345.6\n")) == true
+  expect(with.contains("plain_gauge_created")) == false
+  expect(r.open_metrics().contains("_created")) == false
+  // and through the handler, for an OpenMetrics scrape
+  let om = r.handler(open_metrics: true, created_samples: true)(scrape_req("application/openmetrics-text; version=1.0.0"))
+  expect((om.body.to_str() ?? "").contains("foos_created 12345.6")) == true
+}
+
+// the native buckets and exemplars reach the protobuf exposition's bytes:
+// schema (field 5), a positive span (12) and an exemplar (16)
+test "native histograms: the protobuf exposition carries the native buckets and exemplars (task #2360)" {
+  let r = registry()
+  let h = r.histogram("lat", "help", buckets: [], native: Some(NativeOpts{}))
+  h.observe_with_exemplar(1.5, Exemplar{labels: {"trace_id": "a"}, at: Some(Time.from_unix_millis(1700000000000))})
+  let fam = pb_family(h.f, 1700000000000)
+  let got = fam.metric[0].histogram ?? fault("no histogram")
+  expect(got.exemplars.len()) == 1
+  // the classic exemplar is the +Inf bucket's, which Go then writes too
+  expect(got.bucket.len()) == 1
+  expect(got.bucket[0].upper_bound) == Some(Float.inf)
+  let m = pb_enc_metric(fam.metric[0])
+  // field 16 wire type 2: the tag varint 0x82 0x01
+  expect(m.find(b"\x82\x01") != None) == true
+  expect(r.text().contains("lat_bucket{le=\"+Inf\"} 1")) == true
+}

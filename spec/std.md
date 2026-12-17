@@ -10334,7 +10334,8 @@ fn registry() -> Registry
 fn latency_buckets() -> List[Float]      // 0.005 to 10 seconds
 fn (r: Registry) counter(name: Str, help: Str, labels: List[Str] = []) -> Counter
 fn (r: Registry) gauge(name: Str, help: Str, labels: List[Str] = []) -> Gauge
-fn (r: Registry) histogram(name: Str, help: Str, labels: List[Str] = [], buckets: List[Float] = latency_buckets()) -> Histogram
+fn (r: Registry) histogram(name: Str, help: Str, labels: List[Str] = [], buckets: List[Float] = latency_buckets(), native: NativeOpts? = None) -> Histogram
+struct NativeOpts { bucket_factor: Float = 1.1, zero_threshold: Float = DEF_NATIVE_HISTOGRAM_ZERO_THRESHOLD, max_bucket_number: Int = 0, min_reset_duration: Duration = 0s, max_zero_threshold: Float = 0.0, max_exemplars: Int = 10, exemplar_ttl: Duration = 5m }
 fn (c: Counter) inc(values: List[Str] = [])
 fn (c: Counter) add(n: Float, values: List[Str] = [])
 fn (g: Gauge) set(v: Float, values: List[Str] = [])
@@ -10356,8 +10357,8 @@ fn (g: GaugeChild) set(v: Float)
 fn (g: GaugeChild) add(v: Float)
 fn (h: HistogramChild) observe(v: Float)                           // also SummaryChild
 fn (r: Registry) text(now: Time? = None) -> Str
-fn (r: Registry) handler() -> fn(http.Request) -> http.Response uses sync
-fn (r: Registry) handler_at(clock: Clock) -> fn(http.Request) -> http.Response uses (clock, sync)
+fn (r: Registry) handler(open_metrics: Bool = false, created_samples: Bool = false, max_requests_in_flight: Int = 0, process_start_time: Time? = None) -> fn(http.Request) -> http.Response uses sync
+fn (r: Registry) handler_at(clock: Clock, open_metrics: Bool = false, created_samples: Bool = false, max_requests_in_flight: Int = 0, process_start_time: Time? = None) -> fn(http.Request) -> http.Response uses (clock, sync)
 fn (r: Registry) middleware(clock: Clock, label: fn(http.Request) -> Str) -> fn(http.Request, http.Next) -> http.Response uses (clock, sync)
 ```
 
@@ -10405,6 +10406,31 @@ fn (r: Registry) middleware(clock: Clock, label: fn(http.Request) -> Str) -> fn(
   and `handler()` never do (a summary scraped without a time keeps every
   observation). A summary with no objectives is `_sum` and `_count` only,
   as Go's default.
+- Native histograms (client_golang's NativeHistogram* options):
+  `histogram(..., native: Some(NativeOpts{...}))` also keeps sparse
+  exponential buckets, at the largest schema (-4 to 8) whose factor
+  2^(2^-schema) is at most `bucket_factor` (over 1), with a zero bucket of
+  `zero_threshold` (`NATIVE_HISTOGRAM_ZERO_THRESHOLD_ZERO` or 0.0 for an
+  exact one); with `buckets: []` it has no classic buckets. Past
+  `max_bucket_number` (over 0) buckets a series resets when
+  `min_reset_duration` has passed since its last reset, else widens its
+  zero bucket up to `max_zero_threshold`, else halves its resolution. It
+  keeps up to `max_exemplars` (0 none) exemplars of
+  `observe_with_exemplar`, spread over the values, one older than
+  `exemplar_ttl` replaced first. The native buckets and exemplars show in
+  the protobuf exposition only; text and OpenMetrics show the classic
+  buckets. The time a reset waits on is the scrapes' (as summaries' ages):
+  a registry never scraped with a time never resets by time, and a reset
+  Go's timer would make happens at the first scrape after it is due.
+  Faults: a bucket_factor of 1 or less, a negative max_bucket_number or
+  max_exemplars.
+- Handler options (promhttp's HandlerOpts): `created_samples` writes
+  OpenMetrics `NAME_created` lines for collector samples with `created`
+  (`open_metrics(now, created_samples)` too); `max_requests_in_flight`
+  over 0 answers a scrape past that many at once `503` with `Limit of
+  concurrent requests reached (N), try again later.`;
+  `process_start_time` sets the `Process-Start-Time-Unix` header (Unix
+  seconds).
 - `gauge_func`, `counter_func` and `collector` read their values when
   `text` runs (Go's GaugeFunc, CounterFunc and Collector): a collector's
   `f` returns one Sample per series (values one per label), sorted by
