@@ -1,5 +1,19 @@
 # std/adler32 changes
 
+## 2026-12-17: perf: the eight byte loop uses wrapping adds and a byte-sum multiply (task #2424)
+
+- Kind: perf
+- Commit: this push
+- Found by: task #2424 (linux/amd64 host perf row failed at 1.182 worst: sum 1.139, keys 1.182, update 1.146)
+- Go reference: hash/adler32 (adler32.go of go1.26.1): the same two sums mod 65521, nmax blocks; no behavior change
+- Test: std/adler32_test.xo "a 128 MiB checksum stays within its time budget" and the module's fuzz property
+- Timing: bench/perf/adler32 on the linux/amd64 host: sum 0.515, keys 0.861, update 0.529 (worst 0.855); ab-host on the amd64 host, 4 rounds: sum 0.45, keys 0.719, update 0.455
+
+The inner loop computes the word's byte sum and weighted byte sum by
+multiply and mask and adds with wrapping arithmetic, so the checked-add
+overflow branches leave the loop: the same two sums mod 65521, faster than
+Go's hash/adler32 on every workload.
+
 ## 2026-12-04: test: Go's hash/adler32 TestGolden block boundary rows
 
 - Kind: test
