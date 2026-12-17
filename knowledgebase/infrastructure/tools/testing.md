@@ -61,7 +61,10 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
   `gate_module_hits`, `GATE_MODULE_GOLDENS_MAX`). Larger sets (std/http
   138, std/json 62) are run by mainsmall on main (gate_module_goldens),
   and staleref runs `xo check` on each of them (seconds: 27 sql goldens
-  in about 4 s; task #2388, 6c7ac536c7 broke golden sql_prepare unseen).
+  in about 4 s; task #2388, 6c7ac536c7 broke golden sql_prepare unseen). Every
+  test/release-eval program using the module is `xo check`ed too, at any
+  count (gatelib `gate_module_evals`; lead #2418: #2356's SqlErr change
+  broke 35-sql-more, found only by the 0.64.1 release eval).
 - `staleref`, for a std change (std/**/*.xo, std/rt/*.go) removing a
   string literal a golden's want.txt expects: those goldens on each
   backend (llvm `TestGolden/NAME` and arm64 `TestGoldenRun/NAME` for

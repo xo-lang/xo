@@ -285,6 +285,17 @@ gate_table_steps() {
 # matched (gate_stale_goldens) and the llvm goldens yaml_derive and
 # time_civil_codecs broke on main. GATELIB_ROOT, else the git top level.
 gate_module_goldens() {
+	local root m
+	root=${GATELIB_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null)}
+	gate_changed_std_mods "$1" | while read -r m; do
+		grep -lE "^[[:space:]]*use std/$m([[:space:]]|\$)" "$root"/internal/llvm/testdata/golden/*/*.xo 2>/dev/null
+	done | awk -F/ '{print $(NF-1)}' | sort -u
+}
+
+# gate_changed_std_mods BASE: the std modules M (std/M.xo, std/M/,
+# std/native/M.xo; not _test.xo, not std/changes) the diff from BASE to
+# the work tree changes, one a line. GATELIB_ROOT, else the git top level.
+gate_changed_std_mods() {
 	local root f m
 	root=${GATELIB_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null)}
 	git -C "$root" diff --name-only "$1" -- std/ | while read -r f; do
@@ -296,8 +307,18 @@ gate_module_goldens() {
 		*) continue ;;
 		esac
 		echo "$m"
-	done | grep -E '^[a-z0-9_]+$' | sort -u | while read -r m; do
-		grep -lE "^[[:space:]]*use std/$m([[:space:]]|\$)" "$root"/internal/llvm/testdata/golden/*/*.xo 2>/dev/null
+	done | grep -E '^[a-z0-9_]+$' | sort -u
+}
+
+# gate_module_evals BASE: the test/release-eval programs (directory names)
+# whose .xo files `use std/M` for a std module M the diff from BASE
+# changes (task #2388, lead #2418: #2356's SqlErr.Server change broke
+# test/release-eval/35-sql-more, found only by the 0.64.1 release eval).
+gate_module_evals() {
+	local root m
+	root=${GATELIB_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null)}
+	gate_changed_std_mods "$1" | while read -r m; do
+		grep -lE "^[[:space:]]*use std/$m([[:space:]]|\$)" "$root"/test/release-eval/*/*.xo 2>/dev/null
 	done | awk -F/ '{print $(NF-1)}' | sort -u
 }
 
@@ -312,11 +333,17 @@ gate_module_goldens() {
 # internal/llvm/testdata/golden/NAME" line a golden, which staleref runs
 # as `xo check` (task #2388: 885fc8d150 changed std/sql, which 27 goldens
 # use, and broke sql_prepare's build unseen; checking the 27 takes about
-# 4 s).
+# 4 s). First, an "xocheck test/release-eval/NAME" line for each
+# release-eval program using a changed module (gate_module_evals).
 gate_module_hits() {
 	local b n g
 	b=${GATE_DIFF_BASE:-$(git merge-base HEAD origin/main 2>/dev/null)}
 	[ -n "$b" ] || return 0
+	# every release-eval program using a changed module is checked, at any
+	# count (a check is about half a second; lead #2418)
+	gate_module_evals "$b" | while read -r g; do
+		echo "xocheck test/release-eval/$g"
+	done
 	g=$(gate_module_goldens "$b")
 	n=$(echo "$g" | grep -c .)
 	[ "$n" -ge 1 ] || return 0
