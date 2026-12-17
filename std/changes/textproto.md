@@ -1,5 +1,14 @@
 # std/textproto changes
 
+## 2026-12-16: lines read in linear time on wasm (task #2385)
+
+- Kind: perf
+- Commit: this push
+- Found by: task #2385 (a gate's stdwasm step: the one_key scaling guard measured growth 65.9 against 24 on wasm)
+- Test: the one_key scaling guard now passes under `xo test --backend=wasm`; internal/selfhost TestWasmStdTests runs std/textproto (failed before)
+- Timing: Node on the Mac, a whole process reading 200,000 lines: read_line loop 8,826 ms before, 109 ms after; read_header 9,055 ms before, 161 ms after (50,000 and 100,000 lines: 522 and 2,041 ms before, flat after); native: bench/perf/textproto header and dot by xo bench --ab, see the commit
+- Shipped in: not yet released
+
 ## 2026-12-14: Header.entries() walks keys and values in one pass (task #2215)
 
 - Kind: perf

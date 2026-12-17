@@ -349,3 +349,18 @@ test "many values of one key read in linear time (scaling guard: one_key)" {
   })
   expect(g.or_fault("growth")) < 24.0
 }
+
+// line_bytes searches 256 bytes, then doubling windows (task #2385): a
+// line past each window and a long last line without a newline come back
+// whole.
+test "long lines read whole past the search windows" {
+  let a = "a".repeat(300)
+  let b = "b".repeat(2000)
+  let c = "c".repeat(700)
+  var r = reader("${a}\r\n${b}\n\n${c}".bytes())
+  expect(r.read_line()) == Ok(a)
+  expect(r.read_line()) == Ok(b)
+  expect(r.read_line()) == Ok("")
+  expect(r.read_line()) == Ok(c)
+  expect(r.read_line()) == Err(TextErr.Eof)
+}

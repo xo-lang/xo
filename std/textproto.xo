@@ -301,20 +301,46 @@ fn (var r: Reader) line_bytes() -> Bytes? {
     return None
   }
   let start = r.at
-  match r.b[start..].find(b"\n") {
-    Some(k) => {
-      r.at = start + k + 1
-      var end = start + k
-      if end > start && r.b[end - 1] == '\r' {
-        end -= 1
-      }
-      Some(r.b[start..end])
-    }
-    None => {
-      r.at = n
-      Some(r.b[start..n])
+  // a WASI module's slice is a copy (a native one is a view), so
+  // r.b[start..] copied the rest of the input for each line and made
+  // reading n lines quadratic there: wasm searches in doubling windows
+  // instead (newline_from, task #2385); native keeps the one find, whose
+  // bounded windows cost header reads 2% (xo bench --ab, 2026-12-16)
+  let nl = if target.arch == TargetArch.Wasm32 {
+    newline_from(r.b, start)
+  } else {
+    match r.b[start..].find(b"\n") {
+      Some(k) => start + k
+      None => -1
     }
   }
+  if nl < 0 {
+    r.at = n
+    return Some(r.b[start..n])
+  }
+  r.at = nl + 1
+  var end = nl
+  if end > start && r.b[end - 1] == '\r' {
+    end -= 1
+  }
+  Some(r.b[start..end])
+}
+
+/// The offset of the first newline in b at or after from, or -1: searched
+/// in windows doubling from 256 bytes (line_bytes on wasm).
+fn newline_from(b: Bytes, from0: Int) -> Int {
+  let n = b.len()
+  var from = from0
+  var w = 256
+  while from < n {
+    let to = if n - from > w { from + w } else { n }
+    if let Some(k) = b[from..to].find(b"\n") {
+      return from + k
+    }
+    from = to
+    w = w * 2
+  }
+  -1
 }
 
 /// The next line (ReadLine), Err(Eof) at the end of the input.

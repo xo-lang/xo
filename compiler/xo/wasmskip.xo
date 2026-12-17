@@ -51,6 +51,15 @@ fn wasm_test_skip(m0: Str, name: Str) -> Str {
   if m == "native/prelude" && name == "MutBytes.alloc: host page aligned, zero when reused" {
     return "wasm: MutBytes.alloc is native only (no MutBytes exists in a WASI module)"
   }
+  // a WASI test module's writes go to the real standard output (the wasm
+  // runtime's $stdio_out_write, $print), so FakeStdio.output() reads
+  // nothing; and its heap keeps no counts for debug.runtime_stat (task #2385)
+  if m == "term" && name == "mouse writes its modes on a fake terminal, only what changes (task #2232)" {
+    return "wasm: Stdio.output() captures nothing in a WASI test module"
+  }
+  if m == "term" && name == "typing a long line allocates far fewer blocks than keys (task #2254)" {
+    return "wasm: a WASI module's heap keeps no allocation counts"
+  }
   ""
 }
 

@@ -53,3 +53,19 @@ internal/repotest TestStdRuntimeCallsHaveGoLowering checked it until
 2026-11-22 (decision 0746 stage 1 lifted the rule; the test and its
 gaps list are gone), with testdata/go_rt_gaps.txt for a module that never built on the Go backend
 (2026-11-08).
+
+## Also: an rt name the SSA builder emits (Observed 2026-12-16, task #2385)
+
+std/term's tests stopped building for wasm ("the wasm backend does not
+support the call `rt.tw_hold_input` (stage 2)") after compiler/ssa
+testmode.xo lowered FakeStdio's set_tty, set_size and hold_input through
+`llrt_or_rt` (task #2226): that helper calls the native prelude's
+llrt_<name> on native targets only and emits `rt.<name>` in a WASI
+module, and the wasm runtime has no rt.tw_*. TestRuntimeIntrinsicsLowered
+did not see it: it checks the intrinsics std/native/rt.xo declares, not a
+name the builder makes up. Pushq did not either: its wasm step runs only
+new std test modules (changed-golden-or-std-test-skips-pushq-wasm.md),
+and std/term_test.xo already existed when a173484f7e (task #2230) added
+the first test calling hold_input. Fix: call the native prelude on every
+target (testmode.xo's `tw_rt`, as set_input does); the prelude's llrt code
+runs in a WASI module and its test world checks come first.

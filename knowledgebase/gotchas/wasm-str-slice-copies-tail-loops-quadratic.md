@@ -20,3 +20,15 @@ time its module with `XO_TEST_EXEC="node --no-warnings $PWD/compiler/wasm/run.mj
 bin/xo test --backend=wasm --std-module=NAME`, and profile a probe with
 `node --cpu-prof compiler/wasm/run.mjs prog.wasm` (the worker's profile is the
 second file). The lasting fix is wasm Str views, the open question in 0330.
+
+## Also: std/textproto's line reader (Observed 2026-12-16, task #2385)
+
+std/textproto's scaling guard "many values of one key read in linear time
+(one_key)" measured growth 65.9 against its limit of 24 in a gate's stdwasm
+step (and did not finish in 60 s of CPU on the Mac under Node): Reader's
+line_bytes searched for the newline in `r.b[start..]`, a copy of the whole
+rest of the input for each line on wasm. A bare `read_line` loop timed 522,
+2,041 and 8,826 ms at 50,000, 100,000 and 200,000 lines under Node. Fix:
+search in windows that double from 256 bytes (`r.b[from..to].find`), so each
+copy is about one line. The same loop has the shape in any std reader;
+time a new one on wasm before trusting a native guard.
