@@ -196,8 +196,10 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
   - `checkall` (scripts/checkall.sh): `xo check` over test/,
     cmd/xo/testdata, internal/*/testdata and each tested std module
     (e.g. std/sql), with the change's and the base's xo, failing on an
-    error only the change reports; about a minute a side; required by a
-    compiler/check .xo change;
+    error only the change reports (scripts/checkall-diff.sh: a file and
+    code reported more often than at the base; a message reworded at the
+    same file and code is printed as reworded, not new, task #2383);
+    about a minute a side; required by a compiler/check .xo change;
   - `xounit` (`xo test --count=1 compiler/...`): any compiler/ .xo
     change in the full set;
   - `xounitoff` (`xo test --count=1` of compiler/macho or compiler/wasm,

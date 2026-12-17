@@ -2403,7 +2403,13 @@ prove_checkall() {
     failed=1; echo "checkall: FAIL (the merge base's xo did not build: $logs/checkall-base.txt)"
   elif scripts/checkall.sh "$T/tree/bin/xo" "$logs/checkall-base-errors.txt" >>"$logs/checkall.txt" 2>&1 &&
     scripts/checkall.sh "$XO_CLI" "$logs/checkall-head-errors.txt" >>"$logs/checkall.txt" 2>&1; then
-    LC_ALL=C comm -13 "$logs/checkall-base-errors.txt" "$logs/checkall-head-errors.txt" >"$logs/checkall-new.txt"
+    # new = a FILE and CODE reported more often than at the base; a
+    # message reworded at the same FILE and CODE is information (#2383)
+    scripts/checkall-diff.sh "$logs/checkall-base-errors.txt" "$logs/checkall-head-errors.txt" "$logs/checkall-new.txt" "$logs/checkall-reworded.txt"
+    if [ -s "$logs/checkall-reworded.txt" ]; then
+      echo "checkall: $(wc -l <"$logs/checkall-reworded.txt" | tr -d ' ') messages reworded, same file and code (not new): $logs/checkall-reworded.txt"
+      head -10 "$logs/checkall-reworded.txt" | cut -c1-200
+    fi
     if [ -s "$logs/checkall-new.txt" ]; then
       failed=1; echo "checkall: FAIL ($(wc -l <"$logs/checkall-new.txt" | tr -d ' ') errors the merge base's xo does not report: $logs/checkall-new.txt)"
       head -10 "$logs/checkall-new.txt" | cut -c1-200
