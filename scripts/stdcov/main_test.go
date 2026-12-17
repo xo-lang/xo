@@ -199,6 +199,31 @@ func TestPerfHelpers(t *testing.T) {
 	}
 }
 
+// TestMissingPerfHelper (task #2410): a helper with its own passing perf
+// row (protowire's 0.763 "over the cases above 5 ms") is marked Early
+// because one of its users has no row; missing() must say so, not read
+// the row as "worst Xo / Go 0.763 over 1.05".
+func TestMissingPerfHelper(t *testing.T) {
+	oldRepo := repo
+	repo = t.TempDir()
+	defer func() { repo = oldRepo }()
+	perfHelpers["zzh"] = []string{"zzu1", "zzu2"}
+	defer delete(perfHelpers, "zzh")
+	evCache["zzh"] = map[string]evFile{"perf": {
+		hdr: map[string]string{
+			"kind": "perf", "result": "pass", "host": "linux/amd64 host", "arch": "linux/amd64",
+			"date":    "2026-12-14",
+			"measure": "3 cases of 1 twin directories, worst Xo / Go 0.763 over the cases above 5 ms (Proven at or under 1.05), 17s",
+		},
+		path: "std/evidence/zzh/perf.md",
+	}}
+	defer delete(evCache, "zzh")
+	xs := missing("zzh", mark{level: "Proven"}, mark{level: "Proven"}, perf("zzh"))["performance"]
+	if len(xs) != 1 || !strings.Contains(xs[0], "its users' marks") || strings.Contains(xs[0], "over 1.05") {
+		t.Errorf("missing(zzh) performance = %q, want its users' marks, not over 1.05", xs)
+	}
+}
+
 // TestMarksJSON: the -json snapshot's shape, which xw std (workstream
 // std.xo) parses.
 func TestMarksJSON(t *testing.T) {

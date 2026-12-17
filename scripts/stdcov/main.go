@@ -1223,7 +1223,9 @@ func missing(m string, f, t, p mark) map[string][]string {
 	}
 	if p.level != "Proven" {
 		var xs []string
-		if pe, ok := ev(m)["perf"]; ok {
+		if _, ok := perfHelpers[m]; ok {
+			xs = append(xs, "its users' marks: "+p.text)
+		} else if pe, ok := ev(m)["perf"]; ok {
 			if why := perfHostWhy(pe.hdr, pe.path); why != "" {
 				xs = append(xs, why+" ("+pe.path+")")
 			} else if mm := reWorst.FindStringSubmatch(pe.hdr["measure"]); mm != nil {
@@ -1233,8 +1235,6 @@ func missing(m string, f, t, p mark) map[string][]string {
 			}
 		} else if _, ok := perfRows[m]; ok {
 			xs = append(xs, "perf evidence with worst Xo / Go at most 1.05 (std/evidence/"+m+"/perf); now: "+p.text)
-		} else if _, ok := perfHelpers[m]; ok {
-			xs = append(xs, "its users' marks: "+p.text)
 		} else {
 			xs = append(xs, "no committed row against Go: a Go twin and a timing row")
 		}
