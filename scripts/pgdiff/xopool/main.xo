@@ -15,7 +15,7 @@ fn val(v: sql.SqlValue) -> Str {
     sql.SqlValue.At(t) => t.display()
     sql.SqlValue.Blob(b) => b.to_hex()
     sql.SqlValue.JsonText(s) => s
-    sql.SqlValue.Array(items) => items.map(val).join(",")
+    sql.SqlValue.Array(items, ..) => items.map(val).join(",")
   }
 }
 
