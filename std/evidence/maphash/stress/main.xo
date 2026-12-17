@@ -14,13 +14,13 @@ fn pass(start: Int, seed: maphash.Seed) -> Int ! Str {
   var ops = 0
   var x = (start * 63557 + 1) % 2147483648
   while ops < 64 {
-    x = x * 1103515245 + 12345
+    x = (x * 1103515245 + 12345) % 2147483648
     let n = (x >> 8) & 2047
     var d = BytesBuilder.with_capacity(n)
     var j = 0
     while j < n {
-      x = x * 1103515245 + 12345
-      d.write_byte(UInt8((x >> 16) & 255))
+      x = (x * 1103515245 + 12345) % 2147483648
+      d.write_byte(UInt8(32 + (x >> 16) % 95))
       j += 1
     }
     let b = d.freeze()
