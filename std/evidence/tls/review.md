@@ -2,9 +2,9 @@ kind: review
 module: tls
 part: the native TLS client and server (std/tls.xo, std/native/tls.xo, std/native/llrt/tls12.xo, tls12srv.xo, tls13.xo, tls13srv.xo, tlsrec.xo, tlsneg.xo, tlsticket.xo, tlscache.xo, tlsech.xo, tlsio.xo); certificate parsing and chain checks are std/evidence/x509/review.md's
 result: pass
-commit: b75257c614
-source: 00ea10dad4c9cb05bea75d71b98f8645016d2dedc835d366ced694e663351b8d
-date: 2026-12-15
+commit: 24fe3f730e
+source: 40f639efa4b6776664bc6f6ba9e6c35084ab5ee4a46730af42d1fe41f5d5626c
+date: 2026-12-17
 host: darwin/arm64 (module tests on arm64 and LLVM), linux/arm64 host 1 (dudect, exclusive), linux/arm64 host 2 (gates)
 command: read the changes af4020e93..fa06e580c (the six commits of the 2026-12-13 pass, 39ea5d52cb, 08c4a4ab29, 528997fcb8 task #2116, 8a6d4fd946 task #2123, 2375e4b0b0 task #2104, 2dd0753cde task #2136, and since then be14889582 task #2148, test only) against Go go1.26.11 crypto/tls (/usr/local/go/src/crypto/tls); the prior review of the 15 Go advisories stands, since none of the code they cover changed
 measure: 15 Go advisories re-checked by diffstat (the only change since the last pass is be14889582, a test file, so no advisory row moves): the files carrying the constant-time compares (tls12.xo, cbc), the record and handshake limits (feed: 18432/16640), ECH, ticket keys, RSA key size and ALPN do not appear in any of the five diffs, so their fixes and checks stand; the six commits change the server connection lock (528997fcb8 moves the copy and its drop inside hlock/hunlock, a futex lock taken with ACQUIRE and released with RELEASE), send the TLS 1.3 client Finished before handshake returns (08c4a4ab29, as Go Handshake does), and make the server connection's done word an acquire load with release stores (2dd0753cde, task #2136, the plain load ThreadSanitizer found racing tlssrv.save in the https proxy golden); none of the files the advisories cover appears in the diffs, so the prior fixes and checks stand; no finding
@@ -469,3 +469,60 @@ Neither is a finding: the two new paths are bounds-checked at the public
 interface, the pre-existing-name check is enforced, and a directory is
 refused. The only intentionally unvalidated inputs are the raw
 `ranges_set_write` words, as with read_ranges.
+
+## Retake 2026-12-17 at 24fe3f730e (task #2413)
+
+831 executed lines changed since b75257c614 (netconn.xo 412, tlsio.xo 110,
+tlssrv.xo 93 and others), in ten commits. Each was read against
+knowledgebase/infrastructure/std-security-checklist.md; one defect was
+found and fixed.
+
+**Records cut across reads (eb2696179c client, 3622fb6764 server, tasks
+#2275 and #2305).** A TLS 1.3 connection no longer recopies its buffered
+input with each read: a read while a record is incomplete appends to
+`rmore`, joined to `rin` once. Checked: the record header (type, version,
+length) is read from `rin` only, and `rin` is joined whenever it holds
+fewer than 5 bytes, so no header byte is read from a short buffer (and
+indexing is bounds checked); the length is checked against
+`MAX_CIPHER_ANY` (18432) before the version is chosen and `MAX_CIPHER`
+after, before any wait for the body, as Go's readRecordOrCCS; whatever is
+buffered after a feed is at most one incomplete record, so a peer cannot
+grow it past 5 + 18432 bytes. Pending output (`outs`) is appended the same
+way and holds only records this side sealed. Tests: tls13srv_test.xo's
+piece-allocation guards (5b3cc15d3a) and the corpus.
+
+**The TLS 1.3 server in a list of one (b794532965, task #2271).** A Conn
+copy now shares the server state through a one-element list, as the TLS
+1.2 state already did. Each of tlssrv.xo's 16 `load` calls of a Conn runs
+under the handle's lock: 14 follow `hlock`, and `read_locked` and
+`write_locked` are called only from `read` and `write`, which take it. So
+sharing adds no unsynchronized access.
+
+**A ready read (0317276616, task #2270).** `tlsio.read_ready` reads what a
+TLS connection has without blocking, so an idle HTTP/2 connection over TLS
+is drained (a close_notify seen) before a request takes it. It copies at
+most the caller's `n` bytes, releases the handle lock on every path, and
+reports buffered application data before a close or error, as `read`
+does.
+
+**TlsCert.leaf and chain, hello_retry_request (1449a9d0a3).** `leaf()`
+returns None for an empty chain before indexing it; both parse with
+std/x509, whose review covers the parser. The new ConnState and
+ClientHelloInfo fields are copies of values the handshake already holds.
+
+**Dial and listen options, keep-alive, vsock (f99bc40917, df134cdf38,
+61a49c010c).** `vsock_parse` takes at most 10 digits per number, each
+capped at 2^32 - 1, with exactly one colon; `sockaddr_vm` writes Linux's
+16-byte layout, and the formatter reads the same offsets. A vsock listen
+is refused. Defect: the keep-alive seconds were `(ns + 999999999) /
+1000000000`, which overflowed Int for a `KeepAliveConfig` idle or interval
+within a second of Duration's most and faulted `Net.dial_opts` or
+`Net.listen_opts`. The value is the program's own, not a peer's, so it is
+not remotely reachable. Fixed in 24fe3f730e (`ns / 1e9` plus one for a
+remainder); std/native/llrt/netconn_test.xo "keep-alive seconds round up
+without overflow" faulted before. The trace hook's coalesced lookup
+(61a49c010c) shares one resolver answer between dials to the same name,
+as Go's singleflight does; nothing a peer sends selects which.
+
+1e6c969d81 (header comments) and 5b3cc15d3a (test bounds) change no
+executed code. The advisory table and the earlier findings stand.
