@@ -1,5 +1,14 @@
 # std/mmap changes
 
+## 2026-12-17: test: the feature audit (std/evidence/mmap/features.md)
+
+- Kind: test
+- Commit: this push
+- Found by: task #2405 (decision 0691): the feature audit
+- Reference: Go's syscall.Mmap
+- Measured: no speed claim
+- Test: none new: the existing std/mmap_test.xo cases and std/ndarray_test.xo's from_mmap case hold every feature
+
 ## Added
 
 ### Safe, effect-tracked zero-copy file mapping

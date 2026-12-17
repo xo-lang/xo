@@ -1,5 +1,14 @@
 # std/safetensors changes
 
+## 2026-12-17: test: the feature audit (std/evidence/safetensors/features.md)
+
+- Kind: test
+- Commit: this push
+- Found by: task #2405 (decision 0691): the feature audit found promised features with no test
+- Reference: huggingface/safetensors
+- Measured: no speed claim
+- Test: std/safetensors_test.xo "load's and the readers' limits, and align's pad tensors", "floats reads F8_E4M3 and F8_E5M2"
+
 ## 2026-12-07: feature: File.floats support for F8_E4M3 and F8_E5M2 FP8 tensors
 
 - Kind: feature

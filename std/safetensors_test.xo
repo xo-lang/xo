@@ -666,3 +666,56 @@ test "a header of many tensors loads in linear time (scaling guard: many_tensors
   })
   expect(g.or_fault("growth")) < 24.0
 }
+
+// task #2405 (decision 0691 feature audit): the limits spec/std.md 94
+// promises. A header longer than MAX_HEADER and a missing file are errors
+// of their kinds; floats refuses a dtype it does not read; mapped and
+// floats refuse a tensor of 4 GiB or more before touching its bytes; align
+// fills each gap with a U8 tensor __pad_N and returns their count.
+test "load's and the readers' limits, and align's pad tensors" {
+  os.fs.write("st_big_header.safetensors", Bytes.join([binary.u64_le(MAX_HEADER + 1), "{}".bytes()], "".bytes())) ?? e => fault("${e}")
+  match load(os.fs, "st_big_header.safetensors") {
+    Err(SafetensorsErr.Format(msg)) => expect(msg.contains("header length ${MAX_HEADER + 1} out of range")) == true
+    Err(e) => fault("a header past MAX_HEADER: ${e}")
+    Ok(_) => fault("a header past MAX_HEADER loaded")
+  }
+  match load(os.fs, "st_missing.safetensors") {
+    Err(SafetensorsErr.Fs(_)) => {}
+    Err(e) => fault("a missing file: ${e}")
+    Ok(_) => fault("a missing file loaded")
+  }
+  os.fs.write("st_lim.safetensors", file_of(HEADER, data())) ?? e => fault("${e}")
+  let f = load(os.fs, "st_lim.safetensors") ?? e => fault("${e}")
+  match f.floats(f.get("n") ?? fault("n")) {
+    Err(e) => expect("${e}".contains("I64 is not a float type")) == true
+    Ok(v) => fault("floats of I64: ${v}")
+  }
+  let big = Tensor{name: "big", dtype: "U8", shape: [4294967296], offset: 0, size: 4294967296}
+  expect(f.mapped(os.fs, big).is_err()) == true
+  expect(f.floats(big).is_err()) == true
+  // h (F16, 4 bytes at 16) and b (BF16 at 20) and n (at 24) do not start at
+  // a multiple of 64 once the header is padded: one pad before each
+  let pads = align(os.fs, "st_lim.safetensors", "st_lim_dst.safetensors", 64) ?? e => fault("${e}")
+  let d = load(os.fs, "st_lim_dst.safetensors") ?? e => fault("${e}")
+  let named = d.tensors.filter(fn(t) { t.name.starts_with("__pad_") })
+  expect(pads > 0) == true
+  expect(named.len()) == pads
+  for t in named {
+    expect(t.dtype) == "U8"
+  }
+  for t in d.tensors {
+    if !t.name.starts_with("__pad_") {
+      expect((d.start + t.offset) % 64) == 0
+    }
+  }
+}
+
+// task #2405 (decision 0797 item 2): floats decodes the FP8 dtypes through
+// std/quant. E4M3 0x38 and E5M2 0x3C are 1.0; 0xC0 is -2.0 in both.
+test "floats reads F8_E4M3 and F8_E5M2" {
+  let h = "{\"a\":{\"dtype\":\"F8_E4M3\",\"shape\":[2],\"data_offsets\":[0,2]},\"b\":{\"dtype\":\"F8_E5M2\",\"shape\":[2],\"data_offsets\":[2,4]}}"
+  os.fs.write("st_f8.safetensors", file_of(h, Bytes.from_hex("38c03cc0") ?? fault("hex"))) ?? e => fault("${e}")
+  let f = load(os.fs, "st_f8.safetensors") ?? e => fault("${e}")
+  expect(f.floats(f.get("a") ?? fault("a")) ?? e => fault("${e}")) == [Float32(1.0), Float32(-2.0)]
+  expect(f.floats(f.get("b") ?? fault("b")) ?? e => fault("${e}")) == [Float32(1.0), Float32(-2.0)]
+}

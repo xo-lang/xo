@@ -277,3 +277,115 @@ test "a float32 sum stays linear (scaling guard: sum)" {
   })
   expect(g.or_fault("growth")) < 24.0
 }
+
+// task #2405 (decision 0691 feature audit): the spec/std.md 97 functions
+// no case above calls.
+test "ndarray: full, from_view, from_strided, ones, eye_f64, randn_f32, and the accessors" {
+  let f = full[Float32]([2, 2], Float32(7.0))
+  expect(f.to_list()) == f32s([7.0, 7.0, 7.0, 7.0])
+  expect(ones_f32([3]).to_list()) == f32s([1.0, 1.0, 1.0])
+  expect(ones_f64([2]).to_list()) == [1.0, 1.0]
+  let e = eye_f64(2)
+  expect(e.to_list()) == [1.0, 0.0, 0.0, 1.0]
+
+  let v = view_of(f32s([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]))
+  let a = from_view(v, [3, 2])?
+  expect(a.at2(2, 1)) == Float32(6.0)
+  expect(from_view(v, [4, 2]).is_err()) == true
+  // the second column: offset 1, stride 2
+  let col = from_strided(v, 1, [3], [2])?
+  expect(col.offset()) == 1
+  expect(col.to_list()) == f32s([2.0, 4.0, 6.0])
+  expect(from_strided(v, 1, [3], [3]).is_err()) == true
+
+  expect(a.dim(0)) == 3
+  expect(a.dim(-1)) == 2
+  expect(a.is_empty()) == false
+  expect(zeros[Float32]([0, 4]).is_empty()) == true
+  expect(a.dyn().shape()) == [3, 2]
+  // flat_at walks the logical row-major order, also of a transposed view
+  expect(a.transpose().flat_at(1)) == Float32(3.0)
+
+  let r1 = randn_f32([1000], 1.0, 7)
+  let r2 = randn_f32([1000], 1.0, 7)
+  expect(r1.to_list()) == r2.to_list()
+  expect(randn_f32([1000], 1.0, 8).to_list() == r1.to_list()) == false
+  var mean = 0.0
+  for x in r1.to_list() { mean = mean + Float(x) }
+  expect(abs_f(mean / 1000.0) < 0.2) == true
+}
+
+test "ndarray: index_axis, slice, swap_axes, squeeze, unsqueeze, broadcast_to, contiguous, as_view" {
+  let a = from_list(f32s([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0]), [2, 2, 3])?
+  let m = a.index_axis(0, 1)
+  expect(m.shape()) == [2, 3]
+  expect(m.to_list()) == f32s([6.0, 7.0, 8.0, 9.0, 10.0, 11.0])
+  let s = a.slice([(0, 2), (1, 2), (1, 3)])
+  expect(s.shape()) == [2, 1, 2]
+  expect(s.to_list()) == f32s([4.0, 5.0, 10.0, 11.0])
+  let w = a.swap_axes(0, 2)
+  expect(w.shape()) == [3, 2, 2]
+  expect(w.at3(2, 1, 0)) == a.at3(0, 1, 2)
+  let u = a.unsqueeze(1)
+  expect(u.shape()) == [2, 1, 2, 3]
+  expect(u.squeeze(1).shape()) == [2, 2, 3]
+  let row = from_list(f32s([1.0, 2.0, 3.0]), [3])?
+  let b = row.broadcast_to([2, 3])?
+  expect(b.strides()) == [0, 1]
+  expect(b.to_list()) == f32s([1.0, 2.0, 3.0, 1.0, 2.0, 3.0])
+  // dyn(): the checker refuses this broadcast at build time (XO1530)
+  expect(row.dyn().broadcast_to([2, 4]).is_err()) == true
+  // a transposed view made dense: offset 0, row-major, the same values
+  let t = a.index_axis(0, 0).transpose()
+  expect(t.is_contiguous()) == false
+  let c = t.contiguous()
+  expect(c.is_contiguous()) == true
+  expect(c.offset()) == 0
+  expect(c.to_list()) == t.to_list()
+  expect(c.as_view().len()) == 6
+  expect(t.as_view().len()) == 6
+}
+
+test "ndarray: set, set1, set3, fill and copy_from write a copy, never a shared view" {
+  let base = from_list(f32s([1.0, 2.0, 3.0, 4.0]), [2, 2])?
+  var a = base
+  a.set([0, 1], Float32(9.0))
+  expect(a.at2(0, 1)) == Float32(9.0)
+  expect(base.at2(0, 1)) == Float32(2.0)
+  var v = from_list(f32s([1.0, 2.0]), [2])?
+  v.set1(1, Float32(5.0))
+  expect(v.to_list()) == f32s([1.0, 5.0])
+  var c = zeros[Float32]([2, 2, 2])
+  c.set3(1, 0, 1, Float32(3.0))
+  expect(c.at3(1, 0, 1)) == Float32(3.0)
+  var f = base
+  f.fill(Float32(0.5))
+  expect(f.to_list()) == f32s([0.5, 0.5, 0.5, 0.5])
+  expect(base.at2(1, 1)) == Float32(4.0)
+  var d = zeros[Float32]([2, 2])
+  d.copy_from(from_list(f32s([7.0, 8.0]), [2])?)?
+  expect(d.to_list()) == f32s([7.0, 8.0, 7.0, 8.0])
+  expect(d.copy_from(from_list(f32s([1.0, 2.0, 3.0]), [3])?.dyn()).is_err()) == true
+}
+
+test "ndarray: to_f64, to_f32, matmul_f64, scale, add_ip, scale_ip, axpy_ip, sum_last" {
+  let a = from_list(f32s([1.0, 2.0, 3.0, 4.0]), [2, 2])?
+  let w = a.to_f64()
+  expect(w.to_list()) == [1.0, 2.0, 3.0, 4.0]
+  expect(w.to_f32().to_list()) == a.to_list()
+  let m = matmul_f64(w, eye_f64(2))
+  expect(m.to_list()) == [1.0, 2.0, 3.0, 4.0]
+  let sq = matmul_f64(w, w)
+  expect(sq.to_list()) == [7.0, 10.0, 15.0, 22.0]
+  expect(a.scale(Float32(2.0)).to_list()) == f32s([2.0, 4.0, 6.0, 8.0])
+  var b = a
+  b.add_ip(from_list(f32s([10.0, 20.0]), [2])?)
+  expect(b.to_list()) == f32s([11.0, 22.0, 13.0, 24.0])
+  expect(a.to_list()) == f32s([1.0, 2.0, 3.0, 4.0])
+  b.scale_ip(Float32(0.5))
+  expect(b.to_list()) == f32s([5.5, 11.0, 6.5, 12.0])
+  b.axpy_ip(Float32(2.0), a)
+  expect(b.to_list()) == f32s([7.5, 15.0, 12.5, 20.0])
+  expect(a.sum_last().to_list()) == f32s([3.0, 7.0])
+  expect(a.sum_last(true).shape()) == [2, 1]
+}

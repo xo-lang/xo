@@ -1,5 +1,14 @@
 # std/quant changes
 
+## 2026-12-17: test: the feature audit (std/evidence/quant/features.md)
+
+- Kind: test
+- Commit: this push
+- Found by: task #2405 (decision 0691): the feature audit found promised features with no test
+- Reference: ml_dtypes 0.5.4 and MLX's affine quantization
+- Measured: no speed claim
+- Test: std/quant_test.xo "packed_row_bytes sizes a row, and the packers and affine functions refuse bad shapes"
+
 ## 2026-12-14: perf: Float8E4M3 encoding rounds with no branch (task #2222)
 
 - Kind: perf

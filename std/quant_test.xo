@@ -256,3 +256,30 @@ test "e4m3_bits rounds as the compare and add form on every exponent, at ties an
   }
   expect(bad.join("; ")) == ""
 }
+
+// task #2405 (decision 0691 feature audit): packed_row_bytes and the
+// shapes the packers and the affine functions refuse, each an Err (Str),
+// never a fault.
+test "packed_row_bytes sizes a row, and the packers and affine functions refuse bad shapes" {
+  expect(packed_row_bytes(128, 8)) == Ok(128)
+  expect(packed_row_bytes(128, 4)) == Ok(64)
+  expect(packed_row_bytes(128, 5)) == Ok(80)
+  expect(packed_row_bytes(7, 4).is_err()) == true
+  expect(packed_row_bytes(12, 5).is_err()) == true
+  expect(packed_row_bytes(128, 3).is_err()) == true
+  expect(pack_q4([1, 2, 3]).is_err()) == true
+  expect(pack_q5([1, 2, 3]).is_err()) == true
+  expect(unpack_q4(b"\x00", 4).is_err()) == true
+  expect(unpack_q5(b"\x00", 8).is_err()) == true
+  expect(unpack_q8(b"\x00", 2).is_err()) == true
+  let w: List[Float32] = List.filled(64, Float32(0.5))
+  expect(quantize_affine(w, 1, 64, 3, 64).is_err()) == true
+  expect(quantize_affine(w, 1, 64, 4, 48).is_err()) == true
+  expect(quantize_affine(w, 2, 64, 4, 64).is_err()) == true
+  expect(quantize_affine(w, 0, 64, 4, 64).is_err()) == true
+  let q = quantize_affine(w, 1, 64, 4, 64)?
+  expect(dequantize_affine(q.weight[0..8], q.scales, q.biases, 1, 64, 4, 64).is_err()) == true
+  expect(dequantize_affine(q.weight, b"", b"", 1, 64, 4, 64).is_err()) == true
+  let nd = ndarray.from_list(w, [64])?
+  expect(quantize_affine_ndarray(nd, 4, 64).is_err()) == true
+}

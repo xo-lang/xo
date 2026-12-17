@@ -930,3 +930,24 @@ test "a file of many metadata entries loads in linear time (scaling guard: many_
   })
   expect(g.or_fault("growth")) < 24.0
 }
+
+// task #2405 (decision 0691 feature audit): spec/std.md 95's promises the
+// cases above leave to the property test. A version 2 file loads as 3
+// does; a missing file is an Fs error; a shape is kept as stored, ggml's
+// order (innermost first), not reversed to numpy's.
+test "version 2 loads, a missing file is an Fs error, and a shape stays in ggml's order" {
+  let v2 = load_bytes(os.fs, "tiny_v2.gguf", sample(2)) ?? e => fault("${e}")
+  expect(v2.version) == 2
+  expect(v2.str("general.name")) == Some("tiny")
+  expect(v2.tensors.len()) == 2
+  match load(os.fs, "missing.gguf") {
+    Err(GgufErr.Fs(_)) => {}
+    Err(e) => fault("a missing file: ${e}")
+    Ok(_) => fault("a missing file loaded")
+  }
+  let f = load_bytes(os.fs, "order.gguf", file_of(0, "".bytes(), [("t", [3, 2], 0, 0)], 32)) ?? e => fault("${e}")
+  let t = f.get("t") ?? fault("t")
+  expect(t.shape) == [3, 2]
+  expect(t.count()) == 6
+  expect(t.size) == 24
+}

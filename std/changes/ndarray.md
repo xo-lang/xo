@@ -1,5 +1,14 @@
 # std/ndarray changes
 
+## 2026-12-17: test: the feature audit (std/evidence/ndarray/features.md)
+
+- Kind: test
+- Commit: this push
+- Found by: task #2405 (decision 0691): the feature audit found promised features with no test
+- Reference: NumPy's ndarray model and gonum's blas32
+- Measured: no speed claim
+- Test: std/ndarray_test.xo "ndarray: full, from_view, from_strided, ones, eye_f64, randn_f32, and the accessors", "ndarray: index_axis, slice, swap_axes, squeeze, unsqueeze, broadcast_to, contiguous, as_view", "ndarray: set, set1, set3, fill and copy_from write a copy, never a shared view", "ndarray: to_f64, to_f32, matmul_f64, scale, add_ip, scale_ip, axpy_ip, sum_last"
+
 ## 2026-12-09: perf: a contiguous sum fast path (task #1841)
 
 - Kind: perf

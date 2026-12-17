@@ -1,5 +1,14 @@
 # std/gguf changes
 
+## 2026-12-17: test: the feature audit (std/evidence/gguf/features.md)
+
+- Kind: test
+- Commit: this push
+- Found by: task #2405 (decision 0691): the feature audit found promised features with no test
+- Reference: llama.cpp's gguf.cpp reader
+- Measured: no speed claim
+- Test: std/gguf_test.xo "version 2 loads, a missing file is an Fs error, and a shape stays in ggml's order"
+
 ## 2026-12-08: fix: a metadata array of an unknown element type is refused, also when empty (task #1832)
 
 - Kind: fix
