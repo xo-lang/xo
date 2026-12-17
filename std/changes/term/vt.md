@@ -1,5 +1,29 @@
 # std/term/vt changes
 
+## 2026-12-17: fixed: an OSC command number or CSI parameter past Int wraps and does not fault (task #2404)
+
+- Kind: fixed
+- Commit: this commit
+- Found by: the new Go-reference property (internal/goref/termvt), case 1727 of 20,000: `ESC ]` and a run of digits faulted with integer overflow in parse_string_cmd, and a CSI parameter the same way
+- Go reference: github.com/charmbracelet/x/ansi v0.11.7's Parser (parseStringCmd and ParamAction multiply a Go int, which wraps)
+- Test: std/term/vt_test.xo "an OSC command or CSI parameter past Int wraps and does not fault" (fails before: integer overflow fault)
+- Shipped in: not yet released
+
+## 2026-12-17: test: Go-reference fuzz, stress, scaling and interop evidence, the feature audit (task #2404)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #2404: stdcov now measures nested modules (df975e01c5), and std/term/vt had no Proven evidence but perf
+- Go reference: github.com/charmbracelet/x/vt v0.1.0 through internal/goref/termvt (sessions of control sequences, text, queries, split writes and resizes; every snapshot, reply and event compared)
+- Test: std/term/vt_test.xo "std/term/vt answers a generated session as charmbracelet/x/vt v0.1.0 does" (100,000 sessions matched), "OSC 4 answers in xterm's form, ending in BEL as vt's color answers do", "text written to a scrolling screen stays linear (scaling guard: write_text)"; std/evidence/term/vt/stress (100 sessions with vt's answers' SHA-256), scaling and interop/run.sh; features.md
+- Shipped in: not yet released
+
+spec/std.md 15.6 now names OSC 4 as the port's second deliberate
+divergence from vt v0.1.0 (which has no OSC 4 handler), the inputs where
+vt v0.1.0 panics on TBC and HTS at a cursor past its tab stops after a
+resize, and says clusters and widths come from the private uax29 and
+displaywidth ports (since task #2335), not std/grapheme.
+
 ## 2026-12-16: fixed: clusters split and measured as vt v0.1.0 does (uax29 and displaywidth, task #2335)
 
 - Kind: fixed

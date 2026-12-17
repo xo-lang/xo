@@ -9,6 +9,7 @@ use std/debug
 use std/embed
 use std/json
 use std/term
+use std/testing
 
 const CAPTURES: embed.Dir = embed("testdata/term_vt")
 
@@ -1123,4 +1124,207 @@ test "send: encode is decode_key's inverse for every key beyond vt's set" {
   for m in [b0, b1, b2, b3, b4, b5, b6] {
     vt_roundtrip(term.Key.Mouse(m))
   }
+}
+
+
+// The Go-reference property (task #2404, decision 0827): a generated
+// session (a size, then writes of control sequences, text and queries,
+// split at random points, and resizes) through std/term/vt and through
+// internal/goref/termvt, which runs github.com/charmbracelet/x/vt v0.1.0;
+// every snapshot (size, cursor, text, render, each cell's width and link,
+// each scrollback line), the replies and the events must match. Kept out
+// of the spec, as decision 0828's differences from vt v0.1.0: a 0x9c byte
+// (no C1 byte is generated) and DECSTBM in a session that resizes, where
+// vt v0.1.0 can panic, and TBC (CSI g) and HTS (ESC H) in such a
+// session, where it panics at a restored cursor past its tab stops; OSC 4, which vt v0.1.0 does not handle (task
+// #2404, lead msg #2475). RIS's mode events are compared as a set (vt
+// v0.1.0 sends them in a Go map's order).
+const VT_PIECES: List[Str] = [
+  "hello", "a", "xyz ", "0123456789", "\r\n", "\n", "\r", "\x08", "\t", "\x07",
+  "é", "e\u{301}", "漢字", "👍", "👍🏽", "🇺🇸", "x\u{200d}y",
+  "\x1b[A", "\x1b[2B", "\x1b[3C", "\x1b[D", "\x1b[H", "\x1b[2;3H", "\x1b[9;99H", "\x1b[5G", "\x1b[3d",
+  "\x1b[J", "\x1b[1J", "\x1b[2J", "\x1b[3J", "\x1b[K", "\x1b[1K", "\x1b[2K",
+  "\x1b[L", "\x1b[2M", "\x1b[@", "\x1b[3P", "\x1b[2X", "\x1b[S", "\x1b[2T",
+  "\x1b[1;31m", "\x1b[38;5;200m", "\x1b[48;2;10;20;30m", "\x1b[4:3m", "\x1b[0m", "\x1b[7m", "\x1b[22;39m", "\x1b[m",
+  "\x1b[?25l", "\x1b[?25h", "\x1b[?1049h", "\x1b[?1049l", "\x1b[?7l", "\x1b[?7h", "\x1b[?6h", "\x1b[?6l", "\x1b[?2004h", "\x1b[4h", "\x1b[4l",
+  "\x1b7", "\x1b8", "\x1bM", "\x1bD", "\x1bE", "\x1bH", "\x1b[g", "\x1b[3g", "\x1b[2 q", "\x1b[5 q",
+  "\x1b[6n", "\x1b[5n", "\x1b[c", "\x1b[>c", "\x1b[?25$p",
+  "\x1b]0;title\x07", "\x1b]2;t\x1b\\", "\x1b]1;icon\x07", "\x1b]7;file://h/p\x07",
+  "\x1b]8;id=1;http://x\x1b\\link\x1b]8;;\x1b\\", "\x1b]11;?\x07", "\x1b]10;#102030\x07", "\x1b]112\x07",
+  "\x1b[", "\x1b", "\x1b]", "\x1b[1;", "\x1bc",
+]
+
+fn vt_spec(g: testing.Gen) -> Str {
+  let rows = g.int_in(1, 12)
+  let cols = g.int_in(1, 40)
+  var b = StrBuilder.new()
+  b.write("size ${rows} ${cols}\n")
+  let resizes = g.chance(3)
+  var cur = rows
+  for _ in 0..g.int_in(1, 12) {
+    var data: List[UInt8] = []
+    for _ in 0..g.int_in(1, 16) {
+      var piece = g.pick(VT_PIECES)
+      if resizes && (piece == "\x1b[g" || piece == "\x1bH") {
+        // vt v0.1.0 panics on TBC and HTS at a cursor past its tab stops,
+        // where DECRC or leaving the alternate screen puts it after a
+        // resize (decision 0828's panics, task #2404)
+        piece = "\x1b[3g"
+      }
+      if !resizes && g.chance(12) {
+        let top = g.int_in(1, cur)
+        piece = "\x1b[${top};${g.int_in(top, cur)}r"
+      }
+      if piece == "\x1bc" {
+        // RIS alone in its write: vt v0.1.0 reports its mode resets in
+        // a Go map's order, so both sides sort that write's events
+        if !data.is_empty() {
+          b.write("data ${Bytes.from_list(data).to_hex()}\n")
+          data = []
+        }
+        b.write("data 1b63\n")
+        continue
+      }
+      if g.chance(10) {
+        // a long run: wraps and scrolls
+        for _ in 0..g.int_in(1, 6) {
+          piece = piece + piece
+        }
+      }
+      for x in piece.bytes() {
+        data.push(x)
+      }
+    }
+    if !data.is_empty() {
+      b.write("data ${Bytes.from_list(data).to_hex()}\n")
+    }
+    if resizes && g.chance(4) {
+      cur = g.int_in(1, 12)
+      b.write("size ${cur} ${g.int_in(1, 40)}\n")
+    }
+  }
+  b.freeze()
+}
+
+// vt_session_text: internal/goref/termvt's answer text for a spec.
+fn vt_session_text(spec: Str) -> Str {
+  var b = StrBuilder.new()
+  var em = new(1, 1)
+  var started = false
+  var evs: List[Str] = []
+  let snap = fn(e: Emulator, var b: StrBuilder) {
+    let cur = e.cursor()
+    b.write("snapshot ${e.rows()} ${e.cols()} ${cur.row} ${cur.col} ${bt(cur.hidden)}\n")
+    b.write("text ${e.text().bytes().to_hex()}\nrender ${e.render().bytes().to_hex()}\n")
+    for y in 0..e.rows() {
+      var wb = StrBuilder.new()
+      var links: List[Str] = []
+      for x in 0..e.cols() {
+        let c = e.cell(y, x) ?? fault("cell ${y},${x}")
+        wb.write("${c.width}")
+        if c.link.url != "" || c.link.params != "" {
+          links.push("${x},${c.link.url.bytes().to_hex()},${c.link.params.bytes().to_hex()}")
+        }
+      }
+      b.write("row ${wb.freeze()} ${links.join(";")}\n")
+    }
+    for i in 0..e.scrollback_len() {
+      var wb = StrBuilder.new()
+      var links: List[Str] = []
+      if let Some(l) = e.main.scrollback.line(i) {
+        for (x, c) in l.cells.indexed() {
+          wb.write("${c.width}")
+          if c.link.url != "" || c.link.params != "" {
+            links.push("${x},${c.link.url.bytes().to_hex()},${c.link.params.bytes().to_hex()}")
+          }
+        }
+      }
+      b.write("line ${e.scrollback_text(i).bytes().to_hex()} ${e.scrollback_render(i).bytes().to_hex()} ${wb.freeze()} ${links.join(";")}\n")
+    }
+  }
+  for ln in spec.split("\n") {
+    let f = ln.split(" ")
+    if f[0] == "size" {
+      let rows = Int.parse(f[1]).or_fault("rows")
+      let cols = Int.parse(f[2]).or_fault("cols")
+      if started {
+        snap(em, b)
+        em.resize(rows, cols)
+      } else {
+        em = new(rows, cols)
+        em.set_scrollback(2000)
+        em.set_events(true)
+        started = true
+      }
+    } else if f[0] == "data" {
+      em.write(Bytes.from_hex(f[1]).or_fault("hex"))
+      var these: List[Str] = []
+      for ev in em.events() {
+        these.push(vt_event_str(ev))
+      }
+      if f[1] == "1b63" {
+        these.sort_in_place()
+      }
+      for e in these {
+        evs.push(e)
+      }
+    }
+  }
+  snap(em, b)
+  b.write("replies ${em.replies().to_hex()}\n")
+  for e in evs {
+    b.write("event ${e.bytes().to_hex()}\n")
+  }
+  b.freeze().bytes().to_hex()
+}
+
+test "std/term/vt answers a generated session as charmbracelet/x/vt v0.1.0 does" for g: testing.Gen {
+  testing.reference("termvt")
+  let spec = vt_spec(g)
+  g.expect("session", spec.bytes(), vt_session_text(spec))
+}
+
+// task #2404 (found by the Go-reference property): an OSC command number
+// or a CSI parameter of more digits than an Int holds wraps as vt
+// v0.1.0's Go int does, and does not fault.
+test "an OSC command or CSI parameter past Int wraps and does not fault" {
+  var e = new(3, 10)
+  e.write("\x1b]12345678901234567890123;x\x07ab".bytes())
+  e.write("\x1b[99999999999999999999999Hc".bytes())
+  e.write("\x1b[99999999999999999999999;99999999999999999999999r\x1b[99999999999999999999999Ad".bytes())
+  // vt v0.1.0's screen for these writes (internal/goref/termvt)
+  expect(e.text()) == "ad\n\nc"
+  expect(e.cursor().row) == 0
+  expect(e.cursor().col) == 2
+}
+
+// task #2404 (lead msg #2476): OSC 4 is the port's second deliberate
+// divergence from vt v0.1.0, which has no OSC 4 handler; the answer is
+// in xterm's rgb: form and ends in BEL whatever ended the query, as vt's
+// own OSC 10, 11 and 12 answers do (ansi.SetForegroundColor).
+test "OSC 4 answers in xterm's form, ending in BEL as vt's color answers do" {
+  var e = new(2, 10)
+  e.write_str("\u{1b}]4;1;?\u{1b}\\")
+  expect(e.replies().to_str_lossy()) == "\u{1b}]4;1;rgb:8080/0000/0000\u{7}"
+  e.write_str("\u{1b}]4;1;?\u{7}")
+  expect(e.replies().to_str_lossy()) == "\u{1b}]4;1;rgb:8080/0000/0000\u{7}"
+}
+
+// The scaling evidence's guard case (decision 0769, task #2404): the shape
+// std/evidence/term/vt/scaling times, text lines that wrap, scroll and
+// fill the capped scrollback, so a path that grows with what was written
+// before fails here.
+test "text written to a scrolling screen stays linear (scaling guard: write_text)" {
+  let g = testing.growth(400000, fn(n: Int) -> Int ! Str {
+    var b = BytesBuilder.with_capacity(n + 128)
+    var i = 0
+    while b.len() < n {
+      b.write_str("line ${i} of the program's output, wrapping past eighty columns now and then ${i % 9}\r\n")
+      i += 1
+    }
+    var e = new(24, 80)
+    e.write(b.freeze())
+    Ok(e.scrollback_len())
+  })
+  expect(g.or_fault("growth")) < 24.0
 }

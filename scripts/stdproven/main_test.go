@@ -1079,8 +1079,11 @@ func TestEveryFuzzEvidenceHasHarness(t *testing.T) {
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no std/evidence/*/fuzz.md: %v", err)
 	}
+	// a nested module's (std/evidence/term/vt/fuzz.md, task #2404)
+	nested, _ := filepath.Glob("std/evidence/*/*/fuzz.md")
+	files = append(files, nested...)
 	for _, f := range files {
-		m := filepath.Base(filepath.Dir(f))
+		m := strings.TrimPrefix(filepath.ToSlash(filepath.Dir(f)), "std/evidence/")
 		if len(harnesses[m]) == 0 && noHarness[m] == "" {
 			t.Errorf("%s has fuzz evidence (%s) but no harness in scripts/stdproven/main.go and no noHarness line", m, f)
 		}

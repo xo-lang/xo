@@ -1,0 +1,63 @@
+// std/term/vt's scaling evidence (decision 0769, task #2404): each case
+// times one write path at n bytes, and `stdproven scaling term/vt` runs it
+// again at 10n. Shapes: n bytes of text lines written to a 24x80 screen
+// (wraps, scrolls and the capped scrollback: the guard,
+// std/term/vt_test.xo "... (scaling guard: write_text)"), n bytes of SGR
+// sequences each before a letter, one cluster of a letter and n bytes of
+// combining marks, and n bytes written one byte a call.
+//
+//   main list | main NAME N
+
+use std/term/vt
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("write_text n=2000000 guard")
+    os.stdio.println("sgr n=2000000")
+    os.stdio.println("combining n=1000000")
+    os.stdio.println("byte_writes n=500000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, input)
+  let t = os.clock.now() - start
+  os.stdio.println("input=${input.len()} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n + 64)
+  if name == "combining" {
+    b.write_str("a")
+    while b.len() < n {
+      b.write_str("\u{301}")
+    }
+    return b.freeze()
+  }
+  var i = 0
+  while b.len() < n {
+    if name == "sgr" {
+      b.write_str("\u{1b}[${31 + i % 7};1m${"abcdefg"[i % 7..i % 7 + 1]}")
+    } else {
+      b.write_str("line ${i} of the program's output, wrapping past eighty columns now and then ${i % 9}\r\n")
+    }
+    i += 1
+  }
+  b.freeze()
+}
+
+fn run(name: Str, input: Bytes) -> Int {
+  var e = vt.new(24, 80)
+  if name == "byte_writes" {
+    for i in 0..input.len() {
+      e.write(input[i..i + 1])
+    }
+  } else {
+    e.write(input)
+  }
+  e.text().len() + e.scrollback_len()
+}

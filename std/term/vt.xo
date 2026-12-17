@@ -19,9 +19,9 @@
 /// buffer, styles, links and line rendering of
 /// github.com/charmbracelet/ultraviolet
 /// v0.0.0-20260303162955-0b88c25f3fff. Copyright (c) 2020-2026
-/// Charmbracelet, Inc. and the Go authors; MIT License. Text widths come
-/// from std/grapheme instead of uniseg/runewidth, with an emoji modifier
-/// cluster 2 columns as vt's displaywidth counts it (task #2333).
+/// Charmbracelet, Inc. and the Go authors; MIT License. Clusters and
+/// their widths are vt's: x/ansi's uax29 and displaywidth, ported
+/// privately (task #2335; tables from bench/perf/termvt/govendor/vtgen).
 ///
 /// Where vt differs from xterm the port keeps vt's behavior: lines
 /// scrolled out of a region that does not start at row 0 go into
@@ -352,8 +352,8 @@ pub fn (e: Emulator) draw(s: term.Screen, top: Int, left: Int) -> term.Screen { 
 // styles, links and line rendering of
 // github.com/charmbracelet/ultraviolet v0.0.0-20260303162955-0b88c25f3fff.
 // Copyright (c) 2020-2026 Charmbracelet, Inc. and the Go authors; MIT
-// License. Text widths come from std/grapheme instead of
-// uniseg/runewidth.
+// License. Clusters and their widths are vt's (uax29 and displaywidth,
+// ported privately, task #2335).
 //
 // Where vt differs from xterm the port keeps vt's behavior (Crosswalk's
 // internal/screen/testdata/README.md): lines scrolled out of a region
@@ -2560,7 +2560,8 @@ fn (var e: Emulator) parse_string_cmd() {
     if e.p_cmd == MISSING_COMMAND {
       e.p_cmd = 0
     }
-    e.p_cmd = e.p_cmd * 10 + (d - 48)
+    // wraps past Int as Go's int does (vt v0.1.0's parser; task #2404)
+    e.p_cmd = e.p_cmd.wrapping_mul(10).wrapping_add(d - 48)
     i += 1
   }
 }
@@ -2672,7 +2673,8 @@ fn (var e: Emulator) parse_perform_action(action: Int, state: Int, b: Int) {
           e.p_params.set(e.p_params_len, 0)
         }
         let cur = e.p_params[e.p_params_len]
-        e.p_params.set(e.p_params_len, cur * 10 + (b - 48))
+        // wraps past Int as Go's int does (task #2404)
+        e.p_params.set(e.p_params_len, cur.wrapping_mul(10).wrapping_add(b - 48))
       }
       if b == 58 {
         e.p_params.set(e.p_params_len, e.p_params[e.p_params_len] | HAS_MORE_FLAG)

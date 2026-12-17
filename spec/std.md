@@ -7004,15 +7004,22 @@ enum Event { Bell, Title(text: Str), IconName(text: Str), WorkingDirectory(url: 
   `term.Style` for drawing on a `term.Screen`, which `draw` paints into.
 - OSC and DCS strings decode UTF-8 as xterm does (decision 0828): a 0x9c
   byte that continues a UTF-8 sequence is text, not ST; a 0x9c outside a
-  sequence still ends the string. This is the port's one deliberate
-  divergence from vt v0.1.0, which ends the string at the 0x9c.
+  sequence still ends the string. vt v0.1.0 ends the string at the 0x9c.
+- The port's two deliberate divergences from vt v0.1.0: that 0x9c rule,
+  and OSC 4, which vt v0.1.0 does not handle (no reply, no palette
+  change): the port answers an OSC 4 query as xterm does
+  (`ESC ] 4 ; N ; rgb:RRRR/GGGG/BBBB`, ending in BEL as vt's own OSC 10,
+  11 and 12 answers do) and an OSC 4 color sets the entry.
 - SO and SI are ignored, as in vt v0.1.0 (it never registers the C0 codes).
   Where vt v0.1.0 panics on terminal input (after DECSTBM with a bottom past
-  the screen and a resize), the port returns a screen and does not fault
-  (decision 0828).
-- Text widths come from `std/grapheme` instead of uniseg/runewidth, except
-  that a cluster led by an emoji modifier (U+1F3FB to U+1F3FF) is width 2 as
-  vt measures it with displaywidth (std/grapheme counts it 0). A write
+  the screen and a resize; TBC or HTS at a cursor that DECRC or leaving
+  the alternate screen put past the width after a resize), the port
+  returns a screen and does not fault (decision 0828). An OSC command
+  number or CSI parameter of more digits than an Int holds wraps, as vt's
+  Go int does.
+- Grapheme clusters and their widths are vt's: x/ansi splits clusters with
+  uax29 (Unicode 17.0.0) and measures them with displaywidth, which the
+  module ports privately (not `std/grapheme`'s uniseg, Unicode 15.0.0). A write
   flushes the pending grapheme cluster when the write ends, as vt's Write
   does. The oracle captures live below the test file
   (std/term/testdata/term_vt/) as `embed` requires, and compare cells'

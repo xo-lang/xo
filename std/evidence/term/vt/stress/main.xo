@@ -1,0 +1,214 @@
+// term/vt stress program (decision 0616 section 2, task #2404): 64 tasks
+// run the 100 generated sessions of data/sessions.txt (written by
+// `go run ./internal/goref/termvt -sessions 100 -seed 1`, what
+// github.com/charmbracelet/x/vt v0.1.0 makes of each, decision 0827)
+// through std/term/vt and check the SHA-256 of each answer text (every
+// snapshot's size, cursor, text, render and cell widths and links, each
+// scrollback line's text and render, the replies and the events' kinds)
+// against vt's. Usage: `<program> [MINUTES (30)] [TASKS (64)]`; the last
+// line ends in ", pass".
+use std/crypto
+use std/embed
+use std/term/vt
+
+const DATA: embed.Dir = embed("data")
+
+fn bt(b: Bool) -> Str { if b { "true" } else { "false" } }
+
+fn event_kind(ev: vt.Event) -> Str {
+  match ev {
+    vt.Event.Bell => "bell"
+    vt.Event.Title(_) => "title"
+    vt.Event.IconName(_) => "icon"
+    vt.Event.WorkingDirectory(_) => "cwd"
+    vt.Event.AltScreen(_) => "alt"
+    vt.Event.CursorVisible(_) => "cursor"
+    vt.Event.CursorShape(_, _) => "shape"
+    vt.Event.ForegroundColor(_) => "foreground_color"
+    vt.Event.BackgroundColor(_) => "background_color"
+    vt.Event.CursorColor(_) => "cursor_color"
+    vt.Event.Mode(_, _, _) => "mode"
+  }
+}
+
+fn snap(e: vt.Emulator, var b: StrBuilder) {
+  let cur = e.cursor()
+  b.write("snapshot ${e.rows()} ${e.cols()} ${cur.row} ${cur.col} ${bt(cur.hidden)}\n")
+  b.write("text ${e.text().bytes().to_hex()}\nrender ${e.render().bytes().to_hex()}\n")
+  for y in 0..e.rows() {
+    var wb = StrBuilder.new()
+    var links: List[Str] = []
+    for x in 0..e.cols() {
+      let c = e.cell(y, x) ?? fault("cell ${y},${x}")
+      wb.write("${c.width}")
+      if c.link.url != "" || c.link.params != "" {
+        links.push("${x},${c.link.url.bytes().to_hex()},${c.link.params.bytes().to_hex()}")
+      }
+    }
+    b.write("row ${wb.freeze()} ${links.join(";")}\n")
+  }
+  for i in 0..e.scrollback_len() {
+    b.write("line ${e.scrollback_text(i).bytes().to_hex()} ${e.scrollback_render(i).bytes().to_hex()}\n")
+  }
+}
+
+/// The SHA-256 of a session's answer text in internal/goref/termvt's
+/// reduced form.
+fn answer(spec: Str) -> Str {
+  var b = StrBuilder.new()
+  var em = vt.new(1, 1)
+  var started = false
+  var evs: List[Str] = []
+  for ln in spec.split("\n") {
+    let f = ln.split(" ")
+    if f[0] == "size" {
+      let rows = Int.parse(f[1]).or_fault("rows")
+      let cols = Int.parse(f[2]).or_fault("cols")
+      if started {
+        snap(em, b)
+        em.resize(rows, cols)
+      } else {
+        em = vt.new(rows, cols)
+        em.set_scrollback(2000)
+        em.set_events(true)
+        started = true
+      }
+    } else if f[0] == "data" {
+      em.write(Bytes.from_hex(f[1]).or_fault("hex"))
+      var these: List[Str] = []
+      for ev in em.events() {
+        these.push(event_kind(ev))
+      }
+      if f[1] == "1b63" {
+        // RIS: vt v0.1.0 reports its mode resets in a Go map's order
+        these.sort_in_place()
+      }
+      for e in these {
+        evs.push(e)
+      }
+    }
+  }
+  snap(em, b)
+  b.write("replies ${em.replies().to_hex()}\n")
+  for e in evs {
+    b.write("event ${e.bytes().to_hex()}\n")
+  }
+  crypto.sha256(b.freeze().bytes()).to_hex()
+}
+
+fn sessions() -> List[(Str, Str)] {
+  let raw = DATA.read("data/sessions.txt") ?? fault("data/sessions.txt")
+  var out: List[(Str, Str)] = []
+  for ln in raw.to_str_lossy().lines() {
+    let f = ln.split(" ")
+    if f.len() == 2 {
+      out.push(((Bytes.from_hex(f[0]).or_fault("spec hex")).to_str_lossy(), f[1]))
+    }
+  }
+  out
+}
+
+/// One pass: 10 sessions from start; the count run.
+fn pass(all: List[(Str, Str)], start: Int) -> Int ! Str {
+  for k in 0..10 {
+    let i = (start * 10 + k) % all.len()
+    let (spec, want) = all[i]
+    let got = answer(spec)
+    if got != want {
+      return Err("session ${i}: answer ${got}, vt v0.1.0's ${want}")
+    }
+  }
+  Ok(10)
+}
+
+fn rss_kib(os: Os) -> Int {
+  // stdproven sets XO_STRESS_CHECK=1 for the --check=all run, whose leak
+  // report judges memory there: the resident set is not sampled
+  if (os.env.get("XO_STRESS_CHECK") ?? "") == "1" { return 0 }
+  let text = os.fs.read_text("/proc/self/status").ok() ?? ""
+  for line in text.lines() {
+    if line.starts_with("VmRSS:") {
+      return Int.parse(line.trim_prefix("VmRSS:").trim().trim_suffix(" kB").trim()) ?? 0
+    }
+  }
+  0
+}
+
+
+fn main(os: Os) ! {
+  let all = sessions()
+  let args = os.env.args()
+  let minutes = if args.len() > 0 { Int.parse(args[0]) ?? 30 } else { 30 }
+  let tasks = if args.len() > 1 { Int.parse(args[1]) ?? 64 } else { 64 }
+  let clock = os.clock
+  let start = clock.now()
+  let end = start + Duration.from_secs(Float(minutes * 60))
+  let mark_s = if minutes >= 30 { 900 } else { minutes * 30 }   // decision 0717: minute 15 of a 30 minute run
+  let mark = start + Duration.from_secs(Float(mark_s))
+  let none_yet: List[Int] = []
+  let samples = Mutex.new((none_yet, 0))   // (every rss after the mark, peak): decision 0616, medians since 2026-11-17
+  let ops = scope s {
+    s.spawn_background(fn() {
+      var marked = false
+      while true {
+        clock.sleep(10s)
+        let r = rss_kib(os)
+        let now_marked = !marked && clock.now() >= mark
+        let after_mark = marked || now_marked
+        samples.with(fn(var t) {
+          var (m, p) = t
+          if after_mark && r > 0 { m.push(r) }
+          t = (m, if r > p { r } else { p })
+        })
+        if clock.now() >= mark {
+          marked = true
+        }
+      }
+    })
+    var hs: List[Task[Int, Str]] = []
+    for t in 0..tasks {
+      hs.push(s.spawn(fn() -> Int ! Str {
+        var n = 0
+        var i = t
+        while clock.now() < end {
+          n += pass(all, i)?
+          i += 1
+        }
+        n
+      }))
+    }
+    var total = 0
+    for h in hs {
+      total += h.await.map_err(fn(e) { "a task: ${e}" })?
+    }
+    total
+  }
+  let (rss_after, peak) = samples.with_read(fn(t) { t })
+  let (at_mark, last) = rss_medians(rss_after)
+  let growth = if at_mark > 0 { Float(last - at_mark) * 100.0 / Float(at_mark) } else { 0.0 }
+  let mem = if at_mark > 0 { "rss ${at_mark / 1024} MB at the mark (median of minutes ${mark_s / 60} to ${mark_s / 60 + 2}), ${last / 1024} MB at the end (median of the last 3 minutes; ${growth.round()}%), peak ${peak / 1024} MB" } else { "rss not sampled" }
+  let ok = at_mark == 0 || growth < 10.0 || last - at_mark < 4096
+  os.stdio.println("term/vt stress: ${ops} operations by ${tasks} tasks in ${minutes} min, 0 mismatches, ${mem}, ${if ok { "pass" } else { "FAIL (memory grew)" }}")
+  if !ok {
+    return Err("memory grew ${growth}%")
+  }
+}
+
+/// The resident set early and late, in KiB (decision 0616 as amended
+/// 2026-11-17, owner): the median of the samples in the 2 minutes after
+/// the mark (minutes 15 to 17 of a 30 minute run, decision 0717) and the median of the last
+/// 3 minutes' samples, 10 s apart, so one dip or spike does not decide; a
+/// short run takes a third of its samples each. (0, 0) when none.
+fn rss_medians(xs: List[Int]) -> (Int, Int) {
+  if xs.is_empty() {
+    return (0, 0)
+  }
+  let early = if xs.len() >= 30 { 12 } else { (xs.len() + 2) / 3 }
+  let late = if xs.len() >= 30 { 18 } else { (xs.len() + 2) / 3 }
+  (rss_median(xs[0..early]), rss_median(xs[xs.len() - late..]))
+}
+
+fn rss_median(xs: List[Int]) -> Int {
+  let s = xs.sort()
+  s[s.len() / 2]
+}

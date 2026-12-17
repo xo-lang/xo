@@ -230,6 +230,7 @@ var harnesses = map[string][]harness{
 	"random":       {{"std/random_test.xo", ""}},
 	"sqlite":       {{"std/sqlite_test.xo", ""}},
 	"term":         {{"std/term_test.xo", ""}},
+	"term/vt":      {{"std/term/vt_test.xo", ""}}, // the Go-reference session property (task #2404)
 	"yaml":         {{"std/yaml_test.xo", ""}},
 	"prelude":      {{"std/native/prelude_test.xo", ""}},
 	// protoparse's reference property is in std/protodesc_test.xo; textproto,
