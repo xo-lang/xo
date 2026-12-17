@@ -1,0 +1,16 @@
+// MutBytes.fill sets every byte of the window to v's low 8 bits, and
+// load_relaxed_u8 reads one byte back (decisions 0819 and 0821). On wasm
+// MutBytes.alloc faults (no MutBytes exists in a WASI module, want_wasm.txt),
+// and this golden is the wasm lane's program that reaches fill's and
+// load_relaxed_u8's wasm arms (internal/repotest TestTargetBranchesExercised,
+// task #2389): it needs no child process, unlike mutbytes_alloc_lazy.
+
+fn main(os: Os) {
+  let b = MutBytes.alloc(64)
+  b.fill(7)
+  os.stdio.println("first ${b.load_relaxed_u8(0)}, last ${b.load_relaxed_u8(63)}")
+  b.fill(0x1ff)
+  os.stdio.println("after fill(0x1ff): ${b.load_relaxed_u8(31)}")
+  b.fill(0)
+  os.stdio.println("after fill(0): ${b.load_relaxed_u8(5)}, len ${b.len()}")
+}

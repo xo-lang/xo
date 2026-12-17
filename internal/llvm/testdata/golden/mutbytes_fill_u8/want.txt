@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+first 7, last 7
+after fill(0x1ff): 255
+after fill(0): 0, len 64
+--- stderr
