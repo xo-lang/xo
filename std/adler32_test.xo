@@ -177,3 +177,26 @@ test "many small updates stay linear (scaling guard: updates)" {
   })
   expect(g.or_fault("growth")) < 24.0
 }
+
+// task #2424: the 8-byte word loop keeps up with Go's hash/adler32 on
+// linux/amd64; a byte-at-a-time or checked-add path costs about twice as
+// long. A time-budget guard at a fixed size (skipped under XO_RACE, task
+// #1585); the fast path takes about 15 ms for 128 MiB on the amd64 host.
+test "a 128 MiB checksum stays within its time budget" uses (clock, env) {
+  let race = os.env.get("XO_RACE") != None
+  var b = BytesBuilder.with_capacity(65536)
+  for i in 0..65536 {
+    b.write_byte(UInt8((i * 7 + 3) & 255))
+  }
+  let data = b.freeze()
+  let t0 = os.clock.now()
+  var sum = 0
+  for i in 0..2000 {
+    sum = sum ^ checksum(data) ^ i
+  }
+  let took = os.clock.now() - t0
+  expect(sum) != 0
+  if !race {
+    expect(took < 100ms) == true
+  }
+}
