@@ -2668,7 +2668,9 @@ fn (m: Mutex[T]) with[R, E, fx: Effects](f: fn(var T) -> R ! E uses fx) -> R ! E
   `m.with(...)`, or derived from one, is used inside a later `m.with(...)` on
   the same mutex, or a branch on it decides whether the later `with` runs.
   Another task may have changed the state in between (check then act). Do the
-  check and the action in one `with`. Where the gap is safe (the later
+  check and the action in one `with`. A value a writing `with` returns (a
+  reservation it made and recorded under the lock) is not a stale read: a
+  later `with` that only undoes it on failure does not warn. Where the gap is safe (the later
   `with` rechecks, or the value is only a hint), `// xo:allow XO0804
   <reason>` on the warned line or the line above it allows one; the
   reason is required.

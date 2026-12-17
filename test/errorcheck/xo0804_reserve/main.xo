@@ -1,0 +1,33 @@
+// XO0804 (split critical section): a value read in one `with` and acted on
+// in a later one warns (read then insert), but a reservation made and
+// returned under the lock, whose slot a later `with` only removes when the
+// spawn fails, does not (reserve then roll back).
+struct Session { n: Int }
+
+fn open(m: Mutex[Map[Str, Session]], key: Str, fail: Bool) -> Bool {
+  let fresh = m.with(fn(var mm) {
+    if mm.contains(key) { return false }
+    mm[key] = Session{n: 1}
+    true
+  })
+  if !fresh { return false }
+  if fail {
+    m.with(fn(var mm) { let _gone = mm.remove(key) })
+    return false
+  }
+  true
+}
+
+fn read_then_insert(m: Mutex[Map[Str, Session]], key: Str) {
+  let has = m.with(fn(mm) { mm.contains(key) })
+  if has {
+    m.with(fn(var mm) { mm["new"] = Session{n: 2} }) // ERROR XO0804 "acts on a decision"
+  }
+}
+
+fn main(os: Os) {
+  let m = Mutex.new({"k": Session{n: 0}})
+  let _a = open(m, "s", false)
+  read_then_insert(m, "k")
+  os.stdio.println("${m.with(fn(s) { s.len() })}")
+}

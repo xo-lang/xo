@@ -1865,41 +1865,120 @@ fn (c: Checker) tainted_ref(e: Expr, tainted: Map[Int, Str], mutex: Str) -> Iden
   None
 }
 
+/// Whether the closure argument of the `m.with(...)` call writes its `var`
+/// parameter: an assignment to it or below it, a `var` receiver method call
+/// on it, or a call that takes it as a `var` argument (the writes undone.xo
+/// tracks for XO0540).
+fn (c: Checker) with_writes(call: Expr) -> Bool {
+  if let CallExpr(args: args, ..) = call {
+    if args.len() >= 1 {
+      if let FnLit(fs) = unparen(args[0].value) {
+        let f = fs[0]
+        if f.params.len() == 1 && f.params[0].is_var {
+          return c.param_written(Node.NBlock(f.body), f.params[0].name.name)
+        }
+      }
+    }
+  }
+  false
+}
+
+/// Whether node n (a block of a `with` closure) writes the parameter p.
+fn (c: Checker) param_written(n: Node, p: Bytes) -> Bool {
+  match n {
+    NStmt(s) => {
+      if let AssignStmt(target: target, ..) = s {
+        for t in assign_places(target) {
+          if let Some(id) = place_root(t) {
+            if id.name == p {
+              return true
+            }
+          }
+        }
+      }
+    }
+    NExpr(e) => {
+      if let CallExpr(fun: fun, args: args, ..) = e {
+        if let SelectorExpr(x: sx, ..) = fun {
+          if let Some(id) = place_root(sx) {
+            if id.name == p && c.var_method(e) {
+              return true
+            }
+          }
+        }
+        let vars = c.call_vars(e)
+        for (i, a) in args.indexed() {
+          if i < vars.len() && vars[i] {
+            if let Some(id) = place_root(a.value) {
+              if id.name == p {
+                return true
+              }
+            }
+          }
+        }
+      }
+      if e is FnLit(..) {
+        return false
+      }
+    }
+    NBlock(_) => {}
+  }
+  for ch in children(n) {
+    if c.param_written(ch, p) {
+      return true
+    }
+  }
+  false
+}
+
 /// XO0804 (a warning) when a value read inside one `m.with(...)` is used
 /// inside a later `m.with(...)` on the same mutex (flow.go
-/// splitCriticalSections).
+/// splitCriticalSections). A value a writing `with` returns (a reservation
+/// made under the lock, which a later `with` only undoes on failure) is not
+/// a stale read: its decision stands.
 fn (var c: Checker) split_critical_sections(nodes: List[Node]) {
   var tainted: Map[Int, Str] = {}
+  // wrote[v]: the with that made v wrote its mutex's state
+  var wrote: Map[Int, Bool] = {}
   // decided[m]: a stale value a branch already acted on
   var decided: Map[Str, Ident] = {}
   for n in nodes {
     match n {
       NStmt(LetStmt(pattern: pattern, value: value, ..)) => {
-        let (mu, _) = c.mutex_with(value, true)
+        let (mu, call) = c.mutex_with(value, true)
         var taint = mu
+        var w = false
         if mu.is_empty() {
           if let Some(id) = c.tainted_ref(value, tainted, "") {
-            taint = tainted.get(c.ident_obj(id)) ?? ""
+            let src = c.ident_obj(id)
+            taint = tainted.get(src) ?? ""
+            w = wrote.get(src) ?? false
           } else {
             continue
           }
+        } else {
+          w = c.with_writes(call)
         }
         // only a top level binding: walk.go visits no patterns below it
         if let BindPat(name: name, ..) = pattern {
           let v = c.ident_obj(name)
           if v >= 0 {
             tainted[v] = taint
+            wrote[v] = w
           }
         }
       }
       NStmt(VarStmt(name: name, value: value, ..)) => {
         let v = c.ident_obj(name)
         if v >= 0 {
-          let (mu, _) = c.mutex_with(value, true)
+          let (mu, call) = c.mutex_with(value, true)
           if !mu.is_empty() {
             tainted[v] = mu
+            wrote[v] = c.with_writes(call)
           } else if let Some(id) = c.tainted_ref(value, tainted, "") {
-            tainted[v] = tainted.get(c.ident_obj(id)) ?? ""
+            let src = c.ident_obj(id)
+            tainted[v] = tainted.get(src) ?? ""
+            wrote[v] = wrote.get(src) ?? false
           }
         }
       }
@@ -1909,8 +1988,9 @@ fn (var c: Checker) split_critical_sections(nodes: List[Node]) {
             let cond = ie.cond ?? ie.value
             if let Some(cx) = cond {
               if let Some(id) = c.tainted_ref(cx, tainted, "") {
-                let mu = tainted.get(c.ident_obj(id)) ?? ""
-                if !decided.contains(mu) {
+                let obj = c.ident_obj(id)
+                let mu = tainted.get(obj) ?? ""
+                if !(wrote.get(obj) ?? false) && !decided.contains(mu) {
                   decided[mu] = id
                 }
               }
