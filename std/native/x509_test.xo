@@ -809,6 +809,37 @@ test "a large PEM bundle parses in linear time (scaling guard: pem)" uses clock 
   expect(g.or_fault("growth")) < 24.0
 }
 
+// Go 1.26.11's constraints.go sorts each certificate's name constraints
+// and binary searches them (nameConstraintsSet.search), so checking a
+// leaf name costs O(log n) and a chain with many constraints and many
+// names costs O(n log n). Go declares VerifyOptions.MaxConstraintComparisions
+// but never reads it (task #2398: the sorted search replaced the count;
+// Xo has no such field, and no TooManyConstraints outcome). A quadratic
+// constraint check would grow 64 times from an eighth of this size, a
+// linear or log-linear one 8 to 12; testing.growth guards that.
+test "a certificate with many name constraints verifies in near-linear time (constraints guard)" uses (rand, clock) {
+  let mk = fn(n: Int) -> (x509.Certificate, x509.Certificate) {
+    let key = crypto.generate_key(os.rand, crypto.KeyAlg.Ed25519).or_fault("key")
+    var names: List[Str] = []
+    for i in 0..n {
+      names.push("d${i}.constraint.example")
+    }
+    let root_t = x509.Template{serial: b"\x01", subject: x509.Name{common_name: "Constraint Root"}, not_before: Time.UNIX_EPOCH, not_after: Time.UNIX_EPOCH + 1000h, is_ca: true, key_usage: [x509.KeyUsage.CertSign], permitted_dns_domains: names}
+    let root = x509.create_certificate(os.rand, root_t, key.public_key(), None, key).or_fault("root")
+    let leaf_t = x509.Template{serial: b"\x02", subject: x509.Name{common_name: "leaf"}, not_before: Time.UNIX_EPOCH, not_after: Time.UNIX_EPOCH + 1000h, dns_names: names, ext_key_usage: [x509.ExtKeyUsage.ServerAuth]}
+    let leaf = x509.create_certificate(os.rand, leaf_t, key.public_key(), Some(root), key).or_fault("leaf")
+    (root, leaf)
+  }
+  let big = mk(1200)
+  let small = mk(150)
+  let g = testing.growth(1200, fn(n: Int) -> Int ! Str {
+    let pair = if n >= 1200 { big } else { small }
+    let chains = pair.1.verify(x509.VerifyOptions{roots: [pair.0], dns_name: "d0.constraint.example", at: Time.UNIX_EPOCH + 10h}).or_fault("verify")
+    chains.len()
+  })
+  expect(g.or_fault("growth")) < 24.0
+}
+
 // Go's TestCreateCertificateRequest (go1.26.11 crypto/x509): a request
 // for each key and signature algorithm parses, checks its own signature
 // and keeps the template's subject and names; RSA-PSS and a P-384 or
