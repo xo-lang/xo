@@ -158,7 +158,7 @@ Each module's change log is `std/changes/MODULE.md` (decision 0276 item
 | hash/fnv | std/fnv | done | 32, 64 and 128 bit FNV-1 and FNV-1a, `sum*` and `update*` (spec/std.md 45). |
 | hash/adler32 | std/adler32 | done | `checksum` and `update` (spec/std.md 52); Go's values on its golden strings and buffers across the block size. |
 | hash/crc64 | std/crc64 | done | ISO and ECMA, `checksum` and `update`, slicing-by-8 (spec/std.md 51). |
-| hash/maphash | none | planned | maphash is internal to Map. |
+| hash/maphash | std/maphash | done | Seed, Hash, make_seed, new, bytes, string, comparable, write_comparable and the Hash methods, Go 1.26.1 hash/maphash (spec/std.md 103, 2026-12-17); symbol audit: hash/maphash rows in scripts/stdaudit/map.txt, no gap. Last verified: 2026-12-17. |
 
 ### Cryptography
 
@@ -189,7 +189,7 @@ Each module's change log is `std/changes/MODULE.md` (decision 0276 item
 
 | Go package | Xo | Status | Notes |
 |---|---|---|---|
-| net | prelude Net (TCP, Unix sockets, lookup_host, dial_timeout, interfaces, Conn deadlines), std/udp, std/dns (MX, TXT, SRV, PTR, CNAME, NS), std/netip (join_host_port, split_host_port), DNS client in std/native/llrt/dns.xo (Windows resolver config too) | done | listen, dial, attenuation, UDP, record lookups, network interfaces, deadlines on a Conn. IP and CIDR types are std/netip. Last verified: 2026-11-17. |
+| net | prelude Net (TCP, Unix sockets, lookup_host, dial_timeout, dial_opts, listen_opts, interfaces, Conn deadlines), std/udp, std/dns (MX, TXT, SRV, PTR, CNAME, NS), std/netip (join_host_port, split_host_port), DNS client in std/native/llrt/dns.xo (Windows resolver config too) | done | listen, dial, attenuation, UDP, record lookups, network interfaces, deadlines on a Conn; dial_opts and listen_opts add Go net.Dialer and net.ListenConfig local address and TCP keep-alive options, and NetErr.is_not_found (2026-12-17). IP and CIDR types are std/netip. Last verified: 2026-12-17. |
 | net/netip | std/netip | done | Addr, Prefix, ParseAddr, ParsePrefix, Contains, Masked, the Is predicates (decision 0287). Missing: AddrPort, Prefix.Overlaps, Next and Prev. |
 | net/url | std/url, std/http parse_url and Url | done | Escaping (QueryEscape, PathEscape and their inverses) and Values (ParseQuery, Encode) (decision 0279); the URL type: Parse, ParseRequestURI, String, Redacted, ResolveReference, Query, RequestURI, Hostname, Port, JoinPath and Userinfo (decision 0642, 2026-11-14). Request.form and query_all are in std/http. |
 | net/http (server) | std/http | done | Router, middleware, mount, JSON, streaming responses, TLS, HTTP/2, gzip_responses (decision 0305), Request.form and query_all (decision 0279), repeated header fields and cookies (decision 0288), multipart forms (decision 0282), streamed request bodies (`handle_stream`, BodyReader, decision 0310), `serve_content` (ServeContent: Range, conditional requests), client_ip behind proxies (2026-10-29); `file_server` over an Fs (Go's FileServer with StripPrefix, c9f25353e), read, header and idle timeouts, MaxHeaderBytes, `with_max_body` and the `max_body(n)` middleware (MaxBytesReader per route, 8ae2d9627), on plain and TLS connections. Last verified: 2026-11-17. |

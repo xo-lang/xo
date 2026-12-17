@@ -3107,6 +3107,8 @@ fn cap_impl(key: Str) -> Str {
     "Proc.only" => "proc_only"
     "Net.only" => "net_only"
     "Net.dial_timeout" => "net_dial_timeout"
+    "Net.dial_opts" => "net_dial_opts"
+    "Net.listen_opts" => "net_listen_opts"
     "Net.lookup_host" => "net_lookup_host"
     "Net.interfaces" => "net_interfaces"
     "Conn.set_deadline" => "conn_set_deadline"

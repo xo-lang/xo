@@ -2182,6 +2182,12 @@ enum NetErr {
 /// Plain text (decision 0358): `connection refused`, `i/o timeout`, the
 /// message of an Io, `denied by Net.only: ADDR`.
 fn (e: NetErr) display() -> Str
+/// Whether the error is a DNS failure because the host does not exist
+/// (Go's *net.DNSError.IsNotFound; task #2348, decision #945): an Io whose
+/// Go no-such-host text ends with `: no such host` (`lookup NAME: no such
+/// host`, `dial tcp: lookup NAME: no such host`). False for every other
+/// error, a timeout and a refused connection among them.
+fn (e: NetErr) is_not_found() -> Bool
 
 struct Listener {}
 /// The bound address, `host:port`, with the port the system chose for
@@ -2327,6 +2333,55 @@ interface Net {
   /// `*.domain`, or `host:port`, and `unix:PATH` for a Unix domain
   /// socket (std.md 3.2, decisions 0156 and 0190).
   fn only(self, hosts: List[Str]) -> Net
+  /// dial with the options of Go's net.Dialer (task #2348, decision #945):
+  /// timeout (0s: no limit beyond the operating system's; `dial` keeps
+  /// its own 30 second limit), the local address to bind (`ip:port`,
+  /// `ip` or `:port`; TCP only, "" lets the system choose; a WASI host
+  /// returns InvalidAddr for a local address), and TCP keep-alive probes.
+  /// The KeepAliveConfig rules are Go's net.KeepAliveConfig's: enable
+  /// false with a negative keep_alive turns probes off; otherwise a
+  /// keep_alive of None or 0s, or a keep_alive_config with enable true,
+  /// turns them on (15s idle and interval, 9 probes by default). On WASI
+  /// keep-alive settings are ignored (wasi:sockets has no keep-alive).
+  fn dial_opts(self, addr: Str, opts: DialOpts = DialOpts{}) -> Conn ! NetErr uses net.dial
+  /// listen with the options of Go's net.ListenConfig (task #2348,
+  /// decision #945): TCP keep-alive probes on every accepted connection,
+  /// with DialOpts's keep_alive and keep_alive_config rules. On WASI the
+  /// settings are ignored (wasi:sockets has no keep-alive).
+  fn listen_opts(self, addr: Str, opts: ListenOpts = ListenOpts{}) -> Listener ! NetErr uses net.listen
+}
+
+/// Go's net.KeepAliveConfig (task #2348, decision #945): TCP keep-alive
+/// probes of a connection. enable false turns probes off; idle,
+/// interval and count are the first probe's idle time, the time between
+/// probes and the unanswered probes before the connection is dropped; 0
+/// uses the OS defaults (15s, 15s, 9), a negative value leaves that
+/// socket option unchanged. WASI ignores the settings.
+struct KeepAliveConfig {
+  enable: Bool = true
+  idle: Duration = 0s
+  interval: Duration = 0s
+  count: Int = 0
+}
+
+/// The options of Net.dial_opts (Go's net.Dialer.Timeout, LocalAddr,
+/// KeepAlive and KeepAliveConfig; task #2348, decision #945). timeout 0s
+/// is no caller limit; keep_alive None is Go's zero 0s (probes on with
+/// the defaults), negative disables them, and a keep_alive_config with
+/// enable true takes precedence over keep_alive.
+struct DialOpts {
+  timeout: Duration = 0s
+  local_addr: Str = ""
+  keep_alive: Duration? = None
+  keep_alive_config: KeepAliveConfig? = None
+}
+
+/// The options of Net.listen_opts (Go's net.ListenConfig.KeepAlive and
+/// KeepAliveConfig; task #2348, decision #945), applied to accepted
+/// connections.
+struct ListenOpts {
+  keep_alive: Duration? = None
+  keep_alive_config: KeepAliveConfig? = None
 }
 
 /// A source of time. Its effect is the value's (decision 0652): the OS

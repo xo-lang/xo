@@ -15,7 +15,7 @@
         "message": "did you mean `testing.FakeNet`? `handle` is a method of the test fake, which a test's `os.net` is; a helper that calls it takes `testing.FakeNet`, not `Net` (spec/std.md 8.1)"
       },
       {
-        "message": "`Net` has listen, dial, dial_timeout, lookup_host, interfaces, only"
+        "message": "`Net` has listen, dial, dial_timeout, lookup_host, interfaces, only, dial_opts, listen_opts"
       }
     ],
     "fixes": []

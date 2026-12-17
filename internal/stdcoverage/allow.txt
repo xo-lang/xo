@@ -91,3 +91,11 @@ maphash.Hash.write_byte	tested by std/maphash_test.xo; no corpus or golden calls
 maphash.Hash.write_string	tested by std/maphash_test.xo; no corpus or golden calls it
 maphash.new	tested by std/maphash_test.xo; no corpus or golden calls it
 maphash.Hash.write_comparable	tested by std/maphash_test.xo; no corpus or golden calls it
+# Net options (task #2348, decision #945): exercised by std/testing_test.xo and
+# std/native/prelude_test.xo (module tests, not programs the sweep checks).
+prelude.Net.dial_opts	tested by std/testing_test.xo --real and FakeNet tests; no corpus or golden calls it
+prelude.Net.listen_opts	tested by std/testing_test.xo --real and FakeNet tests; no corpus or golden calls it
+prelude.NetErr.is_not_found	tested by std/native/prelude_test.xo; no corpus or golden calls it
+prelude.neterr_is_not_found	tested by std/native/prelude_test.xo; no corpus or golden calls it
+testing.FakeNet.dial_opts	tested by std/testing_test.xo; no corpus or golden calls it
+testing.FakeNet.listen_opts	tested by std/testing_test.xo; no corpus or golden calls it

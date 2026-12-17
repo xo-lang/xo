@@ -669,6 +669,57 @@ pub fn set_int(fd: Int, level: Int, opt: Int, v: Int) -> Int {
   setsockopt(fd, level, opt, a, 4)
 }
 
+/// TCP keep-alive socket options (Go's setKeepAlive, setKeepAliveIdle,
+/// setKeepAliveInterval, setKeepAliveCount): enable sets SO_KEEPALIVE;
+/// idle_secs, interval_secs and count are seconds and probes, or -1 to
+/// leave that option unchanged (0 is the caller's OS default). On
+/// Windows SO_KEEPALIVE and SIO_KEEPALIVE_VALS (the idle and interval;
+/// the count has no Winsock option before Windows 10 1709).
+pub fn set_keepalive(fd: Int, enable: Bool, idle_secs: Int, interval_secs: Int, count: Int) {
+  if windows() {
+    let _k = set_int(fd, 65535, 8, if enable { 1 } else { 0 })
+    if enable && (idle_secs >= 0 || interval_secs >= 0) {
+      let a = obj.scratch()
+      let got = obj.scratch() + 16
+      rt.mem_store(a, 0, 1, 4)
+      rt.mem_store(a, 4, (if idle_secs <= 0 { 15 } else { idle_secs }) * 1000, 4)
+      rt.mem_store(a, 8, (if interval_secs <= 0 { 15 } else { interval_secs }) * 1000, 4)
+      // SIO_KEEPALIVE_VALS 0x98000004 as a signed 32 bit code
+      let _r = sys_windows.WSAIoctl(fd, -1744830460, a, 12, 0, 0, got, 0, 0)
+    }
+    return
+  }
+  let d = darwin()
+  let sol = if d { 65535 } else { 1 }
+  let ka = if d { 8 } else { 9 }
+  let _a = set_int(fd, sol, ka, if enable { 1 } else { 0 })
+  if !enable {
+    return
+  }
+  if d {
+    if idle_secs >= 0 {
+      let _i = set_int(fd, 6, 16, idle_secs)
+    }
+    if interval_secs >= 0 {
+      let _v = set_int(fd, 6, 257, interval_secs)
+    }
+    if count >= 0 {
+      let _c = set_int(fd, 6, 258, count)
+    }
+    return
+  }
+  // Linux (and FreeBSD, whose numbers fb_opt gives; WASI has none)
+  if idle_secs >= 0 {
+    let _i = set_int(fd, 6, 4, idle_secs)
+  }
+  if interval_secs >= 0 {
+    let _v = set_int(fd, 6, 5, interval_secs)
+  }
+  if count >= 0 {
+    let _c = set_int(fd, 6, 6, count)
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Socket addresses as Bytes: struct sockaddr_in (16 bytes: the family,
 // the port in network order, the address) and struct sockaddr_in6 (28

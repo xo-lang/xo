@@ -1,5 +1,15 @@
 # std/testing changes
 
+## 2026-12-17: feature: FakeNet.dial_opts and FakeNet.listen_opts (task #2348, decision #945)
+
+- Kind: feature
+- Commit: this commit
+- Found by: Net.dial_opts and Net.listen_opts (decision #945, task #2348)
+- Go reference: none
+- Change: FakeNet implements Net's new methods: `dial_opts` validates a bad local_addr as InvalidAddr and dials the fake listener as `dial` does; `listen_opts` creates a fake listener, ignoring keep-alive options as a fake has no sockets
+- Test: std/testing_test.xo "go net: FakeNet answers dial_opts and listen_opts"
+- Shipped in: not yet released
+
 ## 2026-12-16: feature: FakeProc.detach (task #2340, decision 0829)
 
 - Kind: feature

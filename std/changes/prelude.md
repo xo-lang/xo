@@ -10,6 +10,27 @@
 - Shipped in: not yet released
 
 Two interior helpers in the native prelude for std/maphash: `maphash_str_det(s)` is the fixed FNV-1a hash of a Str, and `maphash_float_bits(f)` the bits of a Float, used by the SSA builder's deterministic structural hash (`rt.value_hash`) so `comparable` and `write_comparable` give the same value on every backend and process.
+## 2026-12-17: feature: Net.dial_opts and Net.listen_opts, DialOpts, ListenOpts and KeepAliveConfig (task #2348, decision #945)
+
+- Kind: feature
+- Commit: this commit
+- Found by: task #2348, field-audit gaps for prelude (net.Dialer, net.ListenConfig and net.KeepAliveConfig rows)
+- Go reference: Go 1.26.1 net.Dialer (Timeout, LocalAddr, KeepAlive, KeepAliveConfig) and net.ListenConfig (KeepAlive, KeepAliveConfig)
+- Test: std/testing_test.xo "dial_opts and listen_opts take the options and a local address binds" (real sockets) and "FakeNet answers dial_opts and listen_opts" (std/testing's fake)
+- Shipped in: not yet released
+
+`Net.dial_opts(addr, DialOpts{timeout, local_addr, keep_alive, keep_alive_config})` dials with Go's net.Dialer options: a timeout with 0s meaning no caller limit, a local address (`ip:port`, `ip` or `:port`, TCP only) to bind, and TCP keep-alive probes. `Net.listen_opts(addr, ListenOpts{keep_alive, keep_alive_config})` gives every accepted connection the keep-alive settings. `KeepAliveConfig` has `enable`, `idle`, `interval` and `count`: enable false turns probes off, 0 values take the OS defaults (15 s idle and interval, 9 probes), and a negative interval leaves the option unchanged. The Net interface gains both methods, so a type implementing Net adds them (FakeNet's validates a bad local_addr and ignores socket options). On WASI `local_addr` is InvalidAddr and keep-alive settings are ignored, as wasi:sockets has neither.
+
+## 2026-12-17: feature: NetErr.is_not_found (task #2348, decision #945)
+
+- Kind: feature
+- Commit: this commit
+- Found by: task #2348, field-audit gaps for prelude (net.DNSError.IsNotFound row)
+- Go reference: Go 1.26.1 net.DNSError.IsNotFound
+- Test: std/native/prelude_test.xo "NetErr.is_not_found is true only for a no-such-host DNS error"
+- Shipped in: not yet released
+
+`NetErr.is_not_found()` is true for a DNS failure that says the host does not exist (an Io whose Go text ends with `no such host`), and false for every other error, a timeout and a refused connection among them.
 
 ## 2026-12-16: feature: Cmd file redirection, Proc.detach
 

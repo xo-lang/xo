@@ -47,7 +47,14 @@ const L_PD = 16
 const L_ADDR = 24
 const L_MEM = 32
 const L_UNLINK = 40
-const L_SIZE = 48
+// the keep-alive settings accepted connections get (task #2348): enable
+// and the idle and interval in ns and probe count as the user gave them
+// (0 OS default, negative unchanged)
+const L_KA_EN = 48
+const L_KA_IDLE = 56
+const L_KA_INT = 64
+const L_KA_CNT = 72
+const L_SIZE = 80
 
 /// A connection (xo_rt.c xo_conn): its descriptor, whether std/tls
 /// took it over (decision 0281: then its own read and write fail), and
@@ -675,12 +682,47 @@ pub fn listener_free(l: Int) {
   tasks.free_handle(l)
 }
 
-fn listener_new(pd: Int, addr: Str, unlink_path: Bool) -> Int {
+fn listener_new(pd: Int, addr: Str, unlink_path: Bool, ka_en: Bool, ka_idle: Int, ka_int: Int, ka_cnt: Int) -> Int {
   let l = tasks.new_handle(L_SIZE, rt.fn_addr("nc_listener_free"))
   st(l, L_PD, pd)
   st(l, L_ADDR, cstr(addr))
   rt.mem_store(l, L_UNLINK, if unlink_path { 1 } else { 0 }, 4)
+  st(l, L_KA_EN, if ka_en { 1 } else { 0 })
+  st(l, L_KA_IDLE, ka_idle)
+  st(l, L_KA_INT, ka_int)
+  st(l, L_KA_CNT, ka_cnt)
   l
+}
+
+/// Keep-alive seconds from ns: -1 unchanged, 0 the 15 s default, else
+/// rounded up to a second (Go's setKeepAliveIdle).
+fn ka_secs(ns: Int) -> Int {
+  if ns < 0 {
+    -1
+  } else if ns == 0 {
+    15
+  } else {
+    (ns + 999999999) / 1000000000
+  }
+}
+
+/// Keep-alive probe count: -1 unchanged, 0 the default 9.
+fn ka_count(n: Int) -> Int {
+  if n < 0 {
+    -1
+  } else if n == 0 {
+    9
+  } else {
+    n
+  }
+}
+
+/// Applies keep-alive settings to a connected TCP fd.
+pub fn apply_keepalive(fd: Int, enable: Bool, idle_ns: Int, interval_ns: Int, count: Int) {
+  if fd == 0 {
+    return
+  }
+  sock.set_keepalive(fd, enable, ka_secs(idle_ns), ka_secs(interval_ns), ka_count(count))
 }
 
 // ---------------------------------------------------------------------------
@@ -690,6 +732,12 @@ fn listener_new(pd: Int, addr: Str, unlink_path: Bool) -> Int {
 /// the listener, or 0 with the error recorded. An address the lists do
 /// not admit is NetErr.Denied before anything else.
 pub fn listen(lists: Str, addr: Str) -> Int {
+  listen_opts(lists, addr, true, 0, 0, 0)
+}
+
+/// `net.listen` with the keep-alive settings of ListenOpts (task #2348):
+/// stored on the listener and applied to every accepted connection.
+pub fn listen_opts(lists: Str, addr: Str, ka_en: Bool, ka_idle: Int, ka_int: Int, ka_cnt: Int) -> Int {
   if fxrec.replaying() {
     // an in memory listener at the address the recording got
     let r = fxrec.next("net.listen", "[${fxrec.j_str(addr)}]", "")
@@ -703,7 +751,7 @@ pub fn listen(lists: Str, addr: Str) -> Int {
     st(ph, L_ADDR, twrun.ml_caddr(ml))
     return ph
   }
-  let l = listen_real(lists, addr)
+  let l = listen_real(lists, addr, ka_en, ka_idle, ka_int, ka_cnt)
   if fxrec.keeping() {
     // the address it got (a port 0 asks for any) goes with the outcome
     let got = if l == 0 { "" } else { str_of(ld(l, L_ADDR)) }
@@ -717,7 +765,7 @@ pub fn listen(lists: Str, addr: Str) -> Int {
   l
 }
 
-fn listen_real(lists: Str, addr: Str) -> Int {
+fn listen_real(lists: Str, addr: Str, ka_en: Bool, ka_idle: Int, ka_int: Int, ka_cnt: Int) -> Int {
   let c = ctx.cur()
   if !netpolicy.admits_addr(lists, addr) {
     fail(c, 6, addr)
@@ -741,7 +789,7 @@ fn listen_real(lists: Str, addr: Str) -> Int {
     return l
   }
   if addr.starts_with("unix:") {
-    return unix_listen(c, addr)
+    return unix_listen(c, addr, ka_en, ka_idle, ka_int, ka_cnt)
   }
   if addr.starts_with("vsock:") {
     // a client only (decision 0824)
@@ -814,7 +862,7 @@ fn listen_real(lists: Str, addr: Str) -> Int {
   rt.mem_set(sa, 0, 136)
   rt.mem_store(sa, 128, 128, 4)
   let _g = sock.sockname(fd, sa, sa + 128)
-  let l = listener_new(pd, fmt_addr(sa), false)
+  let l = listener_new(pd, fmt_addr(sa), false, ka_en, ka_idle, ka_int, ka_cnt)
   mfree(sa)
   ok(c)
   l
@@ -840,7 +888,7 @@ fn unix_addr(path: Str) -> Int {
 
 /// `net.listen("unix:PATH")` (decision 0190): Go's net.Listen("unix",
 /// PATH), its messages, and the address as given.
-fn unix_listen(c: Int, addr: Str) -> Int {
+fn unix_listen(c: Int, addr: Str, ka_en: Bool, ka_idle: Int, ka_int: Int, ka_cnt: Int) -> Int {
   let path = raw.str_slice(addr, 5, addr.len())
   let sa = unix_addr(path)
   if sa == 0 {
@@ -875,7 +923,7 @@ fn unix_listen(c: Int, addr: Str) -> Int {
     fail(c, 4, "listen unix: ${err_text(0 - pd)}")
     return 0
   }
-  let l = listener_new(pd, addr, true)
+  let l = listener_new(pd, addr, true, ka_en, ka_idle, ka_int, ka_cnt)
   ok(c)
   l
 }
@@ -955,6 +1003,9 @@ fn listener_accept_real(l: Int) -> Int {
     if fd >= 0 {
       poll.pd_end(pd)
       let _n = nonblock_rest(fd)
+      if ld(l, L_KA_EN) != 0 || ld(l, L_KA_IDLE) != 0 || ld(l, L_KA_INT) != 0 || ld(l, L_KA_CNT) != 0 {
+        apply_keepalive(fd, ld(l, L_KA_EN) != 0, ld(l, L_KA_IDLE), ld(l, L_KA_INT), ld(l, L_KA_CNT))
+      }
       return conn_new(c, fd, 0)
     }
     if fd == 0 - EINTR || fd == 0 - econnaborted() {
@@ -997,11 +1048,17 @@ pub fn dial(lists: Str, addr: Str) -> Int {
 /// `net.dial_timeout(addr, d)` (decision 0406): dial with the caller's
 /// limit, Timeout (3) when it passes; Net.only's lists first.
 pub fn dial_limit(lists: Str, addr: Str, d: Int) -> Int {
+  dial_limit_opts(lists, addr, d, "", true, 0, 0, 0)
+}
+
+/// `Net.dial_opts`: dial with the caller's timeout, local address and
+/// keep-alive settings (task #2348, decision #945).
+pub fn dial_limit_opts(lists: Str, addr: Str, d: Int, local: Str, ka_en: Bool, ka_idle: Int, ka_int: Int, ka_cnt: Int) -> Int {
   if !netpolicy.admits_addr(lists, addr) {
     fail(ctx.cur(), 6, addr)
     return 0
   }
-  dial_timeout(addr, if d > 0 { d } else { 1 }, 3)
+  dial_opts(addr, if d > 0 { d } else { 0 }, 3, [], local, ka_en, ka_idle, ka_int, ka_cnt)
 }
 
 /// `net.lookup_host(host)` (decision 0406): host's addresses as text, in
@@ -1188,11 +1245,32 @@ fn next_addr(out: Int, n: Int, from: Int, f: Int, same: Bool) -> Int {
 /// Starts a connect to sa on a new nonblocking socket: (fd, pd, e) with
 /// e 0 connected, 0 - einprogress() in flight, or the error (pd 0, the
 /// socket closed).
-fn dial_start(sa: Int) -> (Int, Int, Int) {
+/// Binds fd to the local address of the same family as remote sa, when
+/// lout (ln sockaddrs) is given: 0, or the negative errno.
+fn bind_local(fd: Int, sa: Int, lout: Int, ln: Int) -> Int {
+  if lout == 0 {
+    return 0
+  }
+  let f = family(sa)
+  for i in 0..ln {
+    let lsa = lout + SA * i
+    if family(lsa) == f {
+      return sock.bind(fd, lsa, sa_len(f))
+    }
+  }
+  0 - eaddrnotavail()
+}
+
+fn dial_start(sa: Int, lout: Int = 0, ln: Int = 0) -> (Int, Int, Int) {
   let f = family(sa)
   let fd = sock.socket(f, sock.SOCK_STREAM | conn_flags(), 6)
   if fd < 0 {
     return (0, 0, fd)
+  }
+  let bl = bind_local(fd, sa, lout, ln)
+  if bl != 0 {
+    let _c = sock.close(fd)
+    return (0, 0, bl)
   }
   let _b = nonblock_rest(fd)
   let pd = poll.pd_open(fd, true)
@@ -1241,7 +1319,7 @@ fn dial_drop(pd: Int) {
 /// the other attempt is dropped. (connection, 0), or (0, error): 1
 /// canceled, 2 the time is up, else the primaries' last error (the
 /// fallbacks' when no primary got as far as an error).
-fn dial_race(c: Int, out: Int, n: Int, when: Int, tr: List[fn(Int, Str) uses sync] = []) -> (Int, Int) {
+fn dial_race(c: Int, out: Int, n: Int, when: Int, tr: List[fn(Int, Str) uses sync] = [], lout: Int = 0, ln: Int = 0) -> (Int, Int) {
   let f0 = family(out)
   let fall_at = poll.deadline(300000000)
   var next = [0, 0]
@@ -1268,7 +1346,7 @@ fn dial_race(c: Int, out: Int, n: Int, when: Int, tr: List[fn(Int, Str) uses syn
         }
         next[k] = i + 1
         trace_connect(tr, TR_CONNECT_START, out + SA * i, 0)
-        let (fd, pd, e) = dial_start(out + SA * i)
+        let (fd, pd, e) = dial_start(out + SA * i, lout, ln)
         if e == 0 {
           trace_connect(tr, TR_CONNECT_DONE, out + SA * i, 0)
           poll.pd_end(pd)
@@ -1374,6 +1452,12 @@ fn tr_emit(tr: List[fn(Int, Str) uses sync], k: Int, f: Str) {
 }
 
 pub fn dial_timeout(addr: Str, d: Int, timeout_tag: Int = 4, tr: List[fn(Int, Str) uses sync] = []) -> Int {
+  dial_opts(addr, d, timeout_tag, tr, "", true, 0, 0, 0)
+}
+
+/// dial with options: local (the local address to bind, TCP only), and
+/// keep-alive (task #2348, decision #945).
+pub fn dial_opts(addr: Str, d: Int, timeout_tag: Int, tr: List[fn(Int, Str) uses sync], local: Str, ka_en: Bool, ka_idle: Int, ka_int: Int, ka_cnt: Int) -> Int {
   if fxrec.replaying() && !tr.is_empty() {
     // the recording's trace events of this dial, in order
     while true {
@@ -1392,7 +1476,10 @@ pub fn dial_timeout(addr: Str, d: Int, timeout_tag: Int = 4, tr: List[fn(Int, St
     }
     return fx_stand_in_conn()
   }
-  let cn = dial_timeout_real(addr, d, timeout_tag, tr)
+  let cn = dial_timeout_real(addr, d, timeout_tag, tr, local)
+  if cn != 0 && ld(cn, C_PD) != 0 {
+    apply_keepalive(ld(cn, C_PD), ka_en, ka_idle, ka_int, ka_cnt)
+  }
   if fxrec.keeping() {
     fx_outcome("net.dial", "[${fxrec.j_str(addr)}]")
   }
@@ -1547,7 +1634,7 @@ fn flight_free(q: Int) {
   obj.free_obj(q)
 }
 
-fn dial_timeout_real(addr: Str, d: Int, timeout_tag: Int, tr: List[fn(Int, Str) uses sync]) -> Int {
+fn dial_timeout_real(addr: Str, d: Int, timeout_tag: Int, tr: List[fn(Int, Str) uses sync], local: Str) -> Int {
   let when = if d > 0 { poll.deadline(d) } else { 0 }
   let c = ctx.cur()
   if poll.canceled() {
@@ -1556,7 +1643,21 @@ fn dial_timeout_real(addr: Str, d: Int, timeout_tag: Int, tr: List[fn(Int, Str) 
   }
   if twflags.fake(TW_REAL_NET) {
     // FakeNet.dial (decision 0292): the in memory listener at addr, or
-    // Refused without one
+    // Refused without one. local_addr and keep-alive are still validated
+    // (a bad local address is InvalidAddr, as on a real socket), and the
+    // options themselves do nothing: FakeNet has no sockets.
+    if !local.is_empty() {
+      let (hasl, lhost, lport0) = netpolicy.split_hostport(local)
+      let lport = if hasl && !lport0.is_empty() { lport0 } else { "0" }
+      if lhost.starts_with("unix:") || lport.contains(":") || netpolicy.port_out_of_range(lport) {
+        fail(c, 1, "local_addr ${local}: invalid local address")
+        return 0
+      }
+      if hasl && lport0.is_empty() {
+        fail(c, 1, "local_addr ${local}: missing port in address")
+        return 0
+      }
+    }
     let me = twrun.dial(addr)
     if me == 0 {
       fail(c, 2, "")
@@ -1565,9 +1666,17 @@ fn dial_timeout_real(addr: Str, d: Int, timeout_tag: Int, tr: List[fn(Int, Str) 
     return conn_new_mem(c, me)
   }
   if addr.starts_with("unix:") {
+    if !local.is_empty() {
+      fail(c, 1, "local_addr ${local}: not supported for ${addr}")
+      return 0
+    }
     return unix_dial(c, addr, when)
   }
   if addr.starts_with("vsock:") {
+    if !local.is_empty() {
+      fail(c, 1, "local_addr ${local}: not supported for ${addr}")
+      return 0
+    }
     return vsock_dial(c, addr, when, timeout_tag)
   }
   let (has, host, port) = netpolicy.split_hostport(addr)
@@ -1578,6 +1687,26 @@ fn dial_timeout_real(addr: Str, d: Int, timeout_tag: Int, tr: List[fn(Int, Str) 
   if netpolicy.port_out_of_range(port) {
     fail(c, 4, "dial tcp ${addr}: address ${port}: invalid port")
     return 0
+  }
+  // the local address to bind (DialOpts.local_addr), resolved in the
+  // families it has
+  var lout = 0
+  var ln = 0
+  if !local.is_empty() {
+    let (hasl, lhost0, lport0) = netpolicy.split_hostport(local)
+    let lhost = if hasl { lhost0 } else { local }
+    let lport = if hasl && !lport0.is_empty() { lport0 } else { "0" }
+    if netpolicy.port_out_of_range(lport) {
+      fail(c, 1, "local_addr ${local}: address ${lport}: invalid port")
+      return 0
+    }
+    lout = rt.heap_large(NADDR * SA).wrapping_sub(8)
+    ln = resolve(lhost, lport, 0, false, lout, NADDR)
+    if ln < 0 {
+      mfree(lout)
+      fail(c, 1, "dial tcp ${addr}: address ${local}: ${gai_text(ln)}")
+      return 0
+    }
   }
   let out = rt.heap_large(NADDR * SA).wrapping_sub(8)
   // a name's lookup is traced (DNSStart, DNSDone); an IP address is none
@@ -1614,15 +1743,34 @@ fn dial_timeout_real(addr: Str, d: Int, timeout_tag: Int, tr: List[fn(Int, Str) 
   }
   if n < 0 {
     mfree(out)
+    if lout != 0 {
+      mfree(lout)
+    }
     fail(c, 4, "dial tcp ${addr}: ${gai_text(n)}")
     return 0
+  }
+  if lout != 0 {
+    var found_lf = false
+    for i in 0..ln {
+      for j in 0..n {
+        if family(lout + SA * i) == family(out + SA * j) {
+          found_lf = true
+        }
+      }
+    }
+    if !found_lf {
+      mfree(out)
+      mfree(lout)
+      fail(c, 1, "dial tcp ${addr}: local_addr ${local}: mismatched local address type")
+      return 0
+    }
   }
   var e = 0
   var cn = 0
   if families_mixed(out, n) {
     // IPv6 and IPv4 addresses (localhost on Windows: ::1 first, and a
     // refused connect there takes 2 s): Go's dual stack race
-    let (rc, re) = dial_race(c, out, n, when, tr)
+    let (rc, re) = dial_race(c, out, n, when, tr, lout, ln)
     cn = rc
     e = re
   } else {
@@ -1632,6 +1780,12 @@ fn dial_timeout_real(addr: Str, d: Int, timeout_tag: Int, tr: List[fn(Int, Str) 
       let fd = sock.socket(f, sock.SOCK_STREAM | conn_flags(), 6)
       if fd < 0 {
         e = fd
+        continue
+      }
+      let bl = bind_local(fd, sa, lout, ln)
+      if bl != 0 {
+        let _c = sock.close(fd)
+        e = bl
         continue
       }
       let _b = nonblock_rest(fd)
@@ -1664,6 +1818,9 @@ fn dial_timeout_real(addr: Str, d: Int, timeout_tag: Int, tr: List[fn(Int, Str) 
     }
   }
   mfree(out)
+  if lout != 0 {
+    mfree(lout)
+  }
   if cn != 0 {
     return cn
   }

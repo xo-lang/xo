@@ -1381,13 +1381,23 @@ enum NetErr { InvalidAddr(msg: Str), Refused, Timeout, Io(msg: Str), Canceled, D
 
 `display` prints `invalid address: MSG`, `connection refused`, `i/o timeout`,
 MSG for `Io`, `canceled`, and `denied by Net.only: ADDR` (decision 0358).
+`is_not_found()` is true for a DNS failure that says the host does not
+exist (an `Io` whose Go text ends with `no such host`, as Go's
+`*net.DNSError.IsNotFound`), and false for every other error.
 
 fn (n: Net) listen(addr: Str) -> Listener ! NetErr uses net.listen
 fn (n: Net) dial(addr: Str) -> Conn ! NetErr       uses net.dial
 fn (n: Net) dial_timeout(addr: Str, d: Duration) -> Conn ! NetErr uses net.dial   // decision 0406
+fn (n: Net) dial_opts(addr: Str, opts: DialOpts = DialOpts{}) -> Conn ! NetErr uses net.dial   // decision #945
+fn (n: Net) listen_opts(addr: Str, opts: ListenOpts = ListenOpts{}) -> Listener ! NetErr uses net.listen   // decision #945
 fn (n: Net) lookup_host(host: Str) -> List[Str] ! NetErr uses net.dial            // decision 0406
 fn (n: Net) interfaces() -> List[NetInterface] ! NetErr uses net.listen           // decision 0426
 fn (n: Net) only(hosts: List[Str]) -> Net          // attenuation (below)
+fn (e: NetErr) is_not_found() -> Bool              // decision #945: Go's *net.DNSError.IsNotFound
+
+struct KeepAliveConfig { enable: Bool = true, idle: Duration = 0s, interval: Duration = 0s, count: Int = 0 }
+struct DialOpts { timeout: Duration = 0s, local_addr: Str = "", keep_alive: Duration? = None, keep_alive_config: KeepAliveConfig? = None }
+struct ListenOpts { keep_alive: Duration? = None, keep_alive_config: KeepAliveConfig? = None }
 fn (l: Listener) addr() -> Str                     // "host:port" actually bound
 fn (l: Listener) accept() -> ServerConn ! NetErr   uses net.listen
 fn (l: Listener) close()
@@ -1530,6 +1540,23 @@ Deadlines (decision 0430) are Go's net.Conn deadlines.
   2026-11-07, which before deadlocked with "no timer is pending" or never
   woke).
 - They are on the concrete types, not on `Stream` (decision 0430).
+
+Dial and listen options (task #2348, decision #945) follow Go's
+`net.Dialer` and `net.ListenConfig`: `dial_opts` takes `DialOpts`: a
+`timeout` over lookup and connect (`0s` no caller limit beyond the
+system's; `dial_timeout` keeps its own), a `local_addr` to bind before
+connecting (`ip:port`, `ip` or `:port`; TCP only), and TCP keep-alive
+probes through `keep_alive` or `keep_alive_config` (Go's
+`net.KeepAliveConfig`: `enable` false turns probes off; otherwise `0`
+values take the OS defaults, 15 s idle and interval and 9 probes, and a
+negative interval leaves that socket option unchanged). `listen_opts`
+takes `ListenOpts` and gives every accepted connection those keep-alive
+settings. The options are fields of `DialOpts`, `ListenOpts` and
+`KeepAliveConfig` in the prelude, and the `Net` interface adds both
+methods, so a type implementing `Net` implements them (FakeNet's accept
+and ignore socket options, validating a bad `local_addr` as
+`InvalidAddr`). On WASI `local_addr` is `InvalidAddr` and keep-alive
+settings are ignored, as wasi:sockets has neither.
 
 Names (decision 0406): `lookup_host(host)` returns host's addresses as
 text, in the order `dial` tries them, from the resolver `dial` uses (the
@@ -8957,7 +8984,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-744 declarations.
+747 declarations.
 
 ### Range
 
@@ -9794,6 +9821,7 @@ fn (l: FileLock) unlock()
 
 ```
 fn (e: NetErr) display() -> Str
+fn (e: NetErr) is_not_found() -> Bool
 ```
 
 ### Listener
@@ -9862,6 +9890,8 @@ fn dial_timeout(self, addr: Str, d: Duration) -> Conn ! NetErr uses net.dial
 fn lookup_host(self, host: Str) -> List[Str] ! NetErr uses net.dial
 fn interfaces(self) -> List[NetInterface] ! NetErr uses net.listen
 fn only(self, hosts: List[Str]) -> Net
+fn dial_opts(self, addr: Str, opts: DialOpts = DialOpts{}) -> Conn ! NetErr uses net.dial
+fn listen_opts(self, addr: Str, opts: ListenOpts = ListenOpts{}) -> Listener ! NetErr uses net.listen
 ```
 
 ### Clock

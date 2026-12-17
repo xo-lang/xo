@@ -7875,6 +7875,103 @@ fn net_dial_timeout(n: Net, addr: Str, d: Duration) -> Conn ! NetErr uses net.di
   Ok(c)
 }
 
+/// The native backends' layout of the prelude's KeepAliveConfig,
+/// DialOpts and ListenOpts (task #2348, decision #945): the prelude's
+/// structs are their twins, as NetInterface's are.
+struct KeepAliveConfig {
+  enable: Bool
+  idle: Duration
+  interval: Duration
+  count: Int
+}
+
+struct DialOpts {
+  timeout: Duration
+  local_addr: Str
+  keep_alive: Duration?
+  keep_alive_config: KeepAliveConfig?
+}
+
+struct ListenOpts {
+  keep_alive: Duration?
+  keep_alive_config: KeepAliveConfig?
+}
+
+/// The keep-alive settings of DialOpts or ListenOpts, as Go's newTCPConn
+/// reads Dialer.KeepAlive and KeepAliveConfig: (enable, idle ns,
+/// interval ns, count); 0 takes the OS default, negative leaves the
+/// option unchanged.
+fn net_ka_params(keep_alive: Duration?, cfg: KeepAliveConfig?) -> (Bool, Int, Int, Int) {
+  var en = false
+  var idle = 0
+  var intv = 0
+  var cnt = 0
+  if let Some(c) = cfg {
+    if c.enable {
+      en = true
+      idle = c.idle.nanos()
+      intv = c.interval.nanos()
+      cnt = c.count
+    }
+  }
+  let ka = match keep_alive {
+    Some(d) => d.nanos()
+    None => 0
+  }
+  if !en && ka >= 0 {
+    en = true
+    idle = ka
+    intv = 0
+    cnt = 0
+  }
+  (en, idle, intv, cnt)
+}
+
+/// Net.dial_opts (task #2348, decision #945): Go's net.Dialer options.
+fn net_dial_opts(n: Net, addr: Str, opts: DialOpts) -> Conn ! NetErr uses net.dial {
+  let (en, idle, intv, cnt) = net_ka_params(opts.keep_alive, opts.keep_alive_config)
+  if target.arch == TargetArch.Wasm32 {
+    // wasi:sockets has no local bind and no TCP keep-alive
+    if !opts.local_addr.is_empty() {
+      return Err(NetErr.InvalidAddr(msg: "local_addr is not supported on WASI"))
+    }
+    let d = if opts.timeout.nanos() > 0 { opts.timeout.nanos() } else { 30000000000 }
+    let c = netwasi.dial_timeout(rt.net_lists(n), addr, d)
+    if let Some(e) = netwasi.err_now() {
+      return Err(e)
+    }
+    return Ok(c)
+  }
+  let p = netconn.dial_limit_opts(rt.net_lists(n), addr, opts.timeout.nanos(), opts.local_addr, en, idle, intv, cnt)
+  if p == 0 {
+    return Err(net_err_now())
+  }
+  let c = rt.obj_at[Conn](p)
+  tasks.h_release(p)
+  Ok(c)
+}
+
+/// Net.listen_opts (task #2348, decision #945): Go's net.ListenConfig
+/// keep-alive options, applied to every accepted connection.
+fn net_listen_opts(n: Net, addr: Str, opts: ListenOpts) -> Listener ! NetErr uses net.listen {
+  let (en, idle, intv, cnt) = net_ka_params(opts.keep_alive, opts.keep_alive_config)
+  if target.arch == TargetArch.Wasm32 {
+    // wasi:sockets has no TCP keep-alive
+    let l = netwasi.listen(rt.net_lists(n), addr)
+    if let Some(e) = netwasi.err_now() {
+      return Err(e)
+    }
+    return Ok(l)
+  }
+  let p = netconn.listen_opts(rt.net_lists(n), addr, en, idle, intv, cnt)
+  if p == 0 {
+    return Err(net_err_now())
+  }
+  let l = rt.obj_at[Listener](p)
+  tasks.h_release(p)
+  Ok(l)
+}
+
 /// Conn.set_deadline and ServerConn's (decision 0430): t on clock, made
 /// a wait from now on the runtime's timers.
 fn conn_set_deadline(c: Conn, clock: Clock, t: Time?) uses clock { conn_deadline(rt.obj_addr(c), 3, clock, t) }
@@ -10519,6 +10616,13 @@ fn fserr_display(e: FsErr) -> Str {
     Denied(path) => fs_text(path, "permission denied")
     Io(path, msg) => fs_text(path, msg)
     Canceled => "canceled"
+  }
+}
+
+fn neterr_is_not_found(e: NetErr) -> Bool {
+  match e {
+    Io(msg) => msg == "no such host" || msg.ends_with(": no such host")
+    _ => false
   }
 }
 

@@ -6842,3 +6842,54 @@ test "std/tls's client reads a hostile server flight as Go's crypto/tls client r
   }
   g.expect("cclass", flight, got.bytes().to_hex())
 }
+
+
+// task #2348 (decision #945): Net.dial_opts and Net.listen_opts, Go's
+// net.Dialer.LocalAddr and keep-alive options and net.ListenConfig's.
+// go: TestDialerLocalAddr TestDialerKeepAlive TestTCPDefaultKeepAlive
+test "go net: dial_opts and listen_opts take the options and a local address binds" uses (net, clock) {
+  let l = os.net.listen_opts("127.0.0.1:0", ListenOpts{keep_alive_config: KeepAliveConfig{enable: true, idle: 1s, interval: 1s, count: 3}}).or_fault("listen_opts")
+  let c = os.net.dial_opts(l.addr(), DialOpts{timeout: 5s, local_addr: "127.0.0.1:0", keep_alive: Some(2s)}).or_fault("dial_opts")
+  let s = l.accept().or_fault("accept")
+  same(c.local_addr().starts_with("127.0.0.1:"), "local_addr ${c.local_addr()}")
+  same(!c.local_addr().ends_with(":0"), "local_addr ${c.local_addr()} was not bound")
+  c.write(b"ping").or_fault("write")
+  same(s.read(4).or_fault("read") == Some(b"ping"), "dial_opts exchange")
+  c.close()
+  s.close()
+  l.close()
+
+  let neg = Duration.from_nanos(-1000000000)
+  let l2 = os.net.listen_opts("127.0.0.1:0").or_fault("listen_opts defaults")
+  let c2 = os.net.dial_opts(l2.addr(), DialOpts{keep_alive: Some(neg), keep_alive_config: KeepAliveConfig{enable: false}}).or_fault("dial_opts disabled")
+  let s2 = l2.accept().or_fault("accept 2")
+  c2.close()
+  s2.close()
+  l2.close()
+
+  match os.net.dial_opts("127.0.0.1:1", DialOpts{local_addr: "127.0.0.1:99999"}) {
+    Err(NetErr.InvalidAddr(_)) => ()
+    other => same(false, "bad local_addr: ok=${other is Ok(_)}")
+  }
+}
+
+// task #2348: the FakeNet answers dial_opts and listen_opts (its memory
+// connections ignore the socket options; a bad local address is InvalidAddr).
+test "go net: FakeNet answers dial_opts and listen_opts" {
+  let l = os.net.listen_opts("127.0.0.1:0", ListenOpts{keep_alive_config: KeepAliveConfig{enable: true, idle: 1s, interval: 1s, count: 3}}).or_fault("listen_opts")
+  let c = os.net.dial_opts(l.addr(), DialOpts{timeout: 5s, local_addr: "127.0.0.1:0", keep_alive: Some(2s)}).or_fault("dial_opts")
+  let s = l.accept().or_fault("accept")
+  c.write(b"ping").or_fault("write")
+  same(s.read(4).or_fault("read") == Some(b"ping"), "FakeNet dial_opts exchange")
+  c.close()
+  s.close()
+  l.close()
+  match os.net.dial_opts("127.0.0.1:1", DialOpts{local_addr: "127.0.0.1:99999"}) {
+    Err(NetErr.InvalidAddr(_)) => ()
+    other => same(false, "FakeNet bad local_addr: ok=${other is Ok(_)}")
+  }
+  match os.net.lookup_host("xo-no-such-host.invalid") {
+    Err(e) => same(e.is_not_found(), "FakeNet lookup_host no such host: ${e}")
+    Ok(_) => same(false, "FakeNet resolved a .invalid name")
+  }
+}

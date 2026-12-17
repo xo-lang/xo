@@ -5205,6 +5205,21 @@ test "go net: the host's interfaces include an up loopback with an address" uses
   expect(lo) == true
 }
 
+// task #2348 (decision #945): NetErr.is_not_found and the Net options.
+test "go net: NetErr.is_not_found is true only for a no-such-host DNS error" {
+  expect(NetErr.Io(msg: "lookup nope.invalid: no such host").is_not_found()) == true
+  expect(NetErr.Io(msg: "dial tcp: lookup nope.invalid: no such host").is_not_found()) == true
+  expect(NetErr.Io(msg: "lookup nope.invalid on 10.0.0.2:53: no such host").is_not_found()) == true
+  expect(NetErr.Io(msg: "lookup slow.invalid: server misbehaving").is_not_found()) == false
+  expect(NetErr.Io(msg: "no such host").is_not_found()) == true
+  expect(NetErr.Io(msg: "i/o timeout").is_not_found()) == false
+  expect(NetErr.Refused.is_not_found()) == false
+  expect(NetErr.Timeout.is_not_found()) == false
+  expect(NetErr.Canceled.is_not_found()) == false
+  expect(NetErr.Denied(addr: "x").is_not_found()) == false
+  expect(NetErr.InvalidAddr(msg: "x").is_not_found()) == false
+}
+
 // Decision 0821: MutBytes.alloc aligns a window of 4096 bytes or more to
 // the host's page (16 KiB on darwin/arm64, what hv_vm_map needs), and a
 // block it does not zero (heapos.fresh: from a new mapping) still reads
