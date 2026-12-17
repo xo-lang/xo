@@ -1,19 +1,21 @@
 kind: perf
 module: norm
 result: pass
-commit: 1d09c6220
-source: 2bcf53a513f181d80ee492f3bbda04e23d9091a43a8ee5414aca65937bff9f63
-date: 2026-11-15
-host: linux/arm64 host 1
-command: go run ./scripts/stdproven perf -rounds 9 -host "linux/arm64 host 1" norm
-measure: 5 cases of 1 twin directories, worst Xo / Go 0.942 over the cases above 5 ms (Proven at or under 1.05), 7s
+commit: 68f3361fc
+source: 8951420b3aa09be04c47db77c2191180e395d5084916f6b62102331ef778ce4f
+date: 2026-12-17
+host: linux/amd64 host
+arch: linux/amd64
+replaces: a row from linux/arm64 host 1, another machine: not comparable with this one (task #1748)
+command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64 host" norm
+measure: 5 cases of 1 twin directories, worst Xo / Go 0.772 over the cases above 5 ms (Proven at or under 1.05), 25s
 
-Performance against Go (decisions 0461, 0616): scripts/twincheck -time 9 over bench/perf/norm; medians of wall time, the two programs alternating.
+Performance against Go (decisions 0461, 0616): scripts/twincheck -time 30 over bench/perf/norm, the two programs alternating; Go ms and Xo ms are the medians of wall time, Xo / Go the median of the per-round ratios (decision 0726; a case under 10 ms of Go runs until each side has run 1 s).
 
 | workload | Go ms | Xo ms | Xo / Go |
 |---|---|---|---|
-| bench/perf/norm/none (under 5 ms: startup) | 4.0 | 3.6 | 0.897 |
-| bench/perf/norm/ascii | 5.8 | 5.1 | 0.872 |
-| bench/perf/norm/nfc | 92.0 | 57.0 | 0.620 |
-| bench/perf/norm/nfd | 123.1 | 115.9 | 0.942 |
-| bench/perf/norm/nfkc | 133.5 | 86.1 | 0.645 |
+| bench/perf/norm/none | 6.9 | 3.6 | 0.520 |
+| bench/perf/norm/ascii | 8.9 | 4.8 | 0.528 |
+| bench/perf/norm/nfc | 88.7 | 51.3 | 0.581 |
+| bench/perf/norm/nfd | 123.7 | 95.6 | 0.772 |
+| bench/perf/norm/nfkc | 124.2 | 77.1 | 0.621 |
