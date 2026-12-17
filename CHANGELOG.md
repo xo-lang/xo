@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (xo doc, task #2382): `xo doc std` and `xo doc --json std` list nested std modules (`std/term/vt`), so pkg.xolang.org's std index shows them.
 - Fixed (checker, task #2371): XO0804 no longer warns when a branch acts on the value a `with` returned while writing its mutex's state under the lock (a reservation, such as inserting a slot and returning whether it was fresh), which a later `with` only removes when the spawn fails; a value read in a read-only `with` and used in a later one still warns.
 - Breaking (std/archive, task #2362): untar and tar_reader return symlink and hard link entries (kind Symlink/Hardlink, data empty) where they returned the error "not a file or a directory": code that writes every entry as a file checks entry.kind first.
 - Added (std/float16, task #2361): `is_normal`, `is_quiet_nan`, `from_nan32ps` with `Float16Err.InvalidNaNValue`, and `precision_from_float32` with the `Precision` enum, Go x448/float16's binary16 tests and conversion precision.

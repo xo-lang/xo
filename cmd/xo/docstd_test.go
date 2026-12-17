@@ -25,6 +25,31 @@ func TestDocStdList(t *testing.T) {
 	if strings.Contains(got, "std/prelude") || strings.Contains(got, "Declaration file") {
 		t.Errorf("the prelude or a boilerplate summary is listed:\n%s", got)
 	}
+	// a nested module (std/term/vt.xo) is listed too, and no file of
+	// std/native: pkg.xolang.org renders the modules this list names, and
+	// 0.64.1's std index had no std/term/vt (task #2382, 2026-12-17)
+	var js bytes.Buffer
+	if code := run(t, []string{"doc", "--json", "std"}, &js, &errOut); code != 0 {
+		t.Fatalf("xo doc --json std: exit %d\n%s", code, errOut.String())
+	}
+	var mods []struct {
+		Module string `json:"module"`
+	}
+	if err := json.Unmarshal(js.Bytes(), &mods); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, m := range mods {
+		seen[m.Module] = true
+		if strings.HasPrefix(m.Module, "std/native/") || strings.Contains(m.Module, "testdata") || strings.HasSuffix(m.Module, "_test") {
+			t.Errorf("listed %s, not a std module", m.Module)
+		}
+	}
+	for _, want := range []string{"std/term/vt", "std/term", "std/xml"} {
+		if !seen[want] {
+			t.Errorf("xo doc --json std does not list %s", want)
+		}
+	}
 }
 
 // TestDocStdSummaries: every std module's summary is the whole first
