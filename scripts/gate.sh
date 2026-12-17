@@ -2664,8 +2664,8 @@ stdwasm_one() {
   printf '%s\n' "$out" | tail -20 | sed "s#^#  [$m] #" >>"$2"
   return 1
 }
-# stdwasmnew (#579, lead #578): a std test file the merge base lacks
-# (gatelib gate_new_std_tests) runs once under the stdwasm step's line.
+# stdwasmnew (#579, lead #578): a std test file the push adds or changes (changed too since task #2387)
+# (gatelib gate_changed_std_tests) runs once under the stdwasm step's line.
 # Seven modules added 2026-11-15 to 11-18 passed their pushes and failed
 # only in tier 919's stdwasm: socket, process or C tests the wasm
 # backend cannot build, not in compiler/xo/wasmskip.xo (a skipped
@@ -2679,7 +2679,7 @@ prove_stdwasmnew() {
   fi
   sfb=${XO_GATE_BASE:-$(git merge-base HEAD origin/main)}
   : >"$logs/stdwasmnew.txt"
-  for f in $({ git diff --name-only "$sfb" HEAD; git status --porcelain | cut -c4-; } | sort -u | GATE_DIFF_BASE=$sfb gate_new_std_tests); do
+  for f in $({ git diff --name-only "$sfb" HEAD; git status --porcelain | cut -c4-; } | sort -u | GATE_DIFF_BASE=$sfb gate_changed_std_tests); do
     m=${f#std/}; m=${m%_test.xo}
     if stdwasm_one "$m" "$logs/stdwasmnew.txt"; then
       echo "stdwasmnew $(grep "^$m: " "$logs/stdwasmnew.txt" | tail -1)"
@@ -3009,7 +3009,7 @@ req=""
 if [ "${XO_GATE_PUSHQ:-1}" != 0 ]; then
   # from the gate's base (XO_GATE_BASE), as staleref's literals are
   # plus the new std test files (ch has no _test.xo): stdwasmnew (#579)
-  req=$({ echo "$ch"; { git diff --name-only "$base" HEAD; git status --porcelain | cut -c4-; } | sort -u | GATE_DIFF_BASE=$base gate_new_std_tests; } | grep . | GATE_DIFF_BASE=$base gate_required_steps)
+  req=$({ echo "$ch"; { git diff --name-only "$base" HEAD; git status --porcelain | cut -c4-; } | sort -u | GATE_DIFF_BASE=$base gate_changed_std_tests; } | grep . | GATE_DIFF_BASE=$base gate_required_steps)
   [ "${XO_GATE_CROSS:-1}" = 0 ] && req=$(echo " $req " | sed 's/ cross / /')
 fi
 # std's own checks (TestStdChecks: every native and runtime body checked

@@ -50,10 +50,10 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
     XO0914 or XO0915 note not in cmd/xo/testdata/vetcost-std-allow.txt
     fails (TestVetCostStd, gatelib `gate_vetcost_new`);
   - TestStdChecks (decision 0746).
-- `stdwasmnew`, for a new std test file (std/**/*_test.xo the merge
-  base lacks; any push): runs its module once with `xo test
+- `stdwasmnew`, for a new or changed std test file (std/**/*_test.xo;
+  any push; changed ones since task #2387): runs its module once with `xo test
   --backend=wasm --count=1 --std-module=M` (Node's WASI, needs node);
-  fails unless the summary is `ok:` (gatelib `gate_new_std_tests`,
+  fails unless the summary is `ok:` (gatelib `gate_changed_std_tests`,
   gate.sh `stdwasm_one`; gotchas/new-std-test-module-needs-wasm-skip.md).
 - `staleref`, for a std module change (std/M.xo, std/M/,
   std/native/M.xo; not _test.xo) that 1 to 24 internal/llvm goldens

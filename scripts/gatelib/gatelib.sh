@@ -142,9 +142,11 @@ gate_required_steps() {
 	[ -n "$(echo "$all" | gate_stdfast_mods)$(echo "$all" | gate_corpus_dirs)" ] && out="$out stdfast"
 	# an evidence program's code (task #2019): it builds, its twin vets
 	[ -n "$(echo "$all" | gate_evidence_dirs)" ] && out="$out evidence"
-	# a new std test module runs once on wasm (#579): seven added
-	# 2026-11-15 to 11-18 failed only in tier 919's stdwasm
-	[ -n "$(echo "$all" | gate_new_std_tests)" ] && out="$out stdwasmnew"
+	# a new or changed std test module runs once on wasm (#579): seven
+	# added 2026-11-15 to 11-18 failed only in tier 919's stdwasm; changed
+	# ones too since task #2387 (dc6238b0f4's std/term_test.xo edit broke
+	# its wasm build unseen)
+	[ -n "$(echo "$all" | gate_changed_std_tests)" ] && out="$out stdwasmnew"
 	# a checker change checks every Xo program of the repository, test
 	# files included, against the merge base's xo (gate.sh
 	# prove_checkall; lead, 2026-11-15, #54: decision 0662 broke std/sql's
@@ -579,17 +581,20 @@ gate_stdfast_native_name() {
 	return 0
 }
 
-# gate_new_std_tests: the std test files (std/**/*_test.xo) on stdin that
-# the work tree has and the merge base (GATE_DIFF_BASE, else the merge
-# base of HEAD and origin/main) lacks, one a line: each runs once on wasm
-# (gate step stdwasmnew, #579)
-gate_new_std_tests() {
-	local f base
-	base=${GATE_DIFF_BASE:-$(git merge-base HEAD origin/main 2>/dev/null)}
+# gate_changed_std_tests: the std test files (std/**/*_test.xo) on stdin,
+# the changed paths of a push, that the work tree has, one a line: each
+# runs once on wasm (gate step stdwasmnew, #579). New ones only until task
+# #2387: an edited test file (dc6238b0f4's std/term_test.xo, the first
+# test calling hold_input) broke its module's wasm build and reached main;
+# only the changed modules run, so the cost stays the push's own
+gate_changed_std_tests() {
+	local f root
+	# a path is the checkout's (GATELIB_ROOT, else the git top level), not
+	# the caller's directory: TestGateStepsShared runs from internal/repotest
+	root=${GATELIB_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null)}
 	while read -r f; do
 		case $f in std/*_test.xo) ;; *) continue ;; esac
-		[ -f "$f" ] || continue
-		[ -n "$base" ] && git cat-file -e "$base:$f" 2>/dev/null && continue
+		[ -f "${root:-.}/$f" ] || continue
 		echo "$f"
 	done
 }
