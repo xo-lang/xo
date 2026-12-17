@@ -192,10 +192,10 @@ test "a 128 MiB checksum stays within its time budget" uses (clock, env) {
   let t0 = os.clock.now()
   var sum = 0
   for i in 0..2000 {
-    sum = sum ^ checksum(data) ^ i
+    sum += checksum(data) ^ i
   }
   let took = os.clock.now() - t0
-  expect(sum) != 0
+  expect(sum) > 0
   if !race {
     expect(took < 100ms) == true
   }
