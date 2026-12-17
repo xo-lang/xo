@@ -65,9 +65,11 @@ fn r4(b: Bytes, at: Int) -> Int {
   Int(b[at]) | (Int(b[at + 1]) << 8) | (Int(b[at + 2]) << 16) | (Int(b[at + 3]) << 24)
 }
 
-fn r8(b: Bytes, at: Int) -> Int {
-  Int(b[at]) | (Int(b[at + 1]) << 8) | (Int(b[at + 2]) << 16) | (Int(b[at + 3]) << 24) | (Int(b[at + 4]).wrapping_shl(32)) | (Int(b[at + 5]).wrapping_shl(40)) | (Int(b[at + 6]).wrapping_shl(48)) | (Int(b[at + 7]).wrapping_shl(56))
-}
+/// Eight bytes at at as a little endian word; declared bodyless, in
+/// std/native/maphash.xo (one rt.bytes_word load, as std/adler32's update).
+fn word_le(b: Bytes, at: Int) -> Int
+
+fn r8(b: Bytes, at: Int) -> Int { word_le(b, at) }
 
 fn le64(b: Bytes, at: Int) -> Int { r8(b, at) }
 

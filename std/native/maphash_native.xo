@@ -1,0 +1,6 @@
+// std/maphash's native part (decision 0597 part 2): word_le, declared
+// bodyless in std/maphash.xo. Eight bytes at at as a little endian word,
+// one unchecked rt.bytes_word load (the caller has eight bytes there).
+use native/rt
+
+fn word_le(b: Bytes, at: Int) -> Int { rt.bytes_word(b, at) }
