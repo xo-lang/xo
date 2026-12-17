@@ -674,6 +674,55 @@ test "a discarded result of a call that only computes it is XO0209 (decision 025
   expect(ls[1].contains("`helper(...)`")) == true
 }
 
+test "XO0209 at the end of a discarded block or match arm, not of a deferred block (task #2406)" {
+  // before #2406 a call last in a block whose value is dropped was checked
+  // as a value, not a statement: vt_test's `if f[1] == "1b63" { these.sort() }`
+  let out = check_files(os, "d", [("d/main.xo", """
+    fn boom(x: Int) -> Int {
+      x * 2
+    }
+
+    fn f(xs: List[Int], n: Int) -> List[Int] {
+      var a = xs
+      if n > 1 {
+        a.reverse()
+      }
+      if n > 2 {
+        a.push(1)
+      } else {
+        a.reverse()
+      }
+      for _ in xs {
+        a.reverse()
+      }
+      var i = 0
+      while i < 2 {
+        i += 1
+        a.reverse()
+      }
+      {
+        a.reverse()
+      }
+      match n {
+        0 => a.reverse()
+        _ => {}
+      }
+      if n > 3 {
+        boom(n)
+      }
+      defer {
+        a.push(2)
+        boom(n)
+      }
+      a
+    }
+    """)])?
+  let ls = lines(out).filter(fn(l) { l.contains("\"XO0209\"") })
+  expect(ls.len()) == 7
+  expect(ls.filter(fn(l) { l.contains("`a.reverse(...)`") }).len()) == 6
+  expect(ls.filter(fn(l) { l.contains("`boom(...)`") }).len()) == 1
+}
+
 test "only functions that are not pub, not std's and with no uses have inferred effects (XO_CHK_CACHE=auto rests on it)" {
   os.fs.create_dir_all("std")?
   os.fs.write("std/prelude.xo", PRELUDE.bytes())?

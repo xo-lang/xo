@@ -10,6 +10,10 @@ draft's section here (decision 0089; scripts/specdraft).
   ones `xo doc std` lists; a use of another file of std (`std/native/http`,
   `std/native/llrt/raw`, a nested file without its parent module) is the
   new error `XO0612`, which names the public module.
+- 2.6: `XO0209` covers a call that is the last expression of a block whose
+  value is discarded (an `if`, `else` or loop body, a bare block) and a
+  discarded `match` arm; before, only a call followed by another statement
+  was reported. A deferred block's last expression stays unreported.
 
 ## Changes in 0.64
 

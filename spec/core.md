@@ -865,8 +865,12 @@ ErrSpec     = "!" [ Type ] .
   `xs.reverse()` or `s.trim()` as a statement is error `XO0209` (values
   are not changed in place); its fix assigns the result back
   (`xs = xs.reverse()`). Write `let _ = f()` to discard such a result on
-  purpose. A `defer` statement's call is not reported (it runs for what
-  it does at exit, or to fault there).
+  purpose. The last expression of a block whose value is discarded (the
+  body of an `if` or `else` used as a statement, of a loop, or a bare
+  block) and a match arm's expression in a discarded `match` are
+  expression statements too. A `defer` statement's call, and the last
+  expression of a deferred block, are not reported (they run for what
+  they do at exit, or to fault there).
 
 ### 2.7 Generics
 

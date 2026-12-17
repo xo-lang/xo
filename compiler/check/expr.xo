@@ -1235,6 +1235,11 @@ fn (var c: Checker) match_expr(span: Span, subject: Expr, arms: List[parser.Matc
 /// (`()`, or Never for return, break, continue).
 fn (var c: Checker) arm_body(s: Stmt, w: Want) -> Int {
   if let ExprStmt(x: x, ..) = s {
+    // a discarded match's arm is a statement: XO0209 for a call (#2406)
+    if w.kind == 3 {
+      c.expr_stmt(x)
+      return c.type_of(x)
+    }
     if w.kind == 0 {
       return c.infer(x, -1)
     }

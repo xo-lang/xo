@@ -1261,6 +1261,14 @@ fn (var c: Checker) block(b: Block, w: Want) -> Int {
   for (i, s) in b.stmts.indexed() {
     if i == n - 1 {
       if let ExprStmt(x: x, ..) = s {
+        // a discarded block's last expression is a statement too: XO0209
+        // for a call there (an if's or a loop's body, task #2406)
+        if w.kind == 3 {
+          c.expr_stmt(x)
+          let t = c.type_of(x)
+          c.pop_scope()
+          return t
+        }
         let t = if w.kind == 0 { c.infer(x, -1) } else { c.check(x, w) }
         c.pop_scope()
         return t
@@ -1677,7 +1685,13 @@ fn (var c: Checker) stmt(s: Stmt) {
       // a deferred call runs for what it does at exit, or to fault there
       // (decision 0258: not XO0209)
       if let ExprStmt(x: x, ..) = body {
-        c.check(x, discard())
+        // a deferred block's last call too (#2406): infer, not discard,
+        // so block() does not take it for a statement
+        if let Block(..) = x {
+          let _ = c.infer(x, -1)
+        } else {
+          c.check(x, discard())
+        }
       } else {
         c.stmt(body)
       }
