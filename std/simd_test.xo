@@ -325,3 +325,102 @@ test "add_f32 and sub_f32 match Float32 + and - bit for bit on special values" {
     }
   }
 }
+
+test "generic vectors: new, splat, from_halves, load, store and to_list" {
+  let a = Vec4[Float32].new(Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0))
+  let s = Vec4[Float32].splat(Float32(2.5))
+  expect(a.to_list()) == [Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0)]
+  expect(s.to_list()) == [Float32(2.5), Float32(2.5), Float32(2.5), Float32(2.5)]
+  var buf = NumBuf[Float32].zeroed(24)
+  a.store(buf, 1)
+  expect(buf.at(1)) == Float32(1.0)
+  expect(buf.at(4)) == Float32(4.0)
+  expect(Vec4[Float32].load(buf.freeze(), 1).to_list()) == a.to_list()
+
+  let v8 = Vec8[Float32].from_halves(a, s)
+  expect(v8.lane(0)) == Float32(1.0)
+  expect(v8.lane(4)) == Float32(2.5)
+  expect(v8.to_list()) == [Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0), Float32(2.5), Float32(2.5), Float32(2.5), Float32(2.5)]
+  var buf8 = NumBuf[Float32].zeroed(12)
+  v8.store(buf8, 2)
+  expect(Vec8[Float32].load(buf8.freeze(), 2).to_list()) == v8.to_list()
+
+  let v16 = Vec16[Float32].from_halves(v8, v8)
+  expect(v16.lane(8)) == Float32(1.0)
+  expect(v16.lane(12)) == Float32(2.5)
+  expect(v16.to_list().len()) == 16
+  var buf16 = NumBuf[Float32].zeroed(16)
+  v16.store(buf16, 0)
+  expect(Vec16[Float32].load(buf16.freeze(), 0).to_list()) == v16.to_list()
+  expect(Vec8[UInt16].splat(UInt16(7)).to_list()) == [UInt16(7), UInt16(7), UInt16(7), UInt16(7), UInt16(7), UInt16(7), UInt16(7), UInt16(7)]
+  expect(Vec16[UInt16].splat(UInt16(7)).to_list().len()) == 16
+}
+
+test "F32x4 min, max, lane and with_lane, and I32x4 bitwise, shifts, load and store" {
+  let a = F32x4.new(Float32(1.0), Float32(-2.0), Float32(4.0), Float32(-8.0))
+  let b = F32x4.new(Float32(2.0), Float32(-3.0), Float32(-1.5), Float32(0.5))
+  expect(a.lane(1)) == Float32(-2.0)
+  expect(a.with_lane(2, Float32(9.0)).to_list()) == [Float32(1.0), Float32(-2.0), Float32(9.0), Float32(-8.0)]
+  expect(a.min(b).to_list()) == [Float32(1.0), Float32(-3.0), Float32(-1.5), Float32(-8.0)]
+  expect(a.max(b).to_list()) == [Float32(2.0), Float32(-2.0), Float32(4.0), Float32(0.5)]
+
+  let ia = I32x4.new(Int32(10), Int32(12), Int32(7), Int32(1))
+  let ib = I32x4.new(Int32(3), Int32(10), Int32(3), Int32(5))
+  expect(ia.bit_and(ib).to_list()) == [Int32(2), Int32(8), Int32(3), Int32(1)]
+  expect(ia.bit_or(ib).to_list()) == [Int32(11), Int32(14), Int32(7), Int32(5)]
+  expect(ia.bit_xor(ib).to_list()) == [Int32(9), Int32(6), Int32(4), Int32(4)]
+  expect(ia.shl(2).to_list()) == [Int32(40), Int32(48), Int32(28), Int32(4)]
+  expect(ia.shr(1).to_list()) == [Int32(5), Int32(6), Int32(3), Int32(0)]
+  expect(ia.lane(2)) == Int32(7)
+  var out = NumBuf[Int32].zeroed(6)
+  ia.store(out, 1)
+  expect(I32x4.load(out.freeze(), 1).to_list()) == ia.to_list()
+}
+
+test "U16x8, F16x8, BF16x8 and U8x16 store, load and to_list" {
+  var ub = NumBuf[UInt16].zeroed(10)
+  let u16 = U16x8.splat(UInt16(0x1234))
+  u16.store(ub, 1)
+  expect(U16x8.load(ub.freeze(), 1).to_list()) == u16.to_list()
+
+  var hb = NumBuf[Float16].zeroed(10)
+  let f16 = F16x8.splat(Float16(1.5))
+  f16.store(hb, 1)
+  expect(F16x8.load(hb.freeze(), 1).to_list()) == f16.to_list()
+  expect(f16.to_list().len()) == 8
+
+  var bb = NumBuf[BFloat16].zeroed(10)
+  let bf16 = BF16x8.splat(BFloat16(-0.25))
+  bf16.store(bb, 1)
+  expect(BF16x8.load(bb.freeze(), 1).to_list()) == bf16.to_list()
+
+  let raw = b"abcdefghijklmnopqr".view[UInt8]()
+  let u = U8x16.load(raw, 2)
+  expect(u.lane(0)) == UInt8('c')
+  expect(u.to_bytes()) == b"cdefghijklmnopqr"
+  var bytes = NumBuf[UInt8].zeroed(16)
+  U8x16.splat(UInt8('A')).store(bytes, 0)
+  expect(bytes.freeze().as_bytes()) == b"AAAAAAAAAAAAAAAA"
+}
+
+test "q4_dequant_row unpacks low nibble first and matches the scalar formula" {
+  for n in [0, 1, 2, 7, 15, 16, 17, 31, 32, 73] {
+    let nbytes = (n + 1) / 2
+    var pb = BytesBuilder.with_capacity(nbytes)
+    for bi in 0..nbytes {
+      let lo = (bi * 5 + 3) % 16
+      let hi = (bi * 7 + 11) % 16
+      pb.write_byte(UInt8(lo | (hi << 4)))
+    }
+    let packed = pb.freeze()
+    let scale = Float32(0.5)
+    let bias = Float32(-1.25)
+    let out = q4_dequant_row(packed, scale, bias, n)
+    expect(out.len()) == n
+    for i in 0..n {
+      let byte = Int(packed[i / 2])
+      let nib = if i % 2 == 0 { byte & 15 } else { (byte >> 4) & 15 }
+      expect(out.at(i)) == Float32(Float(nib)) * scale + bias
+    }
+  }
+}
