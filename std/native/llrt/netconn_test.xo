@@ -204,3 +204,15 @@ test "concurrent lookups of one name share the first's answer and are coalesced"
   }
   rt.heap_release(calls)
 }
+
+test "keep-alive seconds round up without overflow (task #2413)" {
+  // a KeepAliveConfig idle or interval of Duration's most (about 292
+  // years) overflowed ns + 999999999 and faulted the dial or listen
+  expect(ka_secs(-1)) == -1
+  expect(ka_secs(0)) == 15
+  expect(ka_secs(1)) == 1
+  expect(ka_secs(1000000000)) == 1
+  expect(ka_secs(1000000001)) == 2
+  expect(ka_secs(9223372036854775807)) == 9223372037
+  expect(ka_secs(9223372036854775807 - 999999998)) == 9223372036
+}

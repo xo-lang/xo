@@ -702,7 +702,9 @@ fn ka_secs(ns: Int) -> Int {
   } else if ns == 0 {
     15
   } else {
-    (ns + 999999999) / 1000000000
+    // rounded up without ns + 999999999, which overflows near Duration's
+    // most (task #2413)
+    ns / 1000000000 + (if ns % 1000000000 == 0 { 0 } else { 1 })
   }
 }
 

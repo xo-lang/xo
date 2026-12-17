@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (prelude, task #2413): `Net.dial_opts` and `Net.listen_opts` no longer fault on a `KeepAliveConfig` idle or interval within a second of Duration's most (the seconds' round-up overflowed Int).
 - Fixed (stdcov, task #2413): a module whose perf.md is stale (its code changed by more than 40 lines since) keeps that row's figure, at most Solid, with a rerun named in its missing list; stdcov had fallen back to a static 2026-11-03 bench/results row (prelude showed "Str.trim_chars 1.62" and websocket "small messages 1.12" while their perf.md rows were 1.010 and 0.945). 31 static rows superseded by a perf.md from a counted host are gone; deque's and tls's stay until their Mac-timed perf.md rows are retaken on the amd64 host or host 2.
 - Fixed (stdcov, task #2410): a helper module with its own passing perf row (std/protowire 0.763) no longer reports "worst Xo / Go 0.763 over 1.05": its Early mark comes from its users and the report now says so.
 - Fixed (checker, task #2406): `XO0209` (the value of a call that only computes it is dropped) now reports such a call when it is the last expression of a block whose value is discarded (an `if`, `else`, `for` or `while` body, a bare block) or a discarded `match` arm; it reported it only when another statement followed. A call there that was a no-op is now an error: assign its result back (the fix does) or write `let _ =`. A deferred block's last expression is still not reported. std, the compiler, every golden and the aws, azure and gcp SDKs have no new hit.

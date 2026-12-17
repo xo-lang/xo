@@ -1,5 +1,16 @@
 # prelude changes
 
+## 2026-12-17: fix: a KeepAliveConfig idle or interval near Duration's most no longer faults the dial or listen (task #2413)
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #2413, the std/tls security review retake (std/native/llrt/netconn.xo, f99bc40917)
+- Go reference: Go 1.26 net setKeepAliveIdle (the duration rounded up to a second)
+- Test: std/native/llrt/netconn_test.xo "keep-alive seconds round up without overflow" (faulted before: integer overflow in ns + 999999999)
+- Shipped in: not yet released
+
+Keep-alive seconds were `(ns + 999999999) / 1000000000`, which overflows Int for a duration within a second of Duration's most and faulted the program in `Net.dial_opts` or `Net.listen_opts`. The rounding is now `ns / 1e9` plus one when a remainder is left.
+
 ## 2026-12-17: feature: maphash_str_det and maphash_float_bits for std/maphash (task #2348, decision #945)
 
 - Kind: feature
