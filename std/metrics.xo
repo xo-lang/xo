@@ -217,6 +217,9 @@ pub struct Family {
   pub ex: Mutex[Map[Str, Map[Int, Exemplar]]]
   /// a native histogram's options (Registry.histogram's `native`)
   pub native: NativeOpts? = None
+  /// native is Some: a plain flag, so the classic observe path tests a
+  /// Bool and does not match an optional heap field
+  pub native_on: Bool = false
   /// the latest time (unix ms) the family was scraped with one, shared
   /// with its native series: the clock their resets wait on
   pub seen_ms: Atomic[Int] = Atomic[Int].new(0)
@@ -437,7 +440,7 @@ pub fn (h: Histogram) observe(v: Float, values0: List[Str] = []) {
 }
 
 fn histogram_observe(h: Histogram, v: Float, values: List[Str]) {
-  if h.f.native is Some(_) {
+  if h.f.native_on {
     if let Some(s) = series_of(h.f, values) {
       native_observe(s, h.f.bounds, v, None)
     }
@@ -708,7 +711,7 @@ pub fn (c: Counter) add_with_exemplar(n: Float, ex: Exemplar, values0: List[Str]
 /// v falls in (ExemplarObserver.ObserveWithExemplar).
 pub fn (h: Histogram) observe_with_exemplar(v: Float, ex: Exemplar, values0: List[Str] = []) {
   let values = label_values(h.f, h.curry, values0)
-  if h.f.native is Some(_) {
+  if h.f.native_on {
     // checked before it is kept, as keep_exemplar checks it
     if let Err(e) = exemplar(ex.labels, ex.at) {
       fault("metrics: ${e.msg}")
@@ -2306,7 +2309,7 @@ fn make(r: Registry, kind: Int, name0: Str, help: Str, labels: List[Str], bounds
       fault("metrics: histogram buckets must increase")
     }
   }
-  let f = Family{name: name, help: help, kind: kind, labels: labels, bounds: bounds, series: Mutex[Store].new(Store{at: {}, list: []}), dropped: r.dropped, reads: reads, objectives: objectives, max_age_ms: max_age_ms, age_buckets: age_buckets, constrain: constrain, consts: r.consts, ex: Mutex[Map[Str, Map[Int, Exemplar]]].new({}), native: native}
+  let f = Family{name: name, help: help, kind: kind, labels: labels, bounds: bounds, series: Mutex[Store].new(Store{at: {}, list: []}), dropped: r.dropped, reads: reads, objectives: objectives, max_age_ms: max_age_ms, age_buckets: age_buckets, constrain: constrain, consts: r.consts, ex: Mutex[Map[Str, Map[Int, Exemplar]]].new({}), native: native, native_on: native is Some(_)}
   let dup = r.names.with(fn(var ns: Map[Str, Bool]) -> Bool {
     if ns.contains(name) {
       return true
