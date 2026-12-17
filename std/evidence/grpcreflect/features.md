@@ -13,6 +13,6 @@ crosses Xo's server and client with grpc-go's in all four pairings. Written 2026
 - [x] an empty request ends the stream InvalidArgument "invalid MessageRequest: <nil>" | spec/std.md 90 | std/grpcreflect_test.xo
 - [x] the host as valid_host and the request as original_request in each response | spec/std.md 90 | std/grpcreflect_test.xo
 - [x] request and response messages round trip their wire form | spec/std.md 90 | std/grpcreflect_test.xo
-- [x] requests and responses read as protobuf-go reads them (merged repeated fields, UTF-8 checked) | spec/std.md 90 | internal/stdtest/grpcreflectfuzz_test.go:TestGrpcReflectFuzz
+- [x] requests and responses read as protobuf-go reads them (merged repeated fields, UTF-8 checked) | spec/std.md 90 | std/grpcreflect_test.xo:repeated answers merge and every string is checked, as protobuf-go reads them
 - [x] a cycle of imports among given descriptors ends the file walk | spec/std.md 90 | std/grpcreflect_test.xo
 - [x] client: ask, list_services, file_by_filename, file_containing_symbol against grpc-go's server | spec/std.md 90 | internal/stdtest/grpcinterop_test.go:TestGrpcReflectInterop

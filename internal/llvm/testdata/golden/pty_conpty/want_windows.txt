@@ -1,0 +1,12 @@
+exit 0
+--- stdout
+open: slave path empty true
+size: 30x90
+set_raw: no error
+close twice: no error
+start: output true, exit 3
+write: reaches the child true, exit 0
+start with a size: 25x70
+start with a size: exit 0
+read past its deadline: Timeout true
+--- stderr

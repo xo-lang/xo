@@ -1,5 +1,19 @@
 # std/pty changes
 
+## 2026-12-17: test: the Windows ConPTY as a golden
+
+- Kind: test
+- Commit: this push
+- Found by: task #2399 (decision 0691): the feature audit named std/rt/pty_windows_test.go, which the Go backend's removal took away, and the native ConPTY's Windows check program was never committed
+- Go reference: none (creack/pty has no Windows pty)
+- Measured: no speed claim
+- Test: internal/llvm/testdata/golden/pty_conpty (want_windows.txt; 1 ok on the Windows amd64 host)
+
+The golden runs the check program's cases on Windows: open gives an empty slave path, size returns what was last set,
+set_raw changes nothing, close twice is no error, a child's output reads to the end with its exit status, a write reaches
+the child as typed input, start with a size, and a read past its deadline is Timeout. The audit's close-ends-a-read and
+output-before-the-first-read items now name their std/pty_test.xo cases.
+
 ## 2026-12-06: test: the fuzz harness as a property
 
 - Kind: test

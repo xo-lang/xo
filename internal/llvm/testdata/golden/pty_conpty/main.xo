@@ -1,0 +1,79 @@
+// std/pty on Windows over a ConPTY (decision 0740, task #2399): the
+// cases of the Windows check program the native ConPTY landed with.
+// open gives an empty slave path, size returns what was last set, and
+// set_raw changes nothing; start runs a child on the pseudo console, its
+// output read to the end and its exit status; a write reaches the child as
+// typed input; start with a size gives the Pty that size; a read past its
+// deadline is Timeout. Other targets (a pty with a descriptor pair, or no
+// pty on WASI) print one line; std/pty_test.xo holds them.
+
+use std/pty
+
+fn drain(p: pty.Pty) -> Str ! ProcErr uses proc {
+  var out = ""
+  while let Some(b) = p.read(4096)? {
+    out = out + b.to_str_lossy()
+  }
+  out
+}
+
+fn conpty(os: Os) -> () ! ProcErr uses (proc, clock, stdio) {
+  let (p, path) = pty.open(os.proc)?
+  os.stdio.println("open: slave path empty ${path == ""}")
+  p.set_size(pty.Size{rows: 30, cols: 90})?
+  let s = p.size()?
+  os.stdio.println("size: ${s.rows}x${s.cols}")
+  p.set_raw(true)?
+  p.set_raw(false)?
+  os.stdio.println("set_raw: no error")
+  p.close()
+  p.close()
+  os.stdio.println("close twice: no error")
+
+  let (q, c) = pty.start(os.proc, os.proc.cmd("cmd.exe", ["/c", "echo hello-conpty& exit 3"]))?
+  let out = drain(q)?
+  os.stdio.println("start: output ${out.contains("hello-conpty")}, exit ${c.wait()?}")
+  q.close()
+
+  let (w, wc) = pty.start(os.proc, os.proc.cmd("cmd.exe", ["/c", "set /p L=& call echo got-%L%"]))?
+  w.write(b"abc\r\n")?
+  let wout = drain(w)?
+  os.stdio.println("write: reaches the child ${wout.contains("got-abc")}, exit ${wc.wait()?}")
+  w.close()
+
+  let (z, zc) = pty.start(os.proc, os.proc.cmd("cmd.exe", ["/c", "exit 0"]), pty.Attach.All, Some(pty.Size{rows: 25, cols: 70}))?
+  let zs = z.size()?
+  os.stdio.println("start with a size: ${zs.rows}x${zs.cols}")
+  let _zo = drain(z)?
+  os.stdio.println("start with a size: exit ${zc.wait()?}")
+  z.close()
+
+  let (d, dc) = pty.start(os.proc, os.proc.cmd("cmd.exe", ["/c", "ping -n 30 127.0.0.1 > NUL"]))?
+  d.set_read_deadline(os.clock, Some(os.clock.now() + 2s))
+  // the pseudo console writes its own setup sequences first: read past them
+  var timed_out = false
+  var reading = true
+  while reading {
+    match d.read(4096) {
+      Ok(Some(_)) => {}
+      Ok(None) => reading = false
+      Err(e) => {
+        timed_out = e == ProcErr.Timeout
+        reading = false
+      }
+    }
+  }
+  os.stdio.println("read past its deadline: Timeout ${timed_out}")
+  d.set_read_deadline(os.clock, None)
+  dc.kill()
+  let _rest = drain(d)?
+  let _w = dc.wait().ignore_err("killed: its status is not the point")
+  d.close()
+}
+
+fn main(os: Os) ! {
+  match target.os {
+    Windows => conpty(os)?
+    _ => os.stdio.println("a ConPTY is Windows only")
+  }
+}

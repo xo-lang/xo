@@ -17,10 +17,10 @@ ported in std/pty_test.xo (doc_test.go, io_test.go, run_test.go, start_test.go).
 - [x] write: typed input reaches the child; the echo maps LF to CR LF (creack TestReadWriteText) | 0740 | std/pty_test.xo
 - [x] a control byte in a cooked line reaches the child and echoes as ^H (creack TestReadWriteControls) | 0740 | std/pty_test.xo
 - [x] set_read_deadline: a read past it is Timeout, None clears it (creack TestReadDeadline) | 0740 | std/pty_test.xo
-- [x] close from another task ends a waiting read (creack TestReadClose) | 0740 | std/rt/pty_late_test.go:TestPtyCloseEndsRead
+- [x] close from another task ends a waiting read (creack TestReadClose) | 0740 | std/pty_test.xo:close ends a read waiting in another task
 - [x] set_raw(true) turns off echo and line editing; set_raw(false) restores cooked mode | 0740 | std/pty_test.xo
-- [x] output written before the first read survives the child's exit (FreeBSD revoke) | 0740 | std/rt/pty_late_test.go:TestPtyOutputBeforeFirstRead
-- [x] Windows: a ConPTY on both backends (empty slave path, size as set, set_raw a no-op) | 0740 stage 2 | std/rt/pty_windows_test.go
+- [x] output written before the first read survives the child's exit (FreeBSD revoke) | 0740 | std/pty_test.xo:a child that writes and exits before the first read keeps its output
+- [x] Windows: a ConPTY on both backends (empty slave path, size as set, set_raw a no-op) | 0740 stage 2 | internal/llvm/testdata/golden/pty_conpty
 - [x] read: max over 1 MiB is an Io error, the same text on every backend | 0740 | std/pty_test.xo
 - [x] a canceled task's read is Canceled | 0740 | std/pty_test.xo
 - [x] inherit_size: copies this program's terminal size; Io when no standard stream is a terminal | 0740 | internal/llvm/testdata/golden/pty_own_terminal

@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+a ConPTY is Windows only
+--- stderr
