@@ -574,7 +574,7 @@ func TestPerfStaleRow(t *testing.T) {
 
 // TestPerfRowsSuperseded (task #2413): no perfRows entry outlives a
 // module's std/evidence/MODULE/perf.md from a host ADR 0712 counts, which
-// supersedes it (a Mac row does not: deque's and tls's stay).
+// supersedes it (a Mac row does not: deque's stays).
 func TestPerfRowsSuperseded(t *testing.T) {
 	root := filepath.Join("..", "..")
 	for m := range perfRows {

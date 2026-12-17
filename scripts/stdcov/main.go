@@ -427,17 +427,18 @@ var beyondGo = map[string]string{
 type perfRow struct{ level, ev, fact string }
 
 // perfRows: a module's performance row from a committed bench/results
-// file, for a module with no std/evidence/MODULE/perf.md. Every module
-// that had one has a perf.md now, all but two from a counted host (task #2413: prelude's "Str.trim_chars
-// 1.62" and websocket's "small messages 1.12" from 2026-11-03 showed
-// while their newer perf.md rows, 1.010 and 0.945, were stale), so it is
-// holds only those two; TestPerfRowsSuperseded keeps a row from
-// outliving a perf.md that counts.
+// file, for a module with no std/evidence/MODULE/perf.md that counts.
+// Every module that had one has a perf.md from a counted host now but
+// deque, whose row was timed on the Mac (task #2413: prelude's
+// "Str.trim_chars 1.62" and websocket's "small messages 1.12" from
+// 2026-11-03 showed while their newer perf.md rows, 1.010 and 0.945, were
+// stale). TestPerfRowsSuperseded keeps a row from outliving a perf.md
+// that counts.
 var perfRows = map[string]perfRow{
-	// perf.md timed on the Mac, which ADR 0712 does not count: these
-	// rows stay until an amd64 host or host 2 row replaces them
+	// perf.md timed on the Mac, which ADR 0712 does not count: this row
+	// stays until an amd64 host or host 2 row replaces it
 	"deque": {"Proven", "bench/results/std-twin-rows2-2026-11-03.md", "queue and both-ends workloads 0.13 to 0.17 of Go's wall (2026-11-03)"},
-	"tls":   {"Solid", "bench/results/tls-h2-vs-go-2026-10-21.md", "HTTP/2 14 us a request against Go's 32; handshakes mixed (2026-10-21)"}}
+}
 
 // extraResults names other results files a module's newest row may come from.
 var extraResults = map[string][]string{"dns": {"dns-netpoll"}}
