@@ -8131,3 +8131,62 @@ test "a CR LF in a request trailer name writes no line of its own (task #2413)" 
   }
   expect(bad) == []
 }
+
+// DumpRequest and DumpResponse write the header with Header.WriteSubset,
+// which skips a name that is not a token (httpguts.ValidHeaderFieldName):
+// a CR LF in a name writes no line of its own in the dump (task #2422)
+test "the dumps leave out a header name that is not a token, as Go's Header.WriteSubset (task #2422)" {
+  let h = {"X-A\r\nInjected": "1", "Ok": "2"}
+  var texts: List[Str] = []
+  texts.push(http.dump_request(http.new_request("GET", "http://a.example/", h), body: false).to_str_lossy())
+  match http.dump_request_out(http.new_request("GET", "http://a.example/", h), body: false) {
+    Ok(b) => texts.push(b.to_str_lossy())
+    Err(_) => ()
+  }
+  texts.push(http.dump_response(http.Response{status: 200, headers: h, body: b""}, body: false).to_str_lossy())
+  var bad: List[Str] = []
+  var oks = 0
+  for t in texts {
+    for x in t.split("\r\n") {
+      if x.to_lower().starts_with("injected") {
+        bad.push(x)
+      }
+      if x == "Ok: 2" {
+        oks += 1
+      }
+    }
+  }
+  expect(bad) == []
+  expect(oks) == texts.len()
+}
+
+// A test's request to a bare Listener (FakeNet, send_raw) refuses a field
+// name that is not a token before any byte is written, as the real
+// client does (task #2422)
+test "a FakeNet request to a bare Listener refuses a header name that is not a token (task #2422)" {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var seen = Mutex[Str].new("")
+  scope s {
+    s.group().spawn(fn() {
+      match l.accept() {
+        Ok(c) => {
+          let got = match c.read(4096) {
+            Ok(Some(b)) => b.to_str_lossy()
+            _ => ""
+          }
+          seen.with(fn(var x: Str) -> () { x = got })
+          c.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").ignore_err("the client may have gone")
+          c.close()
+        }
+        Err(_) => ()
+      }
+    })
+    let r = http.client(os.net).send(http.new_request("GET", "http://${l.addr()}/x", {"X-A\r\nInjected": "1"}))
+    l.close()
+    match r {
+      Ok(_) => fault("sent")
+      Err(e) => expect("${e}".contains("invalid header field name")) == true
+    }
+  }
+  expect(seen.with_read(fn(x: Str) -> Str { x }).contains("Injected")) == false
+}

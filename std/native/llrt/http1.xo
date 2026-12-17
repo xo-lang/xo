@@ -5948,6 +5948,26 @@ fn wasi_exchange(method: Str, https: Bool, host: Str, path: Str, hk: List[Str], 
 
 /// net/http's urlErrorOp: the method with its first byte kept and the
 /// rest lowered, at most 30 bytes ("Get").
+/// Go's Transport.roundTrip check of a request's fields: the error text
+/// for the first name that is not a token or value with a control byte
+/// other than tab, "" when all pass; the value is left out of the text,
+/// as Go's (it may be secret; task #1652). client_do and the FakeNet
+/// raw path (std/native/http.xo send_raw, task #2422) both use it.
+pub fn fields_error(m: Str, url: Str, names: List[Str], values: List[Str]) -> Str {
+  let op = url_op(m)
+  var i = 0
+  while i < names.len() {
+    if !valid_field_name(names[i]) {
+      return op + " " + go_quote(strip_password(url)) + ": net/http: invalid header field name " + go_quote(names[i])
+    }
+    if !valid_field_value(values[i]) {
+      return op + " " + go_quote(strip_password(url)) + ": net/http: invalid header field value for " + go_quote(names[i])
+    }
+    i += 1
+  }
+  ""
+}
+
 fn url_op(m: Str) -> Str {
   let b = m.bytes()
   let k = if b.len() < 30 { b.len() } else { 30 }
@@ -6115,15 +6135,9 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
   // Go's Transport.roundTrip: a field name that is not a token, or a value
   // with a control byte other than tab, fails the request before it dials;
   // the value is left out of the error, as Go's (it may be secret; task #1652)
-  var fi = 0
-  while fi < ik.len() {
-    if !valid_field_name(ik[fi]) {
-      return cfail(1, op + " " + go_quote(strip_password(url)) + ": net/http: invalid header field name " + go_quote(ik[fi]))
-    }
-    if !valid_field_value(iv[fi]) {
-      return cfail(1, op + " " + go_quote(strip_password(url)) + ": net/http: invalid header field value for " + go_quote(ik[fi]))
-    }
-    fi += 1
+  let fe = fields_error(m, url, ik, iv)
+  if !fe.is_empty() {
+    return cfail(1, fe)
   }
   // Go's makeHeadersCopier (golang.org/issue/17494): with a jar and a
   // Cookie field, the request's own cookies, names and values in turn
@@ -6725,7 +6739,7 @@ pub fn strip_password(raw: Str) -> Str {
 }
 
 /// httpguts.ValidHeaderFieldName: a non-empty token.
-fn valid_field_name(k: Str) -> Bool {
+pub fn valid_field_name(k: Str) -> Bool {
   if k.is_empty() {
     return false
   }
