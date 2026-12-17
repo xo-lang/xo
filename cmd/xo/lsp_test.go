@@ -941,3 +941,60 @@ func TestLSPCallHierarchy(t *testing.T) {
 		t.Errorf("outgoingCalls of twice:\n got %s\nwant %s", got, want)
 	}
 }
+
+// TestLSPDiagnosticsVersion (task #2433): publishDiagnostics names the
+// version of the text its check read (LSP 3.17), never the document's
+// current one, so a client can drop an older text's diagnostics. A
+// document opened with a type error (version 1) and changed at once to a
+// clean text (version 2): every publish for it carries a version, those
+// labelled 1 hold the error and those labelled 2 none, and one labelled 2
+// comes. Before, publishes carried no version, and a check of the old
+// text that ended after the change looked current (hxo 92b58b9).
+func TestLSPDiagnosticsVersion(t *testing.T) {
+	t.Parallel()
+	good := "fn main(os: Os) uses stdio {\n  os.stdio.println(\"ok\")\n}\n"
+	bad := "fn main(os: Os) uses stdio {\n  let n: Int = \"s\"\n  os.stdio.println(\"${n}\")\n}\n"
+	dir := writeFiles(t, map[string]string{"xo.mod": "module example.com/lspver\n", "main.xo": good})
+	c := startLSP(t, dir)
+	c.request("initialize", map[string]any{"processId": nil, "rootUri": fileURL(dir), "capabilities": map[string]any{}})
+	c.notify("initialized", map[string]any{})
+	uri := fileURL(filepath.Join(dir, "main.xo"))
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "xo", "version": 1, "text": bad}})
+	c.notify("textDocument/didChange", map[string]any{"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{map[string]any{"text": good}}})
+	timeout := time.After(3 * time.Minute)
+	for {
+		select {
+		case msg, ok := <-c.msgs:
+			if !ok {
+				t.Fatal("server closed its output before a version 2 publish")
+			}
+			if msg["method"] != "textDocument/publishDiagnostics" {
+				continue
+			}
+			p, _ := msg["params"].(map[string]any)
+			if p["uri"] != uri {
+				continue
+			}
+			ds, _ := p["diagnostics"].([]any)
+			v, ok := p["version"].(float64)
+			if !ok {
+				t.Fatalf("a publish for the open document has no version: %v", p)
+			}
+			switch int(v) {
+			case 1:
+				if len(ds) == 0 {
+					t.Fatalf("version 1 (the text with the type error) published no diagnostics")
+				}
+			case 2:
+				if len(ds) != 0 {
+					t.Fatalf("version 2 (the clean text) published %v", ds)
+				}
+				return
+			default:
+				t.Fatalf("version %v: neither text's", v)
+			}
+		case <-timeout:
+			t.Fatal("no version 2 publish")
+		}
+	}
+}

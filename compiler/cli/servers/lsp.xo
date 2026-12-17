@@ -419,6 +419,8 @@ struct Session {
   same_path: List[(Str, Str, Str)] = []
   /// open documents: absolute path to text
   docs: Map[Str, Bytes] = {}
+  /// the open documents' versions, as didOpen and didChange gave them
+  vers: Map[Str, Int] = {}
   dirty: Bool = true
   checked: Bool = false
   /// the files of the last check: absolute path to source
@@ -456,6 +458,9 @@ struct Session {
   decls_only: Bool = false
   /// the texts the published diagnostics' positions are in
   dfiles: Map[Str, Bytes] = {}
+  /// the versions of those texts that were open documents when their
+  /// check read them: publishDiagnostics' `version` (task #2433)
+  dvers: Map[Str, Int] = {}
   /// `xo lsp` (run_lsp) checks each open directory on its own, in a
   /// worker task, and keeps each one's last check: the views by key (an
   /// open directory, or ALL for references and rename), and the
@@ -519,6 +524,29 @@ struct View {
   /// the module roots the walk left out for their module path, as
   /// Checker.same_path
   same_path: List[(Str, Str, Str)] = []
+  /// the versions of the open documents among the files it read, taken
+  /// with its overlay (Session.vers_of), so a check that ends after a
+  /// newer change still names the text it read (task #2433)
+  vers: Map[Str, Int] = {}
+}
+
+/// The versions of the documents of overlay that have one.
+fn (s: Session) vers_of(overlay: Map[Str, Bytes]) -> Map[Str, Int] {
+  var out: Map[Str, Int] = {}
+  for (p, _) in overlay {
+    if let Some(n) = s.vers.get(p) {
+      out[p] = n
+    }
+  }
+  out
+}
+
+/// The version a didOpen or didChange's textDocument names, if any.
+fn doc_version(td: J) -> Int? {
+  match get(td, "version") {
+    Some(J.Num(t)) => Int.parse(t)
+    _ => None
+  }
 }
 
 /// The open documents to check, without std copies (a std source opened
@@ -728,10 +756,12 @@ fn (var s: Session) use_view(v: View) {
 /// diagnostics.
 fn (var s: Session) recheck(os: Os) uses (stdio, fs, env) {
   let overlay = s.overlay()
-  let v = check_view_excluding(os, s.std_dir, s.wd, overlay, dirs_of(overlay), s.preload, [], false, [], s.decls_only, s.native)
+  var v = check_view_excluding(os, s.std_dir, s.wd, overlay, dirs_of(overlay), s.preload, [], false, [], s.decls_only, s.native)
+  v.vers = s.vers_of(overlay)
   s.use_view(v)
   s.diags = v.diags
   s.dfiles = v.files
+  s.dvers = v.vers
   if !v.err.is_empty() && !s.quiet {
     notify(os, "window/logMessage", jobj(["message", "type"], [jstr("xo: ${v.err}"), jint(2)]))
   }
@@ -811,7 +841,12 @@ fn (var s: Session) publish(os: Os) uses (stdio, fs) {
       out.push(to_lsp(d, t))
     }
     now.push(p)
-    notify(os, "textDocument/publishDiagnostics", jobj(["uri", "diagnostics"], [jstr(path_to_uri(p)), jarr(out)]))
+    // the version of the text the check read, for an open document only
+    // (LSP 3.17): a client drops diagnostics of an older text by it
+    match s.dvers.get(p) {
+      Some(n) if s.docs.contains(p) => notify(os, "textDocument/publishDiagnostics", jobj(["uri", "version", "diagnostics"], [jstr(path_to_uri(p)), jint(n), jarr(out)]))
+      _ => notify(os, "textDocument/publishDiagnostics", jobj(["uri", "diagnostics"], [jstr(path_to_uri(p)), jarr(out)]))
+    }
   }
   for p in s.published {
     if !now.contains(p) {
@@ -910,6 +945,10 @@ fn (var s: Session) notification(os: Os, method: Str, params: J) -> Str uses fs.
         s.std_docs.add(path)
       }
       s.docs[path] = jstr_of(td, "text").bytes()
+      match doc_version(td) {
+        Some(n) => s.vers[path] = n
+        None => s.vers.remove(path)
+      }
       s.changed(dir_of(path))
       return "now"
     }
@@ -940,6 +979,10 @@ fn (var s: Session) notification(os: Os, method: Str, params: J) -> Str uses fs.
       _ => {}
     }
     s.docs[path] = src
+    match doc_version(get(params, "textDocument") ?? J.Null) {
+      Some(n) => s.vers[path] = n
+      None => s.vers.remove(path)
+    }
     s.changed(dir_of(path))
     return "later"
   } else if method == "textDocument/didClose" {
@@ -1370,6 +1413,8 @@ struct Job {
   patched: Bool = false
   path: Str = ""
   text: Bytes = b""
+  /// the open documents' versions with the overlay (View.vers)
+  vers: Map[Str, Int] = {}
 }
 
 /// The events of the server loop: a message, a debounce wake, a check's
@@ -1386,6 +1431,7 @@ enum Ev {
 /// the views no open document needs any more.
 fn (var s: Session) close_doc(path: Str) {
   s.docs.remove(path)
+  s.vers.remove(path)
   s.std_docs.remove(path)
   let d = dir_of(path)
   if !s.groups().contains(d) {
@@ -1511,7 +1557,7 @@ fn (s: Session) job_for(w: Waiting) -> Job? {
   // a std module's view reads the open std files, not the user overlay
   let ov = if w.key.starts_with(STD_VIEW) { s.std_overlay() } else { s.overlay() }
   let dirs = if w.key == ALL { dirs_of(ov) } else if w.key == WORKSPACE { s.roots } else { [w.key] }
-  Some(Job{key: w.key, gen: s.gen, overlay: ov, dirs: dirs})
+  Some(Job{key: w.key, gen: s.gen, overlay: ov, dirs: dirs, vers: s.vers_of(ov)})
 }
 
 /// answer: replies to w from its check.
@@ -1550,14 +1596,24 @@ fn (var s: Session) merge(os: Os) uses (stdio, fs) {
   let gs = s.groups()
   var diags: Map[Str, List[check.Diag]] = {}
   var files: Map[Str, Bytes] = {}
+  var vers: Map[Str, Int] = {}
   for g in gs {
     if let Some(v) = s.views.get(g) {
+      // a clean open document of g has no diagnostics but its version
+      for (p, n) in v.vers {
+        if dir_of(p) == g {
+          vers[p] = n
+        }
+      }
       for (p, l) in v.diags {
         let own = dir_of(p)
         if own == g || (!gs.contains(own) && !diags.contains(p)) {
           diags[p] = l
           if let Some(src) = v.files.get(p) {
             files[p] = src
+          }
+          if let Some(n) = v.vers.get(p) {
+            vers[p] = n
           }
         }
       }
@@ -1566,11 +1622,19 @@ fn (var s: Session) merge(os: Os) uses (stdio, fs) {
   // the open std modules' checks: their std files' diagnostics
   for g in s.std_groups() {
     if let Some(v) = s.views.get(g) {
+      for (p, n) in v.vers {
+        if !vers.contains(p) {
+          vers[p] = n
+        }
+      }
       for (p, l) in v.diags {
         if !diags.contains(p) {
           diags[p] = l
           if let Some(src) = v.files.get(p) {
             files[p] = src
+          }
+          if let Some(n) = v.vers.get(p) {
+            vers[p] = n
           }
         }
       }
@@ -1578,6 +1642,7 @@ fn (var s: Session) merge(os: Os) uses (stdio, fs) {
   }
   s.diags = diags
   s.dfiles = files
+  s.dvers = vers
   s.publish(os)
 }
 
@@ -1610,14 +1675,16 @@ fn (var s: Session) pump(os: Os, jobs: Chan[Job]) uses (stdio, fs, env) {
   for g in s.groups() {
     if !s.fresh_view(g, s.need_of(g)) {
       s.busy = g
-      jobs.send(Job{key: g, gen: s.gen, overlay: s.overlay(), dirs: [g]})
+      let ov = s.overlay()
+      jobs.send(Job{key: g, gen: s.gen, overlay: ov, dirs: [g], vers: s.vers_of(ov)})
       return
     }
   }
   for g in s.std_groups() {
     if !s.fresh_view(g, s.need_of(g)) {
       s.busy = g
-      jobs.send(Job{key: g, gen: s.gen, overlay: s.std_overlay(), dirs: []})
+      let ov = s.std_overlay()
+      jobs.send(Job{key: g, gen: s.gen, overlay: ov, dirs: [], vers: s.vers_of(ov)})
       return
     }
   }
@@ -1644,7 +1711,9 @@ pub fn run_lsp(os: Os, ex: Exec, version: Str, args: List[Str], chk: (Str, Str))
         if j.patched {
           events.send(Ev.Patched(Pre{path: j.path, text: j.text, res: patched_check(os, std, wd, j.overlay, j.dirs, j.path)}))
         } else {
-          events.send(Ev.Checked(key: j.key, gen: j.gen, v: if j.key == ALL { check_view(os, std, wd, j.overlay, j.dirs, [], true) } else if j.key == WORKSPACE { workspace_view(os, std, wd, j.overlay, j.dirs) } else if j.key.starts_with(STD_VIEW) { check_std_view(os, std, wd, j.overlay, j.key.trim_prefix(STD_VIEW)) } else { check_view_cached(os, std, wd, j.overlay, j.dirs, chk) }))
+          var v = if j.key == ALL { check_view(os, std, wd, j.overlay, j.dirs, [], true) } else if j.key == WORKSPACE { workspace_view(os, std, wd, j.overlay, j.dirs) } else if j.key.starts_with(STD_VIEW) { check_std_view(os, std, wd, j.overlay, j.key.trim_prefix(STD_VIEW)) } else { check_view_cached(os, std, wd, j.overlay, j.dirs, chk) }
+          v.vers = j.vers
+          events.send(Ev.Checked(key: j.key, gen: j.gen, v: v))
         }
       }
     })
