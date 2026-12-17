@@ -1,7 +1,9 @@
 // std/adler32's native part (decision 0597 part 2): update, declared
 // bodyless in std/adler32.xo. Go's hash/adler32 (adler32.go of go1.26.1). Two sums mod 65521, kept as Ints: with 64 bit sums the
 // modulus is taken once a megabyte (Go's nmax of 5552 is the 32 bit
-// limit), eight bytes a step read as one word.
+// limit), eight bytes a step read as one word. A byte-sum multiply
+// accumulates the word's bytes and their weighted prefix sum without the
+// overflow checks of checked adds (task #2424).
 use native/rt
 
 const MOD: Int = 65521
@@ -17,29 +19,24 @@ fn update(sum: Int, data: Bytes) -> Int {
     if e > n {
       e = n
     }
-    while i + 8 <= e {
+    while i <= e - 8 {
+      // The eight bytes of w by multiply and mask (the constants spread the
+      // byte lanes of a 64-bit word): bsum is their sum, wsum is
+      // 8*b0 + 7*b1 + ... + 1*b7, so s1 grows by bsum and s2 by
+      // 8*s1 + wsum. Wrapping adds skip the overflow branches.
       let w = rt.bytes_word(data, i)
-      s1 += w & 255
-      s2 += s1
-      s1 += (w >> 8) & 255
-      s2 += s1
-      s1 += (w >> 16) & 255
-      s2 += s1
-      s1 += (w >> 24) & 255
-      s2 += s1
-      s1 += (w >> 32) & 255
-      s2 += s1
-      s1 += (w >> 40) & 255
-      s2 += s1
-      s1 += (w >> 48) & 255
-      s2 += s1
-      s1 += (w >> 56) & 255
-      s2 += s1
+      let mask = 0x00ff00ff00ff00ff
+      let be = w & mask
+      let bo = (w >> 8) & mask
+      let bsum = rt.int_wrap(2, rt.int_wrap(0, be, bo), 0x0001000100010001) >> 48
+      let wsum = (rt.int_wrap(2, be, 0x0008000600040002) >> 48) + (rt.int_wrap(2, bo, 0x0007000500030001) >> 48)
+      s2 = rt.int_wrap(0, rt.int_wrap(0, s2, rt.int_wrap(3, s1, 3)), wsum)
+      s1 = rt.int_wrap(0, s1, bsum)
       i += 8
     }
     while i < e {
-      s1 += Int(data[i])
-      s2 += s1
+      s1 = rt.int_wrap(0, s1, Int(data[i]))
+      s2 = rt.int_wrap(0, s2, s1)
       i += 1
     }
     s1 = s1 % MOD
