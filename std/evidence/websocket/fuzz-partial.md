@@ -6,11 +6,11 @@ source: 287ff5aa514c9a7fbfe1f44a5bce6f0288f9d94850c2dfde1ef7b4051f717fbb
 date: 2026-12-17
 host: linux/arm64 host 2
 command: go run ./scripts/stdproven fuzz -cases 1000000 -hours 9 -batch 5000 -backends arm64,llvm -host "linux/arm64 host 2" websocket
-measure: std/websocket_test.xo 480000 cases per backend, 2 backends (arm64,llvm), 3h30m25s in 4 shards, 0 mismatches
-seeds: 602 to 697
-cases: std/websocket_test.xo=480000
-elapsed: 12625
-shards: 4
+measure: std/websocket_test.xo 630000 cases per backend, 2 backends (arm64,llvm), 4h23m59s in 5 shards, 0 mismatches
+seeds: 602 to 727
+cases: std/websocket_test.xo=630000
+elapsed: 15839
+shards: 5
 
 Long fuzz evidence (decision 0616): every harness that names std/websocket, against Go's package, with fresh seeds of 5000 cases each.
 
@@ -110,3 +110,33 @@ Long fuzz evidence (decision 0616): every harness that names std/websocket, agai
 - std/websocket_test.xo seed 695: 5000 cases on arm64,llvm, 1m52s
 - std/websocket_test.xo seed 696: 5000 cases on arm64,llvm, 1m53s
 - std/websocket_test.xo seed 697: 5000 cases on arm64,llvm, 1m48s
+- std/websocket_test.xo seed 698: 5000 cases on arm64,llvm, 2m9s
+- std/websocket_test.xo seed 699: 5000 cases on arm64,llvm, 1m47s
+- std/websocket_test.xo seed 700: 5000 cases on arm64,llvm, 1m34s
+- std/websocket_test.xo seed 701: 5000 cases on arm64,llvm, 1m48s
+- std/websocket_test.xo seed 702: 5000 cases on arm64,llvm, 1m52s
+- std/websocket_test.xo seed 703: 5000 cases on arm64,llvm, 1m42s
+- std/websocket_test.xo seed 704: 5000 cases on arm64,llvm, 1m37s
+- std/websocket_test.xo seed 705: 5000 cases on arm64,llvm, 1m39s
+- std/websocket_test.xo seed 706: 5000 cases on arm64,llvm, 1m56s
+- std/websocket_test.xo seed 707: 5000 cases on arm64,llvm, 1m52s
+- std/websocket_test.xo seed 708: 5000 cases on arm64,llvm, 1m43s
+- std/websocket_test.xo seed 709: 5000 cases on arm64,llvm, 1m42s
+- std/websocket_test.xo seed 710: 5000 cases on arm64,llvm, 1m46s
+- std/websocket_test.xo seed 711: 5000 cases on arm64,llvm, 2m0s
+- std/websocket_test.xo seed 712: 5000 cases on arm64,llvm, 1m33s
+- std/websocket_test.xo seed 713: 5000 cases on arm64,llvm, 1m45s
+- std/websocket_test.xo seed 714: 5000 cases on arm64,llvm, 1m51s
+- std/websocket_test.xo seed 715: 5000 cases on arm64,llvm, 2m9s
+- std/websocket_test.xo seed 716: 5000 cases on arm64,llvm, 1m29s
+- std/websocket_test.xo seed 717: 5000 cases on arm64,llvm, 1m45s
+- std/websocket_test.xo seed 718: 5000 cases on arm64,llvm, 1m42s
+- std/websocket_test.xo seed 719: 5000 cases on arm64,llvm, 1m34s
+- std/websocket_test.xo seed 720: 5000 cases on arm64,llvm, 2m2s
+- std/websocket_test.xo seed 721: 5000 cases on arm64,llvm, 1m52s
+- std/websocket_test.xo seed 722: 5000 cases on arm64,llvm, 1m39s
+- std/websocket_test.xo seed 723: 5000 cases on arm64,llvm, 1m47s
+- std/websocket_test.xo seed 724: 5000 cases on arm64,llvm, 1m44s
+- std/websocket_test.xo seed 725: 5000 cases on arm64,llvm, 1m43s
+- std/websocket_test.xo seed 726: 5000 cases on arm64,llvm, 2m2s
+- std/websocket_test.xo seed 727: 5000 cases on arm64,llvm, 1m49s
