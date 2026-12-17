@@ -4,9 +4,8 @@ result: pass
 commit: 31f6ed7cd
 source: 06bc1e2b3fd5a746f7c75a5ecd4b41fee292e0ec2ff3fe4a2e8c86edf6cca11c
 date: 2026-12-10
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
-replaces: a row from linux/amd64 host, another machine: not comparable with this one (task #1748)
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" safetensors
 measure: 3 cases of 1 twin directories, worst Xo / Go 0.932 over the cases above 5 ms (Proven at or under 1.05), 8s
 

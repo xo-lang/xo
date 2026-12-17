@@ -4,7 +4,7 @@ result: pass
 commit: a1feed6c1
 source: cb95f8f776379aa8ec2be23d88fbd106ccdc6f2345adf42f01e2372489621b3a
 date: 2026-12-14
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" grpchealth
 measure: 3 cases of 1 twin directories, worst Xo / Go 0.981 over the cases above 5 ms (Proven at or under 1.05), 4m59s

@@ -4,7 +4,7 @@ result: pass
 commit: fd445cbd1
 source: 871e648f087cb0445d43ea622e50050df51e6ccb32e121665f6884be0abdd205
 date: 2026-12-10
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" otp
 measure: 4 cases of 1 twin directories, worst Xo / Go 0.759 over the cases above 5 ms (Proven at or under 1.05), 30s

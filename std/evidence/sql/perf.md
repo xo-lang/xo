@@ -4,7 +4,7 @@ result: pass
 commit: 08df96229
 source: 6fcbe55256cceb6e6c83a8bc1884915f1354af139f30499b0968c2f4b16e7d36
 date: 2026-12-12
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" sql
 measure: 2 cases of 1 twin directories, worst Xo / Go 0.730 over the cases above 5 ms (Proven at or under 1.05), 9s

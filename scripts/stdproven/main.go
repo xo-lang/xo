@@ -278,6 +278,17 @@ func guardsOffErr(lookup func(string) (string, bool)) error {
 // the Mac, its load at 71 for 25 minutes, and its evidence would have
 // named host 2). The label's first word is OS/ARCH ("linux/arm64 host 2",
 // "darwin/arm64"); a first word that is no known OS is not checked.
+// canonHostLabel: the label stdcov's perfHostWhy expects for the amd64
+// host ("linux/amd64 host"): perf and serverperf wrote the bare system
+// "linux/amd64" when -host was that or left out, and stdcov did not count
+// those rows as Proven (task #2408).
+func canonHostLabel(host string) string {
+	if host == "linux/amd64" {
+		return "linux/amd64 host"
+	}
+	return host
+}
+
 func hostRunsHere(cmd string, args []string, goos, goarch string) error {
 	label := ""
 	for i := 0; i < len(args); i++ {
@@ -2013,9 +2024,9 @@ func perf(args []string) error {
 	rows = judged
 	worst := 0.0
 	var b strings.Builder
-	host := *hostLabel
+	host := canonHostLabel(*hostLabel)
 	if host == "" {
-		host = runtime.GOOS + "/" + runtime.GOARCH
+		host = canonHostLabel(runtime.GOOS + "/" + runtime.GOARCH)
 	}
 	var tb strings.Builder
 	if len(refs) > 0 {
@@ -2209,9 +2220,9 @@ func serverPerf(args []string) error {
 	if len(order) == 0 {
 		return fmt.Errorf("%s printed no rows", script)
 	}
-	host := *hostLabel
+	host := canonHostLabel(*hostLabel)
 	if host == "" {
-		host = runtime.GOOS + "/" + runtime.GOARCH
+		host = canonHostLabel(runtime.GOOS + "/" + runtime.GOARCH)
 	}
 	metrics := []string{"rps", "cpu_us", "wall_s", "p99_us"}
 	var tb strings.Builder

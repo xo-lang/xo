@@ -4,9 +4,8 @@ result: pass
 commit: 31f6ed7cd
 source: 4d2081ffec2411695149d5f663c86a74cf384004e18f6de3e1e716dc8c85257e
 date: 2026-12-10
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
-replaces: a row from linux/amd64 host (linux/amd64), another machine: not comparable with this one (task #1748)
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" charset
 measure: 5 cases of 1 twin directories, worst Xo / Go 0.728 over the cases above 5 ms (Proven at or under 1.05), 14s
 

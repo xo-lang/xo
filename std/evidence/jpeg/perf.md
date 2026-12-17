@@ -4,7 +4,7 @@ result: pass
 commit: 28cc37dd4
 source: d3c8bcd2894d3b96ed09199c0397ec511f6a4ec3aee289edfe2931a8138b9775
 date: 2026-12-14
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" jpeg
 measure: 5 cases of 1 twin directories, worst Xo / Go 0.979 over the cases above 5 ms (Proven at or under 1.05), 31s

@@ -4,7 +4,7 @@ result: pass
 commit: 391c8c3f4
 source: aba89484d78a5f458fefd2e5dae96c9c4c72776dd49542f0c94c4a07617f9d34
 date: 2026-12-11
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" otlp
 measure: 3 cases of 1 twin directories, worst Xo / Go 0.382 over the cases above 5 ms (Proven at or under 1.05), 1m4s

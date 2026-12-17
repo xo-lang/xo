@@ -4,7 +4,7 @@ result: pass
 commit: 28cc37dd4
 source: 19c7880f43f778cab33f24802772695b9c459a8658573cc77c3b165f9d7946c0
 date: 2026-12-15
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" json
 measure: 25 cases of 8 twin directories, worst Xo / Go 0.958 over the cases above 5 ms (Proven at or under 1.05), 8m36s

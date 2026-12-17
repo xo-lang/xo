@@ -4,7 +4,7 @@ result: pass
 commit: e70a24785
 source: f4f70437aae18460b9397eba908b41d3bef6c7c47def04e6152e0d3a68b13479
 date: 2026-12-14
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" yaml
 measure: 4 cases of 1 twin directories, worst Xo / Go 0.998 over the cases above 5 ms (Proven at or under 1.05), 2m2s

@@ -4,7 +4,7 @@ result: pass
 commit: 02975987d
 source: 095a3aae77ad4034cbc72fb56c06703048585494cda2e8cec6924a433be91268
 date: 2026-12-11
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" cookiejar
 measure: 4 cases of 1 twin directories, worst Xo / Go 0.901 over the cases above 5 ms (Proven at or under 1.05), 34s

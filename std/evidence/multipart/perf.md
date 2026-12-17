@@ -4,7 +4,7 @@ result: pass
 commit: 40d83212f
 source: 099833758c73c6d68515a9697486e40526f98352c0a51bd6b3db88401d08ad9d
 date: 2026-12-09
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
 replaces: a row from linux/arm64 host 1, another machine: not comparable with this one (task #1748)
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" multipart

@@ -274,7 +274,10 @@ before. The Mac keeps `short`, `arm64`, `llvm`, `cmd` and `corpora-all`
   Xo / Go times two programs, and a half lease moved brotli chunkall
   from 0.933 to 0.935 (all 28 CPUs) to 1.007 to 1.033 alone on 14 CPUs
   and 1.032 to 1.068 beside a timing on the other half
-  (gotchas/perf-ratio-depends-on-cpus.md). Last verified: 2026-12-14.
+  (gotchas/perf-ratio-depends-on-cpus.md). The amd64 host's label is
+  `linux/amd64 host`: `stdproven` writes it even when `-host` is bare
+  `linux/amd64` or left out, and `stdproven-offload.sh` rewrites a bare
+  label too (task #2408, 2026-12-17). Last verified: 2026-12-17.
   Evidence: two pinned null --ab runs, one per half, changed each other
   by at most 0.99% with three cache-resident workloads (null7: chacha
   seal and open, netip) and 1.29% with brotli enc11 and a 576 MB triad

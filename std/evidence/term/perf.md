@@ -4,7 +4,7 @@ result: pass
 commit: 1952d7118
 source: 47f3bcfd185adc5023efb36bd90cda554fdd62547192b1ec665810c19f0f8022
 date: 2026-12-16
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" term
 measure: 10 cases of 3 twin directories, worst Xo / Go 1.028 over the cases above 5 ms (Proven at or under 1.05), 38s

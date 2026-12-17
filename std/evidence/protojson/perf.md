@@ -4,7 +4,7 @@ result: pass
 commit: f3247f7eb
 source: c1ea28b424037a2b1a2c382cfb2342064251cb71bc49352f3e1cf028aef3f2c1
 date: 2026-12-14
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" protojson
 measure: 3 cases of 1 twin directories, worst Xo / Go 0.817 over the cases above 5 ms (Proven at or under 1.05), 17s

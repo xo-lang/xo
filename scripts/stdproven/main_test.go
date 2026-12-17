@@ -1354,6 +1354,7 @@ func TestHostRunsHere(t *testing.T) {
 		{[]string{"-host=linux/arm64 host 3", "m"}, "darwin", "arm64", true},
 		{[]string{"--host", "linux/amd64", "m"}, "linux", "arm64", true},
 		{[]string{"-host", "linux/arm64 host 2", "m"}, "linux", "arm64", false},
+		{[]string{"-host", "linux/amd64", "m"}, "linux", "amd64", false},
 		{[]string{"-host", "darwin/arm64 Mac Studio", "m"}, "darwin", "arm64", false},
 		{[]string{"-host", "linux", "m"}, "linux", "arm64", false},
 		{[]string{"m"}, "darwin", "arm64", false},
@@ -1367,6 +1368,24 @@ func TestHostRunsHere(t *testing.T) {
 		}
 		if err != nil && !strings.Contains(err.Error(), "stdproven-offload.sh WORKTREE NAME -- stress") {
 			t.Errorf("%v: the refusal does not name stdproven-offload.sh: %v", c.args, err)
+		}
+	}
+}
+
+// canonHostLabel: perf and serverperf rows name the amd64 host as stdcov's
+// perfHostWhy expects ("linux/amd64 host"), whether -host was left out or
+// given as the bare system (task #2408).
+func TestCanonHostLabel(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"", ""},
+		{"linux/amd64", "linux/amd64 host"},
+		{"linux/amd64 host", "linux/amd64 host"},
+		{"linux/arm64 host 2", "linux/arm64 host 2"},
+		{"linux/arm64", "linux/arm64"},
+		{"darwin/arm64", "darwin/arm64"},
+	} {
+		if got := canonHostLabel(c.in); got != c.want {
+			t.Errorf("canonHostLabel(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
 }

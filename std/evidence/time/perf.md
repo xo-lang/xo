@@ -4,7 +4,7 @@ result: pass
 commit: 4bbdcf201
 source: 8ef1b79fe4e191a4225e49127171b656b4a79a67a7cf2c709c95d678191d7298
 date: 2026-12-09
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
 replaces: a row from linux/arm64, another machine: not comparable with this one (task #1748)
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" time

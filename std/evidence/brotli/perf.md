@@ -4,7 +4,7 @@ result: pass
 commit: 28cc37dd4
 source: 47e34dee79b64c5f63d5b69be179137d0de936fc36e60a4536130a02864ca3fd
 date: 2026-12-14
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" brotli
 measure: 10 cases of 1 twin directories, worst Xo / Go 0.948 over the cases above 5 ms (Proven at or under 1.05), 42s

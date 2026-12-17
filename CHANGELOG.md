@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (stdproven, stdcov, task #2408): perf and serverperf rows label the amd64 host `linux/amd64 host` (stdproven-offload.sh rewrites a bare `-host "linux/amd64"`), so `stdcov` counts the rows; it still accepts a bare `linux/amd64` row whose `arch:` is `linux/amd64`, never a Mac run labelled that way. 64 rows relabeled; `std/evidence/toml/perf.md` was retaken on the amd64 host (its old row was a darwin/arm64 run labelled `linux/amd64`).
 - Breaking (checker, task #2403, decision 0833): a program's `use std/...` resolves only std's public modules, the ones `xo doc std` lists; a use of another file of std (`std/native/http`, `std/native/llrt/raw`, a nested file without its parent module) is the new error `XO0612`. Nothing known breaks: use the public module the error's note names (`std/http`).
 
 - std/http (task #2401): `Client.with_max_conns_per_host(n)` (Go's Transport.MaxConnsPerHost) caps a host's open connections, every client's, and queues requests past it within their timeout.

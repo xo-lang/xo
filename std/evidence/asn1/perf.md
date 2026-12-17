@@ -4,7 +4,7 @@ result: pass
 commit: 31f6ed7cd
 source: 4489fabd3f2ddf83a4b2eab40030bb88675b03f9c1286c02398ae75c0f86b484
 date: 2026-12-10
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
 replaces: a row from linux/arm64 host 1, another machine: not comparable with this one (task #1748)
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" asn1

@@ -288,28 +288,31 @@ func TestPerfEvidenceHosts(t *testing.T) {
 	keep := evCommitted
 	defer func() { evCommitted = keep }()
 	for _, c := range []struct {
-		m, host, date, measure string
-		committed              int64
-		want                   string
+		m, host, arch, date, measure string
+		committed                    int64
+		want                         string
 	}{
-		{"zz-amd64", "linux/amd64 host", "2026-11-18", pm, at03, "Proven"},
-		{"zz-amd64-uncommitted", "linux/amd64 host", "2026-11-18", pm, none, "Proven"},
-		{"zz-host2", "linux/arm64 host 2", "2026-11-18", pm, at03, "Proven"},
-		{"zz-host1-old", "linux/arm64 host 1", "2026-11-13", pm, old, "Proven"},
-		{"zz-bare-old", "linux/arm64", "2026-11-14", pm, old, "Proven"},
-		{"zz-host1-0100z", "linux/arm64 host 1", "2026-11-18", pm, at01, "Proven"},
-		{"zz-bare-0100z", "linux/arm64", "2026-11-18", pm, at01, "Proven"},
-		{"zz-host1-0300z", "linux/arm64 host 1", "2026-11-18", pm, at03, "Early"},
-		{"zz-host1-uncommitted", "linux/arm64 host 1", "2026-11-17", pm, none, "Early"},
-		{"zz-bare-0300z", "linux/arm64", "2026-11-18", pm, at03, "Early"},
-		{"zz-host3", "linux/arm64 host 3", "2026-11-18", pm, at03, "Early"},
-		{"zz-host4", "linux/arm64 host 4", "2026-11-18", pm, at03, "Early"},
-		{"zz-host4-old", "linux/arm64 host 4", "2026-11-13", pm, old, "Early"},
-		{"zz-mac", "darwin/arm64", "2026-11-18", pm, at03, "Early"},
-		{"zz-serverperf-amd64", "linux/amd64 host", "2026-11-18", "6 workload and backend figures, worst Xo / Go cost 1.040 (the worse of throughput and CPU or wall per figure; Proven at or under 1.05), 9m0s", at03, "Proven"},
-		{"zz-serverperf-slow", "linux/amd64 host", "2026-11-18", "6 workload and backend figures, worst Xo / Go cost 1.200 (the worse of throughput and CPU or wall per figure; Proven at or under 1.05), 9m0s", at03, "Solid"},
-		{"zz-amd64-slow", "linux/amd64 host", "2026-11-19", "4 cases of 1 twin directories, worst Xo / Go 1.409 over the cases above 5 ms (Proven at or under 1.05), 3m0s", at03, "Solid"},
-		{"zz-host2-veryslow", "linux/arm64 host 2", "2026-11-19", "4 cases of 1 twin directories, worst Xo / Go 1.591 over the cases above 5 ms (Proven at or under 1.05), 3m0s", at03, "Early"},
+		{"zz-amd64", "linux/amd64 host", "linux/amd64", "2026-11-18", pm, at03, "Proven"},
+		{"zz-amd64-uncommitted", "linux/amd64 host", "linux/amd64", "2026-11-18", pm, none, "Proven"},
+		{"zz-amd64-bare", "linux/amd64", "linux/amd64", "2026-12-10", pm, at03, "Proven"},
+		{"zz-amd64-bare-mac", "linux/amd64", "darwin/arm64", "2026-12-14", pm, at03, "Early"},
+		{"zz-amd64-bare-noarch", "linux/amd64", "", "2026-12-10", pm, at03, "Early"},
+		{"zz-host2", "linux/arm64 host 2", "linux/arm64", "2026-11-18", pm, at03, "Proven"},
+		{"zz-host1-old", "linux/arm64 host 1", "linux/arm64", "2026-11-13", pm, old, "Proven"},
+		{"zz-bare-old", "linux/arm64", "linux/arm64", "2026-11-14", pm, old, "Proven"},
+		{"zz-host1-0100z", "linux/arm64 host 1", "linux/arm64", "2026-11-18", pm, at01, "Proven"},
+		{"zz-bare-0100z", "linux/arm64", "linux/arm64", "2026-11-18", pm, at01, "Proven"},
+		{"zz-host1-0300z", "linux/arm64 host 1", "linux/arm64", "2026-11-18", pm, at03, "Early"},
+		{"zz-host1-uncommitted", "linux/arm64 host 1", "linux/arm64", "2026-11-17", pm, none, "Early"},
+		{"zz-bare-0300z", "linux/arm64", "linux/arm64", "2026-11-18", pm, at03, "Early"},
+		{"zz-host3", "linux/arm64 host 3", "linux/arm64", "2026-11-18", pm, at03, "Early"},
+		{"zz-host4", "linux/arm64 host 4", "linux/arm64", "2026-11-18", pm, at03, "Early"},
+		{"zz-host4-old", "linux/arm64 host 4", "linux/arm64", "2026-11-13", pm, old, "Early"},
+		{"zz-mac", "darwin/arm64", "darwin/arm64", "2026-11-18", pm, at03, "Early"},
+		{"zz-serverperf-amd64", "linux/amd64 host", "linux/amd64", "2026-11-18", "6 workload and backend figures, worst Xo / Go cost 1.040 (the worse of throughput and CPU or wall per figure; Proven at or under 1.05), 9m0s", at03, "Proven"},
+		{"zz-serverperf-slow", "linux/amd64 host", "linux/amd64", "2026-11-18", "6 workload and backend figures, worst Xo / Go cost 1.200 (the worse of throughput and CPU or wall per figure; Proven at or under 1.05), 9m0s", at03, "Solid"},
+		{"zz-amd64-slow", "linux/amd64 host", "linux/amd64", "2026-11-19", "4 cases of 1 twin directories, worst Xo / Go 1.409 over the cases above 5 ms (Proven at or under 1.05), 3m0s", at03, "Solid"},
+		{"zz-host2-veryslow", "linux/arm64 host 2", "linux/arm64", "2026-11-19", "4 cases of 1 twin directories, worst Xo / Go 1.591 over the cases above 5 ms (Proven at or under 1.05), 3m0s", at03, "Early"},
 	} {
 		path := "std/evidence/" + c.m + "/perf.md"
 		evCommitted = func(p string) int64 {
@@ -318,11 +321,11 @@ func TestPerfEvidenceHosts(t *testing.T) {
 			}
 			return c.committed
 		}
-		evCache[c.m] = map[string]evFile{"perf": {hdr: map[string]string{"kind": "perf", "result": "pass", "host": c.host, "date": c.date, "measure": c.measure}, path: path}}
+		evCache[c.m] = map[string]evFile{"perf": {hdr: map[string]string{"kind": "perf", "result": "pass", "host": c.host, "arch": c.arch, "date": c.date, "measure": c.measure}, path: path}}
 		if got := perf(c.m); got.level != c.want {
 			t.Errorf("%s (%s, %s): perf = %s %q, want %s", c.m, c.host, c.date, got.level, got.text, c.want)
 		}
-		if c.want == "Early" && c.host != "linux/amd64 host" && c.host != "linux/arm64 host 2" {
+		if c.want == "Early" && c.host != "linux/amd64 host" && c.host != "linux/arm64 host 2" && !(c.host == "linux/amd64" && c.arch == "linux/amd64") {
 			if xs := missing(c.m, mark{level: "Proven"}, mark{level: "Proven"}, perf(c.m))["performance"]; len(xs) == 0 || !strings.Contains(xs[0], "ADR 0712") {
 				t.Errorf("%s: missing performance = %q, want the host named against ADR 0712", c.m, xs)
 			}

@@ -4,7 +4,7 @@ result: pass
 commit: 28cc37dd4
 source: 9c49bd214781a2f7b12165b56a6e0a998abd5f1564b73c90e04579f725047ac2
 date: 2026-12-14
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" mmap
 measure: 4 cases of 1 twin directories, worst Xo / Go 0.955 over the cases above 5 ms (Proven at or under 1.05), 7s

@@ -989,10 +989,17 @@ var evCommitted = func(path string) int64 {
 // the date is UTC, so rows committed on the evening of 2026-11-17 (US
 // Eastern) say 2026-11-18 (task #304: grpcreflect and trace fell to
 // Early at (private commit)).
+// A bare "linux/amd64" row counts when its arch: says linux/amd64: stdproven
+// wrote that label when -host was "linux/amd64" or left out (task #2408,
+// now canonicalized to "linux/amd64 host"); the arch: line is what that run
+// measured on, so a Mac run labelled linux/amd64 (arch: darwin/arm64, toml's
+// row of 2026-12-14) is refused.
 func perfHostWhy(hdr map[string]string, path string) string {
 	h, d := hdr["host"], hdr["date"]
 	switch {
 	case h == "linux/amd64 host", h == "linux/arm64 host 2":
+		return ""
+	case h == "linux/amd64" && hdr["arch"] == "linux/amd64":
 		return ""
 	case h == "linux/arm64 host 1" || h == "linux/arm64":
 		if t := evCommitted(path); t != 0 && t <= adr0712At {

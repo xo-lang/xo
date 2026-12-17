@@ -4,9 +4,8 @@ result: pass
 commit: 31f6ed7cd
 source: 25038632f22a1ce8a5fd97eda6ce0c98e93ac5e75066e9197300ca47eb62b083
 date: 2026-12-10
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
-replaces: a row from linux/amd64 host (linux/amd64), another machine: not comparable with this one (task #1748)
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" embed
 measure: 4 cases of 1 twin directories, worst Xo / Go 0.477 over the cases above 5 ms (Proven at or under 1.05), 36s
 

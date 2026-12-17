@@ -4,7 +4,7 @@ result: pass
 commit: 0b6c843a5
 source: 0b1c1107fc4e722e91e7a8d41f6774988eabbd5345b40a9016f54d7f3f4d4acc
 date: 2026-12-11
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" width
 measure: 6 cases of 1 twin directories, worst Xo / Go 0.852 over the cases above 5 ms (Proven at or under 1.05), 23s

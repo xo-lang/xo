@@ -4,7 +4,7 @@ result: pass
 commit: 391c8c3f4
 source: 8c6f01bba4753b134d51b4ad5df975283dac6e52a52eb91c19d84bdb8a7af0c5
 date: 2026-12-11
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" migrate
 measure: 2 cases of 1 twin directories, worst Xo / Go 0.592 over the cases above 5 ms (Proven at or under 1.05), 20s

@@ -4,7 +4,7 @@ result: pass
 commit: 31f6ed7cd
 source: c166b5746fc47f33fa4f381dbebbdad4eaffadfcb562d66ee0476fc0ea75690b
 date: 2026-12-10
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
 replaces: a row from linux/arm64 host 1, another machine: not comparable with this one (task #1748)
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" jsonrpc

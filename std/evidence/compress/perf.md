@@ -4,9 +4,8 @@ result: pass
 commit: 28cc37dd4
 source: 27ff7c58afdefec5fd7c26661c49891a27aa93fb30ed822fdeb33dc6b0e17b91
 date: 2026-12-14
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
-replaces: a row from linux/amd64 host (linux/amd64), another machine: not comparable with this one (task #1748)
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" compress
 measure: 6 cases of 1 twin directories, worst Xo / Go 0.821 over the cases above 5 ms (Proven at or under 1.05), 1m37s
 

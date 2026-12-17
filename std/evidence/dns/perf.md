@@ -4,7 +4,7 @@ result: pass
 commit: 31f6ed7cd
 source: 24c0086c73a58b45eb9d5becd51c1f53277e68f18eaf41014dc998f245edfa98
 date: 2026-12-10
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
 replaces: a row from darwin/arm64 (macOS 27.2), another machine: not comparable with this one (task #1748)
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" dns

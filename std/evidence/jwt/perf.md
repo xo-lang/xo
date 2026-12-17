@@ -4,7 +4,7 @@ result: pass
 commit: 28cc37dd4
 source: c34a3a551cea573a690d5e8d23c0d401531e45e3ba562bdb04d9e21caa5eb51c
 date: 2026-12-15
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" jwt
 measure: 6 cases of 1 twin directories, worst Xo / Go 0.988 over the cases above 5 ms (Proven at or under 1.05), 21s

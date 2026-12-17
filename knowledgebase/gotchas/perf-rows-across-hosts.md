@@ -40,3 +40,18 @@ about half). Only the warning line ("this one on linux/amd64
 (darwin/arm64)") gave it away. Run perf through
 `~/xo-lead/agents/stdproven-offload.sh WT NAME -- perf -host LABEL MODULE`,
 which runs on the amd64 host, and check the row's `arch:` before committing.
+
+## Observed again 2026-12-17 (task #2408)
+
+`stdproven perf -host "linux/amd64"` (or no `-host` at all) wrote the header
+`host: linux/amd64`, while `stdcov` counts only `linux/amd64 host`, so 64
+passing amd64 rows read as Early (the perf axis 59 Early). The rows did run
+on the amd64 host: every one has `arch: linux/amd64`, which `stdproven`
+writes from the machine that ran it, and the batch logs show the exclusive
+lease on offload-amd64. One row was genuinely wrong: `std/evidence/toml/perf.md`
+of 2026-12-14 said `host: linux/amd64` over `arch: darwin/arm64` (a direct run
+on the Mac before task #2176's host check); it was retaken on the amd64 host.
+Fix: `stdproven` `.write` labels the amd64 host `linux/amd64 host` (in perf,
+serverperf and `stdproven-offload.sh`'s `-host` rewrite), `stdcov` accepts a
+legacy bare `linux/amd64` only with `arch: linux/amd64`, and the 64 rows were
+relabeled.

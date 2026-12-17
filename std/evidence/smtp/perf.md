@@ -4,9 +4,8 @@ result: pass
 commit: 28cc37dd4
 source: 6496ce65c497bd64ee9be90404438611ad721621ef48d7db4ab0e1a88b3cb149
 date: 2026-12-15
-host: linux/amd64
+host: linux/amd64 host
 arch: linux/amd64
-replaces: a row from linux/amd64 host (linux/amd64), another machine: not comparable with this one (task #1748)
 command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" smtp
 measure: 2 cases of 1 twin directories, worst Xo / Go 0.995 over the cases above 5 ms (Proven at or under 1.05), 49s
 
