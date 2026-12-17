@@ -231,7 +231,7 @@ fn closure(n: Int) -> Int {
 
 fn in_loop(n: Int) -> Int {
   for i in 0..n {
-    in_loop(i)
+    let _ = in_loop(i)
   }
   n
 }
