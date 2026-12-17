@@ -161,7 +161,8 @@ test "Windows: kill ends the job, close twice is no error" uses (proc, clock) {
   expect(t.signal("TERM").is_err())
   t.close()
   t.close()
-  expect(t.kill().is_err())
+  // a tree with no process left is no error (spec/std.md 96)
+  expect(t.kill().is_ok())
 }
 
 // task #1479: the argument and environment encoding, fuzzed. The child
@@ -359,7 +360,7 @@ test "Cmd.stdin_null gives EOF and stdout_file/stderr_file redirect with append 
   let err = "${dir}/err.txt"
   let nl = if win { "\r\n" } else { "\n" }
   let cmd = if win {
-    os.proc.cmd("cmd.exe", ["/c", "echo out & echo err 1>&2 & sort >nul"])
+    os.proc.cmd("cmd.exe", ["/c", "(echo out) & (echo err) 1>&2 & sort >nul"])
   } else {
     os.proc.cmd("/bin/sh", ["-c", "echo out; echo err >&2; cat"])
   }
@@ -379,7 +380,7 @@ test "Cmd.stdin_null gives EOF and stdout_file/stderr_file redirect with append 
   expect(os.fs.read_text(out)?) == "three${nl}"
   // merge_stderr into the stdout file
   let both = if win {
-    os.proc.cmd("cmd.exe", ["/c", "echo mo & echo me 1>&2"])
+    os.proc.cmd("cmd.exe", ["/c", "(echo mo) & (echo me) 1>&2"])
   } else {
     os.proc.cmd("/bin/sh", ["-c", "echo mo; echo me >&2"])
   }

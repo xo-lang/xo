@@ -77,6 +77,14 @@ terminate the root and its descendants found in the process listing,
 `Tree.pids` lists them, and `Tree.close` does nothing. `session: false`
 keeps the kill-on-close job.
 
+Addendum (task #2392, 2026-12-17): CreateProcessW refuses
+CREATE_BREAKAWAY_FROM_JOB with ERROR_ACCESS_DENIED when the parent's job
+object does not set JOB_OBJECT_LIMIT_BREAKAWAY_OK (GitHub Actions'
+windows-2025 runner was one such job). The spawn then retries once without
+CREATE_BREAKAWAY_FROM_JOB, with DETACHED_PROCESS and CREATE_NEW_PROCESS_GROUP
+only, so the child starts detached inside the parent's job; the rest is
+unchanged.
+
 ### 3. Proc.detach (decision #929)
 
 Add to the `Proc` interface (std/prelude.xo):

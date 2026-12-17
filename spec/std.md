@@ -14832,7 +14832,10 @@ fn list_stats(p: Proc) -> List[(ProcInfo, ProcStats)] ! ProcErr uses proc
   with no controlling terminal (setsid); on Windows in a new job object with kill-on-close: the child is created
   suspended, put in the job, then resumed, so none of its processes runs outside it. With `session: true` on Windows
   the child instead starts outside the parent's job (CREATE_BREAKAWAY_FROM_JOB, DETACHED_PROCESS,
-  CREATE_NEW_PROCESS_GROUP), so the tree outlives the program as it does on Unix; no job is created, and `Tree.kill`,
+  CREATE_NEW_PROCESS_GROUP), so the tree outlives the program as it does on Unix; when the parent's job does not allow
+  breakaway (CreateProcessW refuses the flag with ERROR_ACCESS_DENIED, as a CI job object without
+  JOB_OBJECT_LIMIT_BREAKAWAY_OK), the spawn retries without CREATE_BREAKAWAY_FROM_JOB, so the child starts detached
+  in the parent's job (DETACHED_PROCESS, CREATE_NEW_PROCESS_GROUP). No job is created, and `Tree.kill`,
   `Tree.signal("KILL")` and `Tree.pids` act on the root and its descendants in the process listing (decision 0829).
   The Child works as any other, `Child.kill_group` included.
 - `kill` on Unix stops the group (SIGSTOP), then in up to 10 rounds every process descended from a stopped one that

@@ -1,5 +1,21 @@
 # std/proctree changes
 
+## 2026-12-17: fix: proctree session spawn on Windows when the parent job refuses breakaway
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #2392 (public CI windows trial, run 50038375042)
+- Go reference: none (Go's syscall.StartProcess leaves CreationFlags to the caller with no fallback)
+- Measured: no speed claim
+- Test: std/proctree_test.xo "Windows: session spawn is outside the job and its tree can be killed" on the Windows lane (offload-win.env)
+- Shipped in: not yet released
+
+`proctree.spawn(cmd, session: true)` on Windows retries CreateProcessW without CREATE_BREAKAWAY_FROM_JOB when the
+parent job object refuses breakaway with ERROR_ACCESS_DENIED (JOB_OBJECT_LIMIT_BREAKAWAY_OK is not set), starting the
+child with DETACHED_PROCESS and CREATE_NEW_PROCESS_GROUP in the parent's job instead of failing with "Access is
+denied". `Tree.kill` after `Tree.close` is no error, as the spec says (the test expected an error); the redirection
+test's cmd.exe echoes parenthesize their text so cmd adds no trailing space.
+
 ## 2026-12-16: feature: session: true on Windows breaks away from the parent's job
 
 - Kind: feature

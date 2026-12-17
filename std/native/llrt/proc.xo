@@ -817,7 +817,14 @@ fn launch_windows(c: Spec, inf: Int, outf: Int, errf: Int) -> (Str, Int, Str) {
   if c.tree_detach {
     wflags = windows.CREATE_BREAKAWAY_FROM_JOB | windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP
   }
-  let (h, e) = windows.spawn(prog, cl, c.dir, c.env, (c.flags & 1) != 0, [inf, outf, errf], if pc > 0 { pc } else { 0 }, c.job, wflags)
+  var (h, e) = windows.spawn(prog, cl, c.dir, c.env, (c.flags & 1) != 0, [inf, outf, errf], if pc > 0 { pc } else { 0 }, c.job, wflags)
+  if c.tree_detach && e == windows.ERROR_ACCESS_DENIED {
+    // the parent's job object does not allow breakaway (a CI job without
+    // JOB_OBJECT_LIMIT_BREAKAWAY_OK): start detached in the parent's job
+    // instead, which CreateProcessW accepts (decision 0829 addendum)
+    wflags = windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP
+    (h, e) = windows.spawn(prog, cl, c.dir, c.env, (c.flags & 1) != 0, [inf, outf, errf], if pc > 0 { pc } else { 0 }, c.job, wflags)
+  }
   if e == 0 {
     return ("0", h, "")
   }
