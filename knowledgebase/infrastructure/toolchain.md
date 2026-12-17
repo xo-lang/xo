@@ -431,17 +431,19 @@ and runs `gh release create`. The order:
    release as its seed and its OFF_SEED moves to it (owner, 2026-10-30:
    the Windows box's 0.34.0 seed could not build main); it prints each
    side's new OFF_SEED or why one failed;
-6b. the lead renders the release's std on pkg.xolang.org (task #1215:
-   decision 0589's pkgsite renders std only when asked, and the step was
-   missed after 0.51.1, with XO_VERSION last set on 2026-11-15 until
-   0.58.0): `gh variable set XO_VERSION -R xo-lang/pkgsite --body vX.Y.Z`,
-   then `gh workflow run build.yml -R xo-lang/pkgsite -f std=true`. Check
-   once the run has ended: `curl -s https://pkg.xolang.org/ | grep -oE
-   '/std/[a-z0-9]+@vX\.Y\.Z/' | sort -u | wc -l` counts the std modules
-   linked at the release (100 for 0.58.0; 0 means it did not render;
-   pkg.xolang.org/std itself is a 404, the modules are
-   /std/NAME@vX.Y.Z/). 0.58.0: 2026-12-03, run 47143059962.
-   Last verified: 2026-12-03.
+6b. std on pkg.xolang.org: `~/xo-lead/release/pkgsite-std.sh X.Y.Z`
+   once the GitHub release is public (task #2382, decision 0589's
+   amendment; it replaced the by-hand `gh variable set XO_VERSION` and
+   `gh workflow run build.yml -f std=true`, missed after 0.51.1 and after
+   0.60.0). It runs stdcov -json at the release's commit on the offload
+   host for each module's status, sets pkgsite's XO_VERSION, runs the
+   build with std=true and std_status, waits for it, and checks the home
+   page links std at vX.Y.Z, /std/index.html answers 200 and the search
+   index holds std/xml; its last line is `pkgsite-std: OK` or `STOP: why`.
+   It also passes each module's summary line from origin/main. A run
+   takes about 30 to 40 minutes, most of it the upload (decision 0832).
+   Last verified: 2026-12-17 (0.64.1: run 49996401739, 107 modules
+   including std/term/vt; it stops on an unpublished release).
 7. the Xo against Go comparison on the released darwin/arm64 binary
    (owner, 2026-10-22, every release): unpack the archive, then
    `HEAVY_CLASS=measure HEAVY_DARWIN=1 heavy.sh vsgo scripts/release-vs-go.sh

@@ -81,6 +81,40 @@ module, so std and user modules document the same way.
    xo-lang/aws, azure and gcp first; (c) search across modules and symbols;
    (d) importers and the "used by" count.
 
+## Amendment (2026-12-16, owner decision #939, task #2382): stage (a) done
+
+pkg.xolang.org is the one package site. Stages (a), (b) and (c) run: std
+and every published module are rendered, and search covers both.
+
+- **Home page:** std first, in pkg.go.dev/std's format: a table nested by
+  module path with each module's name, its status (Proven, Solid, ...:
+  stdcov's features level) linking to its row of xolang.dev's coverage
+  table (docs/std-coverage/#mod-NAME), and its one-line summary (the
+  `// std/NAME: SENTENCE.` line that opens each module's header, at most
+  90 characters, checked by TestStdSummaries); then the published
+  modules. /std/index.html lists std alone. A nested module
+  (std/term/vt) is listed under its parent: `xo doc std` lists the
+  modules check.std_module_path allows (std/DIR/NAME.xo only beside
+  std/DIR.xo), and pkgsite applies the same rule to releases up to
+  0.64.1, whose xo did not list them.
+- **Std at every release:** `~/xo-lead/release/pkgsite-std.sh VERSION`
+  runs after the GitHub release is public (it replaces toolchain.md's
+  by-hand step 6b, missed after 0.51.1 and after 0.60.0): stdcov's
+  statuses at the release's commit, pkgsite's XO_VERSION, a build with
+  std=true and std_status, then checks of the home page, /std/ and the
+  search index. A feed run keeps std and its statuses in the catalog.
+- **The catalog is guarded:** a catalog that cannot be read stops the
+  build (only a 404 starts a new site), and a build refuses to publish a
+  catalog that lost a module, a version or std unless the workflow input
+  allow_catalog_shrink says so. On 2026-12-16 a 70 MiB catalog passed the
+  fetch's 64 MiB cap, a run started empty and published 130 of 1731
+  modules; run 49702426634's artifact restored it (merge_catalog_run).
+- **xolang.dev/docs/stdlib/NAME/** redirects to pkg.xolang.org/std/NAME/,
+  and the site stops generating stdlib pages; xolang.dev keeps only the
+  condensed std coverage table, linked per module from pkg.xolang.org.
+- **Next:** the catalog and search move from whole-file rewrites to a
+  Worker with D1: [0832](0832-pkgsite-search-worker-d1.md).
+
 ## Consequences
 
 - Module authors get documentation pages without doing anything but
