@@ -625,7 +625,7 @@ fn otok(s: Str?) -> Str {
 
 fn pgcode(e: sql.SqlErr) -> Str {
   match e {
-    Server(code, ..) => code
+    Server(pg) => pg.code
     Constraint(code, ..) => code
     Syntax(..) => "42601"
     NoTable(..) => "42P01"
