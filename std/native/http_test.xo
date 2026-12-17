@@ -8190,3 +8190,63 @@ test "a FakeNet request to a bare Listener refuses a header name that is not a t
   }
   expect(seen.with_read(fn(x: Str) -> Str { x }).contains("Injected")) == false
 }
+
+// Sixteen connections returned at once keep at most two idle: the idle
+// count and the insert are one step under the pool's lock, as Go's
+// tryPutIdleConn holds idleMu across both (task #2425: with a gap between
+// them, two returns both saw one idle and both stayed, 3 over a limit of 2)
+test "sixteen connections returned at once keep at most two idle (task #2425)" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let accepts = Atomic[Int].new(0)
+  let arrived = Atomic[Int].new(0)
+  scope s {
+    s.spawn_background(fn() {
+      while true {
+        let c = match l.accept() {
+          Ok(c) => c
+          Err(_) => break
+        }
+        let _ = accepts.add(1)
+        s.spawn_background(fn() {
+          var buf = ""
+          loop: while true {
+            match c.read(4096) {
+              Ok(Some(b)) => buf = buf + b.to_str_lossy()
+              _ => break loop
+            }
+            while let Some((_head, rest)) = buf.cut("\r\n\r\n") {
+              buf = rest
+              let n = arrived.add(1)
+              let wave_end = (n + 15) / 16 * 16
+              while arrived.get() < wave_end {
+                os.clock.sleep(1ms)
+              }
+              c.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").ignore_err("the client may have gone")
+            }
+          }
+          c.close()
+        })
+      }
+    })
+    let c = http.client(os.net, timeout: 10s).with_max_idle_per_host(2)
+    let url = "http://${l.addr()}/"
+    var got: List[Int] = []
+    for wave in 0..12 {
+      let before = accepts.get()
+      scope w {
+        for i in 0..16 {
+          w.spawn(fn() { expect(c.get(url).or_fault("wave ${wave} get ${i}").text()) == Some("ok") })
+        }
+      }
+      os.clock.sleep(20ms)
+      // every wave after the first reuses at most the two kept idle
+      if wave > 0 {
+        got.push(accepts.get() - before)
+      }
+    }
+    for x in got {
+      expect(x >= 14) == true
+    }
+    l.close()
+  }
+}

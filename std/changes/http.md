@@ -1,5 +1,14 @@
 # std/http changes
 
+## 2026-12-17: fix: the idle cap per host holds when connections come back at once (task #2425)
+
+- Kind: fix
+- Commit: this commit
+- Found by: a gate on host 2 (std/native/http_test.xo "at most two idle connections per host are kept, as Go's TestTransportMaxPerHostIdleConns": wave 1 accepted 3, want 4)
+- Go reference: net/http Transport.tryPutIdleConn, which holds idleMu across the per-host count and the insert
+- Change: std/native/llrt/hclient.xo pool_put counted a key's idle HTTP/1.1 connections under the pool lock, let it go, and took it again to insert (897aa45283, v0.53.0); two connections returned at once both saw one idle and both stayed. The count and the insert are now one critical section.
+- Test: std/native/http_test.xo "sixteen connections returned at once keep at most two idle": on host 2, 8 of 30 runs failed before the fix and 0 of 90 after; the Mac did not show it (0 of 5)
+
 ## 2026-12-17: fix: the dumps skip a header name that is not a token; a FakeNet raw request refuses one (task #2422)
 
 - Kind: fix

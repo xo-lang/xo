@@ -1481,26 +1481,6 @@ fn pool_put(pc: Int, idle_at: Int = 0, pinged: Bool = false) -> Str {
     conn_free(pc)
     return "http: putIdleConn: connection is in bad state"
   }
-  if ld4(pc, P_H1) != 0 {
-    let k = ld(pc, P_KEY)
-    let kn = raw.cstr_len(k)
-    let pl = h2pool()
-    var same = 0
-    pool.lock(pl + PL_MU)
-    var q = ld(pl, PL_FIRST)
-    while q != 0 {
-      if conn_is(q, 1, ld(pc, P_ROOTS), k, kn) {
-        same += 1
-      }
-      q = ld(q, P_NEXT)
-    }
-    pool.unlock(pl + PL_MU)
-    let lim = ld(pc, P_MAX_IDLE)
-    if same >= if lim == 0 { H1_PER_HOST } else { lim } {
-      conn_free(pc)
-      return "http: putIdleConn: too many idle connections for host"
-    }
-  }
   st(pc, P_IDLE, if idle_at > 0 { idle_at } else { fxrec.mono_ns() })
   if target.arch != TargetArch.Wasm32 {
     // the idle connections are closed at exit (entry.xo, decision 0233);
@@ -1510,6 +1490,28 @@ fn pool_put(pc: Int, idle_at: Int = 0, pinged: Bool = false) -> Str {
   let pl = h2pool()
   var drop = 0
   pool.lock(pl + PL_MU)
+  if ld4(pc, P_H1) != 0 {
+    // the count and the insert below are one step under the pool's lock,
+    // as Go's tryPutIdleConn holds idleMu across both: with the lock let go
+    // between them, two connections returned at once both saw one idle and
+    // both stayed, three over a limit of two (task #2425)
+    let k = ld(pc, P_KEY)
+    let kn = raw.cstr_len(k)
+    var same = 0
+    var q = ld(pl, PL_FIRST)
+    while q != 0 {
+      if conn_is(q, 1, ld(pc, P_ROOTS), k, kn) {
+        same += 1
+      }
+      q = ld(q, P_NEXT)
+    }
+    let lim = ld(pc, P_MAX_IDLE)
+    if same >= if lim == 0 { H1_PER_HOST } else { lim } {
+      pool.unlock(pl + PL_MU)
+      conn_free(pc)
+      return "http: putIdleConn: too many idle connections for host"
+    }
+  }
   if pinged {
     ping_unlink(pl, pc)
   }

@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (std/http, task #2425): a client whose HTTP/1.1 connections came back at the same moment could keep more idle connections per host than `with_max_idle_per_host` (or the default 2) allows: the pool counted a host's idle connections and added one under two separate holds of its lock. Since v0.53.0.
 - Fixed (std/http, task #2422): `dump_request`, `dump_request_out` and `dump_response` leave out a header name that is not an HTTP token, as Go's Header.WriteSubset; a CR LF in one wrote a line of its own in the dump. A test's request to a bare Listener (FakeNet) refuses such a name, or a value with a control byte, as the real client does.
 - Security (std/http, task #2413): two header injections in the client, by a caller-supplied field name holding CR LF. A `Client.with_proxy_connect_header` or `with_proxy_connect_header_func` name went into the proxy CONNECT request as given (affects v0.64.0 and v0.64.1), and a `Request.with_trailers` name went into the request's `Trailer` field as given (since v0.36.0); either wrote a header line of its own. A name that is not an HTTP token is now left out, as Go's Header.writeSubset leaves it out. Checked and not affected: request headers (refused before the dial), response headers and trailers (a test now pins it).
 - Fixed (prelude, task #2413): `Net.dial_opts` and `Net.listen_opts` no longer fault on a `KeepAliveConfig` idle or interval within a second of Duration's most (the seconds' round-up overflowed Int).
