@@ -1,11 +1,11 @@
 kind: gotests
 module: cookiejar
 result: pass
-commit: b75257c61
-source: 07eceafd660357d6b048389f7b1288c0cb42c3f8e8097c31b0553494a66fbb32
-date: 2026-12-15
-host: linux/arm64 host 2
-command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "linux/arm64 host 2" cookiejar
+commit: f7ee6fc14
+source: bd47d5edfe82771f019fa883e1caa94955a47cd3989b86c1a95dfe4910e7e7af
+date: 2026-12-17
+host: linux/arm64 host 3
+command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "linux/arm64 host 3" cookiejar
 measure: 73 cases from 6 tables of Go's tests (go1.26.11), 2 backends (arm64,llvm), 0 mismatches with Go, 3 elements skipped (inputs not literals)
 
 Go test table evidence (task #357): the inputs of these tables of Go's own tests, each run through Go (std/evidence/cookiejar/gotests/go) and the module (std/evidence/cookiejar/gotests/main.xo), every result equal, error text included.
