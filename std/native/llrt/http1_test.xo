@@ -1296,3 +1296,20 @@ test "net/http's TestForeachHeaderElement agrees with has_token" {
   }
   expect(bad) == []
 }
+
+// A proxy CONNECT field whose name is not a token is left out, as Go's
+// Header.writeSubset skips it (httpguts.ValidHeaderFieldName): a CR or LF
+// in a with_proxy_connect_header name no longer writes a header line of
+// its own into the CONNECT request (task #2413)
+test "CONNECT fields leave out a name that is not a token (task #2413)" {
+  expect(connect_fields(["X-A\r\nInjected", "1", "Ok", "2", "Bad Name", "3", "", "4"], "")) == "User-Agent: Go-http-client/1.1\r\nOk: 2\r\n"
+  expect(connect_fields(["X-B", "a\r\nb"], "")) == "User-Agent: Go-http-client/1.1\r\nX-B: a  b\r\n"
+}
+
+// A request trailer whose name is not a token is left out, as Go's
+// Header.writeSubset skips it; its value's CR or LF already kept it out
+// (task #2413)
+test "request trailer lines leave out a name that is not a token (task #2413)" {
+  let f = fn() -> List[Str] { ["X-A\r\nInjected", "1", "Ok", "2"] }
+  expect(trailer_text("X-A\r\nInjected, Ok", [f])) == "Ok: 2\r\n"
+}

@@ -417,6 +417,12 @@ pub const MAX_TRAILER_COUNT = 64
 
 /// name made canonical, None for a name a trailer may not carry.
 pub fn trailer_key(name: Str) -> Str? {
+  // a name that is not a token is no trailer: canonical_key keeps it as
+  // given, CR LF and all, and with_trailers' names go into the Trailer
+  // field as they are (Go's Header.writeSubset skips it; task #2413)
+  if !valid_field_name(name) {
+    return None
+  }
   let k = canonical_key(name)
   if k == "" || BAD_TRAILER.contains(k) { None } else { Some(k) }
 }
@@ -5817,7 +5823,9 @@ pub struct CResult {
 /// User-Agent (Go-http-client/1.1 unless hl names one; none when that
 /// is empty), then hl's fields sorted by name, Proxy-Authorization auth
 /// replacing hl's when auth is set; Host and the framing fields are left
-/// out, and a CR or LF in a value is a space (headerNewlineToSpace).
+/// out, a name that is not a token is left out (Header.writeSubset's
+/// ValidHeaderFieldName), and a CR or LF in a value is a space
+/// (headerNewlineToSpace).
 fn connect_fields(hl: List[Str], auth: Str) -> Str {
   var ua = "Go-http-client/1.1"
   var vals: Map[Str, Str] = {}
@@ -5826,7 +5834,10 @@ fn connect_fields(hl: List[Str], auth: Str) -> Str {
     let k = hl[i]
     let v = hl[i + 1].replace("\r", " ").replace("\n", " ").replace("\u{1}", " ")
     let lk = ascii_lower(k)
-    if lk == "user-agent" {
+    if !valid_field_name(k) {
+      // a CR or LF in the name would start a field line of its own
+      // (task #2413)
+    } else if lk == "user-agent" {
       ua = v
     } else if lk != "host" && lk != "content-length" && lk != "transfer-encoding" && lk != "trailer" && !(lk == "proxy-authorization" && !auth.is_empty()) {
       vals[k] = v

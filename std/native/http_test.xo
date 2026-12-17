@@ -8054,3 +8054,80 @@ test "a close returns with a parked connection the stop left open while the resu
   c.close()
   l.close()
 }
+
+// A response header or trailer whose name or value holds CR LF never
+// writes a line of its own (Go's Header.writeSubset: a name that is not a
+// token is skipped, a value's CR or LF is a space). Checked for the
+// http review retake (task #2413)
+test "a CR LF in a response header or trailer name or value writes no line of its own (task #2413)" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/h", fn(_req: http.Request) {
+    http.text(200, "ok").with_header("X-A\r\nInjected-1", "1").with_header("X-B", "b\r\nInjected-2: 2")
+  })
+  r.handle("/t", fn(_req: http.Request) {
+    http.stream(200, fn(w: http.BodyWriter) -> () ! IoErr {
+      w.write("ok".bytes())?
+      w.set_trailer("X-C\r\nInjected-3", "3")
+      w.set_trailer("X-D", "d\r\nInjected-4: 4")
+    })
+  })
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    var lines: List[Str] = []
+    var oks = 0
+    for p in ["/h", "/t"] {
+      let c = os.net.dial(hs.addr()).or_fault("dial")
+      c.write("GET ${p} HTTP/1.1\r\nHost: foo.example\r\nConnection: close\r\n\r\n".bytes()).or_fault("write")
+      var text = ""
+      while {
+        match c.read(4096) {
+          Ok(Some(b)) => text = text + b.to_str_lossy()
+          _ => break
+        }
+      }
+      c.close()
+      oks += if text.starts_with("HTTP/1.1 200 ") { 1 } else { 0 }
+      for x in text.split("\r\n") {
+        if x.to_lower().starts_with("injected") {
+          lines.push(x)
+        }
+      }
+    }
+    expect(oks) == 2
+    expect(lines) == []
+  }
+}
+
+// A request trailer whose name holds CR LF never writes a line of its own
+// (Go's Header.writeSubset skips a name that is not a token; task #2413)
+test "a CR LF in a request trailer name writes no line of its own (task #2413)" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var seen = Mutex[Str].new("")
+  scope s {
+    s.group().spawn(fn() {
+      let c = l.accept().or_fault("accept")
+      var text = ""
+      while !(text.contains("\r\n0\r\n") && text.ends_with("\r\n\r\n")) {
+        match c.read(4096) {
+          Ok(Some(b)) => text = text + b.to_str_lossy()
+          _ => break
+        }
+      }
+      seen.with(fn(var x: Str) -> () { x = text })
+      c.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").or_fault("write")
+      c.close()
+    })
+    let req = http.new_request("POST", "http://${l.addr()}/x", body: "hi".bytes()).with_trailers(["X-A\r\nInjected", "Ok"], fn() -> Map[Str, Str] { {"X-A\r\nInjected": "1", "Ok": "2"} })
+    http.client(os.net).send(req).ignore_err("only the request's bytes are checked")
+  }
+  let text = seen.with_read(fn(x: Str) -> Str { x })
+  var bad: List[Str] = []
+  for x in text.split("\r\n") {
+    if x.to_lower().starts_with("injected") {
+      bad.push(x)
+    }
+  }
+  expect(bad) == []
+}

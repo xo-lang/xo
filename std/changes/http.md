@@ -1,5 +1,14 @@
 # std/http changes
 
+## 2026-12-17: fix (security): a CONNECT or trailer field name that is not a token is left out, not written with its CR LF (task #2413)
+
+- Kind: fix (security: header injection by a caller-supplied field name)
+- Commit: this commit
+- Found by: the std/http security review retake (std/evidence/http/review.md, task #2413)
+- Go reference: net/http Header.writeSubset, which skips a key that fails httpguts.ValidHeaderFieldName; Transport's CONNECT request and a request's Trailer field are written with it
+- Change: std/native/llrt/http1.xo connect_fields leaves out a field whose name fails valid_field_name (2a424ddb33, v0.64.0 and v0.64.1: a `with_proxy_connect_header` name holding CR LF wrote a line of its own into the CONNECT request); trailer_key returns None for such a name, so `Request.with_trailers`, `Response.with_trailer_names` and the trailer section leave it out (e0444461ab, since v0.36.0: a `with_trailers` name holding CR LF split the request's `Trailer` field). Checked, not affected: request header names and values (refused before the dial, Go's TestRequestBadUserAgent tests), response headers and trailers (a new test), ReverseProxy's 101 head (parsed fields). Not changed: send_raw (a test's FakeNet path to a bare Listener, not a program's wire path) writes names as given, and dump_fields (DumpRequest, DumpResponse text) writes a name as given where Go skips it; both are left for a follow-up.
+- Test: std/native/llrt/http1_test.xo "CONNECT fields leave out a name that is not a token" and "request trailer lines leave out a name that is not a token"; std/native/http_test.xo "a CR LF in a request trailer name writes no line of its own" (the three failed before) and "a CR LF in a response header or trailer name or value writes no line of its own" (passes before and after)
+
 ## 2026-12-17: feature: Client.with_max_conns_per_host, and DnsDone says whether its lookup was coalesced (task #2401)
 
 - Kind: feature (Breaking for TraceEvent.DnsDone: a new field)
