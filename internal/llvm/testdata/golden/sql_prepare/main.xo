@@ -105,6 +105,9 @@ fn (s: FakeStmt) exec(args: List[sql.SqlValue]) -> sql.ExecResult ! sql.SqlErr u
   sql.ExecResult{rows_affected: 7, last_insert_id: s.conn}
 }
 
+/// No server Describe: no columns or parameter types (DriverStmt.describe).
+fn (s: FakeStmt) describe() -> sql.StatementDescription { sql.StatementDescription{} }
+
 fn (s: FakeStmt) close() { s.log.add("conn ${s.conn} ${s.name} close") }
 
 fn err_text[T](r: Result[T, sql.SqlErr]) -> Str {
