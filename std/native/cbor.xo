@@ -720,9 +720,43 @@ fn nan_key(v: cbor.Value) -> Bool {
   }
 }
 
+/// A key as Go's fmt %#v writes the value fxamacker's decode puts in a
+/// map (DupMapKeyError.Error's text): uint64 as 0x hex, int64 in decimal,
+/// text quoted, byte strings as []byte{0x1, ...}.
+fn go_key_repr(v: cbor.Value) -> Str {
+  match v {
+    cbor.Value.Uint(n) => {
+      let h = be8(n).to_hex()
+      let hb = h.bytes()
+      var i = 0
+      while i < hb.len() - 1 && hb[i] == 48 {
+        i += 1
+      }
+      "0x" + h[i..]
+    }
+    cbor.Value.Nint(n) => "-" + big_decimal(be8(n), true)
+    cbor.Value.TextString(s) => diag_text(s)
+    cbor.Value.ByteString(b) => {
+      if b.is_empty() {
+        return "[]byte{}"
+      }
+      var ps: List[Str] = []
+      for i in 0..b.len() {
+        let h = b[i..i + 1].to_hex()
+        ps.push("0x" + (if h.starts_with("0") { h[1..] } else { h }))
+      }
+      "[]byte{" + ps.join(", ") + "}"
+    }
+    cbor.Value.Bool(b) => if b { "true" } else { "false" }
+    cbor.Value.Null => "<nil>"
+    cbor.Value.Float(f) => diag_float(f)
+    _ => value_diagnostic(v)
+  }
+}
+
 fn check_dups(pairs: List[(cbor.Value, cbor.Value)]) -> () ! cbor.CborErr {
   var seen: Set[Str] = #{}
-  for p in pairs {
+  for (i, p) in pairs.indexed() {
     // a NaN key, bare or under tags, is never equal to another key (Go's
     // map semantics: fxamacker's duplicate check keys a Go map)
     if nan_key(p.0) {
@@ -731,7 +765,7 @@ fn check_dups(pairs: List[(cbor.Value, cbor.Value)]) -> () ! cbor.CborErr {
     let kb = encode(p.0, true)?
     let h = kb.to_hex()
     if seen.contains(h) {
-      return Err(invalid("duplicate map key"))
+      return Err(invalid("found duplicate map key ${go_key_repr(p.0)} at map element index ${i}"))
     }
     seen.add(h)
   }
@@ -935,9 +969,11 @@ fn hex4(n: Int) -> Str {
   (out.freeze().to_str()) ?? ""
 }
 
-fn diag_text(s: Str) -> Str {
+fn diag_text(s: Str) -> Str { diag_text_q(s, 34) }
+
+fn diag_text_q(s: Str, quote: Int) -> Str {
   var out = BytesBuilder.new()
-  out.write_byte(UInt8(34))
+  out.write_byte(UInt8(quote))
   for r in s.runes() {
     let c = Int(r)
     if c == 9 {
@@ -948,8 +984,9 @@ fn diag_text(s: Str) -> Str {
       out.write_str("\\r")
     } else if c == 92 {
       out.write_str("\\\\")
-    } else if c == 34 {
-      out.write_str("\\\"")
+    } else if c == quote {
+      out.write_byte(UInt8(92))
+      out.write_byte(UInt8(quote))
     } else if c >= 32 && c <= 126 {
       out.write_byte(UInt8(c))
     } else if c < 65536 {
@@ -960,7 +997,7 @@ fn diag_text(s: Str) -> Str {
       out.write_str("\\u" + hex4(56320 + (v & 1023)))
     }
   }
-  out.write_byte(UInt8(34))
+  out.write_byte(UInt8(quote))
   (out.freeze().to_str()) ?? ""
 }
 
@@ -1004,7 +1041,9 @@ fn float_digits(f: Float) -> (Str, Int) {
   (digits[lead..end], exp10)
 }
 
-fn diag_float(f: Float) -> Str {
+fn diag_float(f: Float) -> Str { diag_float_w(f, 0) }
+
+fn diag_float_w(f: Float, width: Int) -> Str {
   if f.is_nan() {
     return "NaN"
   }
@@ -1043,7 +1082,8 @@ fn diag_float(f: Float) -> Str {
   } else {
     body = "0." + "0".repeat(-e - 1) + digits
   }
-  if neg { "-" + body } else { body }
+  let out = if neg { "-" + body } else { body }
+  if width == 1 { out + "_1" } else if width == 2 { out + "_2" } else if width == 3 { out + "_3" } else { out }
 }
 
 fn u64_text(n: UInt64) -> Str {
@@ -1097,10 +1137,14 @@ fn be8(n: UInt64) -> Bytes {
 }
 
 fn diag_item(v: cbor.Value, var out: List[Str], bm: cbor.DiagBytes = cbor.DiagBytes.Base16) {
+  diag_item_opts(v, out, cbor.DiagOptions{byte_string_encoding: bm})
+}
+
+fn diag_item_opts(v: cbor.Value, var out: List[Str], opts: cbor.DiagOptions) {
   match v {
     cbor.Value.Uint(n) => out.push(u64_text(n))
     cbor.Value.Nint(n) => out.push("-" + big_decimal(be8(n), true))
-    cbor.Value.ByteString(b) => out.push(diag_bytes(b, bm))
+    cbor.Value.ByteString(b) => out.push(diag_bytes_opts(b, opts))
     cbor.Value.TextString(s) => out.push(diag_text(s))
     cbor.Value.Array(items) => {
       out.push("[")
@@ -1110,7 +1154,7 @@ fn diag_item(v: cbor.Value, var out: List[Str], bm: cbor.DiagBytes = cbor.DiagBy
           out.push(", ")
         }
         first = false
-        diag_item(it, out, bm)
+        diag_item_opts(it, out, opts)
       }
       out.push("]")
     }
@@ -1122,9 +1166,9 @@ fn diag_item(v: cbor.Value, var out: List[Str], bm: cbor.DiagBytes = cbor.DiagBy
           out.push(", ")
         }
         first = false
-        diag_item(p.0, out, bm)
+        diag_item_opts(p.0, out, opts)
         out.push(": ")
-        diag_item(p.1, out, bm)
+        diag_item_opts(p.1, out, opts)
       }
       out.push("}")
     }
@@ -1142,7 +1186,7 @@ fn diag_item(v: cbor.Value, var out: List[Str], bm: cbor.DiagBytes = cbor.DiagBy
       }
       if !done {
         out.push(u64_text(num) + "(")
-        diag_item(inner, out, bm)
+        diag_item_opts(inner, out, opts)
         out.push(")")
       }
     }
@@ -1150,22 +1194,61 @@ fn diag_item(v: cbor.Value, var out: List[Str], bm: cbor.DiagBytes = cbor.DiagBy
     cbor.Value.Bool(b) => out.push(if b { "true" } else { "false" })
     cbor.Value.Null => out.push("null")
     cbor.Value.Undefined => out.push("undefined")
-    cbor.Value.Float(f) => out.push(diag_float(f))
+    cbor.Value.Float(f) => out.push(diag_float_w(f, if opts.float_precision_indicator { 3 } else { 0 }))
   }
 }
 
-fn diag_bytes(b: Bytes, bm: cbor.DiagBytes) -> Str {
-  match bm {
-    cbor.DiagBytes.Base16 => "h'" + b.to_hex() + "'"
+fn diag_hex_spaced(b: Bytes) -> Str {
+  let h = b.to_hex()
+  var ps: List[Str] = []
+  for i in 0..b.len() {
+    ps.push(h[i * 2..i * 2 + 2])
+  }
+  ps.join(" ")
+}
+
+fn diag_bytes_opts(b: Bytes, opts: cbor.DiagOptions) -> Str {
+  if b.len() > 0 {
+    if opts.byte_string_text {
+      match b.to_str() {
+        Some(t) => return diag_text_q(t, 39)
+        None => {}
+      }
+    }
+    if opts.byte_string_embedded_cbor {
+      match diag_embedded(b, opts) {
+        Some(t) => return "<<" + t + ">>"
+        None => {}
+      }
+    }
+  }
+  match opts.byte_string_encoding {
+    cbor.DiagBytes.Base16 => {
+      if opts.byte_string_hex_whitespace {
+        "h'" + diag_hex_spaced(b) + "'"
+      } else {
+        "h'" + b.to_hex() + "'"
+      }
+    }
     cbor.DiagBytes.Base32 => "b32'" + base32.encode(b, base32.Base32.RawStd) + "'"
     cbor.DiagBytes.Base32Hex => "h32'" + base32.encode(b, base32.Base32.RawHex) + "'"
     cbor.DiagBytes.Base64 => "b64'" + base64.encode(b, base64.Base64.RawUrl) + "'"
   }
 }
 
+fn diag_bytes(b: Bytes, bm: cbor.DiagBytes) -> Str {
+  diag_bytes_opts(b, cbor.DiagOptions{byte_string_encoding: bm})
+}
+
 fn value_diagnostic_with(v: cbor.Value, bytes: cbor.DiagBytes) -> Str {
   var parts: List[Str] = []
   diag_item(v, parts, bytes)
+  parts.join("")
+}
+
+fn value_diagnostic_opts(v: cbor.Value, options: cbor.DiagOptions) -> Str {
+  var parts: List[Str] = []
+  diag_item_opts(v, parts, options)
   parts.join("")
 }
 
@@ -1175,12 +1258,65 @@ fn value_diagnostic(v: cbor.Value) -> Str {
   parts.join("")
 }
 
+fn diag_seq_check(data: Bytes) -> () ! cbor.CborErr {
+  var pos = 0
+  while pos < data.len() {
+    let chunk = data[pos..data.len()]
+    let (_, used) = decode_prefix(chunk, 128, false)?
+    if used <= 0 {
+      return Err(invalid("cbor: zero-length item"))
+    }
+    pos += used
+  }
+  Ok(())
+}
+
+fn diag_seq_valid(data: Bytes) -> Bool {
+  var pos = 0
+  while pos < data.len() {
+    let chunk = data[pos..data.len()]
+    match decode_prefix(chunk, 128, false) {
+      Ok((_, used)) => {
+        if used <= 0 {
+          return false
+        }
+        pos += used
+      }
+      Err(_) => return false
+    }
+  }
+  true
+}
+
+/// The diagnostic notation of data as a CBOR sequence with opts, or None
+/// when data is not a valid sequence (embedded CBOR falls back to its byte
+/// notation then).
+fn diag_embedded(data: Bytes, opts: cbor.DiagOptions) -> Str? {
+  if data.is_empty() || !diag_seq_valid(data) {
+    return None
+  }
+  var d = Dec{data: data, max_depth: 128, dup: false}
+  var parts: List[Str] = []
+  var first = true
+  while d.pos < data.len() {
+    if !first {
+      parts.push(", ")
+    }
+    first = false
+    match diag_raw(d, parts, opts) {
+      Ok(_) => {}
+      Err(_) => return None
+    }
+  }
+  Some(parts.join(""))
+}
+
 /// fxamacker's Diagnose: the notation of the item at d.pos, read from its
 /// bytes, so indefinite lengths keep their `_` marks (`[_ 1]`, `(_ h'01',
-/// h'02')`, `''_` for no chunks). The data was decoded first, so it is well
-/// formed; a bignum tag over anything but a byte string is the error
+/// h'02')`, `''_` for no chunks). The data was decoded first, so it is
+/// well formed; a bignum tag over anything but a byte string is the error
 /// fxamacker's Diagnose gives.
-fn diag_raw(var d: Dec, var out: List[Str]) -> () ! cbor.CborErr {
+fn diag_raw(var d: Dec, var out: List[Str], opts: cbor.DiagOptions) -> () ! cbor.CborErr {
   let (major, ai, n) = read_head(d)?
   if ai == 31 && (major == 2 || major == 3) {
     if d.data[d.pos] == UInt8(255) {
@@ -1195,7 +1331,7 @@ fn diag_raw(var d: Dec, var out: List[Str]) -> () ! cbor.CborErr {
         out.push(", ")
       }
       first = false
-      diag_raw(d, out)?
+      diag_raw(d, out, opts)?
     }
     d.pos += 1
     out.push(")")
@@ -1210,12 +1346,12 @@ fn diag_raw(var d: Dec, var out: List[Str]) -> () ! cbor.CborErr {
     return
   }
   if major == 2 {
-    out.push(diag_bytes(d.data[d.pos..(d.pos + n)], cbor.DiagBytes.Base16))
+    out.push(diag_bytes_opts(d.data[d.pos..(d.pos + n)], opts))
     d.pos += n
     return
   }
   if major == 3 {
-    out.push(diag_text(read_text(d, ai, n)?))
+    out.push(diag_text_q(read_text(d, ai, n)?, 34))
     return
   }
   if major == 4 || major == 5 {
@@ -1234,10 +1370,10 @@ fn diag_raw(var d: Dec, var out: List[Str]) -> () ! cbor.CborErr {
       if i > 0 {
         out.push(", ")
       }
-      diag_raw(d, out)?
+      diag_raw(d, out, opts)?
       if major == 5 {
         out.push(": ")
-        diag_raw(d, out)?
+        diag_raw(d, out, opts)?
       }
       i += 1
     }
@@ -1263,28 +1399,52 @@ fn diag_raw(var d: Dec, var out: List[Str]) -> () ! cbor.CborErr {
       return
     }
     out.push(u64_text(UInt64.from_bits(n)) + "(")
-    diag_raw(d, out)?
+    diag_raw(d, out, opts)?
     out.push(")")
     return
   }
+  let ind = opts.float_precision_indicator
   out.push(match ai {
     20 => "false"
     21 => "true"
     22 => "null"
     23 => "undefined"
-    25 => diag_float(float_of_half(n))
-    26 => diag_float(float_of_single(n))
-    27 => diag_float(Float.from_bits(n))
+    25 => diag_float_w(float_of_half(n), if ind { 1 } else { 0 })
+    26 => diag_float_w(float_of_single(n), if ind { 2 } else { 0 })
+    27 => diag_float_w(Float.from_bits(n), if ind { 3 } else { 0 })
     _ => "simple(${n})"
   })
 }
 
-fn diagnose(data: Bytes) -> Str ! cbor.CborErr {
+fn diagnose_with(data: Bytes, options: cbor.DiagOptions) -> Str ! cbor.CborErr {
+  if options.cbor_sequence {
+    if data.is_empty() {
+      decode(data, 128, false)?
+    }
+    diag_seq_check(data)?
+    var pos = 0
+    var parts: List[Str] = []
+    var first = true
+    while pos < data.len() {
+      if !first {
+        parts.push(", ")
+      }
+      first = false
+      var d = Dec{data: data, pos: pos, max_depth: 128, dup: false}
+      diag_raw(d, parts, options)?
+      pos = d.pos
+    }
+    return parts.join("")
+  }
   decode(data, 128, false)?
   var d = Dec{data: data, max_depth: 128, dup: false}
   var parts: List[Str] = []
-  diag_raw(d, parts)?
+  diag_raw(d, parts, options)?
   parts.join("")
+}
+
+fn diagnose(data: Bytes) -> Str ! cbor.CborErr {
+  diagnose_with(data, cbor.DiagOptions{})
 }
 
 // ---------------------------------------------------------------------------
@@ -1401,6 +1561,24 @@ fn kind_name(v: cbor.Value) -> Str {
 fn mismatch(var st: cbor.Unm, want: Str, v: cbor.Value) {
   if st.err == None {
     st.err = Some(cbor.CborErr.Type(msg: "cannot unmarshal ${kind_name(v)} into Go value of type ${want}"))
+  }
+}
+
+fn field_error(var st: cbor.Unm, sname: Str, fname: Str) {
+  match st.err {
+    Some(cbor.CborErr.Type(msg: m)) => {
+      let at = match m.find(" into Go ") {
+        Some(i) => i
+        None => return
+      }
+      let rest = m[at + 9..]
+      let of = match rest.find(" of type ") {
+        Some(i) => i
+        None => return
+      }
+      st.err = Some(cbor.CborErr.Type(msg: m[0..at] + " into Go struct field ${sname}.${fname} of type " + rest[of + 9..]))
+    }
+    _ => {}
   }
 }
 

@@ -11436,6 +11436,11 @@ fn (v: Value) diagnostic() -> Str
 fn diagnose(data: Bytes) -> Str ! CborErr            // fxamacker's Diagnose: from the bytes, indefinite lengths keep `_` ([_ 1], (_ h'01'), ''_)
 enum DiagBytes { Base16, Base32, Base32Hex, Base64 }   // h'..', b32'..', h32'..', b64'..' (base64url), unpadded
 fn (v: Value) diagnostic_with(bytes: DiagBytes) -> Str
+struct DiagOptions { byte_string_encoding: DiagBytes = Base16, byte_string_hex_whitespace: Bool = false,
+  byte_string_text: Bool = false, byte_string_embedded_cbor: Bool = false,
+  cbor_sequence: Bool = false, float_precision_indicator: Bool = false }   // fxamacker's DiagOptions
+fn (v: Value) diagnostic_opts(options: DiagOptions) -> Str
+fn diagnose_with(data: Bytes, options: DiagOptions) -> Str ! CborErr
 struct Raw { bytes: Bytes }                         // RawMessage: a derive Cbor field kept as its encoding (preferred serialization); empty is null
 fn (r: Raw) value() -> Value ! CborErr
 fn (v: Value) to_json() -> json.Value ! CborErr
@@ -11465,7 +11470,18 @@ fn from_json(j: json.Value) -> Value
 - `well_formed` is RFC 8949 section 5.3.1: no UTF-8 or key checks.
 - `diagnostic` is section 8 notation, with a bignum (tag 2 or 3 on a byte
   string) written as its number and floats as ES6 number text with a decimal
-  point (`1.0`, `1.0e+300`, `NaN`, `Infinity`).
+  point (`1.0`, `1.0e+300`, `NaN`, `Infinity`). `DiagOptions` (fxamacker's
+  DiagOptions): `byte_string_text` writes a non-empty valid UTF-8 byte string
+  as `'hello'` (quotes and backslashes escaped); `byte_string_embedded_cbor`
+  writes a non-empty byte string that is a valid CBOR sequence as `<<1, 2>>`
+  and otherwise writes its own encoding; `byte_string_hex_whitespace` writes
+  base16 as `h'48 65'`; `byte_string_encoding` is the base encoding;
+  `float_precision_indicator` adds `_1`, `_2` or `_3` to finite half, single
+  and double floats (`diagnose_with` knows the width from the bytes;
+  `diagnostic_opts` of a `Value` writes `_3`); `cbor_sequence` makes
+  `diagnose_with` read every item of a CBOR sequence separated by `, `, and
+  a trailing incomplete or invalid item is an error. Embedded CBOR is read
+  with the same options.
 - `to_json` follows section 6.2: byte strings as base64url without padding,
   tags dropped, `Undefined` as null, `Simple(n)` as the text `simple(n)`, map
   keys of text, integer, float, bool and null kinds as their text; NaN,
@@ -11501,8 +11517,13 @@ fn from_json(j: json.Value) -> Value
     text. Null leaves a field alone; tags are transparent after fxamacker's
     checks of tags 0 to 3 (the tag 2 and 3 big integers read into Int when
     they fit); an array of small integers reads as Bytes; an integer reads as
-    a Float. The first type mismatch is kept (`CborErr.Type`) and decoding
-    goes on; `strict: true` also makes a key no field names an error.
+    a Float. The first type mismatch is kept (`CborErr.Type`), naming the
+    struct field it came from (`cannot unmarshal KIND into Go struct field
+    STRUCT.FIELD of type T`), and decoding goes on; `strict: true` also
+    makes a key no field names an error. A repeated map key with
+    `reject_dup_keys` is `Invalid` `found duplicate map key KEY at map
+    element index INDEX` (Go's `%#v` key text and 0-based pair index, as
+    `DupMapKeyError`).
 - Not ported: streaming, the date and time tag helpers.
 
 ## 51. std/crc64

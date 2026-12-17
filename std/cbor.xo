@@ -252,6 +252,41 @@ enum DiagBytes {
 /// `diagnostic` with byte strings written as `bytes` says.
 fn (v: Value) diagnostic_with(bytes: DiagBytes) -> Str
 
+/// How diagnostic notation writes byte strings, sequences and float widths
+/// (fxamacker's DiagOptions): the defaults are `diagnose`'s notation.
+struct DiagOptions {
+  /// Byte strings written as `byte_string_encoding` says (ByteStringEncoding)
+  byte_string_encoding: DiagBytes = DiagBytes.Base16
+  /// Spaces between hex digit pairs in a base16 byte string
+  /// (ByteStringHexWhitespace)
+  byte_string_hex_whitespace: Bool = false
+  /// A non-empty byte string of valid UTF-8 written as text in single
+  /// quotes `'..'` (ByteStringText; it comes before embedded CBOR)
+  byte_string_text: Bool = false
+  /// A non-empty byte string that is a valid CBOR sequence written as
+  /// `<<notation>>` (ByteStringEmbeddedCBOR); when it is not, the byte
+  /// string's own encoding is written
+  byte_string_embedded_cbor: Bool = false
+  /// data is a CBOR sequence: every item in order, separated by `, `
+  /// (CBORSequence); when false data is exactly one item
+  cbor_sequence: Bool = false
+  /// A finite float gets `_1`, `_2` or `_3` for its half, single or double
+  /// width (FloatPrecisionIndicator; a Value keeps no width, so
+  /// `diagnostic_opts` writes `_3`)
+  float_precision_indicator: Bool = false
+}
+
+/// `diagnostic` with `options` (fxamacker's DiagMode.Diagnose of a Value's
+/// notation; a byte string's embedded CBOR is read with the same options).
+fn (v: Value) diagnostic_opts(options: DiagOptions) -> Str
+
+/// fxamacker's Diagnose with `options`: the diagnostic notation of the
+/// bytes, one item or a CBOR sequence, with the byte string, embedded
+/// CBOR, sequence and float width options. The errors are `decode`'s and
+/// the notation's (tag 2 or 3 over anything but a byte string is `Type`,
+/// as in `diagnose`).
+fn diagnose_with(data: Bytes, options: DiagOptions) -> Str ! CborErr
+
 /// RFC 8949 Section 6.2, the item as JSON: integers and floats as numbers
 /// (a float without a fraction stays a float; a Nint or Uint past Int is
 /// a number text through Float), byte strings as base64url text without
@@ -304,6 +339,10 @@ fn unmarshal_prefix[T: Cbor](data: Bytes, strict: Bool = false, max_depth: Int =
 // The helpers of the generated code.
 fn unm_new(strict: Bool) -> Unm
 fn dec_error(st: Unm) -> CborErr?
+/// Rewrites the type error in st, when it was set, to name the struct field
+/// `sname.fname` it came from (Go's `cannot unmarshal KIND into Go struct
+/// field STRUCT.FIELD of type T`).
+fn field_error(var st: Unm, sname: Str, fname: Str)
 fn is_null(v: Value) -> Bool
 fn to_str(v: Value, var st: Unm) -> (Bool, Str)
 fn to_int(v: Value, var st: Unm) -> (Bool, Int)

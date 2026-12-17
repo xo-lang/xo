@@ -1740,8 +1740,10 @@ fn (var c: Checker) cbor_codec(sd: parser.StructDecl, em: Emit, var done: Map[St
     fold.push("${if fold.is_empty() { "" } else { "else " }}if sl == ${quote_str(co.key.to_lower())} { idx = ${nfound} }")
     seen_decls.push("  var seen_${nfound} = false")
     arms.push("    ${if arms.is_empty() { "" } else { "} else " }}if idx == ${nfound} {")
+    arms.push("      let had = cbor.dec_error(st) == None")
     arms.push("      let (ok2, x) = ${rd}(v, st)")
     arms.push("      if ok2 { f_${f} = x }")
+    arms.push("      if had { cbor.field_error(st, ${quote_str(n)}, ${quote_str(f)}) }")
     nfound += 1
     var line = "  ps.push((${keyval}, ${wr}(v.${f})))"
     if co.omit {
@@ -1778,8 +1780,10 @@ fn (var c: Checker) cbor_codec(sd: parser.StructDecl, em: Emit, var done: Map[St
       e.ln(l, sp)
     }
     for (j, f) in pos_f.indexed() {
+      e.ln("  let had${j} = cbor.dec_error(st) == None", sp)
       e.ln("  let (o${j}, x${j}) = ${pos_rd[j]}(its[${j}], st)", sp)
       e.ln("  if o${j} { f_${f} = x${j} }", sp)
+      e.ln("  if had${j} { cbor.field_error(st, ${quote_str(n)}, ${quote_str(f)}) }", sp)
     }
     e.ln("  (true, ${n}{${inits.join(", ")}})", sp)
     e.ln("}", sp)

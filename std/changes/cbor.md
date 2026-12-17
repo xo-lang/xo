@@ -1,5 +1,14 @@
 # std/cbor changes
 
+## 2026-12-16: feature: DiagOptions, embedded CBOR, sequences, float width suffixes, duplicate map key and struct field error texts (task #2363, decision #931)
+
+- Kind: feature (task #2363, decision #931)
+- Commit: this commit
+- Go reference: fxamacker/cbor v2.9.0 DiagOptions (diagnose_test.go TestDiagnoseByteString, TestDiagnoseTextString, TestDiagnoseFloatingPointNumber, TestDiagnoseCBORSequences), DupMapKeyError.Error (decode_test.go), UnmarshalTypeError.StructFieldName
+- Change: `DiagOptions` with `diagnose_with` and `Value.diagnostic_opts`: `byte_string_text` writes valid UTF-8 byte strings as `'hello'` with quotes and backslashes escaped; `byte_string_hex_whitespace` separates hex pairs (`h'48 65'`); `byte_string_embedded_cbor` writes valid CBOR byte strings as `<<1, 2>>`; `cbor_sequence` reads a CBOR sequence as `1.5, "IETF", h'01...'`; `float_precision_indicator` adds `_1`, `_2` or `_3` to finite half, single and double floats. A repeated map key error names the key (Go's `%#v` text) and 0-based map element index; a `derive Cbor` field type error names the struct field (`cannot unmarshal KIND into Go struct field STRUCT.FIELD of type T`). `diagnose` and `diagnostic_with` are unchanged.
+- Test: std/cbor_test.xo "diagnose_with: byte string options, embedded CBOR, sequences and float widths (fxamacker diagnose_test.go)", "a duplicate map key's error names the key and its map element index (DupMapKeyError)", "a struct field's type error names the struct field (UnmarshalTypeError.StructFieldName)"
+- Shipped in: not yet released
+
 ## 2026-12-08: test: the 51 cite-only tests are named in the corpus header (task #1778)
 
 - Kind: test
