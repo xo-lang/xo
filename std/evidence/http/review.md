@@ -2,9 +2,9 @@ kind: review
 module: http
 part: the HTTP/1.1 server and client (std/native/llrt/http1.xo, http1w.xo, hclient.xo), the HTTP/2 server and client (h2srv.xo, h2w.xo, hpack.xo, http1.xo h2_*), std/native/http.xo (router, file server, serve_content, ReverseProxy, CrossOriginProtection), std/url.xo and neturl.xo, std/multipart.xo, std/textproto.xo, std/cookiejar.xo, std/httpproxy.xo, std/idna.xo, the prelude Fs, and the Go backend's std/rt/http_net.go and caps.go
 result: pass
-commit: b75257c614
-source: dbc38831f081a31d6249a525c4ee1953064679c8ad653bc52ad2ef838f8222c0
-date: 2026-12-15
+commit: f749059eed
+source: f92913371ec94236d701f0e6b0a550425f2e538c91f0b6304f94dccb7aa1e77d
+date: 2026-12-17
 host: darwin/arm64 and linux/arm64 hosts 1 and 2 (probes and tests against go1.26.1, then go1.26.11 after the toolchain bump)
 command: read the changes 391c8c3f40..354242864 (the three commits of the 2026-12-13 pass, the behavioural one 2375e4b0b0 task #2104, an https request through an https proxy, new TLS inside TLS; since then 047ae1de41 task #2144, test only) against Go go1.26.11 net/http Transport (/usr/local/go/src/net/http/transport.go); the prior sweep of 56 Go advisories stands, since the files carrying them (http1.xo, http1w.xo, the HTTP/2 server) are untouched by the diff
 measure: #2104 checked on its verification surface: the proxy is verified against the proxy URL host with the client roots (client_with(.., proxy_tls, roots, .., VERIFY_FULL)), the target inside the tunnel against the target name (client_nested(.., tls_host, roots, ..) -> client_conf with VERIFY_FULL, tlsio.xo:641), roots are the caller's in both layers, the tunnel offers only http/1.1 to the proxy while the target negotiates h2, and a failed proxy handshake reports as Go's "proxyconnect tcp"; no secret crosses the proxy in the clear; no finding
@@ -345,3 +345,75 @@ can send unchallenged.
 Neither is a finding: the http1 fixes align framing with Go rather than
 widening it, and the h2w change rejects more hostile input. The row is
 retaken at b75257c614 with the module's source hash there.
+
+## Retake 2026-12-17 at f749059eed (task #2413)
+
+The 17 commits since b75257c614 that change executed http code were read
+against knowledgebase/infrastructure/std-security-checklist.md, then every
+place that writes an HTTP field line was swept for the gap the first finding
+showed. Two header injections were found and fixed; two smaller gaps of the
+same kind were fixed as task #2422.
+
+**Finding 1, fixed (469d761f79): proxy CONNECT field names.**
+`Client.with_proxy_connect_header` and `with_proxy_connect_header_func`
+(2a424ddb33, shipped in v0.64.0 and v0.64.1) put each field into the proxy
+CONNECT request through `connect_fields`, which turned a value's CR and LF
+into spaces but wrote the name as given. A name holding CR LF wrote a header
+line of its own into the CONNECT request. Go's Header.writeSubset skips a
+name that fails httpguts.ValidHeaderFieldName; `connect_fields` now does
+the same. The name is the program's own, not a peer's: a program that
+forwards untrusted input into a CONNECT header name was exposed.
+
+**Finding 2, fixed (469d761f79): request trailer names.** A
+`Request.with_trailers` name went into the request's `Trailer` field as given
+(e0444461ab, since v0.36.0): `trailer_key` made it canonical, and
+canonical_key keeps a name that is not a token unchanged, CR LF included. An
+end-to-end test against a raw listener saw the line `Injected, Ok` in the
+request head. `trailer_key` now returns None for a name that is not a token,
+which covers `with_trailers`, `Response.with_trailer_names` and the trailer
+section.
+
+**The sweep.** Checked and not affected: request header names and values
+(client_do refuses a bad one before the dial, Go's TestRequestBadUserAgent
+tests), response headers and trailers (std/native/http_test.xo "a CR LF in a
+response header or trailer name or value writes no line of its own" passes
+before and after), and ReverseProxy's 101 head (its fields were parsed, so
+they hold no CR or LF). Fixed by task #2422: `dump_request`, `dump_request_out`
+and `dump_response` wrote a non-token name where Go skips it, and
+`send_raw`, a test's FakeNet path to a bare Listener, wrote names and values
+without the client's check; both now match Go, and the client's field check
+is one function (http1.fields_error).
+
+**Compression (e50195a237).** `with_compression(false)` turns off the
+Accept-Encoding the client adds and the decode of a gzip body. The buffered
+client decodes a gzip body it asked for all at once, capped at
+archive.gunzip's 1 GiB: a hostile server can make one response cost up to
+1 GiB from about 1 MiB sent. Go's Transport decodes as the caller reads, so
+the caller bounds it; a caller of Xo's buffered client that does not trust
+the server should use a stream or `with_compression(false)`. Recorded, not a
+defect: the raw body of the buffered client has no cap either, as with Go's
+io.ReadAll over a response.
+
+**Connection limits and timeouts (1f4269b1c9, d3e0f5f140, a0589b88a0,
+d2b50618ec, 08dc93e2cd).** `with_max_conns_per_host` queues a request on the
+host record's waiter list until a slot frees or its deadline passes; a timed
+out waiter unlinks itself, and a connection gives its slot back wherever it is
+freed (conn_free), so no path leaks one (test: "a request queued by
+with_max_conns_per_host times out cleanly"). Server.with_write_timeout sets a
+write deadline on the connection (a slow reader can no longer hold a handler
+past it); the client's idle, response-header and TLS-handshake timeouts only
+end waits earlier.
+
+**HTTP/2 over TLS, idle (0317276616, bf76e57452).** An idle pooled HTTP/2
+connection is drained with tlsio.read_ready before reuse, so a peer's
+close_notify or GOAWAY is seen first; the tls review covers read_ready's
+bounds and locking.
+
+**ReverseProxy.with_error_handler (1fcdd9f442).** The handler receives the
+outgoing request and the error, as Go's ErrorHandler; without one the proxy
+answers as before. **Trace events, proto fields, keep-alives (6a2b2abb70,
+16afc97153, 08dc93e2cd, 61a49c010c).** These copy values the exchange
+already holds and change no parsing.
+
+1e6c969d81 (header comments) changes no executed code. The advisory table and
+the earlier findings stand.
