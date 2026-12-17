@@ -1,6 +1,6 @@
 # 0589: pkg.xolang.org, package documentation for std and published modules
 
-Status: Accepted (owner, 2026-11-10)
+Status: Accepted (owner, 2026-11-10); Amended by 0832 (search and catalog in a Worker with D1, proposed)
 
 ## Context
 
