@@ -399,21 +399,23 @@ fn (var b: Builder) test_cap_call(x: Expr, ci: check.CallInfo, key: Str) -> Int?
       return Some(b.unit())
     }
     "Stdio.set_tty" => {
-      // the fake streams are terminals of this width (decision 0162)
+      // the fake streams are terminals of this width (decision 0162);
+      // these three call the native prelude's llrt_tw_* on every target,
+      // a WASI module too, as set_input does: its runtime has no rt.tw_*
       b.expr(ci.recv[0])
-      b.llrt_or_rt("tw_set_tty", -1, [b.tc_arg(es, 0, b.int_t())])
+      b.tw_rt("tw_set_tty", -1, [b.tc_arg(es, 0, b.int_t())])
       return Some(b.unit())
     }
     "Stdio.set_size" => {
       // terminals of this size; a change sends WindowChange (task #2226)
       b.expr(ci.recv[0])
-      b.llrt_or_rt("tw_set_size", -1, [b.tc_arg(es, 0, b.int_t()), b.tc_arg(es, 1, b.int_t())])
+      b.tw_rt("tw_set_size", -1, [b.tc_arg(es, 0, b.int_t()), b.tc_arg(es, 1, b.int_t())])
       return Some(b.unit())
     }
     "Stdio.hold_input" => {
       // the input stays open after its text (task #2226)
       b.expr(ci.recv[0])
-      b.llrt_or_rt("tw_hold_input", -1, [])
+      b.tw_rt("tw_hold_input", -1, [])
       return Some(b.unit())
     }
     "Stdio.output" => return Some(b.tw_rt("test_output", st, [b.cint(1)]))

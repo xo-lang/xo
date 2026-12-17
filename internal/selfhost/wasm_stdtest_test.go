@@ -45,12 +45,23 @@ func TestWasmStdTests(t *testing.T) {
 		skip   int
 		all    bool
 		reason string
+		// reasons of one skip each, when a module's skips differ
+		reasons []string
 	}{
 		{mod: "base32"},
 		{mod: "native/time"},
 		{mod: "uuid"},
 		// MutBytes.alloc faults in a WASI module (task #2372)
 		{mod: "native/prelude", skip: 1, reason: "MutBytes.alloc is native only"},
+		// its tests reach the test world's terminal (set_tty, set_size,
+		// hold_input: rt.tw_* has no wasm lowering, so the llrt calls
+		// serve every target); output capture and heap counts are native
+		// only (task #2385)
+		{mod: "term", skip: 2, reasons: []string{"Stdio.output() captures nothing in a WASI test module", "a WASI module's heap keeps no allocation counts"}},
+		// its one_key scaling guard reads 200,000 lines: a WASI module's
+		// slice copies, so an open-ended slice per line was quadratic there
+		// (task #2385)
+		{mod: "textproto"},
 		// its tests write through an open File of the test's MemFs
 		// (rt.mem_file_id and fsops.no_file in a WASI module, task #770)
 		{mod: "safetensors"},
@@ -88,7 +99,13 @@ func TestWasmStdTests(t *testing.T) {
 			case c.all:
 				want = []string{fmt.Sprintf("skipped (%d wasm: %s)", total, c.reason)}
 			case c.skip > 0:
-				want = []string{fmt.Sprintf("ok: %d passed, 0 failed, %d skipped (", passed-c.skip, nskip+c.skip), fmt.Sprintf("%d wasm: %s", c.skip, c.reason)}
+				want = []string{fmt.Sprintf("ok: %d passed, 0 failed, %d skipped (", passed-c.skip, nskip+c.skip)}
+				if c.reason != "" {
+					want = append(want, fmt.Sprintf("%d wasm: %s", c.skip, c.reason))
+				}
+				for _, r := range c.reasons {
+					want = append(want, "1 wasm: "+r)
+				}
 			default:
 				want = []string{fmt.Sprintf("ok: %d passed, 0 failed, %d skipped", passed, nskip)}
 			}
