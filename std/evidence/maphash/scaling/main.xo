@@ -1,0 +1,58 @@
+// std/maphash's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling maphash` runs it again at
+// 10n. Shapes: n 64 KiB buffers hashed in one call, and one 64 KiB buffer
+// hashed in 1 KiB Write calls n times.
+//
+//   main list | main NAME N one|bytes
+
+use std/maphash
+use std/random
+
+fn main(os: Os) uses (clock, env, stdio, rand) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("bytes n=4000")
+    os.stdio.println("write n=4000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  let input = build(name, n)
+  let seed = maphash.make_seed(random.seeded(b"maphash-scaling-0123456789abcdef"))
+  let start = os.clock.now()
+  let s = run(name, n, input, seed)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(65536)
+  var x = 12345
+  for _ in 0..65536 {
+    x = (x * 1103515245 + 12345) % 2147483648
+    b.write_byte(UInt8((x >> 16) & 255))
+  }
+  b.freeze()
+}
+
+fn run(name: Str, n: Int, input: Bytes, seed: maphash.Seed) -> Int {
+  var sum = 0
+  if name == "bytes" {
+    for _ in 0..n {
+      sum = sum ^ (maphash.bytes(seed, input).to_bits() & 0xffffffff)
+    }
+  } else {
+    for _ in 0..n {
+      var h = maphash.Hash{}
+      h.set_seed(seed)
+      var i = 0
+      while i < input.len() {
+        h.write(input[i..i + 1024])
+        i += 1024
+      }
+      sum = sum ^ (h.sum64().to_bits() & 0xffffffff)
+    }
+  }
+  sum
+}

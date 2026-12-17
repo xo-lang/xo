@@ -197,3 +197,53 @@ test "fixed seed vectors: the same value on every backend" {
   expect(bytes(seed, b"w".repeat(129)).to_bits()) == -1852396756838021678
   expect(string(seed, "0123456789abcdef0123456789abcdef").to_bits()) == 8250312329360988296
 }
+
+
+// Property test for the fuzz and interop harnesses (decision 0764): Go's
+// hash/maphash has no cross-process comparable output (its Seed is random),
+// so each case compares the boolean the real library gives for an
+// equal-input rule: a split Write equals one Write, Reset restores, and
+// WriteString agrees with Write on the same bytes.
+test "std/maphash agrees with Go's hash/maphash on equal inputs" for g: testing.Gen {
+  testing.reference("maphash")
+  let seed = mh_seed()
+  match g.int_in(0, 2) {
+    0 => {
+      let d = g.bytes(g.int_in(0, 400))
+      let n = d.len()
+      let k = g.int_in(0, n)
+      var key = BytesBuilder.with_capacity(n + 2)
+      key.write_byte(UInt8(k & 255))
+      key.write_byte(UInt8((k >> 8) & 255))
+      key.write(d)
+      var h1 = Hash{}
+      h1.set_seed(seed)
+      var h2 = h1.clone()
+      h1.write(d)
+      h2.write(d[0..k])
+      h2.write(d[k..n])
+      g.expect("split", key.freeze(), "${h1.sum64() == h2.sum64()}")
+    }
+    1 => {
+      let d = g.bytes(g.int_in(0, 400))
+      var h = Hash{}
+      h.set_seed(seed)
+      h.write(d)
+      let a = h.sum64()
+      h.reset()
+      h.write(d)
+      g.expect("reset", d, "${a == h.sum64()}")
+    }
+    _ => {
+      let s = g.str(g.int_in(0, 300))
+      let d = s.bytes()
+      var h1 = Hash{}
+      h1.set_seed(seed)
+      h1.write(d)
+      var h2 = Hash{}
+      h2.set_seed(seed)
+      h2.write_string(s)
+      g.expect("string", d, "${h1.sum64() == h2.sum64()}")
+    }
+  }
+}

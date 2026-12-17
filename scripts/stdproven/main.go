@@ -135,6 +135,7 @@ var harnesses = map[string][]harness{
 	"hpke":         {{"std/hpke_test.xo", ""}},
 	"httpproxy":    {{"std/httpproxy_test.xo", ""}},
 	"mail":         {{"std/mail_test.xo", ""}},
+	"maphash":      {{"std/maphash_test.xo", ""}},
 	"mime":         {{"std/testing_test.xo", ""}},
 	"protojson":    {{"std/protojson_test.xo", ""}},
 	"otlp":         {{"std/otlp_test.xo", ""}},
