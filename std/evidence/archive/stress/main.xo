@@ -196,6 +196,8 @@ const TAR_CASES: List[(Str, Str)] = [
   (TAR_SPARSE_01, "sparse.bin\t2048\t644\tfalse\t2023-11-14T22:13:20Z\tf6db0c4e0f26069983d817c7e69b2ca1622140dea2b290f6c82dde7daf507234"),
   (TAR_SPARSE_10, "sparse.bin\t2048\t644\tfalse\t2023-11-14T22:13:20Z\tf6db0c4e0f26069983d817c7e69b2ca1622140dea2b290f6c82dde7daf507234"),
   (TAR_EMPTY, ""),
+  (TAR_SYMLINK, "link\t0\t777\tfalse\t2023-11-14T22:13:20Z\te3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+  (TAR_HARDLINK, "hard\t0\t644\tfalse\t2023-11-14T22:13:20Z\te3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
 ]
 
 /// (fixture, Go's reading of it, the same way as TAR_CASES)
@@ -208,8 +210,6 @@ const ZIP_CASES: List[(Str, Str)] = [
 
 /// (fixture, why Xo refuses it: Go reads all of these, and std/archive.xo's path rules refuse them)
 const TAR_REFUSED: List[(Str, Str)] = [
-  (TAR_SYMLINK, "links are an error (std/archive.xo)"),
-  (TAR_HARDLINK, "links are an error (std/archive.xo)"),
   (TAR_ABSOLUTE, "an absolute path is an error (std/archive.xo)"),
   (TAR_DOTDOT, "a path leaving the root is an error (std/archive.xo)"),
 ]

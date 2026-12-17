@@ -49,12 +49,13 @@ func arun(kind string, in []string) string {
 			if err != nil {
 				return "err"
 			}
-			// untar keeps files and directories, skips a global PAX
-			// header, and refuses links, devices and the rest
+			// untar keeps files, directories and links, skips a global
+			// PAX header, and refuses devices and the rest (a link's
+			// data is empty)
 			if h.Typeflag == tar.TypeXGlobalHeader {
 				continue
 			}
-			if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeDir {
+			if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeDir && h.Typeflag != tar.TypeSymlink && h.Typeflag != tar.TypeLink {
 				return "err"
 			}
 			b, err := io.ReadAll(r)
