@@ -1,12 +1,12 @@
 kind: review
 module: float16
 result: pass
-commit: fdb420a8fc
-source: aa4867401d4595c564f1b75283bae708d9ed236973e71df98e6d7f1517944984
-date: 2026-12-14
+commit: 1e6c969d81
+source: 7406ddd9cb8a60f04d3da838ecce0ef4da2a1fe843d96fe79352561a2417e548
+date: 2026-12-17
 host: darwin/arm64 (tests, probes), linux/arm64 host 2 (fuzz, race, stress)
 command: none (section 3 does not apply: no secret); read against knowledgebase/infrastructure/std-security-checklist.md
-measure: no Go package in Go's standard library (the class read: x448/float16 and the bfloat16 converters of model file readers, NaN and rounding handling); inputs a peer controls are the bits and values a model file stores (std/safetensors, std/gguf F16 and BF16 tensors); 0 defects found; 0 bounds documented; no fault site (every result fits 16 or 32 bits, checked by fuzz and by every exponent in the plain tests); 0 insecure defaults
+measure: no Go package in Go's standard library (the class read: x448/float16 and the bfloat16 converters of model file readers, NaN and rounding handling); inputs a peer controls are the bits and values a model file stores (std/safetensors, std/gguf F16 and BF16 tensors); 0 defects found; 0 bounds documented; no fault site (every result fits 16 or 32 bits, checked by fuzz and by every exponent in the plain tests); 0 insecure defaults; re-read 2026-12-17 after 773c20118c (task #2361: is_normal, is_quiet_nan, from_nan32ps and Float16Err, Precision and precision_from_float32) added pure bit operations and a returned error, no new input, allocation or fault surface, 0 defects
 
 Security review of std/float16 (std/float16.xo) against
 knowledgebase/infrastructure/std-security-checklist.md (decision 0616),
@@ -78,3 +78,14 @@ widening to a Float and narrowing that. Both take the same one input per
 output and allocate the result list once; the new code is shifts, masks
 and one small multiply on a UInt32 widened to Int, so no input faults and
 no length or secret surface is added. The row for narrowing covers it.
+
+
+Re-read 2026-12-17 after 773c20118c (task #2361): is_normal (exp mask
+0x7c00), is_quiet_nan (0x7c00 with a payload and the quiet bit) and
+from_nan32ps (sign, exponent and payload shifts; a NaN narrowing to an
+infinity sets payload bit 0; a non-NaN returns the error, not a fault)
+and precision_from_float32 (exponent arithmetic on a 32 bit pattern;
+coef mask 0x7f8000) are pure functions over UInt16/UInt32 with constant
+widths and no I/O, allocation or secret. Tests: std/float16_test.xo
+covers each case class and the x448 reference; no new fault site or
+bound. Result stays pass.

@@ -1,11 +1,11 @@
 kind: gotests
 module: norm
 result: pass
-commit: 3e2e3aa60
-source: 2bcf53a513f181d80ee492f3bbda04e23d9091a43a8ee5414aca65937bff9f63
-date: 2026-11-19
-host: darwin/arm64
-command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "darwin/arm64" norm
+commit: 68f3361fc
+source: 8951420b3aa09be04c47db77c2191180e395d5084916f6b62102331ef778ce4f
+date: 2026-12-17
+host: linux/arm64 host 4
+command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "linux/arm64 host 4" norm
 measure: 308 cases from 28 tables of Go's tests (go1.26.11, golang.org/x/text v0.43.0), 2 backends (arm64,llvm), 0 mismatches with Go, 272 elements skipped (inputs not literals)
 
 Go test table evidence (task #357): the inputs of these tables of Go's own tests, each run through Go (std/evidence/norm/gotests/go) and the module (std/evidence/norm/gotests/main.xo), every result equal, error text included.
@@ -39,5 +39,5 @@ Go test table evidence (task #357): the inputs of these tables of Go's own tests
 - golang.org/x/text/unicode/norm normalize_test.go appendTestsNFKD (nfkc): 1 cases, 13 skipped
 - golang.org/x/text/unicode/norm normalize_test.go appendTestsNFKD (nfkd): 1 cases, 13 skipped
 
-- arm64: 308 cases, 0 mismatches, 5ms
-- llvm: 308 cases, 0 mismatches, 5ms
+- arm64: 308 cases, 0 mismatches, 3ms
+- llvm: 308 cases, 0 mismatches, 2ms

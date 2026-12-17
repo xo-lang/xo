@@ -1,11 +1,11 @@
 kind: gotests
 module: float16
 result: pass
-commit: c86f939c9
-source: aa4867401d4595c564f1b75283bae708d9ed236973e71df98e6d7f1517944984
-date: 2026-12-14
-host: linux/arm64
-command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "linux/arm64" float16
+commit: 68f3361fc
+source: 7406ddd9cb8a60f04d3da838ecce0ef4da2a1fe843d96fe79352561a2417e548
+date: 2026-12-17
+host: linux/arm64 host 4
+command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "linux/arm64 host 4" float16
 measure: 456 cases from 2 tables of Go's tests (go1.26.11, github.com/x448/float16 v0.8.4), 2 backends (arm64,llvm), 0 mismatches with Go, 0 elements skipped (inputs not literals)
 
 Go test table evidence (task #357): the inputs of these tables of Go's own tests, each run through Go (std/evidence/float16/gotests/go) and the module (std/evidence/float16/gotests/main.xo), every result equal, error text included.
