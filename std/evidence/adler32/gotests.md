@@ -1,8 +1,8 @@
 kind: gotests
 module: adler32
 result: pass
-commit: 6bf8dd818
-source: 7a093540eda6fdde5f117a3490f0ab75e04c33f106d4c56a67a0d9c0ae886e68
+commit: dd979a3f8
+source: 54f72531a5f1f9d4871ed16ac339b5540fa4923d347798343fae5b9fd33b15c3
 date: 2026-12-17
 host: darwin/arm64
 command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "darwin/arm64" adler32
@@ -12,5 +12,5 @@ Go test table evidence (task #357): the inputs of these tables of Go's own tests
 
 - hash/adler32 adler32_test.go golden (sum): 32 cases, 11 skipped
 
-- arm64: 32 cases, 0 mismatches, 150ms
-- llvm: 32 cases, 0 mismatches, 142ms
+- arm64: 32 cases, 0 mismatches, 151ms
+- llvm: 32 cases, 0 mismatches, 131ms
