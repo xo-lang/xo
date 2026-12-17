@@ -531,8 +531,9 @@ gate_stdfast_check() {
 gate_stdfast_tests() {
 	local m=$1 sfb=$2 logs=$3 tm r t
 	tm=${4:-$(gate_stdfast_test_mod "$m")}
-	# a native pass (TM native/M) logs and prints under its own name
-	[ -n "${4:-}" ] && m=$(echo "$tm" | tr / -)
+	# a native pass (TM native/M) logs and prints under its own name, a
+	# nested module (term/vt) under its name with a dash (#2407)
+	if [ -n "${4:-}" ]; then m=$(echo "$tm" | tr / -); else m=$(gate_stdfast_log_name "$m"); fi
 	if "$XO_CLI" test --since="$sfb" --std-module="$tm" >"$logs/stdfast-$m.txt" 2>&1; then
 		echo "stdfast $m: $(tail -1 "$logs/stdfast-$m.txt")"
 	else
@@ -574,7 +575,8 @@ gate_stdfast_real() {
 # offload-gate refused "no steps" and --docs refused the code). A row's
 # .md is not code and names none.
 gate_evidence_dirs() {
-	sed -nE 's#^(std/evidence/[^/]+/(stress|scaling|interop))/.*#\1#p' | sort -u
+	# a nested module's too: std/evidence/term/vt/stress (#2407)
+	sed -nE 's#^(std/evidence/([^/]+/)?[^/]+/(stress|scaling|interop))/.*#\1#p' | sort -u
 }
 
 # gate_stdfast_mods: the std modules the changed files on stdin touch
@@ -598,7 +600,7 @@ gate_corpus_dirs() {
 }
 
 gate_stdfast_mods() {
-	local f root cl
+	local f root cl n
 	root=${GATELIB_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null)}
 	cl=$(gate_lib_file "$root" xo-closure.txt)
 	while read -r f; do
@@ -623,9 +625,28 @@ gate_stdfast_mods() {
 		std/*.xo | std/*/*) ;;
 		*) continue ;;
 		esac
-		f=${f#std/}; f=${f%%/*}; f=${f%.xo}; f=${f%_test}
+		f=${f#std/}
+		# a nested module std/DIR/NAME.xo beside its parent std/DIR.xo
+		# (check's std_module_path, term/vt) is its own module (#2407)
+		case $f in
+		*/*/*) ;;
+		*/*.xo)
+			n=${f%.xo}; n=${n%_test}
+			if [ -f "$root/std/$n.xo" ] && [ -f "$root/std/${n%%/*}.xo" ]; then
+				echo "$n"
+				continue
+			fi
+			;;
+		esac
+		f=${f%%/*}; f=${f%.xo}; f=${f%_test}
 		echo "$f"
 	done | sort -u
+}
+
+# gate_stdfast_log_name M: module M's name in stdfast's log files, a
+# nested module's slash a dash (term/vt: stdfast-term-vt.txt, #2407)
+gate_stdfast_log_name() {
+	echo "$1" | tr / -
 }
 
 # gate_stdfast_native_mods ROOT FILE: the std modules a std/native file

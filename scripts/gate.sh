@@ -2703,7 +2703,7 @@ prove_stdwasmnew() {
   if [ "$bad" = 1 ]; then failed=1; else ran="$ran stdwasmnew"; fi
 }
 prove_stdfast() {
-  local sfb mods m bad=0
+  local sfb mods m lm bad=0
   sfb=${XO_GATE_BASE:-$(git merge-base HEAD origin/main)}
   mods=$({ git diff --name-only "$sfb" HEAD; git status --porcelain | cut -c4-; } | sort -u | gate_stdfast_mods)
   local cdirs="" d t
@@ -2726,10 +2726,12 @@ prove_stdfast() {
     # its cost notes against cmd/xo/testdata/vetcost-std-allow.txt
     # (TestVetCostStd's rule, which the tier runs over bench/perf)
     # (std/tzdata holds data, no .xo file: nothing to vet)
+    # a nested module's log names take a dash for the slash (#2407)
+    lm=$(gate_stdfast_log_name "$m")
     t=0
     for d in std/"$m".xo std/"$m"/*.xo; do [ -f "$d" ] && t=1; done
     if [ "$t" = 1 ]; then
-      "$XO_CLI" vet --json --cost --std-module="$m" >"$logs/stdfast-vet-$m.json" 2>"$logs/stdfast-vet-$m.err"
+      "$XO_CLI" vet --json --cost --std-module="$m" >"$logs/stdfast-vet-$lm.json" 2>"$logs/stdfast-vet-$lm.err"
       t=$?
     else
       t=skip
@@ -2737,11 +2739,11 @@ prove_stdfast() {
     if [ "$t" = skip ]; then
       echo "stdfast vet $m: no .xo files"
     elif [ "$t" != 0 ]; then
-      bad=1; echo "stdfast vet $m: FAIL (xo vet exited $t: $logs/stdfast-vet-$m.err: $(head -1 "$logs/stdfast-vet-$m.err"))"
-    elif gate_vetcost_new "$logs/stdfast-vet-$m.json" std cmd/xo/testdata/vetcost-std-allow.txt >"$logs/stdfast-vet-$m.txt" 2>&1; then
+      bad=1; echo "stdfast vet $m: FAIL (xo vet exited $t: $logs/stdfast-vet-$lm.err: $(head -1 "$logs/stdfast-vet-$lm.err"))"
+    elif gate_vetcost_new "$logs/stdfast-vet-$lm.json" std cmd/xo/testdata/vetcost-std-allow.txt >"$logs/stdfast-vet-$lm.txt" 2>&1; then
       echo "stdfast vet $m: no new cost notes"
     else
-      bad=1; echo "stdfast vet $m: FAIL, fix the code (knowledgebase/std-performance-guide.md) or allow it with a measured reason in cmd/xo/testdata/vetcost-std-allow.txt (only for a line a bench/perf program reaches: TestVetCostStd refuses an allow line no note there matches):"; sed 's/^/  /' "$logs/stdfast-vet-$m.txt"
+      bad=1; echo "stdfast vet $m: FAIL, fix the code (knowledgebase/std-performance-guide.md) or allow it with a measured reason in cmd/xo/testdata/vetcost-std-allow.txt (only for a line a bench/perf program reaches: TestVetCostStd refuses an allow line no note there matches):"; sed 's/^/  /' "$logs/stdfast-vet-$lm.txt"
     fi
     # its corpora: internal/stdtest/testdata/corpus/M and M* (csv, csvfuzz)
     for d in internal/stdtest/testdata/corpus/"$m" internal/stdtest/testdata/corpus/"$m"*; do

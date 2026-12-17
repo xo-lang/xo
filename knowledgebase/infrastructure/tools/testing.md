@@ -39,7 +39,10 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
   --list-inputs compiler/xo` reads; refresh with `go test
   ./internal/repotest -run TestXoClosureCurrent -update-closure`), a
   closure module's own `.xo` or `_test.xo`, or a closure module's
-  `std/native/M_test.xo` (http, json, time, tls, x509, crypto, archive):
+  `std/native/M_test.xo` (http, json, time, tls, x509, crypto, archive);
+  a nested module (`std/term/vt.xo` beside `std/term.xo`, check's
+  std_module_path) is its own M, `term/vt`, its log files named with a
+  dash (`stdfast-term-vt.txt`; task #2407):
   - `xo test --std-module=M` (if it has `_test.xo` files), and
     `xo test --std-module=native/M` when `std/native/M_test.xo` exists
     (`std/M` does not run those);
