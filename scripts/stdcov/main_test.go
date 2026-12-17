@@ -481,3 +481,27 @@ func TestWriteModules(t *testing.T) {
 		}
 	}
 }
+
+// TestAsOfLine (task #2382, lead msg #2458): the page names main's commit
+// and the newest release in CHANGELOG.md's first `## vX.Y.Z` heading, not
+// std/VERSION, which stays at the last version main was bumped to while a
+// patch release is cut on its own branch (0.64.1: the page said "0.64.0").
+func TestAsOfLine(t *testing.T) {
+	dir := t.TempDir()
+	log := "# Changelog\n\n## Unreleased\n\n- x\n\n## v0.64.1 (2026-12-16)\n\n## v0.64.0 (2026-12-15)\n"
+	if err := os.WriteFile(filepath.Join(dir, "CHANGELOG.md"), []byte(log), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := latestRelease(dir); got != "0.64.1" {
+		t.Errorf("latestRelease = %q, want 0.64.1", got)
+	}
+	if got := asOf("a9f0ab62dd", "2026-12-17", "0.64.1"); got != "Xo main a9f0ab62dd (2026-12-17), after release 0.64.1" {
+		t.Errorf("asOf = %q", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "CHANGELOG.md"), []byte("# Changelog\n\n## Unreleased\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := latestRelease(dir); got != "" {
+		t.Errorf("latestRelease with no release = %q, want empty", got)
+	}
+}

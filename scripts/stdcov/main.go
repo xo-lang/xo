@@ -1297,11 +1297,10 @@ func main() {
 
 	head := sh("git", "log", "-1", "--format=%h")
 	headDate := sh("git", "log", "-1", "--format=%cs")
-	vb, err := os.ReadFile(filepath.Join(repo, "std/VERSION"))
-	if err != nil {
-		die("%v", err)
-	}
-	version := strings.TrimSpace(string(vb))
+	// the newest release, from CHANGELOG.md (not std/VERSION: main keeps
+	// the last version it was bumped to while a patch release is cut on
+	// its own branch, task #2382)
+	newest := latestRelease(repo)
 
 	var gopk []string
 	for _, p := range strings.Split(sh("go", "list", "std"), "\n") {
@@ -1418,7 +1417,7 @@ func main() {
 	w("toc: true")
 	w("---")
 	w("")
-	w("As of Xo %s (development, main %s of %s); Go %s. Every count below comes from a command run on that commit: `go list std` without internal and vendor packages, and the table in the repository's [std-coverage.md](%sknowledgebase/infrastructure/std-coverage.md) (decision 0276: Go's standard library is std's reference scope).", version, head, headDate, gover[2:], gh)
+	w("As of %s; Go %s. Every count below comes from a command run on that commit: `go list std` without internal and vendor packages, and the table in the repository's [std-coverage.md](%sknowledgebase/infrastructure/std-coverage.md) (decision 0276: Go's standard library is std's reference scope).", asOf(head, headDate, newest), gover[2:], gh)
 	w("")
 	w("## Summary")
 	w("")
@@ -1541,4 +1540,33 @@ func main() {
 	}
 	sum, _ := json.Marshal(map[string]any{"counts": cnt, "levels": lvc, "axes": ax, "unmapped": unmapped})
 	fmt.Fprintln(os.Stderr, string(sum))
+}
+
+// changelogRelease is CHANGELOG.md's release heading (internal/repotest
+// seedpin_test.go's seedPinRelease).
+var changelogRelease = regexp.MustCompile(`^## v(\d+\.\d+\.\d+) \(`)
+
+// latestRelease: the version of CHANGELOG.md's first `## vX.Y.Z (DATE)`
+// heading in dir, the newest release; "" when there is none.
+func latestRelease(dir string) string {
+	b, err := os.ReadFile(filepath.Join(dir, "CHANGELOG.md"))
+	if err != nil {
+		die("%v", err)
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if m := changelogRelease.FindStringSubmatch(line); m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+// asOf: the page's source, main's commit and date and the release it
+// follows.
+func asOf(head, date, release string) string {
+	s := fmt.Sprintf("Xo main %s (%s)", head, date)
+	if release != "" {
+		s += ", after release " + release
+	}
+	return s
 }
