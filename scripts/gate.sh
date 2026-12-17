@@ -1621,7 +1621,7 @@ fi
 steps=""
 for step in "$@"; do
   case $step in
-  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness|tracebacks|record|inputs|targetbr|pubtree|evidence|darwin|proptests)
+  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness|tracebacks|record|inputs|targetbr|pubtree|evidence|darwin|proptests|vettests)
     # pushq's proving checks: run after the named steps with the ones the
     # change's paths require (gate_plan), each once, and named in the
     # PUSHQ_RAN line when they pass (lead, 2026-11-08: a named `cross
@@ -2465,6 +2465,9 @@ prove_clihelp() { prove_go clihelp ./cmd/xo -run '^TestCLIHelp$'; }
 # world's fault exit and compiler/ssa/testmode feed (task #2384: #2339's
 # gate ran none and property expect failures stopped shrinking)
 prove_proptests() { prove_go proptests ./cmd/xo -run '^TestProperty'; }
+# cmd/xo's vet tests (TestVet*), whose programs the checker must accept
+# (2026-12-17: df54036f15's XO0209 change broke TestVetSelfRecursion unseen)
+prove_vettests() { prove_go vettests ./cmd/xo -run '^TestVet'; }
 prove_goldenasm() { prove_go goldenasm ./internal/arm64 -run '^TestGoldenAsm$'; }
 # the conc_ goldens as a second level: inside the first level's parentheses
 # go test never ran them (#249, TestGateRunPatterns)
