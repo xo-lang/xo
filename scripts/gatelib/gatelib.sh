@@ -158,10 +158,18 @@ gate_required_steps() {
 		out="$out fieldgen"
 	fi
 	# a std change removing a string a golden expects (#435), or
-	# changing a module a few goldens use (#562, gate_module_hits)
+	# changing a module goldens use (#562, gate_module_hits: run when few,
+	# xo check each when more, task #2388)
 	if echo "$ch" | grep -qE '^std/(.*\.xo|rt/[^/]+\.go)$' &&
-		{ gate_stale_goldens; gate_module_hits; } | grep -c '^\./' >/dev/null; then
+		{ gate_stale_goldens; gate_module_hits; } | grep -cE '^(\./|xocheck )' >/dev/null; then
 		out="$out staleref"
+	fi
+	# a std interface whose methods change breaks every program that
+	# implements it (task #2388: 885fc8d150's DriverStmt.describe broke
+	# golden sql_prepare's FakeStmt, one of 27 sql goldens, past the
+	# staleref cap): checkall checks every program against the base
+	if echo "$ch" | grep -qE '^std/.*\.xo$' && [ -n "$(gate_std_iface_changed)" ]; then
+		out="$out checkall"
 	fi
 	# the path-to-check table (#140, scripts/gatelib/gate-needs.txt)
 	out="$out $(echo "$ch" | gate_table_steps "$light")"
@@ -299,19 +307,77 @@ gate_module_goldens() {
 # TestGoldenRun/NAME"), when there are 1 to GATE_MODULE_GOLDENS_MAX (24)
 # of them (#562, 2026-11-20: 42418b18d's std/yaml message change broke 2
 # of the 3 goldens that use std/yaml, and no push check ran them). More
-# (std/http: 138, std/json: 62) prints nothing: mainsmall runs them on
-# main within 2 h (gate_module_goldens there too).
+# (std/http: 138, std/json: 62) are not run (mainsmall runs them on main
+# within 2 h) but each is checked: one "xocheck
+# internal/llvm/testdata/golden/NAME" line a golden, which staleref runs
+# as `xo check` (task #2388: 885fc8d150 changed std/sql, which 27 goldens
+# use, and broke sql_prepare's build unseen; checking the 27 takes about
+# 4 s).
 gate_module_hits() {
 	local b n g
 	b=${GATE_DIFF_BASE:-$(git merge-base HEAD origin/main 2>/dev/null)}
 	[ -n "$b" ] || return 0
 	g=$(gate_module_goldens "$b")
 	n=$(echo "$g" | grep -c .)
-	[ "$n" -ge 1 ] && [ "$n" -le "${GATE_MODULE_GOLDENS_MAX:-24}" ] || return 0
+	[ "$n" -ge 1 ] || return 0
+	if [ "$n" -gt "${GATE_MODULE_GOLDENS_MAX:-24}" ]; then
+		echo "$g" | while read -r g; do
+			echo "xocheck internal/llvm/testdata/golden/$g"
+		done
+		return 0
+	fi
 	echo "$g" | while read -r g; do
 		echo "./internal/arm64 TestGoldenRun/$g"
 		echo "./internal/llvm TestGolden/$g"
 	done
+}
+
+# gate_std_iface_changed: "FILE NAME" for each std interface (`interface
+# NAME {` or `pub interface NAME {` in a std .xo file, not a _test.xo or
+# std/changes) the diff from GATE_DIFF_BASE (else the merge base of HEAD
+# and origin/main) to the work tree changes: a method (`fn` line, spaces
+# folded) added, removed or changed, or the interface removed. A new
+# interface breaks nothing and is not named. GATELIB_ROOT, else the git
+# top level (task #2388).
+gate_std_iface_changed() {
+	local base root
+	base=${GATE_DIFF_BASE:-$(git merge-base HEAD origin/main 2>/dev/null)}
+	[ -n "$base" ] || return 0
+	root=${GATELIB_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null)}
+	git -C "$root" diff --name-only "$base" -- 'std/*.xo' ':(exclude)std/changes' ':(exclude)*_test.xo' 2>/dev/null |
+		python3 -c '
+import re, subprocess, sys
+root, base = sys.argv[1], sys.argv[2]
+start = re.compile(r"^(?:pub\s+)?interface\s+([A-Za-z_]\w*)")
+def ifaces(text):
+    out, cur = {}, None
+    for ln in text.splitlines():
+        if cur is None:
+            m = start.match(ln)
+            if m:
+                cur = m.group(1)
+                out[cur] = set()
+            continue
+        if ln.startswith("}"):
+            cur = None
+            continue
+        t = ln.strip()
+        if t.startswith("fn "):
+            out[cur].add(re.sub(r"\s+", " ", t))
+    return out
+for f in sys.stdin.read().split():
+    old = subprocess.run(["git", "-C", root, "show", base + ":" + f], capture_output=True, text=True)
+    if old.returncode != 0:
+        continue
+    try:
+        new = open(root + "/" + f).read()
+    except OSError:
+        new = ""
+    a, b = ifaces(old.stdout), ifaces(new)
+    for name in sorted(a):
+        if a[name] != b.get(name):
+            print(f + " " + name)
+' "$root" "$base"
 }
 
 gate_stale_goldens() {

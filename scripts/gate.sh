@@ -2622,7 +2622,20 @@ prove_staleref() {
   local f0=$failed hits pkg names
   failed=0
   # plus the goldens using a changed std module when few (#562)
-  hits=$({ GATE_DIFF_BASE=$base GATE_STALE_WHY=1 gate_stale_goldens 2>"$logs/staleref-why.txt"; GATE_DIFF_BASE=$base gate_module_hits; } | grep '^\./' | sort -u)
+  hits=$({ GATE_DIFF_BASE=$base GATE_STALE_WHY=1 gate_stale_goldens 2>"$logs/staleref-why.txt"; GATE_DIFF_BASE=$base gate_module_hits; } | grep -E '^(\./|xocheck )' | sort -u)
+  # past GATE_MODULE_GOLDENS_MAX the goldens using the module are checked,
+  # not run (task #2388): `xo check` of each, with this checkout's std
+  local d bad=0 nc=0
+  for d in $(echo "$hits" | awk '$1 == "xocheck" { print $2 }'); do
+    nc=$((nc + 1))
+    if ! XO_STD="$PWD/std" "$XO_CLI" check "$d" >>"$logs/staleref-check.txt" 2>&1; then
+      bad=$((bad + 1)); echo "staleref check: FAIL $d"
+    fi
+  done
+  if [ "$nc" -gt 0 ]; then
+    if [ "$bad" = 0 ]; then echo "staleref check: ok ($nc goldens using a changed module, past GATE_MODULE_GOLDENS_MAX, checked)"; else failed=1; echo "staleref check: FAIL ($bad of $nc; $logs/staleref-check.txt)"; grep -m 10 ' error ' "$logs/staleref-check.txt" | cut -c1-200; fi
+  fi
+  hits=$(echo "$hits" | grep '^\./')
   for pkg in $(echo "$hits" | cut -d' ' -f1 | sort -u); do
     names=$(echo "$hits" | awk -v p="$pkg" '$1 == p { print $2 }' | paste -sd'|' -)
     if gotests "$pkg" "$names" -timeout 60m >"$logs/staleref-${pkg##*/}.txt" 2>&1; then
@@ -2633,7 +2646,7 @@ prove_staleref() {
       grep -E '^(    )?--- FAIL|^gotests:' "$logs/staleref-${pkg##*/}.txt" | head -10
     fi
   done
-  [ -n "$hits" ] || echo "staleref: no golden expects a removed std string or uses a changed module"
+  [ -n "$hits" ] || [ "$nc" -gt 0 ] || echo "staleref: no golden expects a removed std string or uses a changed module"
   [ "$failed" = 0 ] && ran="$ran staleref"
   [ "$f0" = 1 ] && failed=1
 }
