@@ -10834,3 +10834,22 @@ fn time_from_unix_nanos(ns: Int) -> Time { Time.UNIX_EPOCH + Duration.from_nanos
 
 /// `Time.from_unix_micros(us)` (decision 0595): a fault past Time's range.
 fn time_from_unix_micros(us: Int) -> Time { Time.UNIX_EPOCH + Duration.from_nanos(us * 1000) }
+
+// ---------------------------------------------------------------------------
+// std/maphash comparable helpers (compiler/ssa/map.xo det_hash_func)
+
+/// The deterministic hash of a Str for maphash's comparable values:
+/// FNV-1a over the bytes, then mixed with the byte length.
+fn maphash_str_det(s: Str) -> Int {
+  let b = s.bytes()
+  var h = -3750763034362895579
+  for c in b {
+    h = (h ^ Int(c)).wrapping_mul(1099511628211)
+  }
+  h ^ b.len()
+}
+
+/// A Float's bits for maphash's comparable values: -0.0 is 0.0.
+fn maphash_float_bits(f: Float) -> Int {
+  (f + 0.0).to_bits()
+}

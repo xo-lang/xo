@@ -119,3 +119,4 @@ entries yet.
 - [mmap.md](mmap.md): std/mmap (spec/std.md 99)
 - [quant.md](quant.md): std/quant (spec/std.md 100)
 - [internal.md](internal.md): std/internal (internal.heap_region and the other runtime hooks)
+- [maphash.md](maphash.md): std/maphash (spec/std.md 103)

@@ -1,0 +1,61 @@
+package main
+
+import (
+	"fmt"
+	"hash/maphash"
+	"os"
+	"strings"
+)
+
+type Key struct {
+	A int
+	B string
+}
+
+func buffer(n int) []byte {
+	b := make([]byte, n)
+	x := 12345
+	for i := range b {
+		x = (x*1103515245 + 12345) % 2147483648
+		b[i] = byte((x >> 16) & 255)
+	}
+	return b
+}
+
+func main() {
+	w := "none"
+	if len(os.Args) > 1 {
+		w = os.Args[1]
+	}
+	seed := maphash.MakeSeed()
+	big := buffer(65536)
+	s := strings.Repeat("abcdefgh", 512)
+	k := Key{A: 42, B: "hello"}
+	var sum uint64
+	switch w {
+	case "bytes":
+		for i := 0; i < 1000; i++ {
+			sum ^= maphash.Bytes(seed, big) & 65535
+		}
+	case "write":
+		for i := 0; i < 500; i++ {
+			var h maphash.Hash
+			h.SetSeed(seed)
+			for j := 0; j < len(big); j += 1024 {
+				h.Write(big[j : j+1024])
+			}
+			sum ^= h.Sum64() & 65535
+		}
+	case "string":
+		for i := 0; i < 10000; i++ {
+			sum ^= maphash.String(seed, s) & 65535
+		}
+	case "comparable":
+		for i := 0; i < 200000; i++ {
+			sum ^= maphash.Comparable(seed, k) & 65535
+		}
+	default:
+		sum = uint64(len(big) + len(s) + k.A)
+	}
+	fmt.Printf("%s %d\n", w, sum)
+}

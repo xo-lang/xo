@@ -2094,7 +2094,7 @@ fn (var c: Checker) module_member_habit(d: Int, path: Str, name: Str) {
 /// fault_raise and task_deadline_left (owner, 2026-11-11, for std/task
 /// alone): a fault at a recorded position, and the ns left before the
 /// task's deadline.
-pub const PORTABLE_INTRINSICS = ["cast", "Loc", "fault_at", "fault_raise", "task_deadline_left"]
+pub const PORTABLE_INTRINSICS = ["cast", "Loc", "fault_at", "fault_raise", "task_deadline_left", "value_hash"]
 
 /// Whether type t is native/rt's Loc: a trailing parameter of that type
 /// takes no argument, each call fills it with its own position.

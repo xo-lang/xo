@@ -1,0 +1,265 @@
+// std/maphash: a seeded 64 bit hash of byte sequences and comparable values.
+//
+// A port of Go's hash/maphash (Go 1.26.1, maphash.go and maphash_purego.go,
+// BSD license, Copyright 2019 The Go Authors; the purego wyhash of
+// runtime/hash64.go, Copyright 2016 The Go Authors). The wyhash keys are
+// fixed constants, not per-process random, so a Seed hashes the same in
+// every process and on every backend; the seed is the only per-hash secret.
+// Not cryptographic.
+//
+// A Seed comes from make_seed(rand) (the caller's Rand, so tests are
+// seeded) or from another Hash.seed(); the zero Seed is uninitialized
+// and faults, as Go's panics.
+use native/rt
+
+/// The four wyhash keys (the standard wyhash secrets), fixed so the
+/// hash output depends on the seed alone.
+const K0: Int = -6884282663029611473 // 0xa0761d6478bd642f
+const K1: Int = -1800455987208640293 // 0xe7037ed1a0b428db
+const K2: Int = -8161530843051276573 // 0x8ebc6af09c88c6e3
+const K3: Int = 6384245875588680899 // 0x589965cc75374cc3
+const M5: Int = 2129725606500045391 // 0x1d8e4e27c47d124f
+/// The Hash write buffer: writes of 128 bytes flush at the same
+/// boundaries whichever Write, WriteString or WriteByte calls made them.
+const BUF_SIZE: Int = 128
+
+/// A Seed is a random 64 bit value that selects the hash function; two
+/// Hash values with the same Seed hash every input alike.
+pub struct Seed {
+  s_: Int = 0
+}
+
+/// A Hash computes a seeded hash of a byte sequence. Zero Hash is
+/// uninitialized: call new(rand) or set_seed(seed) first (Go's zero Hash
+/// lazily makes a random Seed; Xo asks for the Rand explicitly).
+pub struct Hash {
+  seed_: Seed = Seed{}
+  state_: Int = 0
+  buf_: Bytes = b""
+}
+
+/// A new random Seed (Go MakeSeed), from r.
+pub fn make_seed(r: Rand) -> Seed uses rand {
+  var x = 0
+  while x == 0 {
+    let b = r.bytes(8)
+    x = le64(b, 0)
+  }
+  Seed{s_: x}
+}
+
+/// A Hash with a new random Seed (Go's new(Hash), which makes one on
+/// first use).
+pub fn new(r: Rand) -> Hash uses rand {
+  let seed = make_seed(r)
+  Hash{seed_: seed, state_: seed.s_, buf_: b""}
+}
+
+fn check_seed(seed: Seed, at: rt.Loc) {
+  if seed.s_ == 0 {
+    rt.fault_at("maphash: use of uninitialized Seed", at)
+  }
+}
+
+fn r4(b: Bytes, at: Int) -> Int {
+  Int(b[at]) | (Int(b[at + 1]) << 8) | (Int(b[at + 2]) << 16) | (Int(b[at + 3]) << 24)
+}
+
+fn r8(b: Bytes, at: Int) -> Int {
+  Int(b[at]) | (Int(b[at + 1]) << 8) | (Int(b[at + 2]) << 16) | (Int(b[at + 3]) << 24) | (Int(b[at + 4]).wrapping_shl(32)) | (Int(b[at + 5]).wrapping_shl(40)) | (Int(b[at + 6]).wrapping_shl(48)) | (Int(b[at + 7]).wrapping_shl(56))
+}
+
+fn le64(b: Bytes, at: Int) -> Int { r8(b, at) }
+
+/// mix(a, b): the high xor low 64 bits of a * b.
+fn mix(a: Int, b: Int) -> Int { a.mul_hi_unsigned(b) ^ a.wrapping_mul(b) }
+
+fn wyhash(b: Bytes, at: Int, n: Int, seed: Int) -> Int {
+  var s = seed ^ K0
+  var p = at
+  var i = n
+  if i > 16 {
+    if i > 48 {
+      var s1 = s
+      var s2 = s
+      while i > 48 {
+        s = mix(r8(b, p) ^ K1, r8(b, p + 8) ^ s)
+        s1 = mix(r8(b, p + 16) ^ K2, r8(b, p + 24) ^ s1)
+        s2 = mix(r8(b, p + 32) ^ K3, r8(b, p + 40) ^ s2)
+        p += 48
+        i -= 48
+      }
+      s = s ^ s1 ^ s2
+    }
+    while i > 16 {
+      s = mix(r8(b, p) ^ K1, r8(b, p + 8) ^ s)
+      p += 16
+      i -= 16
+    }
+  }
+  if i == 0 {
+    return s
+  }
+  var a = 0
+  var bb = 0
+  if i < 4 {
+    a = (Int(b[p]) << 16) | (Int(b[p + (i >> 1)]) << 8) | Int(b[p + i - 1])
+  } else {
+    let q = (i >> 3) << 2
+    a = (r4(b, p).wrapping_shl(32)) | r4(b, p + q)
+    bb = (r4(b, p + i - 4).wrapping_shl(32)) | r4(b, p + i - 4 - q)
+  }
+  mix(M5 ^ i, mix(a ^ K1, bb ^ s))
+}
+
+fn rthash_range(b: Bytes, start: Int, end: Int, state: Int) -> Int {
+  if end <= start {
+    return state
+  }
+  wyhash(b, start, end - start, state)
+}
+
+/// The hash of b with seed (Go Bytes).
+pub fn bytes(seed: Seed, b: Bytes, at: rt.Loc) -> UInt64 {
+  check_seed(seed, at)
+  var state = seed.s_
+  var i = 0
+  let n = b.len()
+  while n - i > BUF_SIZE {
+    state = rthash_range(b, i, i + BUF_SIZE, state)
+    i += BUF_SIZE
+  }
+  UInt64.from_bits(rthash_range(b, i, n, state))
+}
+
+/// The hash of s with seed (Go String).
+pub fn string(seed: Seed, s: Str, at: rt.Loc) -> UInt64 {
+  bytes(seed, s.bytes(), at)
+}
+
+/// The hash value's length in bytes: 8 (Go Hash.Size).
+pub fn (h: Hash) size() -> Int { 8 }
+
+/// The hash's block size in bytes: 128 (Go Hash.BlockSize).
+pub fn (h: Hash) block_size() -> Int { BUF_SIZE }
+
+/// h's Seed (Go Hash.Seed).
+pub fn (h: Hash) seed(at: rt.Loc) -> Seed {
+  check_seed(h.seed_, at)
+  h.seed_
+}
+
+/// Sets h to use seed and discards bytes added before (Go Hash.SetSeed).
+/// A zero seed faults (Go panics).
+pub fn (var h: Hash) set_seed(seed: Seed, at: rt.Loc) {
+  check_seed(seed, at)
+  h.seed_ = seed
+  h.state_ = seed.s_
+  h.n_clear()
+}
+
+fn (var h: Hash) n_clear() {
+  h.buf_ = b""
+}
+
+/// Discards the bytes added to h since the last reset or set_seed; the
+/// seed stays (Go Hash.Reset).
+pub fn (var h: Hash) reset(at: rt.Loc) {
+  check_seed(h.seed_, at)
+  h.state_ = h.seed_.s_
+  h.buf_ = b""
+}
+
+fn (var h: Hash) flush(at: rt.Loc) {
+  check_seed(h.seed_, at)
+  h.state_ = rthash_range(h.buf_, 0, h.buf_.len(), h.state_)
+  h.buf_ = b""
+}
+
+/// Adds b to sequence hashed by h; the result is the number of bytes
+/// added (Go Hash.Write, whose error is always nil).
+pub fn (var h: Hash) write(b: Bytes, at: rt.Loc) -> Int {
+  let size = b.len()
+  var i = 0
+  if !h.buf_.is_empty() {
+    let room = BUF_SIZE - h.buf_.len()
+    let k = if room < size { room } else { size }
+    if k > 0 {
+      h.buf_ = h.buf_ + b[0..k]
+    }
+    i += k
+    if h.buf_.len() < BUF_SIZE {
+      return size
+    }
+    h.flush(at)
+  }
+  if size - i > BUF_SIZE {
+    check_seed(h.seed_, at)
+    while size - i > BUF_SIZE {
+      h.state_ = rthash_range(b, i, i + BUF_SIZE, h.state_)
+      i += BUF_SIZE
+    }
+  }
+  h.buf_ = if i < size { b[i..size] } else { b"" }
+  size
+}
+
+/// Adds the bytes of s (Go Hash.WriteString).
+pub fn (var h: Hash) write_string(s: Str, at: rt.Loc) -> Int {
+  let b = s.bytes()
+  h.write(b, at)
+}
+
+/// Adds byte x (Go Hash.WriteByte; the error is always nil).
+pub fn (var h: Hash) write_byte(x: UInt8, at: rt.Loc) {
+  if h.buf_.len() == BUF_SIZE {
+    h.flush(at)
+  }
+  var one = BytesBuilder.with_capacity(1)
+  one.write_byte(x)
+  h.buf_ = h.buf_ + one.freeze()
+}
+
+/// h's current 64 bit hash (Go Hash.Sum64).
+pub fn (h: Hash) sum64(at: rt.Loc) -> UInt64 {
+  check_seed(h.seed_, at)
+  UInt64.from_bits(rthash_range(h.buf_, 0, h.buf_.len(), h.state_))
+}
+
+/// h's current 64 bit hash as 8 little endian bytes, appended to b (Go
+/// Hash.Sum).
+pub fn (h: Hash) sum(b: Bytes, at: rt.Loc) -> Bytes {
+  let x = h.sum64(at).to_bits()
+  var out = BytesBuilder.with_capacity(b.len() + 8)
+  out.write(b)
+  var i = 0
+  while i < 8 {
+    out.write_byte(UInt8((x.shr_logical(8 * i)) & 255))
+    i += 1
+  }
+  out.freeze()
+}
+
+/// A copy of h with the same bytes in its buffer (Go Hash.Clone).
+pub fn (h: Hash) clone() -> Hash {
+  Hash{seed_: h.seed_, state_: h.state_, buf_: h.buf_}
+}
+
+/// Adds a comparable value to h's sequence (Go WriteComparable): the
+/// value's structural hash, 8 little endian bytes, so equal values are
+/// equal and the order of fields matters.
+pub fn (var h: Hash) write_comparable[T: Eq](v: T, at: rt.Loc) {
+  let x = rt.value_hash[T](v)
+  var b = BytesBuilder.with_capacity(8)
+  b.write_le(x, 8)
+  h.write(b.freeze(), at)
+}
+
+/// The hash of comparable value v with seed (Go Comparable): the same as
+/// a Hash set to seed, write_comparable(v), sum64().
+pub fn comparable[T: Eq](seed: Seed, v: T, at: rt.Loc) -> UInt64 {
+  let x = rt.value_hash[T](v)
+  var b = BytesBuilder.with_capacity(8)
+  b.write_le(x, 8)
+  bytes(seed, b.freeze(), at)
+}

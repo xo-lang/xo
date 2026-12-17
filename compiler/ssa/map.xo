@@ -166,6 +166,140 @@ fn (var b: Builder) hash_func(t: Int) -> Str {
   name
 }
 
+/// The deterministic structural hash of a value of t to an Int, for
+/// std/maphash.Comparable and WriteComparable (deterministicHash). Like
+/// hash_func, but the Str hash is fixed (maphash_str_det in the native
+/// prelude) so every backend and process gives the same value for the
+/// same type and value, and field and element indices are mixed in so
+/// field order matters.
+fn (var b: Builder) det_hash_func(t: Int) -> Str {
+  let it = b.int_t()
+  let name = "xo.maphash[${b.m.types[t].name}]"
+  if b.fidx(name) >= 0 {
+    return name
+  }
+  if b.tkind(t) is Kind.Func | Kind.Handle | Kind.Cap {
+    b.unsupported("a maphash comparable value of type `${b.m.types[t].name}`")
+    return name
+  }
+  if b.m.types[t].coll {
+    b.unsupported("a maphash comparable value that holds a Map or Set")
+    return name
+  }
+  let fi = b.m.new_func(name, [t], [it])
+  let saved = b.begin(fi, b.s.file)
+  let v = b.param(0)
+  if b.is_trace(t) {
+    b.retv(b.cint(0))
+    b.end(saved)
+    return name
+  }
+  var h = -1
+  match b.tkind(t) {
+    Int => {
+      var iv = v
+      if t != it {
+        iv = b.add(Op.IntConv, it, Aux.None, [v])
+      }
+      let k = b.cint(-7046029254386353131)
+      let x = b.add(Op.Mul, it, Aux.S(s: "wrap"), [iv, k])
+      let c = b.cint(29)
+      let sh = b.add(Op.Shr, it, Aux.None, [x, c])
+      h = b.add(Op.Xor, it, Aux.None, [x, sh])
+    }
+    Bool => {
+      let hv = b.local()
+      b.write_var(hv, b.cint(2))
+      let (no, join) = b.if_then_begin(v)
+      b.write_var(hv, b.cint(1))
+      b.if_then_end(no, join)
+      h = b.read(hv)
+    }
+    Str => {
+      let impl = b.prelude_impl("maphash_str_det")
+      if impl < 0 {
+        b.unsupported("maphash comparable without the native prelude's maphash_str_det")
+        h = b.cint(0)
+      } else {
+        let f = b.declare(impl, [])
+        h = b.call(b.m.funcs[f].name, it, "", [v])
+      }
+    }
+    Float => {
+      let impl = b.prelude_impl("maphash_float_bits")
+      if impl < 0 {
+        b.unsupported("maphash comparable without the native prelude's maphash_float_bits")
+        h = b.cint(0)
+      } else {
+        let f = b.declare(impl, [])
+        h = b.call(b.m.funcs[f].name, it, "", [v])
+      }
+    }
+    Unit => h = b.cint(7)
+    Struct | Tuple => {
+      h = b.cint(17)
+      let nf = if b.is_time(t) { 1 } else { b.num_fields(t) }
+      for i in 0..nf {
+        let ft = b.field_type(t, i)
+        let fv = b.add(Op.Field, ft, Aux.I(n: i), [v])
+        let f = b.det_hash_func(ft)
+        let c = b.call(f, it, "", [fv])
+        h = b.hash_mix(h, b.cint(i))
+        h = b.hash_mix(h, c)
+      }
+    }
+    Box => {
+      let et = b.m.types[t].elems[0]
+      let f = b.det_hash_func(et)
+      let u = b.add(Op.Unbox, et, Aux.None, [v])
+      h = b.call(f, it, "", [u])
+    }
+    List => {
+      let et = b.m.types[t].elems[0]
+      let hv = b.local()
+      b.write_var(hv, b.cint(19))
+      let iv = b.local()
+      let n = b.call("list.len", it, "", [v])
+      let (i, head, exit) = b.for_up_to_begin(n, iv)
+      let e = b.call("list.index", et, "", [v, i])
+      let cur = b.read(hv)
+      let f = b.det_hash_func(et)
+      let c = b.call(f, it, "", [e])
+      let h2 = b.hash_mix(cur, b.read(iv))
+      b.write_var(hv, b.hash_mix(h2, c))
+      b.for_up_to_end(i, iv, head, exit)
+      h = b.read(hv)
+    }
+    Enum => {
+      let hv = b.local()
+      let tag = b.add(Op.Tag, it, Aux.None, [v])
+      let c23 = b.cint(23)
+      b.write_var(hv, b.hash_mix(c23, tag))
+      let vs = b.m.types[t].variants
+      for (vi, vr) in vs.indexed() {
+        if vr.fields.is_empty() {
+          continue
+        }
+        let (no, join) = b.if_then_begin(b.add(Op.Eq, b.bool_t(), Aux.None, [tag, b.cint(vi)]))
+        for (fi, fl) in vr.fields.indexed() {
+          let p = b.add(Op.Payload, fl.ty, Aux.P(tag: vi, field: fi), [v])
+          let cur = b.read(hv)
+          let f = b.det_hash_func(fl.ty)
+          let c = b.call(f, it, "", [p])
+          let h2 = b.hash_mix(cur, b.cint(fi))
+          b.write_var(hv, b.hash_mix(h2, c))
+        }
+        b.if_then_end(no, join)
+      }
+      h = b.read(hv)
+    }
+    _ => h = b.cint(0)
+  }
+  b.retv(h)
+  b.end(saved)
+  name
+}
+
 // ---------------------------------------------------------------------------
 // Operations
 

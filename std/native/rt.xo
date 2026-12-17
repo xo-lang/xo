@@ -672,6 +672,8 @@ fn obj_at[T](a: Int) -> T
 /// where the caller keeps it, so the object must stay alive while the
 /// caller reads it (a done task.Once's box, which the Once holds).
 fn obj_peek[T](a: Int) -> T
+/// The deterministic structural hash of v (for std/maphash comparable).
+fn value_hash[T](v: T) -> Int
 /// The packed number types (the prelude's Packed: the sized integers,
 /// Int, UInt64, Float, Float32, Float16, BFloat16), lowered by the SSA
 /// builder to the raw loads and stores and constants, so every backend

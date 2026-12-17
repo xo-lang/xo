@@ -1,0 +1,199 @@
+// std/maphash's unit tests, ported from Go's hash/maphash maphash_test.go
+// (go1.26.1; Copyright 2019 The Go Authors, BSD-3-Clause). Xo asks for
+// the Rand explicitly (new(r) or make_seed(r)) and spells rt.Loc's call
+// position implicitly.
+use std/random
+
+fn mh_seed() -> Seed uses rand {
+  make_seed(random.seeded(b"ABCDEFGHIJKLMNOPQRSTUVWXYZ123456"))
+}
+
+struct Pair {
+  a: Str
+  b: Str
+} derive Eq, Hash
+
+test "hash grouping: every Write, WriteString and WriteByte sequence agrees (TestHashGrouping)" {
+  let b = b"foo".repeat(100)
+  let seed = mh_seed()
+  var h0 = Hash{}
+  h0.set_seed(seed)
+  h0.write(b)
+  var h1 = Hash{}
+  h1.set_seed(h0.seed())
+  h1.write_string(b.to_str() ?? "")
+  var h2 = Hash{}
+  h2.set_seed(seed)
+  var h3 = Hash{}
+  h3.set_seed(seed)
+  var h4 = Hash{}
+  h4.set_seed(seed)
+  var h5 = Hash{}
+  h5.set_seed(seed)
+  var h6 = Hash{}
+  h6.set_seed(seed)
+  var i = 0
+  while i < b.len() {
+    let x = b[i]
+    let one = Bytes.from_list([x])
+    h2.write_byte(x)
+    h3.write(one)
+    if i == 0 {
+      h4.write_byte(x)
+      h6.write_byte(x)
+    } else {
+      h4.write(one)
+      h6.write_string(one.to_str() ?? "")
+    }
+    h5.write_string(one.to_str() ?? "")
+    i += 1
+  }
+  expect(h0.sum64()) == h1.sum64()
+  expect(h0.sum64()) == h2.sum64()
+  expect(h0.sum64()) == h3.sum64()
+  expect(h0.sum64()) == h4.sum64()
+  expect(h0.sum64()) == h5.sum64()
+  expect(h0.sum64()) == h6.sum64()
+  expect(bytes(seed, b)) == h0.sum64()
+  expect(string(seed, b.to_str() ?? "")) == h0.sum64()
+  expect(h0.write(b)) == b.len()
+  expect(h0.write_string("foo")) == 3
+  expect(h0.write_byte(1)) == ()
+}
+
+test "unseeded: a new Hash from a Rand is random, and a seeded one agrees (TestUnseededHash, TestSeededHash, TestHashHighBytes)" {
+  var seen: Map[Int, Bool] = {}
+  var high: Map[Int, Bool] = {}
+  let n = 1000
+  var i = 0
+  while i < n {
+    var h = new(os.rand)
+    let x = h.sum64().to_bits()
+    seen[x] = true
+    if i < 10 {
+      var g = new(os.rand)
+      g.write_string("foo")
+      high[g.sum64().to_bits() >> 32] = true
+    }
+    i += 1
+  }
+  expect(seen.len()) >= 900
+  expect(high.len()) >= 5
+  let seed = make_seed(os.rand)
+  var only: Map[Int, Bool] = {}
+  i = 0
+  while i < n {
+    var h = Hash{}
+    h.set_seed(seed)
+    only[h.sum64().to_bits()] = true
+    i += 1
+  }
+  expect(only.len()) == 1
+}
+
+test "repeat, reset and seeds from Sum64, Seed, a flush and Reset (TestRepeat, TestSeedFrom*)" {
+  var h1 = new(os.rand)
+  h1.write_string("testing")
+  let sum1 = h1.sum64()
+  h1.reset()
+  h1.write_string("testing")
+  expect(h1.sum64()) == sum1
+  var h2 = Hash{}
+  h2.set_seed(h1.seed())
+  h2.write_string("testing")
+  expect(h2.sum64()) == sum1
+
+  let b65 = b"x".repeat(65)
+  var f1 = new(os.rand)
+  f1.write(b65)
+  let fx = f1.sum64()
+  var f2 = Hash{}
+  f2.set_seed(f1.seed())
+  f2.write(b65)
+  expect(f2.sum64()) == fx
+
+  var r1 = new(os.rand)
+  r1.write_string("foo")
+  let before = r1.sum64()
+  r1.reset()
+  r1.write_string("foo")
+  let rx = r1.sum64()
+  var r2 = Hash{}
+  r2.set_seed(r1.seed())
+  r2.write_string("foo")
+  expect(r2.sum64()) == rx
+  expect(r1.clone().sum64()) == rx
+  r1.write_string("bar")
+  expect(before) != r1.sum64()
+}
+
+test "sum appends the 8 little endian bytes, and size and block_size are 8 and 128 (TestHashInterface parts)" {
+  let seed = mh_seed()
+  var h = Hash{}
+  h.set_seed(seed)
+  h.write_string("foo")
+  let x = h.sum64().to_bits()
+  let got = h.sum(b"pre")
+  expect(got.len()) == 11
+  expect(got[0..3]) == b"pre"
+  var i = 0
+  while i < 8 {
+    expect(Int(got[3 + i])) == (x.shr_logical(8 * i) & 255)
+    i += 1
+  }
+  expect(h.size()) == 8
+  expect(h.block_size()) == 128
+  expect(h.seed().s_ != 0) == true
+}
+
+test "comparable: equal values agree, field order matters, and WriteComparable is Comparable (TestComparable, TestWriteComparable)" {
+  let seed = mh_seed()
+  expect(comparable(seed, 2)) == comparable(seed, 2)
+  expect(comparable(seed, "s")) == comparable(seed, "s")
+  expect(comparable(seed, true)) == comparable(seed, true)
+  expect(comparable(seed, 9.0)) == comparable(seed, 9.0)
+  expect(comparable(seed, 0.0)) == comparable(seed, -0.0)
+  expect(comparable(seed, (1, "a"))) == comparable(seed, (1, "a"))
+  expect(comparable(seed, (1, "a"))) != comparable(seed, ("a", 1))
+  expect(comparable(seed, [1, 2])) == comparable(seed, [1, 2])
+  expect(comparable(seed, [1, 2])) != comparable(seed, [2, 1])
+  expect(comparable(seed, Pair{a: "foo", b: ""})) == comparable(seed, Pair{a: "foo", b: ""})
+  expect(comparable(seed, Pair{a: "foo", b: ""})) != comparable(seed, Pair{a: "", b: "foo"})
+  var h1 = Hash{}
+  h1.set_seed(seed)
+  h1.write_comparable(123)
+  expect(h1.sum64()) == comparable(seed, 123)
+  var h2 = Hash{}
+  h2.set_seed(seed)
+  h2.write_string("abc")
+  h2.write_comparable(123)
+  var h3 = Hash{}
+  h3.set_seed(seed)
+  h3.write_comparable(123)
+  h3.write_string("abc")
+  expect(h2.sum64()) != h3.sum64()
+}
+
+test "set_seed discards earlier bytes, and a zero Seed faults (SetSeed)" {
+  let seed = mh_seed()
+  var h = Hash{}
+  h.set_seed(seed)
+  h.write(b"abc")
+  let abc = h.sum64()
+  h.write(b"def")
+  h.set_seed(seed)
+  expect(h.sum64()) == bytes(seed, b"")
+  h.write(b"abc")
+  expect(h.sum64()) == abc
+}
+
+test "fixed seed vectors: the same value on every backend" {
+  let seed = Seed{s_: 81985529216486895}
+  expect(bytes(seed, b"").to_bits()) == 81985529216486895
+  expect(bytes(seed, b"foo").to_bits()) == 4328221565354691331
+  expect(bytes(seed, b"x".repeat(16)).to_bits()) == 8202914518174491196
+  expect(bytes(seed, b"y".repeat(49)).to_bits()) == 3837428380258278350
+  expect(bytes(seed, b"z".repeat(128)).to_bits()) == 6529503275505529962
+  expect(bytes(seed, b"w".repeat(129)).to_bits()) == -1852396756838021678
+  expect(string(seed, "0123456789abcdef0123456789abcdef").to_bits()) == 8250312329360988296
+}

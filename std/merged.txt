@@ -74,3 +74,4 @@ std/quant
 std/grapheme
 std/width
 std/term/vt
+std/maphash

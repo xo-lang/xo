@@ -1,0 +1,8 @@
+# twincheck: maphash: five workloads (none is the setup alone); Go is hash/maphash.
+# Go's Seed is random and Xo's wyhash keys are fixed, so only the workload name is compared.
+compare fields 1
+- - none
+- - bytes
+- - write
+- - string
+- - comparable

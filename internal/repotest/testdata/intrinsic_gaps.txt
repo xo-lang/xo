@@ -410,3 +410,6 @@ wasm q8_quant16 arm64 and amd64 only (compiler/ssa/call.xo picks it by goarch): 
 wasm mem_load_ord no MutBytes exists on wasm; std/native/prelude.xo's MutBytes atomics fault behind a compile-time target check (decision 0817)
 wasm mem_store_ord no MutBytes exists on wasm; std/native/prelude.xo's MutBytes atomics fault behind a compile-time target check (decision 0817)
 wasm mem_rmw no MutBytes exists on wasm; std/native/prelude.xo's MutBytes read-modify-writes fault behind a compile-time target check (decision 0821)
+arm64 value_hash lowered by compiler/ssa itself (maphash det_hash_func, no runtime call)
+llvm value_hash lowered by compiler/ssa itself (maphash det_hash_func, no runtime call)
+wasm value_hash lowered by compiler/ssa itself (maphash det_hash_func, no runtime call)

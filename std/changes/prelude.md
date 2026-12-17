@@ -1,5 +1,16 @@
 # prelude changes
 
+## 2026-12-17: feature: maphash_str_det and maphash_float_bits for std/maphash (task #2348, decision #945)
+
+- Kind: feature
+- Commit: this commit
+- Found by: task #2348, std/maphash's write_comparable and comparable (hash/maphash rows)
+- Go reference: Go 1.26.1 hash/maphash WriteComparable (the structural hash of a comparable value)
+- Test: std/maphash_test.xo "comparable" (equal values agree, field order matters, -0.0 equals 0.0)
+- Shipped in: not yet released
+
+Two interior helpers in the native prelude for std/maphash: `maphash_str_det(s)` is the fixed FNV-1a hash of a Str, and `maphash_float_bits(f)` the bits of a Float, used by the SSA builder's deterministic structural hash (`rt.value_hash`) so `comparable` and `write_comparable` give the same value on every backend and process.
+
 ## 2026-12-16: feature: Cmd file redirection, Proc.detach
 
 - Kind: feature

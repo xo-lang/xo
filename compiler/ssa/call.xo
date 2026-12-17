@@ -2114,6 +2114,16 @@ fn (var b: Builder) raw_generic(name: Str, t: Int, es: List[Expr?]) -> (Int, Boo
     let a = b.value_as(es[0] ?? fault("arg"), it)
     return (b.rt("obj_peek", t, [a]), true)
   }
+  if name == "value_hash" {
+    // the deterministic structural hash of v, for std/maphash
+    let v = b.value_as(es[0] ?? fault("arg"), t)
+    let f = b.det_hash_func(t)
+    let fi = b.fidx(f)
+    if fi < 0 {
+      return (b.undef(it), true)
+    }
+    return (b.call(b.m.funcs[fi].name, it, "", [v]), true)
+  }
   (-1, false)
 }
 
