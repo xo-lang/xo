@@ -5,6 +5,12 @@
 # leaves and re-enters a heap region window, which reaches heapos's
 # region_reserve, region_rel_begin and advise_run from every lazy
 # constant; their arms run only while xo's front end holds a region.
+# Task #2389 (2026-12-16): wasi/wasm32 131, not 130: llrt proc.xo run's
+# sysio.layer() == 0 arm serves the WASI build of xo itself; no wasm
+# golden can link it (proc.run fails the wasip1 build, "WASI preview1 has
+# none", and the wasip2 build, XO1515). It read as reached only while
+# golden mutbytes_alloc_lazy, which built on neither target, was in the
+# wasm lane (ce4e847c1 to 394900f238), and 6a5c38d676 banked that.
 linux/arm64 2
 linux/amd64 2
 linux/riscv64 16
@@ -14,4 +20,4 @@ windows/amd64 21
 windows/arm64 31
 freebsd/amd64 21
 freebsd/arm64 20
-wasi/wasm32 130
+wasi/wasm32 131
