@@ -1,11 +1,11 @@
 kind: gotests
 module: x509
 result: pass
-commit: b75257c61
-source: 7e6575f17f3cae4eedec6b140bafa36515e1a40f0113127a69231fed91dd5ba2
-date: 2026-12-15
-host: linux/arm64 host 4
-command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "linux/arm64 host 4" x509
+commit: 6ebc2a459
+source: 4c05c16d67628b4a387b3c17bfc2e551170828b0601af16b4e62b29bdf7c7388
+date: 2026-12-17
+host: linux/arm64 host 2
+command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "linux/arm64 host 2" x509
 measure: 37 cases from 3 tables of Go's tests (go1.26.11), 2 backends (arm64,llvm), 0 mismatches with Go, 9 elements skipped (inputs not literals)
 
 Go test table evidence (task #357): the inputs of these tables of Go's own tests, each run through Go (std/evidence/x509/gotests/go) and the module (std/evidence/x509/gotests/main.xo), every result equal, error text included.

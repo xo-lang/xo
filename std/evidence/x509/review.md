@@ -2,9 +2,9 @@ kind: review
 module: x509
 part: certificate and PEM parsing, chain building, name constraints, policies, host names (std/x509.xo, std/native/x509.xo, std/native/llrt/x509cert.xo, x509verify.xo, tlsname.xo's PEM and host name code, cbyte.xo), std/asn1.xo, PKCS #12 (pkcs12.xo)
 result: pass
-commit: b75257c614
-source: 7e6575f17f3cae4eedec6b140bafa36515e1a40f0113127a69231fed91dd5ba2
-date: 2026-12-15
+commit: bd45cebe9d
+source: 4c05c16d67628b4a387b3c17bfc2e551170828b0601af16b4e62b29bdf7c7388
+date: 2026-12-17
 host: darwin/arm64 (section 1 probes against go1.27.4, 2026-11-13; the 2026-12-12 refresh read code only, on go1.26.11), linux/arm64 host 1 (gates)
 command: read against knowledgebase/infrastructure/std-security-checklist.md; Go vulnerability database sweep (crypto/x509, encoding/pem, encoding/asn1 and crypto/tls name handling entries), each compared with go1.27.4's source and checked by a probe; probes under the session scratchpad (x509nc, x509lim, x509nq, x509pool, pemq, x509host, x509ip, x509ext, x509pg, x509em, asnw, x509dd); the changes bcb217713..af4020e93 (one commit, ea994eb2c3: bigmod.from_bytes reached by RSA key parsing, per the refresh below)
 measure: 25 Go advisories checked: 10 affected the native backends, 9 fixed with go1.27.4's behaviour and a test that fails without the fix; 8 more defects found by the readers and fixed (2 constraint bypasses: an IPv4-mapped SAN and constraints with host bits; 5 quadratic costs; 1 timing leak); the tenth, GO-2022-0171 (darwin trust settings), fixed after the owner's go in bd314f4ab with Go 1.16's rule; 0 fault sites reachable from input in 1000 PEM and 1000 certificate fuzz corpus cases; the 2026-12-12 refresh read the one change since bcb217713 (ea994eb2c3, bigmod.from_bytes) on the RSA key path, 0 new findings
@@ -319,3 +319,34 @@ at fsops.xo:509/521/532) from an existing one, refusing a directory
 (`fstat_mode` + `mode_dir`) and copying no bytes. See
 std/evidence/tls/review.md's 2026-12-15 retake for the bounds reading. No
 new path, offset or length reaches the certificate parser.
+
+## Retake 2026-12-17 at bd45cebe9d (task #2413)
+
+55 executed lines changed since b75257c614, in three commits; each was read
+against knowledgebase/infrastructure/std-security-checklist.md.
+
+- 1e6c969d81 changes module header comments only.
+- 01008574a1 (task #2351): `Name.extra_names` as Go's ExtraNames, and the
+  raw TBS, SubjectPublicKeyInfo and signature of a request and the raw TBS
+  and signature of a revocation list. Writing a name now goes through
+  `to_rdn_sequence`, Go's ToRDNSequence order: the fields, then each extra
+  name as its own RDN, an extra name overriding the field of its OID. An
+  OID that does not encode is now an error (`name_der` returns
+  `CertErr`); before, it was written as an empty OID, so this tightens
+  what a created certificate or request can hold. The extra names are a
+  caller's own value, not parsed input, and the override check is one
+  `contains` per field over them: linear in their count. The raw fields
+  are views of bytes the parser already bounded; no new length or offset
+  reaches a reader. Test: "Name.extra_names are written after the fields
+  and override a field of their OID" and "a request and a revocation list
+  keep their TBS, public key info and signature" (std/native/x509_test.xo).
+- 4fb192385d (task #2326): a request attribute with an empty SET of values
+  is skipped, as Go's parseCSRExtensions (`len(attr.Values) == 0`); the
+  loop reads no element of an empty list. Test: "a request attribute with
+  an empty SET of values is skipped" (std/native/x509_test.xo), and the
+  x509create corpus.
+
+No change to chain building, name constraints, host names, PEM or ASN.1
+parsing, so the 25-advisory table and the earlier findings stand. Fresh
+rows at the same commit: perf (linux/amd64 host, worst 0.927) and interop
+(Go's crypto/x509 and encoding/pem go1.26.11, 3 properties of 2,000 cases).

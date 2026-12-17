@@ -1,12 +1,12 @@
 kind: interop
 module: x509
 result: pass
-commit: 0b772d824
-source: 7b4597b52fbae1a6e47c9d201f8ae77404dd117ad01717844136871d27f6c6a5
-date: 2026-12-12
-host: darwin/arm64
-command: go run ./scripts/stdproven interop -host "darwin/arm64" x509
-measure: Go's crypto/x509 and encoding/pem go1.26.11 through internal/goref: 2,000 generated cases of each of 3 reference properties (std/x509 parse_pem finds the certificate blocks Go's encoding/pem finds; std/x509 parses mutated Go-made certificates as Go does (reference internal/goref/x509); std/x509 answers as Go's crypto/x509 (reference internal/goref/x509)), every answer matched, 15s
+commit: bd45cebe9
+source: 4c05c16d67628b4a387b3c17bfc2e551170828b0601af16b4e62b29bdf7c7388
+date: 2026-12-17
+host: linux/arm64 host 3
+command: go run ./scripts/stdproven interop -host "linux/arm64 host 3" x509
+measure: Go's crypto/x509 and encoding/pem go1.26.11 through internal/goref: 2,000 generated cases of each of 3 reference properties (std/x509 parse_pem finds the certificate blocks Go's encoding/pem finds; std/x509 parses mutated Go-made certificates as Go does (reference internal/goref/x509); std/x509 answers as Go's crypto/x509 (reference internal/goref/x509)), every answer matched, 14s
 
 Interop evidence (decision 0769): std/evidence/x509/interop/run.sh, the last 40 lines of its output.
 
