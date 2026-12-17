@@ -3,12 +3,15 @@
 // observations of a scrambled sequence over 20 series (the default
 // latency buckets), `scrape` renders 1,000 series (a counter of 500 and a
 // histogram of 50 series) 300 times in the text format; `none` registers
-// the instruments and stops; `counterheld` and `histogramheld` repeat the first two through held children (decision 0501). Usage: `<program> none|counter|histogram|counterheld|histogramheld|scrape`.
+// the instruments and stops; `counterheld` and `histogramheld` repeat the first two through held children (decision 0501). Usage: `<program> none|counter|histogram|counterheld|histogramheld|scrape [REPS]`;
+// REPS (default 1) multiplies the four loop workloads' counts, for an A/B
+// whose medians must reach 100 ms.
 // Prints `<workload> <checksum>`; the twin prints the same.
 use std/metrics
 
 fn main(os: Os) {
   let w = os.env.args().get(0) ?? "none"
+  let reps = Int.parse(os.env.args().get(1) ?? "1") ?? 1
   let r = metrics.registry()
   let c = r.counter("req_total", "Requests.", ["path"])
   let h = r.histogram("lat_seconds", "Latency.", ["path"])
@@ -19,38 +22,38 @@ fn main(os: Os) {
   }
   var sum = 0
   if w == "counter" {
-    for i in 0..3000000 {
+    for i in 0..3000000 * reps {
       c.inc([names[i % 50]])
     }
-    sum = 3000000
+    sum = 3000000 * reps
   } else if w == "histogram" {
     var x = 1
-    for i in 0..2000000 {
+    for i in 0..2000000 * reps {
       x = (x * 7) % 1000003
       h.observe(Float(x) / 100000.0, [names[i % 20]])
     }
-    sum = 2000000
+    sum = 2000000 * reps
   } else if w == "counterheld" {
     // the same 3,000,000 increments through held children (decision 0501)
     var kids: List[metrics.CounterChild] = []
     for n in names {
       kids.push(c.child([n]))
     }
-    for i in 0..3000000 {
+    for i in 0..3000000 * reps {
       kids[i % 50].inc()
     }
-    sum = 3000000
+    sum = 3000000 * reps
   } else if w == "histogramheld" {
     var kids: List[metrics.HistogramChild] = []
     for i in 0..20 {
       kids.push(h.child([names[i]]))
     }
     var x = 1
-    for i in 0..2000000 {
+    for i in 0..2000000 * reps {
       x = (x * 7) % 1000003
       kids[i % 20].observe(Float(x) / 100000.0)
     }
-    sum = 2000000
+    sum = 2000000 * reps
   } else if w == "scrape" {
     for i in 0..500 {
       big.inc(["s${i}"])
