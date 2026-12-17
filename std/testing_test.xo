@@ -6844,6 +6844,141 @@ test "std/tls's client reads a hostile server flight as Go's crypto/tls client r
 }
 
 
+// The record and handshake parser against arbitrary bytes (task #2427):
+// Go's crypto/tls has TestFuzz in handshake_messages_test.go (random
+// slices of 0 to 999 bytes fed to every handshake message's unmarshal),
+// not a Fuzz target. This property ported its shapes: Go's message types
+// (client_hello through key_update) and random types, random record
+// headers (type, version, declared length), random bytes in records and
+// after a drawn ClientHello, changes of a drawn ClientHello, then asks
+// Go's crypto/tls server the same bytes through internal/goref/tls's
+// server oracle and compares the plaintext records both write.
+
+const TR_MSG_TYPES: List[Int] = [1, 2, 4, 5, 8, 11, 12, 13, 14, 15, 16, 20, 22, 24]
+
+fn tr_record(ct: Int, vers: Int, body: Bytes, declared: Int) -> Bytes {
+  tx_u8(ct) + tx_u16(vers) + tx_u16(declared & 0xffff) + body
+}
+
+fn tr_stream(g: testing.Gen, net: Net, clock: Clock) -> Bytes uses (net.dial, net.listen, sync, clock) {
+  let k = g.int_in(0, 9)
+  if k == 0 {
+    // Go TestFuzz's random byte slices (0 to 999 bytes)
+    let n = g.int_in(0, 999)
+    return if n == 0 { b"" } else { g.bytes(n) }
+  }
+  if k == 1 {
+    let ct = if g.chance(3) { g.pick([0, 20, 21, 22, 23, 255]) } else { g.int_in(0, 255) }
+    let ver = if g.chance(3) { g.pick([0x0300, 0x0301, 0x0302, 0x0303, 0x0304, 0x9101, 0, 0xffff]) } else { g.int_in(0, 65535) }
+    let body = g.bytes(g.int_in(0, 80))
+    let decl = if g.chance(3) { g.pick([body.len(), body.len() + 1, body.len() - 1, 0, 1, 16384, 16640, 16641, 65535]) } else { g.int_in(0, 65535) }
+    return tr_record(ct, ver, body, decl)
+  }
+  if k == 2 {
+    let mt = if g.chance(3) { g.pick(TR_MSG_TYPES) } else { g.int_in(0, 255) }
+    let body = g.bytes(g.int_in(0, 120))
+    let decl = if g.chance(3) { g.pick([body.len(), body.len() + 1, 0, 1 << 20]) } else { g.int_in(0, 500) }
+    let msg = tx_u8(mt) + tx_u24(decl) + body
+    return tr_record(22, g.pick([0x0301, 0x0303, 0x0300]), msg, msg.len())
+  }
+  if k == 3 {
+    let body = g.bytes(g.int_in(0, 160))
+    return tr_record(22, g.pick([0x0301, 0x0303]), body, body.len())
+  }
+  let hello = tx_made(g, net, clock)
+  if k == 4 {
+    let extra = match g.int_in(0, 3) {
+      0 => tr_record(g.int_in(20, 23), g.pick([0x0301, 0x0303]), g.bytes(g.int_in(0, 30)), g.int_in(0, 40000))
+      1 => tr_record(22, 0x0303, tx_u8(g.pick(TR_MSG_TYPES)) + tx_u24(g.int_in(0, 8)) + g.bytes(g.int_in(0, 8)), g.int_in(0, 20))
+      2 => g.bytes(g.int_in(1, 20))
+      _ => tr_record(21, 0x0303, tx_u8(g.int_in(1, 2)) + tx_u8(g.int_in(0, 255)), 2)
+    }
+    return hello + extra
+  }
+  if k == 5 {
+    let at = if hello.is_empty() { 0 } else { g.int_in(0, hello.len() - 1) }
+    let first = hello[0..at]
+    let second = hello[at..]
+    let ct2 = g.pick([22, 22, 22, 21, 20, 23, g.int_in(0, 255)])
+    let v2 = if g.chance(2) { g.pick([0x0301, 0x0303, 0x9101]) } else { g.int_in(0, 65535) }
+    let l2 = g.pick([second.len(), second.len() + 1, second.len() - 1, g.int_in(0, 100)])
+    return tr_record(22, 0x0301, first, first.len()) + tr_record(ct2, v2, second, l2)
+  }
+  if k == 6 {
+    var b = hello
+    for _ in 0..g.int_in(1, 4) {
+      if b.is_empty() {
+        break
+      }
+      let i = g.int_in(0, b.len() - 1)
+      match g.int_in(0, 4) {
+        0 => b = b[0..i] + tx_u8(g.int_in(0, 255)) + b[i + 1..]
+        1 => b = b[0..i] + b[i + 1..]
+        2 => b = b[0..i] + g.bytes(g.int_in(1, 8)) + b[i..]
+        3 => b = b[0..i]
+        _ => {
+          let j = g.int_in(i, b.len())
+          b = b[0..j] + b[i..j] + b[j..]
+        }
+      }
+    }
+    return b
+  }
+  if k == 7 {
+    let pre = match g.int_in(0, 2) {
+      0 => tr_record(21, 0x0303, tx_u8(g.int_in(1, 2)) + tx_u8(g.int_in(0, 255)), 2)
+      1 => tr_record(20, 0x0303, tx_u8(1), 1)
+      _ => if g.chance(2) { tx_u8(g.int_in(0, 255)) + tx_u16(g.int_in(1, 8000)) + g.bytes(g.int_in(0, 16)) } else { g.bytes(g.int_in(1, 12)) }
+    }
+    return pre + hello
+  }
+  if k == 8 {
+    return if g.chance(2) { hello + hello } else { hello[0..g.int_in(0, hello.len())] }
+  }
+  let at = if hello.is_empty() { 0 } else { g.int_in(0, hello.len() - 1) }
+  let first = hello[0..at]
+  let rest = hello[at..]
+  let decl = g.pick([first.len(), first.len() + 1, 0, g.int_in(0, 200)])
+  tr_record(22, 0x0301, first, decl) + tr_record(22, 0x0301, rest, rest.len())
+}
+
+test "std/tls's server reads hostile records and handshake bytes as Go's crypto/tls does (task #2427)" for g: testing.Gen uses (net.dial, net.listen, sync, rand, clock) {
+  testing.reference("tls")
+  let hello = tr_stream(g, os.net, os.clock)
+  let now = os.clock.now()
+  let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+  let t = x509.Template{subject: x509.Name{common_name: "example.com"}, not_before: now - 1h, not_after: now + 24h, ip_addresses: [netip.parse_addr("127.0.0.1").or_fault("ip")], dns_names: ["example.com"], key_usage: [x509.KeyUsage.DigitalSignature], ext_key_usage: [x509.ExtKeyUsage.ServerAuth]}
+  let crt = x509.create_certificate(os.rand, t, key.public_key(), None, key).or_fault("cert")
+  let pem = "-----BEGIN PRIVATE KEY-----\n${base64.encode(crypto.marshal_private_key(key))}\n-----END PRIVATE KEY-----\n".bytes()
+  let pair = tls.cert(crt.pem(), pem).or_fault("pair")
+  let l = tls.listen(os.net, "127.0.0.1:0", tls.ServerConfig{certificates: [pair], next_protos: ["h2", "http/1.1"]}).or_fault("listen")
+  var got = b""
+  scope s {
+    s.spawn_background(fn() uses (net.listen, sync) {
+      while let Ok(c) = l.accept() {
+        c.handshake().ignore_err("the client reads the outcome off the wire")
+        c.net_conn().set_linger(Some(0s)).ignore_err("a socket that will not linger closes all the same")
+        c.close()
+      }
+    })
+    let c = os.net.dial(l.addr()).or_fault("dial")
+    c.write(hello).ignore_err("the server ends at a bad record")
+    c.close_write().ignore_err("the bytes are out")
+    var buf = b""
+    while true {
+      match c.read(65536) {
+        Ok(Some(b)) => buf = buf + b
+        Ok(None) => break
+        Err(_) => break
+      }
+    }
+    got = buf
+    c.close()
+    l.close()
+  }
+  g.expect("server", hello, tx_summary(got).bytes().to_hex())
+}
+
 // task #2348 (decision #945): Net.dial_opts and Net.listen_opts, Go's
 // net.Dialer.LocalAddr and keep-alive options and net.ListenConfig's.
 // go: TestDialerLocalAddr TestDialerKeepAlive TestTCPDefaultKeepAlive

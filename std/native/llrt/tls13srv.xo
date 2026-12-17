@@ -25,6 +25,7 @@ use native/llrt/tlsname
 use native/llrt/unicode
 use native/llrt/tlsrec
 use native/llrt/tlssign
+use native/llrt/tls12srv
 use native/llrt/tlsticket
 use native/llrt/x509cert as x509
 use native/llrt/x509verify
@@ -605,8 +606,31 @@ fn record(var s: Server, buf: Bytes, n: Int) {
       s.closed = true
       return
     }
-    s.err = "remote error: tls: ${tlsname.alert_text(a)}"
-    s.state = FAILED
+    if s.vers {
+      // Go's conn.go readRecordOrCCS: with TLS 1.3 chosen only
+      // user_canceled is dropped (retryReadRecord); any other alert is a
+      // remote error whatever its level
+      if a == 90 {
+        ignored(s)
+        return
+      }
+      s.err = "remote error: tls: ${tlsname.alert_text(a)}"
+      s.state = FAILED
+      return
+    }
+    // before the version is chosen Go's TLS 1.2 rules apply: a warning is
+    // dropped and counted, an error is the peer's error, else unexpected
+    let level = Int(inner.data[0])
+    if level == 1 {
+      ignored(s)
+      return
+    }
+    if level == 2 {
+      s.err = "remote error: tls: ${tlsname.alert_text(a)}"
+      s.state = FAILED
+      return
+    }
+    fail(s, ALERT_UNEXPECTED_MESSAGE, "local error: tls: unexpected message")
     return
   }
   if inner.ct == tlsrec.CT_HANDSHAKE {
@@ -646,11 +670,11 @@ fn ignored(var s: Server) {
 
 /// One handshake message of type t.
 fn handshake(var s: Server, t: Int, msg: Bytes) {
-  if go_type(t) == "" {
+  if go_type(t, s.vers) == "" {
     fail(s, ALERT_UNEXPECTED_MESSAGE, "local error: tls: unexpected message")
     return
   }
-  if !go_decodes(t, msg) {
+  if !go_decodes(t, msg, s.vers) {
     // Go's unmarshalHandshakeMessage: a type it parses, in any state
     fail(s, ALERT_DECODE_ERROR, "local error: tls: error decoding message")
     return
@@ -678,7 +702,7 @@ fn handshake(var s: Server, t: Int, msg: Bytes) {
     key_update(s, msg)
   } else {
     let want = if s.state == WAIT_CCERT { "*tls.certificateMsgTLS13" } else if s.state == WAIT_CVERIFY { "*tls.certificateVerifyMsg" } else if s.state == WAIT_FIN { "*tls.finishedMsg" } else if s.state == DONE { "*tls.keyUpdateMsg" } else { "*tls.clientHelloMsg" }
-    fail(s, ALERT_UNEXPECTED_MESSAGE, "tls: received unexpected handshake message of type ${go_type(t)} when waiting for ${want}")
+    fail(s, ALERT_UNEXPECTED_MESSAGE, "tls: received unexpected handshake message of type ${go_type(t, s.vers)} when waiting for ${want}")
   }
 }
 
@@ -706,23 +730,20 @@ fn hs_bytes(var s: Server, data: Bytes) {
   }
 }
 
-/// Whether Go's unmarshal of a message msg (header included) of the
-/// fixed or short layouts succeeds (Go 1.26.11 handshake_messages.go);
-/// true for the types whose own handler decodes them.
-fn go_decodes(t: Int, msg: Bytes) -> Bool {
-  let n = msg.len() - 4
-  match t {
-    0 => n == 0
-    5 => n == 0
-    14 => n == 0
-    24 => n == 1 && Int(msg[4]) <= 1
-    22 => n >= 4 && Int(msg[4]) == 1 && tls13.u24_at(msg, 5) == n - 4 && n > 4
-    _ => true
+/// Whether Go's unmarshal of a message msg (header included) of a type
+/// Go parses succeeds (Go 1.26.11 handshake_messages.go and conn.go
+/// unmarshalHandshakeMessage); vers13 tells whether Go's c.vers is
+/// VersionTLS13 (s.vers) or still 0 before the first ClientHello.
+fn go_decodes(t: Int, msg: Bytes, vers13: Bool) -> Bool {
+  if t == 1 {
+    return parse_hello(msg).ok
   }
+  tls12srv.go_unmarshal_ok(t, msg, vers13, vers13)
 }
 
-/// Go's type of a handshake message ("" for a type Go does not parse).
-fn go_type(t: Int) -> Str {
+/// Go's type of a handshake message ("" for a type Go does not parse);
+/// types 4, 11 and 13 depend on Go's c.vers (TLS 1.2 layouts before).
+fn go_type(t: Int, vers13: Bool) -> Str {
   match t {
     0 => "*tls.helloRequestMsg"
     1 => "*tls.clientHelloMsg"
@@ -732,10 +753,10 @@ fn go_type(t: Int) -> Str {
     14 => "*tls.serverHelloDoneMsg"
     16 => "*tls.clientKeyExchangeMsg"
     22 => "*tls.certificateStatusMsg"
-    4 => "*tls.newSessionTicketMsgTLS13"
+    4 => if vers13 { "*tls.newSessionTicketMsgTLS13" } else { "*tls.newSessionTicketMsg" }
     8 => "*tls.encryptedExtensionsMsg"
-    11 => "*tls.certificateMsgTLS13"
-    13 => "*tls.certificateRequestMsgTLS13"
+    11 => if vers13 { "*tls.certificateMsgTLS13" } else { "*tls.certificateMsg" }
+    13 => if vers13 { "*tls.certificateRequestMsgTLS13" } else { "*tls.certificateRequestMsg" }
     15 => "*tls.certificateVerifyMsg"
     20 => "*tls.finishedMsg"
     24 => "*tls.keyUpdateMsg"

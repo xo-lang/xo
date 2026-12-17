@@ -1,5 +1,13 @@
 # std/tls changes
 
+## 2026-12-17: fix: first-message decode errors and alert levels as Go's conn.go (task #2427)
+
+- Kind: fix
+- Commit: this push
+- Found by: the new fuzz property "std/tls's server reads hostile records and handshake bytes as Go's crypto/tls does" (task #2427): input 160301000402000000 and 15030300020167 followed by a ClientHello, compared with Go 1.26.11 crypto/tls server
+- Go reference: go1.26.11 crypto/tls conn.go unmarshalHandshakeMessage and readRecordOrCCS/retryReadRecord, handshake_messages.go unmarshal of serverHelloMsg, newSessionTicketMsg/TLS13, certificateMsg/TLS13, certificateRequestMsg/TLS13, certificateVerifyMsg, encryptedExtensionsMsg, certificateStatusMsg, finishedMsg, clientKeyExchangeMsg, keyUpdateMsg
+- Change: tls13srv.go_decodes uses the same Go unmarshal checks as tls12srv for every message type Go parses (TLS 1.2 layouts before the version is chosen, TLS 1.3 layouts after, the signature algorithm field of CertificateRequest and CertificateVerify when the version is at least TLS 1.2), so malformed known types get decode_error instead of unexpected_message; go_type names the TLS 1.2 or TLS 1.3 Go type by version. tls13srv's alert record handling follows Go: a warning alert before the version is chosen is dropped and counted, an invalid level is unexpected_message, and with TLS 1.3 chosen only user_canceled is dropped while any other alert is a remote error
+- Test: std/native/llrt/tls13srv_test.xo "a first message of a type Go parses but cannot decode is decode_error, ..." extended, "a warning alert before the version is dropped and the ClientHello read (Go's retryReadRecord; task #2427)", the fuzz property's corpus seeds under std/testdata/fuzz
 ## 2026-12-16: feature: TlsCert.leaf and chain; hello_retry_request on ConnState and ClientHelloInfo (task #2350)
 
 - Kind: feature

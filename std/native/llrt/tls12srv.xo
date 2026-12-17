@@ -499,31 +499,59 @@ fn u16_list(m: Bytes, p: Int, n: Int) -> List[Int] {
 /// vers tells whether the version is known (TLS 1.2: the signature
 /// algorithm of a CertificateRequest and a CertificateVerify).
 fn go_decodes(t: Int, m: Bytes, vers: Bool) -> Bool {
+  if t == 1 {
+    return parse_hello(m).ok
+  }
+  go_unmarshal_ok(t, m, false, vers)
+}
+
+/// go_decodes without the ClientHello (the caller's parse_hello, which
+/// differs by TLS 1.3's extensions), for a server whose Go c.vers is
+/// VersionTLS13 when vers13, else before the version is chosen (0):
+/// types 4, 11 and 13 have Go's TLS 1.3 layouts when vers13; the
+/// signature algorithm of a CertificateRequest and CertificateVerify is
+/// present when ver_tls12 (Go's c.vers >= VersionTLS12).
+pub fn go_unmarshal_ok(t: Int, m: Bytes, vers13: Bool, ver_tls12: Bool) -> Bool {
   let n = m.len()
   match t {
     0 | 5 | 14 => n == 4
-    1 => parse_hello(m).ok
     2 => server_hello_decodes(m)
-    4 => n >= 10 && tls12.u24_at(m, 1) == n - 4 && tls12.u16_at(m, 8) == n - 10
+    4 => {
+      if vers13 {
+        ticket13_decodes(m)
+      } else {
+        n >= 10 && tls12.u24_at(m, 1) == n - 4 && tls12.u16_at(m, 8) == n - 10
+      }
+    }
     8 => encrypted_extensions_decodes(m)
     11 => {
-      // certificateMsg: each certificate needs 4 bytes left to start
-      if n < 7 || tls12.u24_at(m, 4) + 7 != n {
-        return false
-      }
-      var p = 7
-      while p < n {
-        if n < p + 4 || n < p + 3 + tls12.u24_at(m, p) {
+      if vers13 {
+        cert13_decodes(m)
+      } else {
+        // certificateMsg: each certificate needs 4 bytes left to start
+        if n < 7 || tls12.u24_at(m, 4) + 7 != n {
           return false
         }
-        p += 3 + tls12.u24_at(m, p)
+        var p = 7
+        while p < n {
+          if n < p + 4 || n < p + 3 + tls12.u24_at(m, p) {
+            return false
+          }
+          p += 3 + tls12.u24_at(m, p)
+        }
+        true
       }
-      true
     }
     12 => n >= 4
-    13 => cert_request_decodes(m, vers)
+    13 => {
+      if vers13 {
+        cert_request13_decodes(m)
+      } else {
+        cert_request_decodes(m, ver_tls12)
+      }
+    }
     15 => {
-      let p = if vers { 6 } else { 4 }
+      let p = if ver_tls12 { 6 } else { 4 }
       n >= p + 2 && tls12.u16_at(m, p) == n - p - 2
     }
     16 => n >= 4 && tls12.u24_at(m, 1) == n - 4
@@ -532,6 +560,193 @@ fn go_decodes(t: Int, m: Bytes, vers: Bool) -> Bool {
     24 => n == 5 && Int(m[4]) <= 1
     _ => false
   }
+}
+
+/// Go's newSessionTicketMsgTLS13.unmarshal.
+fn ticket13_decodes(m: Bytes) -> Bool {
+  let n = m.len()
+  var p = 4
+  if n < p + 8 + 1 + 2 + 2 {
+    return false
+  }
+  p += 8
+  let nl = Int(m[p])
+  p += 1
+  if p + nl > n {
+    return false
+  }
+  p += nl
+  let ll = tls12.u16_at(m, p)
+  p += 2
+  if p + ll > n {
+    return false
+  }
+  p += ll
+  let el = tls12.u16_at(m, p)
+  p += 2
+  if p + el != n {
+    return false
+  }
+  while p < n {
+    if p + 4 > n {
+      return false
+    }
+    let t = tls12.u16_at(m, p)
+    let l = tls12.u16_at(m, p + 2)
+    p += 4
+    if p + l > n {
+      return false
+    }
+    if t == 42 && l != 4 {
+      return false
+    }
+    p += l
+  }
+  true
+}
+
+/// Go's certificateMsgTLS13.unmarshal (unmarshalCertificate: the leaf's
+/// status_request and SCT extensions are checked, other certificates'
+/// extensions and unknown extensions are not).
+fn cert13_decodes(m: Bytes) -> Bool {
+  let n = m.len()
+  var p = 4
+  if p + 1 > n || Int(m[p]) != 0 {
+    return false
+  }
+  p += 1
+  if p + 3 > n || tls12.u24_at(m, p) + p + 3 != n {
+    return false
+  }
+  p += 3
+  var leaf = true
+  while p < n {
+    if p + 3 > n {
+      return false
+    }
+    let cl = tls12.u24_at(m, p)
+    p += 3
+    if p + cl > n {
+      return false
+    }
+    p += cl
+    if p + 2 > n {
+      return false
+    }
+    let el = tls12.u16_at(m, p)
+    p += 2
+    if p + el > n {
+      return false
+    }
+    let e = p + el
+    var q = p
+    while q < e {
+      if q + 4 > e {
+        return false
+      }
+      let et = tls12.u16_at(m, q)
+      let l = tls12.u16_at(m, q + 2)
+      q += 4
+      if q + l > e {
+        return false
+      }
+      let d = m[q..q + l]
+      q += l
+      if !leaf {
+        continue
+      }
+      match et {
+        5 => {
+          if l < 5 || Int(d[0]) != 1 {
+            return false
+          }
+          let ol = tls12.u24_at(d, 1)
+          if ol == 0 || 1 + 3 + ol != l {
+            return false
+          }
+        }
+        18 => {
+          if l < 2 || l == 2 || tls12.u16_at(d, 0) != l - 2 {
+            return false
+          }
+          var r = 2
+          while r < l {
+            if r + 2 > l {
+              return false
+            }
+            let sl = tls12.u16_at(d, r)
+            r += 2
+            if sl == 0 || r + sl > l {
+              return false
+            }
+            r += sl
+          }
+        }
+        _ => {}
+      }
+    }
+    p = e
+    leaf = false
+  }
+  true
+}
+
+/// Go's certificateRequestMsgTLS13.unmarshal.
+fn cert_request13_decodes(m: Bytes) -> Bool {
+  let n = m.len()
+  var p = 4
+  if p + 1 > n || Int(m[p]) != 0 {
+    return false
+  }
+  p += 1
+  if p + 2 > n {
+    return false
+  }
+  let el = tls12.u16_at(m, p)
+  p += 2
+  if p + el != n {
+    return false
+  }
+  while p < n {
+    if p + 4 > n {
+      return false
+    }
+    let t = tls12.u16_at(m, p)
+    let l = tls12.u16_at(m, p + 2)
+    p += 4
+    if p + l > n {
+      return false
+    }
+    let d = m[p..p + l]
+    p += l
+    match t {
+      5 | 18 => if l != 0 { return false }
+      13 | 50 => {
+        if l < 2 || l == 2 || tls12.u16_at(d, 0) != l - 2 || (l - 2) & 1 != 0 {
+          return false
+        }
+      }
+      47 => {
+        if l < 2 || l == 2 || tls12.u16_at(d, 0) != l - 2 {
+          return false
+        }
+        var q = 2
+        while q < l {
+          if q + 2 > l {
+            return false
+          }
+          let ca = tls12.u16_at(d, q)
+          q += 2
+          if ca == 0 || q + ca > l {
+            return false
+          }
+          q += ca
+        }
+      }
+      _ => {}
+    }
+  }
+  true
 }
 
 /// Go's serverHelloMsg.unmarshal.
