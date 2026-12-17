@@ -290,6 +290,9 @@ pub struct GaugeChild {
 pub struct HistogramChild {
   pub s: Series
   pub bounds: List[Float]
+  /// the series keeps native buckets: a Bool, so the classic observe does
+  /// not read the series' list (histogramheld 1.05x, 2026-12-16)
+  pub native: Bool = false
 }
 
 pub struct SummaryChild {
@@ -488,7 +491,8 @@ pub fn (g: Gauge) child(values0: List[Str] = []) -> GaugeChild {
 
 pub fn (h: Histogram) child(values0: List[Str] = []) -> HistogramChild {
   let values = label_values(h.f, h.curry, values0)
-  HistogramChild{s: child_series(h.f, values), bounds: h.f.bounds}
+  let s = child_series(h.f, values)
+  HistogramChild{s: s, bounds: h.f.bounds, native: !s.nat.is_empty()}
 }
 
 pub fn (s: Summary) child(values0: List[Str] = []) -> SummaryChild {
@@ -517,10 +521,10 @@ pub fn (g: GaugeChild) add(v: Float) {
 }
 
 pub fn (h: HistogramChild) observe(v: Float) {
-  if h.s.nat.is_empty() {
-    histogram_add(h.s.cells, h.bounds, v)
-  } else {
+  if h.native {
     native_observe(h.s, h.bounds, v, None)
+  } else {
+    histogram_add(h.s.cells, h.bounds, v)
   }
 }
 
