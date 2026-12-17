@@ -21,3 +21,17 @@ test "the list forms agree with the single forms" {
   // 65504 is not a bfloat16 (8 bits of mantissa): it rounds to 65536
   expect(float16.bf16_values(b)) == [Float32(1.0), Float32(-2.0), Float32(0.5), Float32(65536.0)]
 }
+
+test "normal, quiet NaN, NaN conversion and precision" {
+  expect(float16.is_normal(UInt16(0x3e00))) == true
+  expect(float16.is_normal(UInt16(0x0001))) == false
+  expect(float16.is_quiet_nan(UInt16(0x7e00))) == true
+  expect(float16.is_quiet_nan(UInt16(0x7c01))) == false
+  let (h, err) = float16.from_nan32ps(Float32.from_bits(UInt32(0x7fc00000)))
+  expect(Int(h)) == 0x7e00
+  expect(err) == None
+  expect(float16.from_nan32ps(Float32(1.5)).1) == Some(float16.Float16Err.InvalidNaNValue)
+  expect(float16.precision_from_float32(Float32(5.5))) == float16.Precision.Exact
+  expect(float16.precision_from_float32(Float32(3.14))) == float16.Precision.Inexact
+  expect(float16.precision_from_float32(Float32.from_bits(UInt32(0x47800000)))) == float16.Precision.Overflow
+}

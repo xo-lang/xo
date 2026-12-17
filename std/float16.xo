@@ -185,3 +185,90 @@ fn narrow(x: Float, mbits: Int, bias: Int) -> Int {
   }
   sign | out
 }
+
+/// Whether a binary16 is normal: neither zero, infinite, subnormal nor NaN
+/// (Go x448/float16 Float16.IsNormal).
+pub fn is_normal(b: UInt16) -> Bool {
+  let exp = Int(b) & 0x7c00
+  exp != 0 && exp != 0x7c00
+}
+
+/// Whether a binary16 is a quiet (non-signalling) NaN (Go
+/// x448/float16 Float16.IsQuietNaN).
+pub fn is_quiet_nan(b: UInt16) -> Bool {
+  let v = Int(b)
+  v & 0x7c00 == 0x7c00 && v & 0x03ff != 0 && v & 0x0200 != 0
+}
+
+/// Errors of the binary16 conversions (Go x448/float16's float16Error).
+pub enum Float16Err {
+  /// Go ErrInvalidNaNValue: "float16: invalid NaN value, expected IEEE 754 NaN".
+  InvalidNaNValue
+}
+
+fn (e: Float16Err) display() -> Str {
+  match e {
+    InvalidNaNValue => "float16: invalid NaN value, expected IEEE 754 NaN"
+  }
+}
+
+/// nan (a binary32 NaN) as a binary16 NaN keeping its sign, signalling or
+/// quiet bit, and payload; when the result would be an infinity its lowest
+/// payload bit is set. Not a NaN gives (0x7c01, Some(InvalidNaNValue))
+/// (Go x448/float16 FromNaN32ps).
+pub fn from_nan32ps(nan: Float32) -> (UInt16, Float16Err?) {
+  let u = Int(nan.to_bits())
+  let sign = u & 0x80000000
+  let exp = u & 0x7f800000
+  let coef = u & 0x007fffff
+  if exp != 0x7f800000 || coef == 0 {
+    return (UInt16(0x7c01), Some(Float16Err.InvalidNaNValue))
+  }
+  var u16 = ((sign >> 16) | 0x7c00 | (coef >> 13)) & 0xffff
+  if u16 & 0x03ff == 0 {
+    u16 = u16 | 0x0001
+  }
+  (UInt16(u16), None)
+}
+
+/// How exactly a Float32 converts to binary16 without converting it (Go
+/// x448/float16 Precision).
+pub enum Precision {
+  /// Non-subnormals that drop no bits; +/- infinity and NaN count as Exact.
+  Exact
+  /// Subnormals that drop no bits (not all round-trip).
+  Unknown
+  /// Dropped significand bits (includes some subnormals).
+  Inexact
+  /// Underflow past half the smallest subnormal.
+  Underflow
+  /// Overflow past the largest finite value.
+  Overflow
+}
+
+/// The Precision of f widened to binary16, without converting it (Go
+/// x448/float16 PrecisionFromfloat32).
+pub fn precision_from_float32(f: Float32) -> Precision {
+  let u = Int(f.to_bits())
+  if u == 0 || u == 0x80000000 {
+    return Precision.Exact
+  }
+  let exp = ((u >> 23) & 0xff) - 127
+  let coef = u & 0x7fffff
+  if exp == 128 {
+    return Precision.Exact
+  }
+  if exp < -24 {
+    return Precision.Underflow
+  }
+  if exp > 15 {
+    return Precision.Overflow
+  }
+  if coef & (0x7fffff >> 10) != 0 {
+    return Precision.Inexact
+  }
+  if exp < -14 {
+    return Precision.Unknown
+  }
+  Precision.Exact
+}

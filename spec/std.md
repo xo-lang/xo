@@ -14708,6 +14708,12 @@ fn half_values(bs: List[UInt16]) -> List[Float32]
 fn bf16_values(bs: List[UInt16]) -> List[Float32]
 fn half_list(xs: List[Float32]) -> List[UInt16]
 fn bf16_list(xs: List[Float32]) -> List[UInt16]
+fn is_normal(b: UInt16) -> Bool                    // neither zero, infinity, subnormal nor NaN
+fn is_quiet_nan(b: UInt16) -> Bool                 // a NaN with its quiet bit set
+enum Float16Err { InvalidNaNValue }
+fn from_nan32ps(nan: Float32) -> (UInt16, Float16Err?)   // keeps sign, quiet/signalling bit and payload
+enum Precision { Exact, Unknown, Inexact, Underflow, Overflow }
+fn precision_from_float32(f: Float32) -> Precision // how exactly f converts to binary16
 ```
 
 ## 94. std/safetensors

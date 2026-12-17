@@ -547,15 +547,12 @@ test "Float16 and BFloat16 arithmetic, literals, negation, compound assignment, 
   expect(bacc) == BFloat16(-6.0)
 }
 
-// The 8 github.com/x448/float16 parity tests with no row, one reason
+// The 6 github.com/x448/float16 parity tests with no row, one reason
 // each (task #1781). xo symbols --dir=std (std/float16): half_bits,
 // bf16_bits, half_value, bf16_value, half_values, bf16_values,
 // half_list, bf16_list. A half is its UInt16 bits; there is no Half
 // type with methods, and the goref/float16 oracle already answers the
 // conversion rules for the existing corpus.
-//   // go: TestPrecisionFromfloat32  Fromfloat32's precision over
-//   sampled float32 values; the same rounding is the existing half
-//   corpus's rows against x448
 //   // go: TestSomeFromFloat32  Fromfloat32 over sampled values; same
 //   // go: TestAllFromFloat32  Fromfloat32 over every float32 (2^32
 //   values); an exhaustive loop, the conversion is the half corpus
@@ -593,4 +590,67 @@ test "the list forms' binary32 paths give the Float forms' bits (task #2171)" {
     expect(half_of32(v) == Int(half_bits(x)))
     expect(bf16_of32(v) == Int(bf16_bits(x)))
   }
+}
+
+// go: TestIsNormal
+test "is_normal: zero, infinity, NaN and subnormals are not normal" {
+  expect(is_normal(UInt16(0))) == false
+  expect(is_normal(UInt16(0x7c00))) == false
+  expect(is_normal(UInt16(0xfc00))) == false
+  expect(is_normal(UInt16(0x7e01))) == false
+  expect(is_normal(UInt16(0x0001))) == false
+  expect(is_normal(UInt16(0x3e00))) == true
+  expect(is_normal(UInt16(0x7bff))) == true
+}
+
+// go: TestIsQuietNaN
+test "is_quiet_nan: a NaN with its quiet bit set" {
+  expect(is_quiet_nan(UInt16(0))) == false
+  expect(is_quiet_nan(UInt16(0x7e00))) == true
+  expect(is_quiet_nan(UInt16(0x7c00))) == false
+  expect(is_quiet_nan(UInt16(0x7c01))) == false
+  expect(is_quiet_nan(UInt16(0xfe00))) == true
+}
+
+// go: TestFromNaN32ps
+test "from_nan32ps keeps a NaN's sign, quiet bit and payload; a non-NaN is InvalidNaNValue" {
+  let f = fn(bits: Int) { Float32.from_bits(UInt32(bits)) }
+  expect(from_nan32ps(f(0x7fc00000))) == (UInt16(0x7e00), None)
+  expect(from_nan32ps(f(0xffc00000))) == (UInt16(0xfe00), None)
+  // signalling NaN with a payload keeps its bit (only the quiet bit differs)
+  expect(from_nan32ps(f(0x7f802000))) == (UInt16(0x7c01), None)
+  // a signalling NaN with an empty payload would become an infinity:
+  // the lowest payload bit is set instead
+  expect(from_nan32ps(f(0x7f800001))) == (UInt16(0x7c01), None)
+  let pi = from_nan32ps(Float32(3.14))
+  expect(pi) == (UInt16(0x7c01), Some(Float16Err.InvalidNaNValue))
+  expect(pi.1?.display()) == Some("float16: invalid NaN value, expected IEEE 754 NaN")
+  expect(from_nan32ps(f(0x7f800000))) == (UInt16(0x7c01), Some(Float16Err.InvalidNaNValue))
+  expect(from_nan32ps(Float32(1.5))) == (UInt16(0x7c01), Some(Float16Err.InvalidNaNValue))
+  // every qNaN gives what half_bits of the same value gives
+  for bits in [0x7fc00000, 0xffc00000, 0x7fc12345, 0x7fffffff] {
+    expect(from_nan32ps(f(bits))) == (half_bits(Float(f(bits))), None)
+  }
+}
+
+// go: TestPrecisionFromfloat32
+test "precision_from_float32 reports exact, unknown, inexact, underflow and overflow without converting" {
+  let f = fn(bits: Int) { Float32.from_bits(UInt32(bits)) }
+  expect(precision_from_float32(Float32(5.5))) == Precision.Exact
+  expect(precision_from_float32(Float32(0.0))) == Precision.Exact
+  expect(precision_from_float32(f(0x80000000))) == Precision.Exact
+  expect(precision_from_float32(f(0x7f800000))) == Precision.Exact
+  expect(precision_from_float32(f(0x7fc00000))) == Precision.Exact
+  // subnormals that drop no bits: precision unknown without more effort
+  expect(precision_from_float32(f(0x38000000))) == Precision.Unknown
+  expect(precision_from_float32(f(0x387fc000))) == Precision.Unknown
+  expect(precision_from_float32(f(0x33c00000))) == Precision.Unknown
+  // dropped significand bits
+  expect(precision_from_float32(f(0x38000001))) == Precision.Inexact
+  expect(precision_from_float32(f(0x40490fdb))) == Precision.Inexact // pi
+  // underflow
+  expect(precision_from_float32(f(0x1))) == Precision.Underflow
+  expect(precision_from_float32(f(0x33000000))) == Precision.Underflow
+  // overflow
+  expect(precision_from_float32(f(0x47800000))) == Precision.Overflow
 }

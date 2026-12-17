@@ -1,5 +1,14 @@
 # std/float16 changes
 
+## 2026-12-16: feature: is_normal, is_quiet_nan, from_nan32ps, Precision and precision_from_float32 (task #2361, decision #931)
+
+- Kind: feature (task #2361, decision #931)
+- Commit: this commit
+- Go reference: x448/float16 v0.8.4 Float16.IsNormal, Float16.IsQuietNaN, FromNaN32ps, ErrInvalidNaNValue and PrecisionFromfloat32 (TestIsNormal, TestIsQuietNaN, TestFromNaN32ps, TestPrecisionFromfloat32)
+- Change: `is_normal` and `is_quiet_nan` test a binary16's bits; `from_nan32ps` converts a binary32 NaN keeping its sign, signalling/quiet bit and payload (an empty payload gets the lowest bit; a non-NaN gives 0x7c01 and `Float16Err.InvalidNaNValue`, whose display is Go's message); `precision_from_float32` returns the `Precision` enum (`Exact`, `Unknown`, `Inexact`, `Underflow`, `Overflow`) without converting.
+- Test: std/float16_test.xo "is_normal: zero, infinity, NaN and subnormals are not normal", "is_quiet_nan: a NaN with its quiet bit set", "from_nan32ps keeps a NaN's sign, quiet bit and payload; a non-NaN is InvalidNaNValue", "precision_from_float32 reports exact, unknown, inexact, underflow and overflow without converting"
+- Shipped in: not yet released
+
 ## 2026-12-14: perf: half_list and bf16_list narrow on each element's 32 bits (task #2171)
 
 - Kind: perf
