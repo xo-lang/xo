@@ -12,7 +12,7 @@ fn main(os: Os) uses (clock, env, stdio) {
   let args = os.env.args()
   if args.len() == 1 && args[0] == "list" {
     os.stdio.println("sort n=40000000")
-    os.stdio.println("map n=400000")
+    os.stdio.println("map n=400000 twin")
     os.stdio.println("split_join n=40000000")
     os.stdio.println("replace n=40000000")
     os.stdio.println("build n=40000000")
