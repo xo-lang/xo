@@ -10,6 +10,7 @@ the text of every entry is unchanged).
 ## Unreleased
 
 - Added (std/sqlite, task #2357, decision #931): `SqlErr.Server(err).system_errno` carries SQLite's OS errno behind `SQLITE_CANTOPEN` or `SQLITE_IOERR` (not `SQLITE_IOERR_NOMEM`) via `sqlite3_system_errno`, as go-sqlite3's `Error.SystemErrno`; a read-only open of a missing file now returns that `Server` error with `system_errno` set (other open failures stay `Conn`).
+- Added (std/archive, task #2362, decision #931): tar entries carry Go's tar.Header fields: `Entry` and `TarFile` add `uid`, `gid`, `uname`, `gname`, `link`, `kind` (new `EntryKind`: `File`, `Dir`, `Symlink`, `Hardlink`) and `pax` (PAX extended header records as text); `untar` and `tar_reader` now return symlink and hard link entries (data empty) instead of refusing them, device, FIFO and contiguous entries stay refused, and `tar`/`tar_writer` write the fields and PAX records as Go does. `Entry` and `ZipFile` add `comment` and `extra`: zip writes an entry's comment in the central directory and its extra bytes before the extended timestamp, and `unzip`, `zip_reader`, `copy` and `add_raw` read or keep them.
 
 ## v0.64.1 (2026-12-16)
 

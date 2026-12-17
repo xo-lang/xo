@@ -6,8 +6,9 @@
 // internal/stdtest/archiveref_test.go, std/rt's archive.go until the Go
 // backend was removed, decision 0746 stage 4): a path that is empty,
 // absolute, holds a zero byte or leaves the root through `..` is an
-// error, and so is an entry that is not a file or a directory; a PAX
-// global header is skipped. unzip's max_size is std's default, 1 GiB.
+// error, as are entries that are not files, directories or links; a
+// PAX global header is skipped. A symbolic or hard link entry has no
+// data (std/archive returns its kind and link). unzip's max_size is std's default, 1 GiB.
 //
 // The answer is `ok ` and per entry `PATHHEX:MODE:ISDIR:MS:DATAHEX;`
 // (MS the time in Unix milliseconds, rounded down), or `err archive: `
@@ -115,6 +116,8 @@ func untar(data []byte) ([]entry, error) {
 				return nil, errors.New("untar: " + err.Error())
 			}
 			e.data = b
+		case tar.TypeSymlink, tar.TypeLink:
+			// a link entry: no data (std's untar returns kind and link)
 		default:
 			return nil, errors.New("untar: entry " + strconv.Quote(h.Name) + " is not a file or a directory")
 		}

@@ -411,7 +411,7 @@ func checkSparse(name string, data []byte) {
 
 func archiveCorpus() string {
 	var o strings.Builder
-	o.WriteString(header("archive/tar and archive/zip reading the fixtures this generator writes with Go's writers (and, for zip64, lays out by hand), compared entry by entry: path, size, permission bits, whether a directory, the modified time and the SHA-256 of the data, plus the archives Xo's path rules refuse (an absolute path, one leaving the root, a symbolic link, a hard link). Go's archive tests are Copyright 2009 The Go Authors, BSD-style license)"))
+	o.WriteString(header("archive/tar and archive/zip reading the fixtures this generator writes with Go's writers (and, for zip64, lays out by hand), compared entry by entry: path, size, permission bits, whether a directory, the modified time and the SHA-256 of the data, plus the archives Xo's path rules refuse (an absolute path, one leaving the root); symbolic and hard link entries read as link entries with no data. Go's archive tests are Copyright 2009 The Go Authors, BSD-style license)"))
 	o.WriteString("\nuse std/archive\nuse std/crypto\n")
 
 	type fixture struct {
@@ -490,11 +490,11 @@ func archiveCorpus() string {
 			data: sparse10Fixture()},
 		{name: "TAR_EMPTY", kind: "tar", ok: true, entry: "USTAR: no entries",
 			data: tarFixture(tar.FormatUSTAR, nil)},
-		{name: "TAR_SYMLINK", kind: "tar", ok: false, entry: "USTAR: a symbolic link", why: "links are an error (std/archive.xo)",
+		{name: "TAR_SYMLINK", kind: "tar", ok: true, entry: "USTAR: a symbolic link (a link entry: no data)",
 			data: tarFixture(tar.FormatUSTAR, []archEntry{
 				{path: "link", mode: 0o777, mtime: t1, typ: tar.TypeSymlink, link: "dir/a.txt"},
 			})},
-		{name: "TAR_HARDLINK", kind: "tar", ok: false, entry: "USTAR: a hard link", why: "links are an error (std/archive.xo)",
+		{name: "TAR_HARDLINK", kind: "tar", ok: true, entry: "USTAR: a hard link (a link entry: no data)",
 			data: tarFixture(tar.FormatUSTAR, []archEntry{
 				{path: "hard", mode: 0o644, mtime: t1, typ: tar.TypeLink, link: "dir/a.txt"},
 			})},

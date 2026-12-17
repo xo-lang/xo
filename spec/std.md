@@ -7125,7 +7125,13 @@ Status: implemented on the Go backend (decision 0164, Go's
 archives and PAX sparse tar files included since 2026-10-21).
 
 ```
-struct Entry { path: Str, data: Bytes, mode: Int, is_dir: Bool, modified: Time }
+enum EntryKind { File, Dir, Symlink, Hardlink }   // Go's tar.Typeflag for the kinds Xo holds
+struct Entry {
+  path: Str, data: Bytes, mode: Int, is_dir: Bool, modified: Time
+  uid: Int = 0, gid: Int = 0, uname: Str = "", gname: Str = "", link: Str = ""
+  kind: EntryKind = EntryKind.File, pax: Map[Str, Str] = {}
+  comment: Str = "", extra: Bytes = b""
+}
 struct ArchiveErr { msg: Str }           // displays as `archive: msg`
 
 pub fn file(path: Str, data: Bytes) -> Entry    // mode 0o644, modified at the Unix epoch
@@ -7144,7 +7150,7 @@ fn (r: ZipReader) comment() -> Str                  // Reader.Comment
 pub fn tar_writer(f: File) -> TarWriter              // tar.Writer: add(e), create(path, size, mode, modified), write(data), flush(), close()
 fn (var w: TarWriter) add_fs(src: Fs) -> () ! ArchiveErr uses fs   // Writer.AddFS
 pub fn tar_reader(f: File) -> TarReader              // tar.Reader: next() -> TarFile?, read(max) -> Bytes?
-struct TarFile { path: Str, size: Int, mode: Int, is_dir: Bool, modified: Time }
+struct TarFile { path: Str, size: Int, mode: Int, is_dir: Bool, modified: Time, uid: Int, gid: Int, uname: Str, gname: Str, link: Str, kind: EntryKind, pax: Map[Str, Str] }
 fn (r: ZipReader) raw(f: ZipFile) -> Bytes ! ArchiveErr uses fs.read        // File.OpenRaw: the stored bytes
 fn (r: ZipReader) data_offset(f: ZipFile) -> Int ! ArchiveErr uses fs.read  // File.DataOffset
 pub fn zip_writer(f: File) -> ZipWriter
@@ -7154,9 +7160,22 @@ fn (var w: ZipWriter) set_offset(n: Int)            // Writer.SetOffset
 fn (var w: ZipWriter) copy(r: ZipReader, f: ZipFile) -> () ! ArchiveErr uses fs    // Writer.Copy: no inflate and deflate
 fn (var w: ZipWriter) add_raw(f: ZipFile, raw: Bytes) -> () ! ArchiveErr uses fs.write  // Writer.CreateRaw
 fn (var w: ZipWriter) add_fs(src: Fs) -> () ! ArchiveErr uses fs   // Writer.AddFS
-struct ZipFile { path: Str, size: Int, compressed: Int, mode: Int, is_dir: Bool, modified: Time, offset: Int, method: Int, flags: Int, crc: Int }
+struct ZipFile { path: Str, size: Int, compressed: Int, mode: Int, is_dir: Bool, modified: Time, offset: Int, method: Int, flags: Int, crc: Int, comment: Str, extra: Bytes }
 ```
 
+- A tar entry carries Go's tar.Header fields: `uid`, `gid`, `uname`,
+  `gname`, `link` (a symlink's target or a hard link's path in the
+  archive), `kind` and `pax` (the PAX extended header's records as text,
+  keys to values, written sorted and forcing PAX). `untar` and
+  `tar_reader` return symbolic and hard link entries (`kind` Symlink or
+  Hardlink, `data` empty); device, FIFO and contiguous entries are still
+  refused, a link's path obeys the same path rules as a file's, and
+  following or creating a link is the caller's job. The writer picks
+  USTAR, or PAX when a name, time, user name, link name, id, `pax` or
+  `extra` needs it, writing Go's bytes and errors. `zip` writes an
+  entry's `comment` in the central directory and its `extra` bytes before
+  the extended timestamp; `unzip` and `ZipFile` read them back (a
+  comment's bytes outside UTF-8 read as U+FFFD, as `ZipReader.comment`).
 - `comment` and `set_comment` are the archive comment (more than 65535
   bytes is Go's `zip: Writer.Comment too long`); `offset` and
   `set_offset` say where the archive starts in its file, for an archive
@@ -7182,8 +7201,8 @@ struct ZipFile { path: Str, size: Int, compressed: Int, mode: Int, is_dir: Bool,
   `r.data_offset(f)` are its stored bytes and where they start.
   `add_raw(f, raw)` writes already compressed bytes under f's fields (Go's
   CreateRaw of a header with f's name, method, flags, CRC and sizes,
-  creator 0x0314, version 20, f's mode and MS-DOS time, no extra field);
-  nothing checks raw against them.
+  creator 0x0314, version 20, f's mode, MS-DOS time, comment and extra
+  field); nothing checks raw against them.
 - `add_fs(src)` on a TarWriter or ZipWriter is Go's Writer.AddFS: every
   directory and file of `src.walk(".")` (parents first, siblings by
   name), each with its path from src's root, `src.mode` and its modified

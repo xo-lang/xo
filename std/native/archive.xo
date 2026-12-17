@@ -120,9 +120,48 @@ fn gunzip(data: Bytes, max_size: Int) -> Bytes ! archive.ArchiveErr {
 // ---------------------------------------------------------------------------
 // Entries and paths (std/rt archive.go)
 
-fn file(path: Str, data: Bytes) -> archive.Entry { archive.Entry{path: path, data: data, mode: 0o644, is_dir: false, modified: Time.UNIX_EPOCH} }
+fn file(path: Str, data: Bytes) -> archive.Entry {
+  archive.Entry{path: path, data: data, mode: 0o644, is_dir: false, modified: Time.UNIX_EPOCH, kind: archive.EntryKind.File}
+}
 
-fn dir(path: Str) -> archive.Entry { archive.Entry{path: path, data: b"", mode: 0o755, is_dir: true, modified: Time.UNIX_EPOCH} }
+fn dir(path: Str) -> archive.Entry {
+  archive.Entry{path: path, data: b"", mode: 0o755, is_dir: true, modified: Time.UNIX_EPOCH, kind: archive.EntryKind.Dir}
+}
+
+/// The entry's kind: a hand-built Entry with is_dir true and the default
+/// File kind is a directory.
+fn entry_kind(e: archive.Entry) -> archive.EntryKind {
+  if e.kind == archive.EntryKind.File && e.is_dir {
+    return archive.EntryKind.Dir
+  }
+  e.kind
+}
+
+fn kind_flag(k: archive.EntryKind) -> Int {
+  match k {
+    archive.EntryKind.File => 48
+    archive.EntryKind.Dir => 53
+    archive.EntryKind.Symlink => 50
+    archive.EntryKind.Hardlink => 49
+  }
+}
+
+fn pax_basic(k: Str) -> Bool {
+  match k {
+    "path" | "linkpath" | "size" | "uid" | "gid" | "uname" | "gname" | "mtime" | "atime" | "ctime" => true
+    _ => false
+  }
+}
+
+fn pax_valid(k: Str, v: Str) -> Bool {
+  if k == "" || k.contains("=") {
+    return false
+  }
+  if k == "path" || k == "linkpath" || k == "uname" || k == "gname" {
+    return !v.contains("\u{0}")
+  }
+  !k.contains("\u{0}")
+}
 
 /// path.Clean.
 fn clean_path(p: Str) -> Str {
@@ -403,34 +442,70 @@ fn pax_name(real: Str) -> Str {
 }
 
 /// The header block (and a PAX header before it when USTAR cannot hold
-/// the name or the time) Go's tar.Writer writes for an entry
-/// (Archive_tar's Header, FormatPAX).
-fn tar_header(var out: BytesBuilder, p: Str, mode0: Int, size0: Int, is_dir: Bool, modified: Time) {
+/// the entry, or it has PAX records or fields USTAR cannot) Go's
+/// tar.Writer writes for an entry (Archive_tar's Header, FormatPAX). The
+/// error message is Go's cannot-encode-header text, or None.
+fn tar_header(var out: BytesBuilder, e: archive.Entry, p: Str, kind: archive.EntryKind, size0: Int) -> Str? {
   var name = p
-  var flag = 48
-  var size = size0
-  if is_dir {
+  let flag = kind_flag(kind)
+  let size = if kind == archive.EntryKind.File { size0 } else { 0 }
+  if kind == archive.EntryKind.Dir {
     name = p + "/"
-    flag = 53
-    size = 0
   }
-  let mode = mode0 & 0o7777
-  let ns = (modified - Time.UNIX_EPOCH).nanos()
+  let mode = e.mode & 0o7777
+  let ns = (e.modified - Time.UNIX_EPOCH).nanos()
   let secs = floor_div(ns, 1000000000)
-  var mtime_rec = ""
-  var path_rec = ""
   var ustar = true
+  var recs: Map[Str, Str] = {}
   if !is_ascii(name) || name.len() > 100 {
     if split_ustar(name).is_none() {
       ustar = false
     }
-    path_rec = name
+    // Go adds a path record whenever the name does not fit V7's 100 bytes,
+    // even when USTAR's prefix split can hold it; it is written only if the
+    // header ends up PAX for another reason
+    recs.put("path", name)
   }
-  let fits = fits_octal(12, secs)
-  if !fits || ns - secs * 1000000000 != 0 {
+  if !fits_octal(12, secs) || ns - secs * 1000000000 != 0 {
     // PAX is preferred: USTAR would lose the time
     ustar = false
-    mtime_rec = pax_time(ns)
+    recs.put("mtime", pax_time(ns))
+  }
+  if !fits_octal(8, e.uid) {
+    ustar = false
+    recs.put("uid", "${e.uid}")
+  }
+  if !fits_octal(8, e.gid) {
+    ustar = false
+    recs.put("gid", "${e.gid}")
+  }
+  if !is_ascii(e.uname) || e.uname.len() > 32 {
+    ustar = false
+    recs.put("uname", e.uname)
+  }
+  if !is_ascii(e.gname) || e.gname.len() > 32 {
+    ustar = false
+    recs.put("gname", e.gname)
+  }
+  if !is_ascii(e.link) || e.link.len() > 100 {
+    ustar = false
+    recs.put("linkpath", e.link)
+  }
+  if !e.pax.is_empty() {
+    ustar = false
+    for k in e.pax.keys().sort() {
+      if pax_basic(k) || k.starts_with("GNU.sparse.") {
+        continue
+      }
+      let v = e.pax.get(k) ?? ""
+      recs.put(k, v)
+    }
+  }
+  for k in recs.keys().sort() {
+    let v = recs.get(k) ?? ""
+    if !pax_valid(k, v) {
+      return Some("archive/tar: cannot encode header: invalid PAX record: ${(k + " = " + v).quote()}")
+    }
   }
   if ustar {
     var prefix = ""
@@ -443,43 +518,52 @@ fn tar_header(var out: BytesBuilder, p: Str, mode0: Int, size0: Int, is_dir: Boo
       None => ()
     }
     var blk = tar_template(short, mode, size, secs, flag)
+    fmt_str(blk, 157, 100, to_ascii(e.link))
+    fmt_oct(blk, 108, 8, e.uid)
+    fmt_oct(blk, 116, 8, e.gid)
+    fmt_str(blk, 265, 32, to_ascii(e.uname))
+    fmt_str(blk, 297, 32, to_ascii(e.gname))
     fmt_str(blk, 345, 155, prefix)
     set_ustar(blk)
     out.write(bytes_of(blk))
-  } else {
-    if path_rec != "" || mtime_rec != "" {
-      // the records sorted by key
-      var data = ""
-      if mtime_rec != "" {
-        data = data + pax_record("mtime", mtime_rec)
-      }
-      if path_rec != "" {
-        data = data + pax_record("path", path_rec)
-      }
-      var pname = to_ascii(pax_name(name))
-      if pname.len() > 100 {
-        pname = pname[0..100]
-      }
-      while pname.ends_with("/") {
-        pname = pname[0..pname.len() - 1]
-      }
-      var hb = zeros(512)
-      hb[156] = 120
-      fmt_str(hb, 0, 100, pname)
-      fmt_oct(hb, 100, 8, 0)
-      fmt_oct(hb, 108, 8, 0)
-      fmt_oct(hb, 116, 8, 0)
-      fmt_oct(hb, 124, 12, data.len())
-      fmt_oct(hb, 136, 12, 0)
-      set_ustar(hb)
-      out.write(bytes_of(hb))
-      out.write(data.bytes())
-      pad_block(out, data.len())
-    }
-    var blk = tar_template(to_ascii(name), mode, size, secs, flag)
-    set_ustar(blk)
-    out.write(bytes_of(blk))
+    return None
   }
+  // the PAX extended header, records sorted by key
+  var data = ""
+  for k in recs.keys().sort() {
+    data = data + pax_record(k, recs.get(k) ?? "")
+  }
+  if data.len() > 1048576 {
+    return Some("archive/tar: cannot encode header: PAX header too large")
+  }
+  var pname = to_ascii(pax_name(name))
+  if pname.len() > 100 {
+    pname = pname[0..100]
+  }
+  while pname.ends_with("/") {
+    pname = pname[0..pname.len() - 1]
+  }
+  var hb = zeros(512)
+  hb[156] = 120
+  fmt_str(hb, 0, 100, pname)
+  fmt_oct(hb, 100, 8, 0)
+  fmt_oct(hb, 108, 8, 0)
+  fmt_oct(hb, 116, 8, 0)
+  fmt_oct(hb, 124, 12, data.len())
+  fmt_oct(hb, 136, 12, 0)
+  set_ustar(hb)
+  out.write(bytes_of(hb))
+  out.write(data.bytes())
+  pad_block(out, data.len())
+  var blk = tar_template(to_ascii(name), mode, size, secs, flag)
+  fmt_str(blk, 157, 100, to_ascii(e.link))
+  fmt_oct(blk, 108, 8, e.uid)
+  fmt_oct(blk, 116, 8, e.gid)
+  fmt_str(blk, 265, 32, to_ascii(e.uname))
+  fmt_str(blk, 297, 32, to_ascii(e.gname))
+  set_ustar(blk)
+  out.write(bytes_of(blk))
+  None
 }
 
 fn tar(entries: List[archive.Entry]) -> Bytes ! archive.ArchiveErr {
@@ -496,8 +580,12 @@ fn tar(entries: List[archive.Entry]) -> Bytes ! archive.ArchiveErr {
       Some(x) => x
       None => return Err(archive_err("bad entry path ${e.path.quote()}"))
     }
-    tar_header(out, p, e.mode, e.data.len(), e.is_dir, e.modified)
-    if !e.is_dir {
+    let kind = entry_kind(e)
+    match tar_header(out, e, p, kind, e.data.len()) {
+      Some(m) => return Err(archive_err("tar: ${m}"))
+      None => ()
+    }
+    if kind == archive.EntryKind.File {
       out.write(e.data)
       pad_block(out, e.data.len())
     }
@@ -541,7 +629,7 @@ fn (var w: TarWriter) flush() -> () ! archive.ArchiveErr uses fs.write {
   Ok(())
 }
 
-fn (var w: TarWriter) start(path: Str, mode: Int, size: Int, is_dir: Bool, modified: Time) -> () ! archive.ArchiveErr uses fs.write {
+fn (var w: TarWriter) start(e: archive.Entry, path: Str, kind: archive.EntryKind, size: Int) -> () ! archive.ArchiveErr uses fs.write {
   w.flush()?
   let p = match archive_path(path) {
     Some(x) => x
@@ -551,9 +639,12 @@ fn (var w: TarWriter) start(path: Str, mode: Int, size: Int, is_dir: Bool, modif
     return Err(tw_err("archive/tar: negative size"))
   }
   var out = BytesBuilder.new()
-  tar_header(out, p, mode, size, is_dir, modified)
+  match tar_header(out, e, p, kind, size) {
+    Some(m) => return Err(tw_err(m))
+    None => ()
+  }
   w.put(out.freeze())?
-  if !is_dir {
+  if kind == archive.EntryKind.File {
     w.left = size
     w.pad = (512 - size % 512) % 512
   }
@@ -561,15 +652,17 @@ fn (var w: TarWriter) start(path: Str, mode: Int, size: Int, is_dir: Bool, modif
 }
 
 fn (var w: TarWriter) add(e: archive.Entry) -> () ! archive.ArchiveErr uses fs.write {
-  w.start(e.path, e.mode, e.data.len(), e.is_dir, e.modified)?
-  if !e.is_dir {
+  let kind = entry_kind(e)
+  w.start(e, e.path, kind, e.data.len())?
+  if kind == archive.EntryKind.File {
     w.write(e.data)?
   }
   Ok(())
 }
 
 fn (var w: TarWriter) create(path: Str, size: Int, mode: Int, modified: Time) -> () ! archive.ArchiveErr uses fs.write {
-  w.start(path, mode, size, false, modified)
+  let e = archive.Entry{path: path, data: b"", mode: mode, is_dir: false, modified: modified}
+  w.start(e, path, archive.EntryKind.File, size)
 }
 
 fn (var w: TarWriter) write(data: Bytes) -> () ! archive.ArchiveErr uses fs.write {
@@ -605,10 +698,12 @@ fn (var w: TarWriter) add_fs(src: Fs) -> () ! archive.ArchiveErr uses fs {
       Err(e) => return Err(tw_err(e.display()))
     }
     if fi.is_dir {
-      w.start(fi.path, mode, 0, true, fi.modified)?
+      let de = archive.Entry{path: fi.path, data: b"", mode: mode, is_dir: true, modified: fi.modified, kind: archive.EntryKind.Dir}
+      w.start(de, fi.path, archive.EntryKind.Dir, 0)?
       continue
     }
-    w.start(fi.path, mode, fi.size, false, fi.modified)?
+    let fe = archive.Entry{path: fi.path, data: b"", mode: mode, is_dir: false, modified: fi.modified, kind: archive.EntryKind.File}
+    w.start(fe, fi.path, archive.EntryKind.File, fi.size)?
     let inp = match src.open(fi.path) {
       Ok(f) => f
       Err(e) => return Err(tw_err(e.display()))
@@ -1037,7 +1132,7 @@ fn untar_entries(data: Bytes) -> List[archive.Entry] ! Str {
         st = h.st
         var e = h.e
         pos = h.at
-        if !e.is_dir && !h.sparse {
+        if e.kind == archive.EntryKind.File && !h.sparse {
           if n - pos < h.nb {
             return Err("untar: unexpected EOF")
           }
@@ -1064,7 +1159,22 @@ struct UntarState {
   long_name: Str
   /// long_name's bytes, for error messages
   long_raw: Bytes = b""
+  long_link: Str = ""
+  long_link_raw: Bytes = b""
   holes_left: Int
+}
+
+/// The public PAXRecords of a parsed PAX map: the records as the archive
+/// gave them, without the internal raw-byte keys (a NUL prefix).
+fn pax_public(m: Map[Str, Str]) -> Map[Str, Str] {
+  var out: Map[Str, Str] = {}
+  for k in m.keys() {
+    if k.starts_with("\u{0}") {
+      continue
+    }
+    out.put(k, m.get(k) ?? "")
+  }
+  out
 }
 
 /// A file or directory header read by untar_step: the entry (its data
@@ -1111,6 +1221,8 @@ fn untar_step(data: Bytes, pos0: Int, st0: UntarState, eof: Bool) -> TarStep ! S
   var pax = st0.pax
   var long_name = st0.long_name
   var long_raw = st0.long_raw
+  var long_link = st0.long_link
+  var long_link_raw = st0.long_link_raw
   var holes_left = st0.holes_left
   while true {
     // readHeader
@@ -1168,10 +1280,19 @@ fn untar_step(data: Bytes, pos0: Int, st0: UntarState, eof: Bool) -> TarStep ! S
     let flag = byte_of(data, pos + 156)
     var name = parse_cstr(data, pos, 100)
     var name_raw = raw_cstr(data, pos, 100)
+    var link = parse_cstr(data, pos + 157, 100)
+    var uname = ""
+    var gname = ""
+    if ustar || gnu {
+      uname = parse_cstr(data, pos + 265, 32)
+      gname = parse_cstr(data, pos + 297, 32)
+    }
     let size0 = parse_numeric(data, pos + 124, 12)
     let mode0 = parse_numeric(data, pos + 100, 8)
     let mtime0 = parse_numeric(data, pos + 136, 12)
-    if size0.is_none() || mode0.is_none() || mtime0.is_none() || parse_numeric(data, pos + 108, 8).is_none() || parse_numeric(data, pos + 116, 8).is_none() {
+    let uid0 = parse_numeric(data, pos + 108, 8)
+    let gid0 = parse_numeric(data, pos + 116, 8)
+    if size0.is_none() || mode0.is_none() || mtime0.is_none() || uid0.is_none() || gid0.is_none() {
       return Err(ERR_HEADER)
     }
     if ustar || gnu {
@@ -1211,6 +1332,8 @@ fn untar_step(data: Bytes, pos0: Int, st0: UntarState, eof: Bool) -> TarStep ! S
     var size = size0 ?? 0
     // Go's Time.UnixNano, which wraps for a time past 2262
     var mtime_ns = (mtime0 ?? 0).wrapping_mul(1000000000)
+    var uid = uid0 ?? 0
+    var gid = gid0 ?? 0
     let mode = mode0 ?? 0
     pos += 512
     // header only types have no data
@@ -1293,6 +1416,9 @@ fn untar_step(data: Bytes, pos0: Int, st0: UntarState, eof: Bool) -> TarStep ! S
       } else if flag == 76 {
         long_name = parse_cstr(body, 0, body.len())
         long_raw = raw_cstr(body, 0, body.len())
+      } else if flag == 75 {
+        long_link = parse_cstr(body, 0, body.len())
+        long_link_raw = raw_cstr(body, 0, body.len())
       }
       continue
     }
@@ -1315,10 +1441,22 @@ fn untar_step(data: Bytes, pos0: Int, st0: UntarState, eof: Bool) -> TarStep ! S
           Some(x) => x
           None => return Err(ERR_HEADER)
         }
-      } else if k == "uid" || k == "gid" {
-        if Int.parse(v).is_none() {
-          return Err(ERR_HEADER)
+      } else if k == "uid" {
+        uid = match Int.parse(v) {
+          Some(x) => x
+          None => return Err(ERR_HEADER)
         }
+      } else if k == "gid" {
+        gid = match Int.parse(v) {
+          Some(x) => x
+          None => return Err(ERR_HEADER)
+        }
+      } else if k == "linkpath" {
+        link = v
+      } else if k == "uname" {
+        uname = v
+      } else if k == "gname" {
+        gname = v
       } else if k == "atime" || k == "ctime" {
         if parse_pax_time(v).is_none() {
           return Err(ERR_HEADER)
@@ -1331,6 +1469,11 @@ fn untar_step(data: Bytes, pos0: Int, st0: UntarState, eof: Bool) -> TarStep ! S
       name_raw = long_raw
       long_name = ""
       long_raw = b""
+    }
+    if long_link != "" {
+      link = long_link
+      long_link = ""
+      long_link_raw = b""
     }
     var typ = flag
     if typ == 0 {
@@ -1411,11 +1554,19 @@ fn untar_step(data: Bytes, pos0: Int, st0: UntarState, eof: Bool) -> TarStep ! S
       Some(x) => x
       None => return Err("untar: entry path ${go_q(name_raw)} ${path_why(name)}")
     }
-    var e = archive.Entry{path: p, data: b"", mode: mode & 0o7777, is_dir: false, modified: Time.UNIX_EPOCH + Duration.from_nanos(mtime_ns)}
-    var sparse = false
+    var kind = archive.EntryKind.File
     if typ == 53 {
-      e.is_dir = true
-    } else if typ == 48 {
+      kind = archive.EntryKind.Dir
+    } else if typ == 50 {
+      kind = archive.EntryKind.Symlink
+    } else if typ == 49 {
+      kind = archive.EntryKind.Hardlink
+    } else if typ != 48 {
+      return Err("untar: entry ${go_q(name_raw)} is not a file or a directory")
+    }
+    var e = archive.Entry{path: p, data: b"", mode: mode & 0o7777, is_dir: kind == archive.EntryKind.Dir, modified: Time.UNIX_EPOCH + Duration.from_nanos(mtime_ns), uid: uid, gid: gid, uname: uname, gname: gname, link: link, kind: kind, pax: pax_public(records)}
+    var sparse = false
+    if typ == 48 {
       if is_sparse(records) {
         // a GNU sparse file described by PAX records (handleSparseFile):
         // its map and data are read whole
@@ -1441,10 +1592,8 @@ fn untar_step(data: Bytes, pos0: Int, st0: UntarState, eof: Bool) -> TarStep ! S
           Err(m) => return Err(m)
         }
       }
-    } else {
-      return Err("untar: entry ${go_q(name_raw)} is not a file or a directory")
     }
-    return Ok(TarStep.Head(TarHead{e: e, at: pos, nb: nb, sparse: sparse, st: UntarState{pax: pax, long_name: long_name, long_raw: long_raw, holes_left: holes_left}}))
+    return Ok(TarStep.Head(TarHead{e: e, at: pos, nb: nb, sparse: sparse, st: UntarState{pax: pax, long_name: long_name, long_raw: long_raw, long_link: long_link, long_link_raw: long_link_raw, holes_left: holes_left}}))
   }
   Ok(TarStep.End)
 }
@@ -1579,7 +1728,7 @@ fn (var r: TarReader) next() -> archive.TarFile? ! archive.ArchiveErr uses fs.re
           r.logical = h.e.data
           size = h.e.data.len()
         }
-        return Ok(Some(archive.TarFile{path: h.e.path, size: size, mode: h.e.mode, is_dir: h.e.is_dir, modified: h.e.modified}))
+        return Ok(Some(archive.TarFile{path: h.e.path, size: size, mode: h.e.mode, is_dir: h.e.is_dir, modified: h.e.modified, uid: h.e.uid, gid: h.e.gid, uname: h.e.uname, gname: h.e.gname, link: h.e.link, kind: h.e.kind, pax: h.e.pax}))
       }
       Err(m) => {
         r.done = true
@@ -1704,7 +1853,7 @@ struct ZipHdr {
 /// The directory record of an entry whose data is not yet written: its
 /// name (a directory's ends with `/`), flags, method, MS-DOS and Unix
 /// times, attributes and header offset (Writer.CreateHeader).
-fn zip_new_header(p: Str, mode: Int, is_dir: Bool, modified: Time, offset: Int, store: Bool) -> ZipHdr {
+fn zip_new_header(p: Str, mode: Int, is_dir: Bool, modified: Time, offset: Int, store: Bool, extra: Bytes = b"", comment: Str = "") -> ZipHdr {
   var name = p
   let perm = mode & 0o777
   var attrs = (0x8000 | perm) << 16
@@ -1719,8 +1868,9 @@ fn zip_new_header(p: Str, mode: Int, is_dir: Bool, modified: Time, offset: Int, 
   if (perm & 0o200) == 0 {
     attrs = attrs | 0x01
   }
-  let (valid, require) = detect_utf8(name)
-  if require && valid {
+  let (v1, r1) = detect_utf8(name)
+  let (v2, r2) = detect_utf8(comment)
+  if (r1 || r2) && v1 && v2 {
     flags = flags | 0x800
   }
   let ns = (modified - Time.UNIX_EPOCH).nanos()
@@ -1731,11 +1881,12 @@ fn zip_new_header(p: Str, mode: Int, is_dir: Bool, modified: Time, offset: Int, 
   let date = (day + (month << 5) + ((year - 1980) << 9)) & 65535
   let time = ((sod % 60) / 2 + (((sod / 60) % 60) << 5) + ((sod / 3600) << 11)) & 65535
   var xb = BytesBuilder.new()
+  xb.write(extra)
   put_u16(xb, 0x5455)
   put_u16(xb, 5)
   xb.write_byte(UInt8(1))
   put_u32(xb, secs & 0xffffffff)
-  ZipHdr{name: name, raw: name.bytes(), creator: 0x0314, flags: flags, method: method, time: time, date: date, crc: 0, csize: 0, usize: 0, extra: xb.freeze(), attrs: attrs, offset: offset}
+  ZipHdr{name: name, raw: name.bytes(), creator: 0x0314, flags: flags, method: method, time: time, date: date, crc: 0, csize: 0, usize: 0, extra: xb.freeze(), attrs: attrs, offset: offset, comment: comment.bytes()}
 }
 
 /// The local file header of zf (sizes and CRC zero: they follow the data).
@@ -1886,7 +2037,10 @@ fn zip(entries: List[archive.Entry], comment: Str, method: archive.ZipMethod, of
       Some(x) => x
       None => return Err(archive_err("bad entry path ${e.path.quote()}"))
     }
-    var zf = zip_new_header(p, e.mode, e.is_dir, e.modified, count, store)
+    if e.extra.len() > 65535 {
+      return Err(archive_err("zip: FileHeader.Extra too long"))
+    }
+    var zf = zip_new_header(p, e.mode, e.is_dir, e.modified, count, store, e.extra, e.comment)
     let hdr = zip_local_header(zf)
     out.write(hdr)
     count += hdr.len()
@@ -1987,12 +2141,15 @@ fn (var w: ZipWriter) end_entry() -> () ! archive.ArchiveErr uses fs.write {
   Ok(())
 }
 
-fn (var w: ZipWriter) start(p: Str, mode: Int, is_dir: Bool, modified: Time, store: Bool) -> () ! archive.ArchiveErr uses fs.write {
+fn (var w: ZipWriter) start(p: Str, mode: Int, is_dir: Bool, modified: Time, store: Bool, extra: Bytes = b"", comment: Str = "") -> () ! archive.ArchiveErr uses fs.write {
   if w.done {
     return Err(archive_err("zip_writer: closed"))
   }
+  if extra.len() > 65535 {
+    return Err(archive_err("zip_writer: zip: FileHeader.Extra too long"))
+  }
   w.end_entry()?
-  w.cur = zip_new_header(p, mode, is_dir, modified, w.pos, store)
+  w.cur = zip_new_header(p, mode, is_dir, modified, w.pos, store, extra, comment)
   w.put(zip_local_header(w.cur))?
   w.open = true
   w.sum = 0
@@ -2007,7 +2164,7 @@ fn (var w: ZipWriter) add(e: archive.Entry, method: archive.ZipMethod) -> () ! a
     Some(x) => x
     None => return Err(archive_err("bad entry path ${e.path.quote()}"))
   }
-  w.start(p, e.mode, e.is_dir, e.modified, method == archive.ZipMethod.Store)?
+  w.start(p, e.mode, e.is_dir, e.modified, method == archive.ZipMethod.Store, e.extra, e.comment)?
   if !e.is_dir {
     w.write(e.data)?
   }
@@ -2072,7 +2229,8 @@ fn zip_raw_header(f: archive.ZipFile) -> ZipHdr {
   zf.crc = f.crc
   zf.csize = f.compressed
   zf.usize = f.size
-  zf.extra = b""
+  zf.extra = f.extra
+  zf.comment = f.comment.bytes()
   zf
 }
 
@@ -2080,6 +2238,9 @@ fn (var w: ZipWriter) add_raw(f: archive.ZipFile, raw: Bytes) -> () ! archive.Ar
   match archive_path(f.path) {
     Some(_) => ()
     None => return Err(archive_err("bad entry path ${f.path.quote()}"))
+  }
+  if f.extra.len() > 65535 {
+    return Err(archive_err("zip_writer: zip: FileHeader.Extra too long"))
   }
   w.put_raw(zip_raw_header(f), raw)
 }
@@ -2505,7 +2666,8 @@ fn unzip_entries(data: Bytes, max_size: Int) -> List[archive.Entry] ! Str {
   var out: List[archive.Entry] = []
   for zf in files {
     let (p, perm, is_dir) = zip_meta(zf)?
-    var e = archive.Entry{path: p, data: b"", mode: perm, is_dir: is_dir, modified: Time.UNIX_EPOCH + Duration.from_nanos(zip_modified(zf))}
+    let zc = scan.text_of(zf.comment)
+    var e = archive.Entry{path: p, data: b"", mode: perm, is_dir: is_dir, modified: Time.UNIX_EPOCH + Duration.from_nanos(zip_modified(zf)), comment: zc, extra: zf.extra}
     if !is_dir {
       e.data = zip_read(data, zf, t, fixed)?
     }
@@ -2581,7 +2743,7 @@ fn zip_files_at(data: Bytes, shift: Int) -> List[archive.ZipFile] ! Str {
   var out: List[archive.ZipFile] = []
   for zf in files {
     let (p, perm, is_dir) = zip_meta(zf)?
-    out.push(archive.ZipFile{path: p, size: zf.usize, compressed: zf.csize, mode: perm, is_dir: is_dir, modified: Time.UNIX_EPOCH + Duration.from_nanos(zip_modified(zf)), offset: zf.offset, method: zf.method, flags: zf.flags, crc: zf.crc, _dir: zf.rec})
+    out.push(archive.ZipFile{path: p, size: zf.usize, compressed: zf.csize, mode: perm, is_dir: is_dir, modified: Time.UNIX_EPOCH + Duration.from_nanos(zip_modified(zf)), offset: zf.offset, method: zf.method, flags: zf.flags, crc: zf.crc, comment: scan.text_of(zf.comment), extra: zf.extra, _dir: zf.rec})
   }
   out
 }

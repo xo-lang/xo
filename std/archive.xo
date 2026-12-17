@@ -3,15 +3,42 @@
 // compression and tar and zip archives, in memory and pure: read and
 // write the bytes with Fs.
 
-/// A file or directory of an archive. `path` uses `/`; a directory's
-/// `data` is empty (unzip and untar of an entry whose mode says directory
-/// return no data for it, even when the archive stores some, decision 0164).
+/// What a tar entry is (Go's tar.Typeflag for the kinds an Xo archive
+/// holds): a regular file, a directory, a symbolic link (`link` is its
+/// target) or a hard link (`link` is the target's path in the archive).
+/// Device, FIFO and GNU sparse entries stay refused.
+enum EntryKind {
+  File
+  Dir
+  Symlink
+  Hardlink
+} derive Eq, Debug
+
+/// A file, directory or link of an archive. `path` uses `/`; a
+/// directory's and a link's `data` is empty (unzip and untar of an entry
+/// whose mode says directory return no data for it, even when the archive
+/// stores some, decision 0164). `kind` says what an entry is; `is_dir`
+/// stays true for a directory (a hand-built Entry with `is_dir: true` and
+/// `kind: File` is written as a directory). Following or creating a link
+/// is the caller's job: untar and tar_reader return link entries, they do
+/// not resolve them. The tar header fields are Go's tar.Header fields and
+/// default to a regular file owned by uid and gid 0 with no names and no
+/// PAX records; the zip fields are Go's zip.FileHeader.Comment and Extra.
 struct Entry {
   path: Str
   data: Bytes
   mode: Int
   is_dir: Bool
   modified: Time
+  uid: Int = 0
+  gid: Int = 0
+  uname: Str = ""
+  gname: Str = ""
+  link: Str = ""
+  kind: EntryKind = EntryKind.File
+  pax: Map[Str, Str] = {}
+  comment: Str = ""
+  extra: Bytes = b""
 }
 
 /// Displays as `archive: ...`.
@@ -78,12 +105,19 @@ struct TarFile {
   mode: Int
   is_dir: Bool
   modified: Time
+  uid: Int = 0
+  gid: Int = 0
+  uname: Str = ""
+  gname: Str = ""
+  link: Str = ""
+  kind: EntryKind = EntryKind.File
+  pax: Map[Str, Str] = {}
 }
 
 /// A tar archive read entry by entry from a File (Go's tar.Reader): memory
 /// is a header and the input buffered for it, not the data, except a
-/// sparse file's, which is read whole. It gives untar's entries (files
-/// and directories; a global PAX header skipped) and untar's errors,
+/// sparse file's, which is read whole. It gives untar's entries (files,
+/// directories and links; a global PAX header skipped) and untar's errors,
 /// `untar:` read as `tar_reader:`; an error ends the archive.
 /// @move_only
 struct TarReader {}
@@ -129,6 +163,12 @@ struct ZipFile {
   method: Int
   flags: Int
   crc: Int
+  /// The entry's comment in the central directory as text (U+FFFD for
+  /// bytes that are not UTF-8, as `ZipReader.comment`; Go's
+  /// zip.FileHeader.Comment).
+  comment: Str = ""
+  /// The entry's extra field bytes as read (Go's zip.FileHeader.Extra).
+  extra: Bytes = b""
   /// The entry's central directory record as read, for `ZipWriter.copy`
   /// (natively; empty from the Go backend and for a ZipFile made by hand).
   _dir: Bytes = b""

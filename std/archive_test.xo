@@ -18,10 +18,10 @@
 // and TestOpenReaderInsecurePath.
 //
 // go: TestFileInfoHeader TestFileInfoHeaderDir TestFileInfoHeaderSymlink TestFileInfoHeaderUseFileInfoNames
-// tar.Header carries Uid, Gid, Uname, Gname, Linkname, Devmajor, Devminor,
-// PAXRecords and a Format bitmask; std/archive's Entry and TarFile carry
-// path, data, mode, is_dir and modified only, so the tests' header fields
-// have no surface to check.
+// tar.Header carries Devmajor, Devminor and a Format bitmask besides the
+// owner, link and PAXRecords fields std/archive's Entry and TarFile now
+// carry (task #2362); device entries and the format bitmask have no
+// surface to check.
 //
 // go: TestFormatNumeric TestFormatPAXTime TestFormatPAXRecord TestParseNumeric
 // PAX record and numeric field formatting are archive/tar internals
@@ -29,8 +29,8 @@
 // archive.
 //
 // go: TestHeaderAllowedFormats TestHeaderRoundTrip
-// Header.Format's USTAR, PAX and GNU bitmask and a Header's typeflag and
-// user fields are not on std's surface.
+// Header.Format's USTAR, PAX and GNU bitmask is not on std's surface;
+// Entry and TarFile carry typeflag and the user fields (task #2362).
 //
 // go: TestPartialRead TestReadHeaderOnly TestUninitializedRead
 // The reader's buffering under short io.Reader reads; std/archive's
@@ -46,9 +46,9 @@
 // writer only.
 //
 // go: zip.TestHeaderIgnoredSize zip.TestWriterCreateRaw
-// Raw central-directory headers and arbitrary Extra fields: std's zip
-// writer does not take a header's Extra, and copy() takes only a read
-// header's bytes.
+// Raw central-directory headers: std's Entry.extra takes extra field
+// bytes and copy()/add_raw() take a read header's bytes, not an arbitrary
+// header's ignored size.
 //
 // go: TestFileReader TestFileWriter
 // The tar reader's and writer's internal file operations (fileOps,
@@ -57,8 +57,9 @@
 //
 // go: TestWriteLongHeader
 // Four of the five cases overflow Linkname, Uname, Gname or a PAXRecord;
-// std/archive's Entry has none of those fields (its long names are PAX
-// written by tar() itself).
+// Entry now carries those fields (task #2362) and std/archive_test.xo
+// covers long link, uname and PAX record round trips; Go's test's exact
+// too-long record error wording is not asserted.
 //
 // go: TestWriterErrors
 // Go's sentinel errors for states std's writer API cannot enter: writing
@@ -66,17 +67,19 @@
 //
 // go: zip.TestFileHeaderRoundTrip zip.TestFileHeaderRoundTrip64 zip.TestFileHeaderRoundTripModified zip.TestFileHeaderRoundTripWithoutModified
 // These write Header values (their Extra and ModTime) through Writer and
-// read them back; std's zip writer takes an Extra only from a read header
-// (copy/add_raw), so the same round trip is not constructible.
+// read them back; std/archive_test.xo covers Entry extra, comment and
+// Modified round trips (task #2362).
 //
 // go: zip.TestHeaderInvalidTagAndSize
-// The header writes an Extra array directly; std's writer never takes one.
+// The header writes a hostile Extra array and tag; std's Entry.extra takes
+// bytes and the writer validates its own records.
 //
 // go: zip.TestUnderSize
 // The test mutates an opened header's size in memory, which no archive
 // bytes encode.
 
 use std/testing
+use std/crypto
 
 // std/archive's untar and unzip against Go's archive/tar and archive/zip
 // (decision 0764 stage F; was internal/stdtest/archivefuzz_test.go, whose
@@ -580,4 +583,200 @@ test "a tar of many files reads in linear time (scaling guard: untar)" uses cloc
     untar(tar(es).or_fault("tar")).or_fault("untar").len()
   })
   expect(g.or_fault("growth")) < 24.0
+}
+
+fn hdr_time() -> Time { Time.from_unix_millis(1700000000000) }
+
+fn hdr_sum(b: Bytes) -> Str { crypto.sha256(b)[0..8].to_hex() }
+
+fn hdr_tar(es: List[Entry]) -> Bytes {
+  match tar(es) {
+    Ok(b) => b
+    Err(e) => fault("tar: ${e.display()}")
+  }
+}
+
+// Go's archive/tar bytes (go1.26.1) for header fields, link entries and
+// PAX records written through std/archive's Entry: uid/gid, uname/gname,
+// symlink and hard link typeflags and link names, PAXRecords (a PAX
+// header, records sorted), long link names and non-ASCII names (PAX
+// linkpath/uname) and a uid past USTAR's octal field (PAX uid).
+test "tar writes Go's bytes for header fields, links and PAX records" {
+  let mt = hdr_time()
+  let f = Entry{path: "f.txt", data: b"hi", mode: 0o640, is_dir: false, modified: mt, uid: 1000, gid: 1001, uname: "alice", gname: "staff"}
+  let t1 = hdr_tar([f])
+  expect(t1.len()) == 2048
+  expect(hdr_sum(t1)) == "5aa3957470f67a57"
+  let links = [
+    Entry{path: "dir", data: b"", mode: 0o755, is_dir: true, modified: mt, kind: EntryKind.Dir},
+    Entry{path: "s", data: b"", mode: 0o777, is_dir: false, modified: mt, kind: EntryKind.Symlink, link: "target"},
+    Entry{path: "h", data: b"", mode: 0o644, is_dir: false, modified: mt, kind: EntryKind.Hardlink, link: "f.txt"},
+    Entry{path: "f.txt", data: b"hi", mode: 0o644, is_dir: false, modified: mt},
+  ]
+  let t2 = hdr_tar(links)
+  expect(t2.len()) == 3584
+  expect(hdr_sum(t2)) == "9917c53a35adfad9"
+  var pm: Map[Str, Str] = {}
+  pm.put("comment", "hi")
+  pm.put("SCHILY.xattr.foo", "bar")
+  let t3 = hdr_tar([Entry{path: "p.txt", data: b"", mode: 0o644, is_dir: false, modified: mt, pax: pm}])
+  expect(t3.len()) == 2560
+  expect(hdr_sum(t3)) == "19618296364d8111"
+  let long_link = "a".repeat(120)
+  let t4 = hdr_tar([Entry{path: "l2", data: b"", mode: 0o777, is_dir: false, modified: mt, kind: EntryKind.Symlink, link: long_link, uname: "useré", uid: 3000000}])
+  expect(t4.len()) == 2560
+  expect(hdr_sum(t4)) == "1e68561a842fcc97"
+}
+
+test "tar and tar_reader read the header fields and link entries" {
+  let mt = hdr_time()
+  let f = Entry{path: "f.txt", data: b"hi", mode: 0o640, is_dir: false, modified: mt, uid: 1000, gid: 1001, uname: "alice", gname: "staff"}
+  let es1 = match untar(hdr_tar([f])) {
+    Ok(x) => x
+    Err(e) => fault(e.display())
+  }
+  expect(es1.len()) == 1
+  expect(es1[0].uid) == 1000
+  expect(es1[0].gid) == 1001
+  expect(es1[0].uname) == "alice"
+  expect(es1[0].gname) == "staff"
+  expect(es1[0].kind) == EntryKind.File
+  expect(es1[0].link) == ""
+  expect(es1[0].pax.is_empty()) == true
+  let links = [
+    Entry{path: "dir", data: b"", mode: 0o755, is_dir: true, modified: mt, kind: EntryKind.Dir},
+    Entry{path: "s", data: b"", mode: 0o777, is_dir: false, modified: mt, kind: EntryKind.Symlink, link: "target"},
+    Entry{path: "h", data: b"", mode: 0o644, is_dir: false, modified: mt, kind: EntryKind.Hardlink, link: "f.txt"},
+    Entry{path: "f.txt", data: b"hi", mode: 0o644, is_dir: false, modified: mt},
+  ]
+  let t2 = hdr_tar(links)
+  let es2 = match untar(t2) {
+    Ok(x) => x
+    Err(e) => fault(e.display())
+  }
+  expect(es2.len()) == 4
+  expect(es2[0].kind) == EntryKind.Dir
+  expect(es2[0].is_dir) == true
+  expect(es2[1].kind) == EntryKind.Symlink
+  expect(es2[1].link) == "target"
+  expect(es2[1].data.len()) == 0
+  expect(es2[2].kind) == EntryKind.Hardlink
+  expect(es2[2].link) == "f.txt"
+  expect(es2[2].data.len()) == 0
+  var pm: Map[Str, Str] = {}
+  pm.put("comment", "hi")
+  pm.put("SCHILY.xattr.foo", "bar")
+  let es3 = match untar(hdr_tar([Entry{path: "p.txt", data: b"", mode: 0o644, is_dir: false, modified: mt, pax: pm}])) {
+    Ok(x) => x
+    Err(e) => fault(e.display())
+  }
+  expect(es3[0].pax.len()) == 2
+  expect(es3[0].pax.get("comment")) == Some("hi")
+  expect(es3[0].pax.get("SCHILY.xattr.foo")) == Some("bar")
+  let long_link = "a".repeat(120)
+  let t4 = hdr_tar([Entry{path: "l2", data: b"", mode: 0o777, is_dir: false, modified: mt, kind: EntryKind.Symlink, link: long_link, uname: "useré", uid: 3000000}])
+  let es4 = match untar(t4) {
+    Ok(x) => x
+    Err(e) => fault(e.display())
+  }
+  expect(es4[0].link) == long_link
+  expect(es4[0].uname) == "useré"
+  expect(es4[0].uid) == 3000000
+  expect(es4[0].pax.get("linkpath")) == Some(long_link)
+  expect(es4[0].pax.get("uname")) == Some("useré")
+  expect(es4[0].pax.get("uid")) == Some("3000000")
+  os.fs.write("hdr2362.tar", t2).or_fault("write")
+  let fh = os.fs.open("hdr2362.tar").or_fault("open")
+  var r = tar_reader(fh)
+  var hdr: List[TarFile] = []
+  while true {
+    match r.next() {
+      Ok(Some(x)) => hdr.push(x)
+      Ok(None) => break
+      Err(e) => fault(e.display())
+    }
+  }
+  fh.close().ignore_err("close")
+  expect(hdr.len()) == 4
+  expect(hdr[0].kind) == EntryKind.Dir
+  expect(hdr[1].kind) == EntryKind.Symlink
+  expect(hdr[1].link) == "target"
+  expect(hdr[1].size) == 0
+  expect(hdr[2].kind) == EntryKind.Hardlink
+  expect(hdr[2].link) == "f.txt"
+}
+
+// Go's archive/zip bytes (go1.26.1) for Entry.Extra and Entry.Comment: the
+// user's extra bytes before the extended timestamp, the comment in the
+// central directory, and the UTF-8 flag from a non-ASCII comment.
+test "zip writes and reads Entry comment and Extra like Go" {
+  let mt = hdr_time()
+  let extra = b"UT     "
+  let z1 = match zip([Entry{path: "z.txt", data: b"hi", mode: 0o644, is_dir: false, modified: mt, comment: "hello", extra: extra}]) {
+    Ok(b) => b
+    Err(e) => fault(e.display())
+  }
+  expect(z1.len()) == 173
+  expect(hdr_sum(z1)) == "1bbb8710447e9231"
+  let z2 = match zip([Entry{path: "z.txt", data: b"hi", mode: 0o644, is_dir: false, modified: mt, comment: "café"}]) {
+    Ok(b) => b
+    Err(e) => fault(e.display())
+  }
+  expect(z2.len()) == 155
+  expect(hdr_sum(z2)) == "f18a513c728d41b3"
+  let es = match unzip(z1, 1073741824) {
+    Ok(x) => x
+    Err(e) => fault(e.display())
+  }
+  expect(es[0].comment) == "hello"
+  expect(es[0].extra.len()) == 18
+  expect(es[0].extra[0..9]) == extra
+  let r = match zip_reader(z1) {
+    Ok(x) => x
+    Err(e) => fault(e.display())
+  }
+  let fs = r.files()
+  expect(fs[0].comment) == "hello"
+  expect(fs[0].extra) == es[0].extra
+  let r2 = match zip_reader(z2) {
+    Ok(x) => x
+    Err(e) => fault(e.display())
+  }
+  expect(r2.files()[0].comment) == "café"
+  expect(r2.files()[0].flags & 0x800) != 0
+}
+
+test "zip_writer add and add_raw keep Entry comment and Extra" {
+  let mt = hdr_time()
+  let extra = b"\x55\x54\x05\x00\x01\x00\x00\x00\x00"
+  var f = os.fs.create("hdr2362w.zip").or_fault("create")
+  var w = zip_writer(f)
+  w.add(Entry{path: "z.txt", data: b"hi", mode: 0o644, is_dir: false, modified: mt, comment: "hello", extra: extra}).or_fault("add")
+  w.close().or_fault("close")
+  f.close().ignore_err("close")
+  let z1 = os.fs.read("hdr2362w.zip").or_fault("read")
+  let r1 = match zip_reader(z1) {
+    Ok(x) => x
+    Err(e) => fault(e.display())
+  }
+  let fs1 = r1.files()
+  expect(fs1[0].comment) == "hello"
+  expect(fs1[0].extra.len()) == 18
+  expect(fs1[0].extra[0..9]) == extra
+  var f2 = os.fs.create("hdr2362w2.zip").or_fault("create")
+  var w2 = zip_writer(f2)
+  let raw = match r1.raw(fs1[0]) {
+    Ok(x) => x
+    Err(e) => fault(e.display())
+  }
+  w2.add_raw(fs1[0], raw).or_fault("add_raw")
+  w2.close().or_fault("close")
+  f2.close().ignore_err("close")
+  let z2 = os.fs.read("hdr2362w2.zip").or_fault("read")
+  let r2 = match zip_reader(z2) {
+    Ok(x) => x
+    Err(e) => fault(e.display())
+  }
+  expect(r2.files()[0].comment) == "hello"
+  expect(r2.files()[0].extra) == fs1[0].extra
 }

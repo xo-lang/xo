@@ -1,5 +1,14 @@
 # std/archive changes
 
+## 2026-12-16: feature: tar header fields, link entries, PAX records, zip comment and Extra (task #2362, decision #931)
+
+- Kind: feature (task #2362, decision #931)
+- Commit: this commit
+- Go reference: archive/tar Header (Typeflag, Linkname, Uid, Gid, Uname, Gname, PAXRecords), Header allowed formats and TestWriteLongHeader; archive/zip FileHeader.Comment and FileHeader.Extra (TestWriterUTF8, TestFileHeaderRoundTrip)
+- Change: Entry and TarFile gain uid, gid, uname, gname, link, kind (a new EntryKind: File, Dir, Symlink, Hardlink) and pax (PAX extended header records as text); untar and tar_reader return symlink and hard link entries with empty data instead of refusing them (device, FIFO and contiguous entries stay refused); tar and tar_writer write the fields, choose PAX when a long field, id, time, PAXRecords or PAX-requiring value needs it, sort PAX records and return Go's cannot-encode-header error. Entry and ZipFile gain comment and extra: zip and ZipWriter.add write the comment in the central directory and the extra bytes before the extended timestamp, ZipFile and unzip read them back, add_raw and copy keep them, and the UTF-8 flag accounts for a non-ASCII comment.
+- Test: std/archive_test.xo "tar writes Go's bytes for header fields, links and PAX records", "tar and tar_reader read the header fields and link entries", "zip writes and reads Entry comment and Extra like Go", "zip_writer add and add_raw keep Entry comment and Extra" (Go's archive/tar and archive/zip bytes for the same entries); internal/stdtest/testdata/corpus/archive (TAR_SYMLINK and TAR_HARDLINK now read); archivefuzz's 84 link-entry cases regenerated in internal/stdtest/testdata/corpus/archivefuzz
+- Shipped in: not yet released
+
 ## 2026-12-14: fix: a PAX path that is not UTF-8 is quoted with its bytes again (task #2257)
 
 - Kind: fix
