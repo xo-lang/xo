@@ -28,15 +28,15 @@ fn update(sum: Int, data: Bytes) -> Int {
       let mask = 0x00ff00ff00ff00ff
       let be = w & mask
       let bo = (w >> 8) & mask
-      let bsum = rt.int_wrap(2, rt.int_wrap(0, be, bo), 0x0001000100010001) >> 48
-      let wsum = (rt.int_wrap(2, be, 0x0008000600040002) >> 48) + (rt.int_wrap(2, bo, 0x0007000500030001) >> 48)
-      s2 = rt.int_wrap(0, rt.int_wrap(0, s2, rt.int_wrap(3, s1, 3)), wsum)
-      s1 = rt.int_wrap(0, s1, bsum)
+      let bsum = be.wrapping_add(bo).wrapping_mul(0x0001000100010001) >> 48
+      let wsum = (be.wrapping_mul(0x0008000600040002) >> 48) + (bo.wrapping_mul(0x0007000500030001) >> 48)
+      s2 = s2.wrapping_add(s1.wrapping_shl(3)).wrapping_add(wsum)
+      s1 = s1.wrapping_add(bsum)
       i += 8
     }
     while i < e {
-      s1 = rt.int_wrap(0, s1, Int(data[i]))
-      s2 = rt.int_wrap(0, s2, s1)
+      s1 = s1.wrapping_add(Int(data[i]))
+      s2 = s2.wrapping_add(s1)
       i += 1
     }
     s1 = s1 % MOD
