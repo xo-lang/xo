@@ -36,8 +36,12 @@ Last verified: 2026-12-16.
    or repro through heavy.sh: `HEAVY_CLASS=gate ~/xo-lead/agents/heavy.sh
    NAME CMD...` (stopped at 10 minutes; a new NAME per run). When it ends
    it prints `exit N`, its log's path and the log's last 20 lines: read
-   that. Never pipe heavy.sh (ccguard refuses it); for more, grep the log
-   it named (`~/xo-lead/logs/YYYY-MM/NAME-cmd.log`). A long job: start it
+   that. Never pipe a heavy.sh run (ccguard refuses it). To read a job's
+   log, first `heavy.sh --show NAME [PATTERN]` (decision #949): one
+   non-blocking read of the newest run, its exit, duration and log path
+   (or "running since"), then PATTERN's lines (`grep -E`) or a summary;
+   `heavy.sh --show NAME PATTERN | head` is allowed. Open the log
+   (`~/xo-lead/logs/YYYY-MM/NAME-cmd.log`) only past that. A long job: start it
    with the harness's background run and act on the xw message its end
    brings, or block on it with `heavy.sh --wait NAME`. Longer pass/fail
    runs go to an offload host; `HEAVY_CLASS=bulk HEAVY_DARWIN=1` only for
