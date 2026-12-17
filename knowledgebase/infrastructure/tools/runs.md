@@ -28,6 +28,10 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
 | `~/xo-lead/agents/board.sh` | (no wait) | | |
 | `~/xo-lead/xw/bin/xw` | (no wait: answers in under 0.1 s) | | |
 
+- Job-end notices (xw, task #2374): a heavy.sh job's nonzero exit is
+  announced as `exit N` (gates, pushes and offloads keep FAIL); a run
+  whose exit is expected (a test before its fix) can skip the notice with
+  `HEAVY_NOTIFY=0 heavy.sh NAME CMD...`. Last verified: 2026-12-17.
 - A job started in the same command needs no wait: run it in the
   background itself. Waits are for a job another command started.
   Tested by scripts/lead/offload_gate_test.sh.
