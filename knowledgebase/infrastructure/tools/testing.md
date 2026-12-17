@@ -533,6 +533,10 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
   (`internal/repotest` TestAgentsDirScriptsOnly).
 - `~/xo-lead/agents/heavyd logpath NAME-cmd.log` finds a log (newest
   month, then agents/, then gzipped); `-new` gives a new job's path.
+- `~/xo-lead/agents/heavy.sh --show NAME [PATTERN]` reads a job's newest
+  run in one step: its exit line and log path, then PATTERN's lines
+  (`grep -E`) or --wait's summary; use it in place of logpath then grep
+  (task #2376; tools/runs.md).
 - heavyd gzips logs idle 7 days, hourly (never a held job's).
   `heavyd logprune -dry|-run -cite PATH...` lists or deletes logs idle
   60 days, keeping any named in a text file under a -cite (cite
