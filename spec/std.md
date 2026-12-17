@@ -2798,6 +2798,7 @@ fn (c: Client) post_json[T: Json](url: Str, v: T) -> Response ! ClientErr uses n
 fn (c: Client) with_roots(pem: Bytes) -> Client ! TlsErr   // 4.6
 fn (c: Client) with_redirects(max: Int) -> Client          // decision 0404
 fn (c: Client) with_max_idle_per_host(n: Int) -> Client     // Go's MaxIdleConnsPerHost
+fn (c: Client) with_max_conns_per_host(n: Int) -> Client    // Go's MaxConnsPerHost: at most n connections per host (dialing, in use, idle; every client's, as the idle pool is shared), a request past it waits within its timeout; <= 0 none; native backends
 fn (c: Client) with_compression(on: Bool) -> Client        // false: Go's DisableCompression (no Accept-Encoding: gzip of its own, no gzip body decoded); true the default
 fn (c: Client) with_keep_alives(on: Bool) -> Client        // false: Go's DisableKeepAlives (each request sends Connection: close unless it names a Connection; no connection reused)
 fn (c: Client) with_response_header_timeout(d: Duration) -> Client  // Go's ResponseHeaderTimeout: the wait for the head once the request is written (Timeout past it); HTTP/1.1; <= 0 none
@@ -2830,7 +2831,7 @@ enum TraceEvent {   // Go's ClientTrace hooks; err None for success, else Go's t
   GetConn(host_port: Str, at: Time)          // the first hop (a proxy's, through one)
   GotConn(reused: Bool, was_idle: Bool, idle: Duration, at: Time)
   DnsStart(host: Str, at: Time)              // none for an IP address
-  DnsDone(addrs: List[Str], err: Str?, at: Time)
+  DnsDone(addrs: List[Str], err: Str?, coalesced: Bool, at: Time)   // coalesced: Go's DNSDoneInfo.Coalesced, the answer shared with a concurrent lookup of the name
   ConnectStart(network: Str, addr: Str, at: Time)
   ConnectDone(network: Str, addr: Str, err: Str?, at: Time)
   TlsHandshakeStart(at: Time)

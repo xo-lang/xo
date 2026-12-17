@@ -1,5 +1,15 @@
 # std/http changes
 
+## 2026-12-17: feature: Client.with_max_conns_per_host, and DnsDone says whether its lookup was coalesced (task #2401)
+
+- Kind: feature (Breaking for TraceEvent.DnsDone: a new field)
+- Commit: this commit
+- Found by: the std/http Proven audit (#2349's last two gap rows, scripts/stdaudit/map.txt: Transport.MaxConnsPerHost, DNSDoneInfo.Coalesced)
+- Go reference: net/http Transport.MaxConnsPerHost (connsPerHost, connsPerHostWait), net.Resolver's lookupGroup (singleflight) behind httptrace.DNSDoneInfo.Coalesced
+- Change: hclient.xo keeps a host record per pool key that counts every open connection (dialing, in use, idle: P_SLOT and R_SLOT move with the connection and are given back where it is freed); a request at its client's limit waits, within its deadline, until one closes or goes idle, then looks at the pool again. The idle pool is the program's, so every dial takes a place, and the count is of every client's connections. HTTP/2's conns_per_host is capped at the limit. netconn.xo's resolve_flight makes a dial's lookup of a name join the one in flight for the same name and port, and TraceEvent.DnsDone gains coalesced (true for every taker when one joined, as Go's singleflight Shared)
+- Test: std/native/http_test.xo "with_max_conns_per_host caps a host's connections and queues the rest (Go's TestTransportMaxConnsPerHost)", "a request queued by with_max_conns_per_host times out cleanly and a failed dial gives back its place (Go's TestTransportMaxConnsPerHostDialCancellation)", "DnsDone of a lookup no other request shares is not coalesced (Go's TestTransportEventTrace)" (--real); std/native/llrt/netconn_test.xo "concurrent lookups of one name share the first's answer and are coalesced"
+- Breaking: a positional pattern or constructor of TraceEvent.DnsDone (three fields) needs the fourth, coalesced, before at; a pattern by name or with `..` is unchanged
+
 ## 2026-12-15: fix: a server's stop or close no longer hangs on an idle parked connection while serve's scope is canceled (task #2292)
 
 - Kind: fix

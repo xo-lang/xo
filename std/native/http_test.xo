@@ -6477,6 +6477,29 @@ test "requests with keepalive PINGs share an HTTP/2 connection, and a dead one f
   expect(conns) == 1
 }
 
+// Go's TestTransportEventTrace (task #2401): a request's lookup of
+// localhost, alone, reports its addresses and Coalesced false.
+test "DnsDone of a lookup no other request shares is not coalesced (Go's TestTransportEventTrace)" uses (net, clock) {
+  var r = http.router()
+  r.handle("/", fn(_req: http.Request) { http.text(200, "ok") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let port = l.addr().split(":").last() ?? ""
+    let dns = Mutex[List[(Bool, Bool, Bool)]].new([])
+    let on = fn(e: http.TraceEvent) uses sync {
+      if let http.TraceEvent.DnsDone(addrs: a, err: x, coalesced: co, ..) = e {
+        dns.with(fn(var v) { v.push((a.contains("127.0.0.1") || a.contains("::1"), x is None, co)) })
+      }
+    }
+    let c = http.client(os.net, timeout: 5s)
+    expect(c.send(http.new_request("GET", "http://localhost:${port}/").with_trace(on)).map(fn(resp) { resp.status }).map_err(fn(e) { e.display() })) == Ok(200)
+    expect(dns.with_read(fn(v) { v })) == [(true, true, false)]
+    l.close()
+  }
+}
+
 // Go's TestTransportMaxConnsPerHost (task #2401): ten concurrent requests
 // under with_max_conns_per_host(1) take one connection, on HTTP/1.1 and on
 // HTTP/2 alike; without the limit HTTP/1.1 dials more than one. Run

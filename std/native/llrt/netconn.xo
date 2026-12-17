@@ -25,6 +25,7 @@ use native/llrt/linux
 use native/llrt/netpolicy
 use native/llrt/obj
 use native/llrt/poll
+use native/llrt/pool
 use native/llrt/raw
 use native/llrt/rc
 use native/llrt/rtstats
@@ -1398,6 +1399,154 @@ pub fn dial_timeout(addr: Str, d: Int, timeout_tag: Int = 4, tr: List[fn(Int, St
   cn
 }
 
+// Lookups in flight (Go's net.Resolver lookupGroup, a singleflight.Group;
+// task #2401): a dial's lookup of a name joins one already running for
+// the same key and takes its answer, and every taker learns whether it
+// was shared (DNSDoneInfo.Coalesced, the first one's too). A flight
+// leaves the list when its lookup ends; its takers hold it (LF_REFS).
+const LF_NEXT = 0
+const LF_KEY = 8
+const LF_KN = 16
+const LF_N = 24
+const LF_OUT = 32
+const LF_SHARED = 40
+const LF_WAIT = 48
+const LF_REFS = 56
+const LF_SIZE = 64
+/// A taker waiting on a flight: the next, its park, 1 once it ended.
+const LW_NEXT = 0
+const LW_PARK = 8
+const LW_DONE = 16
+const LW_SIZE = 24
+
+/// The lock word and the first flight (ctx SV_LOOKUPS).
+fn flights() -> Int { ctx.svc() + ctx.SV_LOOKUPS }
+
+/// lookup's answer for key: what it writes to out (at most cap entries of
+/// SA bytes) and returns, an entry count or a negative EAI code, from the
+/// lookup in flight for key when one is running (it waits until when, 0
+/// none), else from lookup itself. (n, coalesced, wait): wait is
+/// poll.READY, or TIMEOUT or CANCELED when the wait ended first (n then
+/// means nothing).
+pub fn resolve_flight(key: Str, out: Int, cap: Int, when: Int, lookup: fn(Int) -> Int) -> (Int, Bool, Int) {
+  let fl = flights()
+  let park = poll.park_of(ctx.cur())
+  pool.park_reset(park)
+  pool.lock(fl)
+  var q = ld(fl, 8)
+  while q != 0 && !(ld(q, LF_KN) == key.len() && raw.mem_eq(ld(q, LF_KEY), raw.data(key), key.len())) {
+    q = ld(q, LF_NEXT)
+  }
+  if q != 0 {
+    let w = obj.alloc_obj(LW_SIZE)
+    st(w, LW_PARK, park)
+    st(w, LW_DONE, 0)
+    st(w, LW_NEXT, ld(q, LF_WAIT))
+    st(q, LF_WAIT, w)
+    st(q, LF_SHARED, 1)
+    st(q, LF_REFS, ld(q, LF_REFS) + 1)
+    pool.unlock(fl)
+    raw.alive_str(key)
+    var res = poll.READY
+    while true {
+      res = poll.park_wait_until(when)
+      pool.lock(fl)
+      if ld(w, LW_DONE) != 0 || res != poll.READY {
+        break
+      }
+      // a stray wake: wait on
+      pool.unlock(fl)
+    }
+    let done = ld(w, LW_DONE) != 0
+    var n = 0
+    if done {
+      n = ld(q, LF_N)
+      if n > cap {
+        n = cap
+      }
+      if n > 0 {
+        rt.mem_copy(out, ld(q, LF_OUT), n * SA)
+      }
+    } else {
+      var prev = q + LF_WAIT - LW_NEXT
+      var x = ld(q, LF_WAIT)
+      while x != 0 {
+        if x == w {
+          st(prev, LW_NEXT, ld(x, LW_NEXT))
+          break
+        }
+        prev = x
+        x = ld(x, LW_NEXT)
+      }
+    }
+    let refs = ld(q, LF_REFS) - 1
+    st(q, LF_REFS, refs)
+    pool.unlock(fl)
+    obj.free_obj(w)
+    if refs == 0 {
+      flight_free(q)
+    }
+    if done {
+      return (n, true, poll.READY)
+    }
+    return (0, false, if res == poll.READY { poll.CANCELED } else { res })
+  }
+  q = obj.alloc_obj(LF_SIZE)
+  rt.mem_set(q, 0, LF_SIZE)
+  let k = rt.heap_large(key.len() + 1) - 8
+  rt.mem_copy(k, raw.data(key), key.len())
+  st(q, LF_KEY, k)
+  st(q, LF_KN, key.len())
+  st(q, LF_REFS, 1)
+  st(q, LF_NEXT, ld(fl, 8))
+  st(fl, 8, q)
+  pool.unlock(fl)
+  raw.alive_str(key)
+  let n = lookup(out)
+  pool.lock(fl)
+  var prev = fl + 8 - LF_NEXT
+  var x = ld(fl, 8)
+  while x != 0 {
+    if x == q {
+      st(prev, LF_NEXT, ld(x, LF_NEXT))
+      break
+    }
+    prev = x
+    x = ld(x, LF_NEXT)
+  }
+  st(q, LF_N, n)
+  if ld(q, LF_WAIT) != 0 && n > 0 {
+    let b = rt.heap_large(n * SA) - 8
+    rt.mem_copy(b, out, n * SA)
+    st(q, LF_OUT, b)
+  }
+  var w = ld(q, LF_WAIT)
+  st(q, LF_WAIT, 0)
+  while w != 0 {
+    let next = ld(w, LW_NEXT)
+    st(w, LW_DONE, 1)
+    poll.park_signal(ld(w, LW_PARK))
+    w = next
+  }
+  let shared = ld(q, LF_SHARED) != 0
+  let refs = ld(q, LF_REFS) - 1
+  st(q, LF_REFS, refs)
+  pool.unlock(fl)
+  if refs == 0 {
+    flight_free(q)
+  }
+  (n, shared, poll.READY)
+}
+
+fn flight_free(q: Int) {
+  rt.heap_release(ld(q, LF_KEY))
+  let b = ld(q, LF_OUT)
+  if b != 0 {
+    rt.heap_release(b)
+  }
+  obj.free_obj(q)
+}
+
 fn dial_timeout_real(addr: Str, d: Int, timeout_tag: Int, tr: List[fn(Int, Str) uses sync]) -> Int {
   let when = if d > 0 { poll.deadline(d) } else { 0 }
   let c = ctx.cur()
@@ -1432,20 +1581,35 @@ fn dial_timeout_real(addr: Str, d: Int, timeout_tag: Int, tr: List[fn(Int, Str) 
   }
   let out = rt.heap_large(NADDR * SA).wrapping_sub(8)
   // a name's lookup is traced (DNSStart, DNSDone); an IP address is none
-  let named = !tr.is_empty() && !host.is_empty() && !(dns.parse_addr(host) is Some(_))
+  let literal = dns.parse_addr(host) is Some(_)
+  let named = !tr.is_empty() && !host.is_empty() && !literal
   if named {
     tr_emit(tr, TR_DNS_START, host)
   }
-  let n = resolve(if host.is_empty() { "localhost" } else { host }, port, 0, false, out, NADDR)
+  let rhost = if host.is_empty() { "localhost" } else { host }
+  // a name's lookup joins one in flight for the same name and port (Go's
+  // lookupGroup: DNSDoneInfo.Coalesced)
+  let (n, coalesced, ws) = if literal { (resolve(rhost, port, 0, false, out, NADDR), false, poll.READY) } else { resolve_flight("0|${port}|${rhost}", out, NADDR, when, fn(o: Int) -> Int { resolve(rhost, port, 0, false, o, NADDR) }) }
+  if ws != poll.READY {
+    // the dial's deadline or cancel while it waited for another's lookup
+    mfree(out)
+    if ws == poll.TIMEOUT {
+      if timeout_tag == 3 { fail(c, 3, "") } else { fail(c, 4, "dial tcp ${addr}: i/o timeout") }
+    } else {
+      fail(c, 5, "")
+    }
+    return 0
+  }
   if named {
+    let co = if coalesced { "1" } else { "0" }
     if n < 0 {
-      tr_emit(tr, TR_DNS_DONE, "\u{1}lookup ${host}: ${gai_text(n)}")
+      tr_emit(tr, TR_DNS_DONE, "\u{1}lookup ${host}: ${gai_text(n)}\u{1}${co}")
     } else {
       var addrs = ""
       for i in 0..n {
         addrs = addrs + (if i > 0 { "\u{2}" } else { "" }) + ip_of(fmt_addr(out + SA * i))
       }
-      tr_emit(tr, TR_DNS_DONE, addrs)
+      tr_emit(tr, TR_DNS_DONE, addrs + "\u{1}\u{1}" + co)
     }
   }
   if n < 0 {

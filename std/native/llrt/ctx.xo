@@ -128,7 +128,10 @@ const SV_ROOTS = 288
 /// end, from 2026-10-17 to 2026-10-19; every Windows program faulted on
 /// the garbage there, gotchas/svc-roots-slot-index.md)
 const SV_ROOTS_SLOT = 36
-const SV_SIZE = 304
+/// Lookups in flight (netconn.xo resolve_flight, task #2401): a lock
+/// word, then the first flight.
+pub const SV_LOOKUPS = 304
+const SV_SIZE = 320
 /// The fiber cache's record's size (pool.xo FS_*: its lock, list, count,
 /// stack size, page size, where a fiber starts, the count of takes and
 /// returns, XO_STACK_SHIFT).

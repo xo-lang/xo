@@ -224,8 +224,11 @@ enum TraceEvent {
   GotConn(reused: Bool, was_idle: Bool, idle: Duration, at: Time)
   /// A name lookup began (none for an IP address).
   DnsStart(host: Str, at: Time)
-  /// The lookup ended: its addresses in order, or its error.
-  DnsDone(addrs: List[Str], err: Str?, at: Time)
+  /// The lookup ended: its addresses in order, or its error; coalesced
+  /// when its answer was shared with another request's lookup of the same
+  /// name running at the same time (Go's DNSDoneInfo.Coalesced), the
+  /// first lookup's too.
+  DnsDone(addrs: List[Str], err: Str?, coalesced: Bool, at: Time)
   /// A dial of one address began (network "tcp").
   ConnectStart(network: Str, addr: Str, at: Time)
   /// That dial ended.

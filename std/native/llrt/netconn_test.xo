@@ -6,6 +6,7 @@ use native/llrt/dns
 use native/llrt/ctx
 use native/llrt/poll
 use native/llrt/sock
+use native/rt
 
 test "a resolver error's text is Go's where Go has one" {
   expect(gai_text(dns.EAI_NONAME)) == "no such host"
@@ -161,4 +162,45 @@ test "Net.only admits a vsock address only by its exact entry" {
     Err(NetErr.Denied(addr: _)) => expect("admitted") == "denied"
     _ => {}
   }
+}
+
+// Go's lookupGroup (task #2401): a lookup of a key while one runs takes
+// the running one's answer, and both learn it was shared
+// (DNSDoneInfo.Coalesced); a later lookup runs on its own; a taker whose
+// deadline passes first stops waiting.
+test "concurrent lookups of one name share the first's answer and are coalesced" {
+  let calls = rt.heap_large(8) - 8
+  rt.mem_store(calls, 0, 0, 8)
+  let look = fn(o: Int) -> Int {
+    rt.mem_store(calls, 0, rt.mem_load(calls, 0, 8) + 1, 8)
+    let _r = poll.sleep_until(poll.deadline(200000000))
+    rt.mem_store(o, 0, 7, 8)
+    1
+  }
+  let get = fn(when: Int) -> (Int, Bool, Int, Int) {
+    let out = rt.heap_large(4 * SA) - 8
+    rt.mem_set(out, 0, 4 * SA)
+    let (n, co, w) = resolve_flight("0|80|flight.test", out, 4, when, look)
+    let v = rt.mem_load(out, 0, 8)
+    rt.heap_release(out)
+    (n, co, w, v)
+  }
+  scope s {
+    let a = s.spawn(fn() -> (Int, Bool, Int, Int) { get(0) })
+    let _r = poll.sleep_until(poll.deadline(50000000))
+    let b = s.spawn(fn() -> (Int, Bool, Int, Int) { get(0) })
+    expect(a.await) == (1, true, poll.READY, 7)
+    expect(b.await) == (1, true, poll.READY, 7)
+  }
+  expect(rt.mem_load(calls, 0, 8)) == 1
+  expect(get(0)) == (1, false, poll.READY, 7)
+  expect(rt.mem_load(calls, 0, 8)) == 2
+  scope s {
+    let a = s.spawn(fn() -> (Int, Bool, Int, Int) { get(0) })
+    let _r = poll.sleep_until(poll.deadline(50000000))
+    let (_, co, w, _) = get(poll.deadline(20000000))
+    expect((co, w)) == (false, poll.TIMEOUT)
+    expect(a.await.0) == 1
+  }
+  rt.heap_release(calls)
 }

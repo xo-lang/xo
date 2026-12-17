@@ -11,6 +11,9 @@ the text of every entry is unchanged).
 
 - Breaking (checker, task #2403, decision 0833): a program's `use std/...` resolves only std's public modules, the ones `xo doc std` lists; a use of another file of std (`std/native/http`, `std/native/llrt/raw`, a nested file without its parent module) is the new error `XO0612`. Nothing known breaks: use the public module the error's note names (`std/http`).
 
+- std/http (task #2401): `Client.with_max_conns_per_host(n)` (Go's Transport.MaxConnsPerHost) caps a host's open connections, every client's, and queues requests past it within their timeout.
+- Breaking (std/http, task #2401): `TraceEvent.DnsDone` gains `coalesced: Bool` (Go's DNSDoneInfo.Coalesced: the lookup's answer was shared with a concurrent request's). A positional pattern or constructor `DnsDone(a, e, t)` becomes `DnsDone(a, e, c, t)`; patterns by name or with `..` are unchanged.
+
 - Fixed (xo doc, task #2382): `xo doc std` and `xo doc --json std` list nested std modules (`std/term/vt`), so pkg.xolang.org's std index shows them.
 - Fixed (checker, task #2371): XO0804 no longer warns when a branch acts on the value a `with` returned while writing its mutex's state under the lock (a reservation, such as inserting a slot and returning whether it was fresh), which a later `with` only removes when the spawn fails; a value read in a read-only `with` and used in a later one still warns.
 - Breaking (std/archive, task #2362): untar and tar_reader return symlink and hard link entries (kind Symlink/Hardlink, data empty) where they returned the error "not a file or a directory": code that writes every entry as a file checks entry.kind first.

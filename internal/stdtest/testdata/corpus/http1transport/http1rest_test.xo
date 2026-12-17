@@ -12,11 +12,11 @@
 // persistConn accounting after the cancel.
 //
 // The connection pool's internals:
-// go: TestConnClosedBeforeRequestIsWritten, TestTransportDecrementConnWhenIdleConnRemoved, TestTransportIdleCacheKeys, TestTransportIdleConnCrash, TestTransportIdleConnRacesRequest, TestTransportMaxConnsPerHost, TestTransportMaxConnsPerHostDialCancellation, TestTransportMaxConnsPerHostIncludeDialInProgress, TestTransportMaxIdleConns, TestTransportNoReuseAfterEarlyResponse, TestTransportPersistConnContextLeakMaxConnsPerHost, TestTransportPersistConnLeak, TestTransportPersistConnLeakNeverIdle, TestTransportPersistConnLeakShortBody, TestTransportRemovesConnsAfterBroken, TestTransportRemovesConnsAfterIdle, TestTransportSocketLateBinding, TestTransportCloseIdleConnsThenReturn, TestTransportTraceGotConnH2IdleConns
-// Go's idle lists and timers, MaxIdleConns, MaxConnsPerHost (dial in
-// progress too), leak checks and CloseIdleConnections. std has no
-// max-conns, close-idle or idle-timeout option (grep: max_conns, clone,
-// alt_proto 0 in std/http.xo and std/native/http.xo); its connections keep
+// go: TestConnClosedBeforeRequestIsWritten, TestTransportDecrementConnWhenIdleConnRemoved, TestTransportIdleCacheKeys, TestTransportIdleConnCrash, TestTransportIdleConnRacesRequest, TestTransportMaxIdleConns, TestTransportNoReuseAfterEarlyResponse, TestTransportPersistConnContextLeakMaxConnsPerHost, TestTransportPersistConnLeak, TestTransportPersistConnLeakNeverIdle, TestTransportPersistConnLeakShortBody, TestTransportRemovesConnsAfterBroken, TestTransportRemovesConnsAfterIdle, TestTransportSocketLateBinding, TestTransportCloseIdleConnsThenReturn, TestTransportTraceGotConnH2IdleConns
+// Go's idle lists and timers, MaxIdleConns, leak checks and
+// CloseIdleConnections (MaxConnsPerHost's three tests are ported in
+// std/native/http_test.xo, task #2401). std has no close-idle option
+// (grep: clone, alt_proto 0 in std/http.xo and std/native/http.xo); its connections keep
 // the fixed 90 s idle time (with_idle_pings' doc) and the pool's state is
 // unobservable.
 //

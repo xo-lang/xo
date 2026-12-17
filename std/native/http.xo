@@ -4965,7 +4965,7 @@ fn trace_event(k: Int, f: Str, at: Time) -> http.TraceEvent {
   match k {
     hclient.TR_GOT_CONN => http.TraceEvent.GotConn(reused: tr_field(p, 0) == "1", was_idle: tr_field(p, 1) == "1", idle: Duration.from_nanos(Int.parse(tr_field(p, 2)) ?? 0), at: at)
     hclient.TR_DNS_START => http.TraceEvent.DnsStart(host: tr_field(p, 0), at: at)
-    hclient.TR_DNS_DONE => http.TraceEvent.DnsDone(addrs: if tr_field(p, 0).is_empty() { [] } else { tr_field(p, 0).split("\u{2}") }, err: tr_err(p, 1), at: at)
+    hclient.TR_DNS_DONE => http.TraceEvent.DnsDone(addrs: if tr_field(p, 0).is_empty() { [] } else { tr_field(p, 0).split("\u{2}") }, err: tr_err(p, 1), coalesced: tr_field(p, 2) == "1", at: at)
     hclient.TR_CONNECT_START => http.TraceEvent.ConnectStart(network: tr_field(p, 0), addr: tr_field(p, 1), at: at)
     hclient.TR_CONNECT_DONE => http.TraceEvent.ConnectDone(network: tr_field(p, 0), addr: tr_field(p, 1), err: tr_err(p, 2), at: at)
     hclient.TR_TLS_START => http.TraceEvent.TlsHandshakeStart(at: at)
