@@ -1654,6 +1654,15 @@ use github.com/acme/billing/invoice
   `github.com/xo-lang/xo` or below it may import it. For any other module
   `use std/internal` is `XO0601` (module not found), as the native
   backends' intrinsics (`native/...`) are.
+- A program imports std's public modules only: `std/NAME` for
+  std/NAME.xo (not the prelude or `std/internal`), and `std/DIR/NAME` for
+  a module nested under its parent module std/DIR.xo (`std/term/vt` under
+  `std/term`), never under `native`, `llrt` or `testdata`: the modules
+  `xo doc std` lists. A `use` of any other file of std (an implementation
+  file such as `std/native/http`, a runtime file under `std/native/llrt`,
+  a nested file without its parent module) is `XO0612`, with a note naming
+  the public module when there is one. Std's own modules are not bound by
+  this rule.
 - Std-internal names: a `pub` item of a native std
   implementation module (std/native/M.xo, imported as `native/M`) is
   visible to the other native std modules and to nothing else, since

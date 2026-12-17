@@ -2179,6 +2179,17 @@ fn (var c: Checker) load_imports_from(m: Int, from: Int) {
         // std/internal (decision 0214): only std and the toolchain's own
         // modules see it
         dep = -1
+      } else if p.starts_with("std/") && p != "std/internal" && !c.mods[m].is_std && !std_public(p.trim_prefix("std/"), fn(n: Str) -> Bool uses fs.read { c.read_std("${n}.xo") is Some(_) }) && c.read_std("${p.trim_prefix("std/")}.xo") is Some(_) {
+        // a std file that is not a public module (std/native/http,
+        // std/term without std/term.xo's module): std's own, never a
+        // user's (decision 0833); a path with no file is XO0601 below
+        let d = c.error_at(f, "XO0612", u.span, "`${p}` is a file of std, not a std module a program may import")
+        let h = std_public_hint(p.trim_prefix("std/"), fn(n: Str) -> Bool uses fs.read { c.read_std("${n}.xo") is Some(_) })
+        if !h.is_empty() {
+          c.note(d, "use the public module `${h}`")
+        }
+        c.note(d, "`xo doc std` lists the std modules")
+        dep = -2
       } else if p.starts_with("std/") {
         dep = c.load_std(p.trim_prefix("std/"))
       } else if p.starts_with("native/") {
@@ -2224,6 +2235,9 @@ fn (var c: Checker) load_imports_from(m: Int, from: Int) {
       }
       if p != upath {
         // XO0158 already explains the path.
+        dep = -1
+      } else if dep == -2 {
+        // XO0612 above
         dep = -1
       } else if dep < 0 && c.unrequired(f, u, p) {
         // reported (or explained on the xo.mod line)

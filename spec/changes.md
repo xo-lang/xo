@@ -6,7 +6,10 @@ draft's section here (decision 0089; scripts/specdraft).
 
 ## Changes in 0.65
 
-None yet.
+- 4.1: a program's `use std/...` resolves only std's public modules, the
+  ones `xo doc std` lists; a use of another file of std (`std/native/http`,
+  `std/native/llrt/raw`, a nested file without its parent module) is the
+  new error `XO0612`, which names the public module.
 
 ## Changes in 0.64
 

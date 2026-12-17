@@ -46,20 +46,46 @@ pub fn executable(env: Env, fs: Fs) -> Str uses (env, fs.read) {
 /// for NAME.xo (not the prelude or std/internal), or DIR/NAME for a
 /// nested module's DIR/NAME.xo under its parent module DIR.xo (std/term/vt
 /// under std/term), DIR not one of std's own directories (native, llrt,
-/// testdata). A `use` resolves any std/P.xo today; restricting it to this
-/// set is an owner decision (task #2382, lead 2026-12-17).
+/// testdata). A user's `use std/...` resolves only these (XO0612, task
+/// #2403, decision 0833), so `xo doc std` and what compiles agree.
 pub fn std_module_path(fs: Fs, std: Str, rel: Str) -> Bool uses fs.read {
+  std_public(rel, fn(n: Str) -> Bool uses fs.read { fs.exists("${std}/${n}.xo").ok() ?? false })
+}
+
+/// std_module_path's rule, with has(N) whether std/N.xo exists.
+pub fn std_public[e: Effects](rel: Str, has: fn(Str) -> Bool uses e) -> Bool uses e {
   let parts = rel.split("/")
   if rel.is_empty() || rel.ends_with("_test") || parts.any(fn(p) { p.is_empty() || p.starts_with(".") }) {
     return false
   }
-  if !(fs.exists("${std}/${rel}.xo").ok() ?? false) {
+  if parts.len() > 2 || (parts.len() == 2 && ["native", "llrt", "testdata"].contains(parts[0])) {
+    return false
+  }
+  if !has(rel) {
     return false
   }
   if parts.len() == 1 {
     return rel != "prelude" && rel != "internal"
   }
-  parts.len() == 2 && !["native", "llrt", "testdata"].contains(parts[0]) && (fs.exists("${std}/${parts[0]}.xo").ok() ?? false)
+  has(parts[0])
+}
+
+/// For a std path P that is not a public module (std_public false), the
+/// public module a user most likely meant: std/NAME for std/native/NAME,
+/// std/native/llrt/NAME or std/NAME/...; "" when there is none.
+pub fn std_public_hint[e: Effects](rel: Str, has: fn(Str) -> Bool uses e) -> Str uses e {
+  let parts = rel.split("/")
+  var cands: List[Str] = []
+  if parts.len() >= 2 && ["native", "llrt"].contains(parts[0]) {
+    cands.push(parts[parts.len() - 1])
+  }
+  cands.push(parts[0])
+  for n in cands {
+    if n != rel && std_public(n, has) {
+      return "std/${n}"
+    }
+  }
+  ""
 }
 
 /// The std module a file of std belongs to, from its path below the std

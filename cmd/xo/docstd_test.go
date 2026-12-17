@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -92,6 +94,98 @@ func TestDocStdNestedRule(t *testing.T) {
 	}
 	if strings.Join(got, " ") != "std/term std/term/vt" {
 		t.Errorf("xo doc --json std listed %v, want [std/term std/term/vt]", got)
+	}
+}
+
+// TestStdUseMatchesDocList (task #2403, decision 0833): a program's `use`
+// resolves exactly the std modules `xo doc --json std` lists. Every listed
+// module imports with no XO0601 or XO0612, and every other .xo file of
+// std (implementation files, std/llrt's, testdata) is XO0612.
+func TestStdUseMatchesDocList(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if code := run(t, []string{"doc", "--json", "std"}, &out, &errOut); code != 0 {
+		t.Fatalf("xo doc --json std: exit %d\n%s", code, errOut.String())
+	}
+	var mods []struct {
+		Module string `json:"module"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &mods); err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]bool{}
+	for _, m := range mods {
+		listed[m.Module] = true
+	}
+	std, _ := filepath.Abs(filepath.Join("..", "..", "std"))
+	var others []string
+	err := filepath.WalkDir(std, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".xo") || strings.HasSuffix(p, "_test.xo") {
+			return err
+		}
+		rel, _ := filepath.Rel(std, p)
+		m := "std/" + strings.TrimSuffix(filepath.ToSlash(rel), ".xo")
+		if !listed[m] && m != "std/prelude" && m != "std/internal" {
+			others = append(others, m)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mods) < 100 || len(others) < 100 {
+		t.Fatalf("%d listed modules and %d other std files: the walk or the list is wrong", len(mods), len(others))
+	}
+	// codes of a program importing paths, one `use` a line (line i+1)
+	check := func(paths []string) map[int][]string {
+		dir := t.TempDir()
+		var b strings.Builder
+		for i, p := range paths {
+			fmt.Fprintf(&b, "use %s as m%d\n", p, i)
+		}
+		b.WriteString("\nfn main(os: Os) {\n}\n")
+		if err := os.WriteFile(filepath.Join(dir, "main.xo"), []byte(b.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		chdir(t, dir)
+		var o, e bytes.Buffer
+		run(t, []string{"check", "--json", "."}, &o, &e)
+		var res struct {
+			Diagnostics []struct {
+				Code string `json:"code"`
+				Span struct {
+					File string `json:"file"`
+					Line int    `json:"line"`
+				} `json:"span"`
+			} `json:"diagnostics"`
+		}
+		if err := json.Unmarshal(o.Bytes(), &res); err != nil {
+			t.Fatalf("xo check --json: %v\n%s\n%s", err, o.String(), e.String())
+		}
+		codes := map[int][]string{}
+		for _, d := range res.Diagnostics {
+			if d.Span.File == "main.xo" {
+				codes[d.Span.Line] = append(codes[d.Span.Line], d.Code)
+			}
+		}
+		return codes
+	}
+	var pub []string
+	for _, m := range mods {
+		pub = append(pub, m.Module)
+	}
+	got := check(pub)
+	for i, p := range pub {
+		for _, c := range got[i+1] {
+			if c == "XO0601" || c == "XO0612" {
+				t.Errorf("use %s (listed by xo doc std): %s", p, c)
+			}
+		}
+	}
+	got = check(others)
+	for i, p := range others {
+		if !slices.Contains(got[i+1], "XO0612") {
+			t.Errorf("use %s (not listed by xo doc std): codes %v, want XO0612", p, got[i+1])
+		}
 	}
 }
 

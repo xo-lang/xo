@@ -475,6 +475,7 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO0609` | error | checker | a merged std module calls an intrinsic of native/rt that is not portable (decision 0597: only `rt.cast`) |
 | `XO0610` | error | checker | a program's `main` takes parameters other than one `Os`, returns something other than `()` or `ExitCode`, or has type parameters (core 2.6, 6.3) |
 | `XO0611` | error | checker | `ExitCode(n)` of a constant outside 0 to 255 (core 2.6, decision 0826) |
+| `XO0612` | error | checker | a use of a std file that is not a public std module |
 | `XO0701` | error | checker | effect performed outside the declared set, including `sync` for a closure that captures shared state (core 6.1, 6.2) |
 | `XO0702` | error | checker | unknown effect label (core 6.1) |
 | `XO0703` | warning | vet | effect declared in `uses` is never performed (core 6.2) |

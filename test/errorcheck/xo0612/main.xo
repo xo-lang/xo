@@ -1,0 +1,10 @@
+// XO0612: a use of a std file that is not a public std module (decision
+// 0833): an implementation file, and std/llrt's runtime files.
+
+use std/native/http // ERROR XO0612 "`std/native/http` is a file of std, not a std module"
+use std/native/llrt/raw // ERROR XO0612 "`std/native/llrt/raw` is a file of std"
+
+fn main(os: Os) {
+  let _r = http.router()
+  let _a = raw.data("x")
+}
