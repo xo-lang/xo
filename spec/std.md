@@ -8827,14 +8827,14 @@ struct Name { space: Str, local: Str } derive Eq, Ord, Hash
 struct Attr { name: Name, value: Str }
 enum Token { Start(name, attrs), End(name), Text(s), Comment(s), ProcInst(target, inst), Directive(s) }
 struct XmlErr { line: Int, msg: Str }   // line > 0: displays as Go's "XML syntax error on line N: MSG"
-pub fn tokens(text: Str, strict: Bool = true) -> List[Token] ! XmlErr
+pub fn tokens(text: Str, strict: Bool = true, default_space: Str = "") -> List[Token] ! XmlErr
 pub fn raw_tokens(text: Str) -> List[Token] ! XmlErr
 struct Reader {}                                              // tokens one at a time (decision 0463)
-pub fn reader(text: Str, strict: Bool = true) -> Reader
+pub fn reader(text: Str, strict: Bool = true, default_space: Str = "") -> Reader
 pub fn raw_reader(text: Str) -> Reader
 fn (var r: Reader) next() -> Token? ! XmlErr                  // None at the end of the input
 struct Stream[fx: Effects] {}                                 // Go's NewDecoder over an io.Reader
-pub fn stream[fx: Effects](src: fn() -> Bytes? ! Str uses fx, strict: Bool = true) -> Stream[fx]
+pub fn stream[fx: Effects](src: fn() -> Bytes? ! Str uses fx, strict: Bool = true, default_space: Str = "") -> Stream[fx]
 pub fn raw_stream[fx: Effects](src: fn() -> Bytes? ! Str uses fx) -> Stream[fx]
 fn (var s: Stream[fx]) next() -> Token? ! XmlErr uses fx      // calls src as it needs bytes
 struct Writer {}                                              // Go's Encoder, tokens one at a time
@@ -8845,7 +8845,7 @@ fn (var w: Writer) take() -> Str                              // the text since 
 fn (var w: Writer) close() -> () ! XmlErr                     // Close
 struct Element { name: Name, attrs: List[Attr], children: List[Node] }
 enum Node { Elem(e), Text(s), Comment(s), ProcInst(target, inst), Directive(s), Raw(s) }   // Raw: written as is by encode (derive Xml's text)
-pub fn parse(text: Str, strict: Bool = true) -> Element ! XmlErr
+pub fn parse(text: Str, strict: Bool = true, default_space: Str = "") -> Element ! XmlErr
 fn (e: Element) attr(local) -> Str?;  child(local) -> Element?;  children_named(local);  text() -> Str
 fn (e: Element) encode(indent: Str = "") -> Str ! XmlErr
 pub fn escape(s: Str) -> Str
@@ -8853,6 +8853,11 @@ pub fn escape_to(var out: StrBuilder, s: Str)
 pub fn encode_value[T: Xml](v: T, indent: Str = "") -> Str ! XmlErr   // Go's Marshal, MarshalIndent
 pub fn decode[T: Xml](text: Str) -> T ! XmlErr                         // Go's Unmarshal; "exceeded max depth" for an element 10000 deep
 ```
+
+- `default_space` is Go's Decoder.DefaultSpace: the namespace URL of an
+  unprefixed element name when no default `xmlns` is in scope (prefixed
+  names, attributes, and a subtree with `xmlns="..."` keep their own);
+  raw_tokens and raw_reader do not translate names and take no default.
 
 - `tokens` is Go's Decoder.Token until EOF:
   - names are resolved against `xmlns` and `xmlns:p` (`space` holds the

@@ -1,5 +1,14 @@
 # std/xml changes
 
+## 2026-12-16: feature: Decoder.DefaultSpace through default_space on tokens, reader, stream and parse (task #2364, decision #931)
+
+- Kind: feature (task #2364, decision #931)
+- Commit: this commit
+- Go reference: encoding/xml Decoder.DefaultSpace and Decoder.translate
+- Change: `tokens`, `reader`, `stream` and `parse` take `default_space: Str = ""`: an unprefixed element name with no default `xmlns` in scope gets that namespace URL (a scoped `xmlns="..."` and prefixed names keep theirs; attributes are unchanged); raw tokens are unchanged.
+- Test: std/xml_test.xo "DefaultSpace: unprefixed elements use it where no xmlns is in scope (Go Decoder.DefaultSpace)"
+- Shipped in: not yet released
+
 ## 2026-12-06: test: Go's encoding/xml tests named, 10 ported and 31 skip-cited (task #1695)
 
 - Kind: test (task #1695)

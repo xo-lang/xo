@@ -715,3 +715,39 @@ test "as Go's TestIsValidDirective: a directive through the writer (task #1695)"
 //   an `any` field, a nil destination pointer and an XMLName field with no
 //   type: derive Xml decodes into the declared field types (decode returns
 //   the value, so there is no nil destination).
+
+test "DefaultSpace: unprefixed elements use it where no xmlns is in scope (Go Decoder.DefaultSpace)" {
+  let doc = "<a b='1'><c xmlns='urn:in'/><p:d xmlns:p='urn:p'/></a>"
+  let want = [
+    Token.Start(name: Name{space: "urn:def", local: "a"}, attrs: [Attr{name: Name{space: "", local: "b"}, value: "1"}]),
+    Token.Start(name: Name{space: "urn:in", local: "c"}, attrs: [Attr{name: Name{space: "", local: "xmlns"}, value: "urn:in"}]),
+    Token.End(Name{space: "urn:in", local: "c"}),
+    Token.Start(name: Name{space: "urn:p", local: "d"}, attrs: [Attr{name: Name{space: "xmlns", local: "p"}, value: "urn:p"}]),
+    Token.End(Name{space: "urn:p", local: "d"}),
+    Token.End(Name{space: "urn:def", local: "a"}),
+  ]
+  expect(tokens(doc, default_space: "urn:def")?) == want
+  // no DefaultSpace: unprefixed names have no space
+  expect(tokens(doc)?[0]) == Token.Start(name: Name{space: "", local: "a"}, attrs: [Attr{name: Name{space: "", local: "b"}, value: "1"}])
+  // reader
+  var rd = reader(doc, default_space: "urn:def")
+  var got: List[Token] = []
+  while let Some(x) = rd.next()? {
+    got.push(x)
+  }
+  expect(got) == want
+  // stream
+  let at = Atomic[Int].new(0)
+  var st = stream(fn() -> Bytes? ! Str {
+    if at.add(1) == 1 { Some(doc.bytes()) } else { None }
+  }, default_space: "urn:def")
+  var sgot: List[Token] = []
+  while let Some(x) = st.next()? {
+    sgot.push(x)
+  }
+  expect(sgot) == want
+  // parse
+  let root = parse(doc, default_space: "urn:def")?
+  expect(root.name) == Name{space: "urn:def", local: "a"}
+  expect(root.child("c")?.name) == Some(Name{space: "urn:in", local: "c"})
+}

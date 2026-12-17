@@ -35,6 +35,7 @@ struct Dec {
   pos: Int = 0
   line: Int = 1
   strict: Bool = true
+  default_space: Str = ""
   fail: Fail = Fail.No
   stk: List[Stk] = []
   ns: Map[Str, Str] = {}
@@ -945,8 +946,7 @@ fn (d: Dec) translate(n: xml.Name, is_elem: Bool) -> xml.Name {
   }
   match d.ns.get(space) {
     Some(v) => nm(v, n.local)
-    // DefaultSpace is ""
-    None => nm(space, n.local)
+    None => nm(if space.is_empty() { d.default_space } else { space }, n.local)
   }
 }
 
@@ -1073,8 +1073,8 @@ fn err_of(d: Dec) -> xml.XmlErr {
   }
 }
 
-fn read_all(text: Str, strict: Bool, raw: Bool) -> List[xml.Token] ! xml.XmlErr {
-  var d = Dec{src: text.bytes(), whole: text, strict: strict}
+fn read_all(text: Str, strict: Bool, raw: Bool, default_space: Str) -> List[xml.Token] ! xml.XmlErr {
+  var d = Dec{src: text.bytes(), whole: text, strict: strict, default_space: default_space}
   var out: List[xml.Token] = []
   while true {
     let t = if raw { d.raw() } else { d.token() }
@@ -1091,9 +1091,9 @@ fn read_all(text: Str, strict: Bool, raw: Bool) -> List[xml.Token] ! xml.XmlErr 
   Ok(out)
 }
 
-fn tokens(text: Str, strict: Bool) -> List[xml.Token] ! xml.XmlErr { read_all(text, strict, false) }
+fn tokens(text: Str, strict: Bool, default_space: Str) -> List[xml.Token] ! xml.XmlErr { read_all(text, strict, false, default_space) }
 
-fn raw_tokens(text: Str) -> List[xml.Token] ! xml.XmlErr { read_all(text, true, true) }
+fn raw_tokens(text: Str) -> List[xml.Token] ! xml.XmlErr { read_all(text, true, true, "") }
 
 /// xml.Reader: a decoder and whether it reads raw tokens.
 struct Reader {
@@ -1101,7 +1101,7 @@ struct Reader {
   raw: Bool
 }
 
-fn reader(text: Str, strict: Bool) -> Reader { Reader{d: Dec{src: text.bytes(), whole: text, strict: strict}, raw: false} }
+fn reader(text: Str, strict: Bool, default_space: Str) -> Reader { Reader{d: Dec{src: text.bytes(), whole: text, strict: strict, default_space: default_space}, raw: false} }
 
 fn raw_reader(text: Str) -> Reader { Reader{d: Dec{src: text.bytes(), whole: text, strict: true}, raw: true} }
 
@@ -1130,8 +1130,8 @@ struct Stream[fx: Effects] {
   done: Bool = false
 }
 
-fn stream[fx: Effects](src: fn() -> Bytes? ! Str uses fx, strict: Bool) -> Stream[fx] {
-  Stream{d: Dec{src: b"", whole: "", strict: strict, cut_src: true}, raw: false, src: src}
+fn stream[fx: Effects](src: fn() -> Bytes? ! Str uses fx, strict: Bool, default_space: Str) -> Stream[fx] {
+  Stream{d: Dec{src: b"", whole: "", strict: strict, default_space: default_space, cut_src: true}, raw: false, src: src}
 }
 
 fn raw_stream[fx: Effects](src: fn() -> Bytes? ! Str uses fx) -> Stream[fx] {
@@ -1229,11 +1229,11 @@ fn blank(s: Str) -> Bool {
 
 fn tree_err(msg: Str) -> xml.XmlErr { xml.XmlErr{line: 0, msg: msg} }
 
-fn parse(text: Str, strict: Bool) -> xml.Element ! xml.XmlErr {
+fn parse(text: Str, strict: Bool, default_space: Str) -> xml.Element ! xml.XmlErr {
   // token by token, as encoding/xml's Decoder reads: a second root or text
   // outside the root is the error when it is reached, before a syntax error
   // later in the text (task #98 xmlcodec fuzz seed 193)
-  var rd = reader(text, strict)
+  var rd = reader(text, strict, default_space)
   var stack: List[Open] = []
   var root: List[xml.Element] = []
   while let Some(t) = rd.next()? {

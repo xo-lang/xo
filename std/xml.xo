@@ -39,9 +39,12 @@ fn (e: XmlErr) display() -> Str
 /// Every token of text (Decoder.Token until EOF). strict: false is Go's
 /// Strict = false with AutoClose = HTMLAutoClose and Entity = HTMLEntity:
 /// unquoted values (`a=b`) and valueless attributes (`<p nowrap>`, the
-/// value its name) are read. As in Go, text that ends inside an open
-/// element is "unexpected EOF" either way; `reader` reads token by token.
-fn tokens(text: Str, strict: Bool = true) -> List[Token] ! XmlErr
+/// value its name) are read. default_space is Go's Decoder.DefaultSpace:
+/// the space of an unprefixed element name with no default xmlns in scope
+/// (prefixed names and attributes are unchanged). As in Go, text that ends
+/// inside an open element is "unexpected EOF" either way; `reader` reads
+/// token by token.
+fn tokens(text: Str, strict: Bool = true, default_space: Str = "") -> List[Token] ! XmlErr
 /// Decoder.RawToken until EOF: prefixes as written, no start and end
 /// matching.
 fn raw_tokens(text: Str) -> List[Token] ! XmlErr
@@ -52,7 +55,7 @@ fn raw_tokens(text: Str) -> List[Token] ! XmlErr
 struct Reader {}
 
 /// A reader of text's tokens (`tokens`'s rules, strict: false as there).
-fn reader(text: Str, strict: Bool = true) -> Reader
+fn reader(text: Str, strict: Bool = true, default_space: Str = "") -> Reader
 /// A reader of Decoder.RawToken's tokens (`raw_tokens`).
 fn raw_reader(text: Str) -> Reader
 /// The next token, None at the end of the input; an error is returned again
@@ -66,7 +69,7 @@ fn (var r: Reader) next() -> Token? ! XmlErr
 /// document, however src cuts it.
 struct Stream[fx: Effects] {}
 
-fn stream[fx: Effects](src: fn() -> Bytes? ! Str uses fx, strict: Bool = true) -> Stream[fx]
+fn stream[fx: Effects](src: fn() -> Bytes? ! Str uses fx, strict: Bool = true, default_space: Str = "") -> Stream[fx]
 /// `stream` giving RawToken's tokens, as `raw_reader`.
 fn raw_stream[fx: Effects](src: fn() -> Bytes? ! Str uses fx) -> Stream[fx]
 /// The next token, None after the last; an error again on every later call.
@@ -111,7 +114,7 @@ enum Node {
 /// The document's root element; outside it only whitespace, comments,
 /// processing instructions, and directives (`xml: no root element`, `xml:
 /// more than one root element`, `xml: text outside the root element`).
-fn parse(text: Str, strict: Bool = true) -> Element ! XmlErr
+fn parse(text: Str, strict: Bool = true, default_space: Str = "") -> Element ! XmlErr
 /// The value of the first attribute of that local name.
 fn (e: Element) attr(local: Str) -> Str?
 /// The first child element of that local name.
