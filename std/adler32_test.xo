@@ -197,6 +197,7 @@ test "a 128 MiB checksum stays within its time budget" uses (clock, env) {
   let took = os.clock.now() - t0
   expect(sum) > 0
   if !race {
+    // wall budget: a speed guard at a fixed size (skipped under XO_RACE, task #1585)
     expect(took < 100ms) == true
   }
 }
