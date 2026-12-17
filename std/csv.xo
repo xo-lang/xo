@@ -1,3 +1,5 @@
+// std/csv: Comma separated values as RFC 4180 writes them.
+//
 // std/csv (spec/std.md 16, decision 0164). Declaration file; encoding
 // rules are listed at the top of std/prelude.xo. Comma separated values
 // as RFC 4180 writes them: quoted fields with `""` for a quote, line

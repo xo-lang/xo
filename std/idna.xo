@@ -1,3 +1,5 @@
+// std/idna: Internationalized domain names: UTS 46 mapping and punycode, as x/net/idna.
+//
 // std/idna (spec/std.md 61, decision 0476). Internationalised
 // domain names as in golang.org/x/net/idna: UTS 46 mapping and validation,
 // RFC 3492 punycode, the joiner, hyphen and Bidi rules, for Unicode 15.0.0.

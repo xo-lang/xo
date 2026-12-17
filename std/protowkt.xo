@@ -1,3 +1,5 @@
+// std/protowkt: The well known types of Protocol Buffers as Xo values.
+//
 // std/protowkt (decision 0546, item 2). Encoding rules are
 // listed at the top of std/prelude.xo. The well known types of protobuf's
 // google/protobuf/*.proto as Xo values: Timestamp, Duration, Empty,

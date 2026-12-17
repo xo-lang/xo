@@ -1,3 +1,5 @@
+// std/jpeg: JPEG images: decode baseline and progressive, as Go's image/jpeg.
+//
 // std/jpeg (spec/std.md 49, decision 0467). Go's
 // image/jpeg Decode and DecodeConfig over whole buffers: baseline and
 // progressive JPEG, every chroma subsampling Go supports, restart

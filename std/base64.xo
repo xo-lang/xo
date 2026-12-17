@@ -1,3 +1,5 @@
+// std/base64: Base64 encoding as specified by RFC 4648, as Go's encoding/base64.
+//
 // std/base64 (spec/std.md 21, decision 0279). Encoding
 // rules are listed at the top of std/prelude.xo. Go's encoding/base64:
 // the four alphabets of RFC 4648. Pure. `Bytes.to_base64` and

@@ -1,3 +1,5 @@
+// std/xmlcodec: The helpers the code derive Xml generates calls (internal).
+//
 // std/xmlcodec (spec/std.md 34, decisions 0315 and 0312). Declaration
 // file; encoding rules are listed at the top of std/prelude.xo. The
 // helpers the code `derive Xml` generates calls: it builds a struct's

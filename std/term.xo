@@ -1,3 +1,5 @@
+// std/term: Terminal colors that follow the user's settings, and terminal size and input.
+//
 // std/term (spec/std.md 15, decision 0162). Encoding
 // rules are listed at the top of std/prelude.xo. Colors for terminal
 // output that follow the user's settings: NO_COLOR, FORCE_COLOR,

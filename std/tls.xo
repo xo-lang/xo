@@ -1,3 +1,5 @@
+// std/tls: A TLS client on a connection the program dialed itself.
+//
 // std/tls (spec/std.md 27, decision 0281). Declaration file; encoding
 // rules are listed at the top of std/prelude.xo. A TLS client on a
 // connection the program dialed itself (the STARTTLS shape: Postgres's

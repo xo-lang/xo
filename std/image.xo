@@ -1,3 +1,5 @@
+// std/image: Images and colors: the pixel models of std/png and std/jpeg, as Go's image.
+//
 // std/image (decision 0578). Go's image and image/color
 // over one Image: the pixel models of std/png and std/jpeg in one enum, Go's
 // exact integer color conversions, and the accessors a decoder's output

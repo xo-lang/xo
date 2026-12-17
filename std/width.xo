@@ -1,3 +1,5 @@
+// std/width: The East Asian Width of a rune (UAX #11), as golang.org/x/text/width.
+//
 // std/width (spec/std.md 102, decision 0811). The East Asian Width
 // property of UAX #11, as golang.org/x/text/width gives it: whether a rune is
 // wide, narrow, fullwidth, halfwidth or ambiguous in East Asian text, which

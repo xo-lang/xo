@@ -1,3 +1,5 @@
+// std/term/vt: A terminal emulator: feed it a program's output and read back the screen.
+//
 /// std/term/vt: a terminal emulator. Feed it the bytes a program writes
 /// to its terminal (a PTY's output) and read back the screen as text or
 /// styled text, its scrollback, its cursor, and the bytes a terminal

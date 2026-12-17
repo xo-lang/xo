@@ -1,3 +1,5 @@
+// std/httpproxy: Which proxy an HTTP request goes through, from HTTP_PROXY, HTTPS_PROXY and NO_PROXY.
+//
 // std/httpproxy (spec/std.md 82, decision 0617 B). Which proxy an HTTP
 // client request goes through, from HTTP_PROXY, HTTPS_PROXY and NO_PROXY:
 // golang.org/x/net/http/httpproxy (proxy.go of x/net v0.47.0, Copyright

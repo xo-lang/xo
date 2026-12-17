@@ -1,3 +1,5 @@
+// std/amqptest: An in-process AMQP 1.0 broker for tests, behaving like Azure Service Bus.
+//
 // std/amqptest: an in-process AMQP 1.0 broker that behaves like Azure Service Bus for the parts a
 // client library uses, for tests (decision 0521; the shape of Go's net/http/httptest). Serve it on a
 // listener (the test world's in memory listeners work) and dial it with std/amqp.

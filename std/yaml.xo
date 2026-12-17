@@ -1,3 +1,5 @@
+// std/yaml: YAML decoding and encoding with yaml.v3's rules.
+//
 // std/yaml (decision 0512). Declaration file. YAML decoded into and encoded
 // from structs that derive Yaml, by the types of their fields, with
 // gopkg.in/yaml.v3's rules (a port of its scanner, parser, decoder and emitter,

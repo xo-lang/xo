@@ -1,3 +1,5 @@
+// std/json: JSON encoding and decoding of Xo values, as Go's encoding/json.
+//
 // std/json (spec/std.md 5). JSON encoding and decoding of Xo values (Go's
 // encoding/json), with values of any shape, streams of values, and tokens.
 // Declaration file; encoding rules are listed at the top of std/prelude.xo.

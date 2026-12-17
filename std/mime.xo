@@ -1,3 +1,5 @@
+// std/mime: Media types, the extension table and content sniffing, as Go's mime.
+//
 // std/mime (spec/std.md 23, decision 0282). Encoding
 // rules are listed at the top of std/prelude.xo. Go's mime: media types
 // (RFC 2045, 2231), the extension table (Go's builtin one only, the same

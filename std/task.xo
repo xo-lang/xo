@@ -1,3 +1,5 @@
+// std/task: Structured concurrency: task groups, semaphores, once values and timeouts.
+//
 // std/task (spec/std.md 7, core 7.1). Structured concurrency: task groups,
 // semaphores, once values, budgets and timeouts, and concurrent maps.
 // Encoding rules are listed at the top of std/prelude.xo.

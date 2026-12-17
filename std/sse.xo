@@ -1,3 +1,5 @@
+// std/sse: Server-sent events: the text/event-stream format, sending and receiving.
+//
 // std/sse (spec/std.md, decision 0603 stage 1). Server-sent events: the
 // WHATWG `text/event-stream` format (HTML Living Standard 9.2.6, "Event
 // stream interpretation"), both directions, over any byte source.

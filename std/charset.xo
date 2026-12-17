@@ -1,3 +1,5 @@
+// std/charset: Text encodings other than UTF-8: UTF-16, Latin-1 and Windows-1252.
+//
 // std/charset (spec/std.md 54, decision 0470). Text
 // encodings other than UTF-8: UTF-16 (Excel's "Unicode Text" is UTF-16LE
 // with a byte order mark), Latin-1 and Windows-1252, as decode and encode

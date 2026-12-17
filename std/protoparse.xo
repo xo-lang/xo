@@ -1,3 +1,5 @@
+// std/protoparse: A parser for proto3 .proto files.
+//
 // std/protoparse (decision 0530): a parser for `.proto` files (proto3), for `xo proto gen`.
 // Pure.
 //

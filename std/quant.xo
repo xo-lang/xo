@@ -1,3 +1,5 @@
+// std/quant: FP8 types and packed 4, 5 and 8 bit affine quantization.
+//
 // std/quant: First-class FP8 types (`Float8E4M3`, `Float8E5M2`) and
 // SIMD-accelerated packed sub-byte affine quantization (`Q4`, `Q5`, `Q8`)
 // matching MLX / Safetensors / Qwen4 bit layouts.

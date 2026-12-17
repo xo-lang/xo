@@ -1,3 +1,5 @@
+// std/internal: Primitives for std's implementation and the Xo toolchain, not public API.
+//
 // std/internal: primitives for std's implementation and the Xo
 // toolchain's own modules (decision 0214), not part of std's public
 // surface (spec/std.md does not list it). Declaration file; encoding rules

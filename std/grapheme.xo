@@ -1,3 +1,5 @@
+// std/grapheme: Extended grapheme clusters (UAX #29): the characters a user sees in a Str.
+//
 // std/grapheme (spec/std.md 101, decision 0811). Extended grapheme
 // clusters of UAX #29: the user-perceived characters of a Str, so text is
 // cut, counted or reversed without splitting a character made of several

@@ -1,3 +1,5 @@
+// std/big: Arbitrary precision integers as immutable values, as Go's math/big Int.
+//
 // std/big (spec/std.md 33, decision 0311). Declaration file; encoding
 // rules are listed at the top of std/prelude.xo. Go's math/big Int as an
 // immutable value: every operation returns a new BigInt, with Go's results

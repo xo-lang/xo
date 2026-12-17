@@ -1,3 +1,5 @@
+// std/rate: A token bucket rate limiter, as golang.org/x/time/rate.
+//
 // std/rate (spec/std.md 42, std survey gap 15).
 // Encoding rules are listed at the top of std/prelude.xo. A token bucket
 // rate limiter, golang.org/x/time/rate's Limiter: limit tokens a second

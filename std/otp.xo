@@ -1,3 +1,5 @@
+// std/otp: One time passwords: HOTP, TOTP and the otpauth:// URI an authenticator scans.
+//
 // std/otp (spec/std.md 57, decision 0473). One time
 // passwords: HOTP (RFC 4226), TOTP (RFC 6238) and the otpauth:// URI an
 // authenticator app scans, over std/crypto's hmac and std/base32. Pure but

@@ -1,3 +1,5 @@
+// std/x509: X.509 certificates: parse them and verify chains, as Go's crypto/x509.
+//
 // std/x509 (spec/std.md 41). Declaration file; encoding rules are listed
 // at the top of std/prelude.xo. Go's crypto/x509: parsing X.509
 // certificates (RFC 5280) and verifying chains, as std/tls does for every

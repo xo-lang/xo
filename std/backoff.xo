@@ -1,3 +1,5 @@
+// std/backoff: Exponential backoff with jitter: a retry loop and a ticker, as cenkalti/backoff.
+//
 // std/backoff (spec/std.md 43, std survey gap 15).
 // Encoding rules are listed at the top of std/prelude.xo. Exponential
 // backoff with jitter, a retry loop and a ticker, cenkalti/backoff v4's

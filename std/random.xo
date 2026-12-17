@@ -1,3 +1,5 @@
+// std/random: Normal, exponential and Zipf random values and permutations, as Go's math/rand/v2.
+//
 // std/random: random values of the normal and exponential distributions,
 // random permutations and the Zipf distribution, over any Rand (decision
 // 0606). Ported from Go's math/rand/v2 (go1.26.1 normal.go, exp.go, zipf.go,

@@ -1,3 +1,5 @@
+// std/netip: IP addresses and prefixes as values, as Go's net/netip.
+//
 // std/netip (spec/std.md 28, decision 0287). Encoding
 // rules are listed at the top of std/prelude.xo. Go's net/netip: IP
 // addresses and prefixes as values. Pure but for lookup (decision 0406).

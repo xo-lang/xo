@@ -1,3 +1,5 @@
+// std/jwt: JSON Web Tokens: sign and verify, with golang-jwt's checks.
+//
 // std/jwt (spec/std.md 62, decision 0486). Encoding rules
 // are listed at the top of std/prelude.xo. JSON Web Tokens in the JWS compact
 // form (RFC 7515, RFC 7519) on std/crypto, with golang-jwt/jwt v5's checks.

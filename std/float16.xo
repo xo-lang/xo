@@ -1,3 +1,5 @@
+// std/float16: 16 bit floats as their bits: IEEE 754 half precision and bfloat16.
+//
 // std/float16: 16 bit floats as their bits. Two formats: IEEE 754
 // binary16 ("half": 1 sign, 5 exponent, 10 fraction bits) and bfloat16
 // (the high 16 bits of a binary32: 1 sign, 8 exponent, 7 fraction bits),

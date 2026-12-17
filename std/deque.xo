@@ -1,3 +1,5 @@
+// std/deque: A double ended queue on a ring buffer, O(1) at both ends.
+//
 // std/deque (spec/std.md 47). Encoding rules are listed
 // at the top of std/prelude.xo. A double ended queue on a ring buffer:
 // O(1) at both ends (amortized: it doubles when full), as a slice ring or

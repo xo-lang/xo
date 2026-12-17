@@ -1,3 +1,5 @@
+// std/migrate: Database schema migrations from numbered SQL files.
+//
 // std/migrate (spec/std.md 85, decision 0658 item 8). Encoding rules are
 // listed at the top of std/prelude.xo. Schema migrations: numbered `.sql`
 // files, usually embedded with std/embed, applied in version order, each

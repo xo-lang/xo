@@ -1,3 +1,5 @@
+// std/pty: Pseudo-terminals: open a pair, start a child on it, size and raw mode.
+//
 // std/pty (spec/std.md, decision 0740). Declaration file; encoding rules
 // are listed at the top of std/prelude.xo. Pseudo-terminals in the shape
 // of Go's github.com/creack/pty (Open, Start, Getsize, Setsize,

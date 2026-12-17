@@ -19,6 +19,19 @@ gaps 4, 5, 15 and 16; spec/std.md, `xo doc` of the
 prelude types, `xo symbols --module=std/... --pub` of every module, the
 partial and planned rows rechecked; done rows from 2026-10-20 stand).
 
+## Module summary line
+
+Every std module's file opens with its summary: `// std/NAME: SENTENCE.`
+then a blank `//`, the detail (provenance, `Origin:` notes, decisions,
+spec sections) after it. The sentence says what the module is, at most
+90 characters, like Go's `Package base32 implements base32 encoding as
+specified by RFC 4648.` It is what `xo doc std` lists and
+pkg.xolang.org's std index shows as the synopsis. `cmd/xo`
+TestStdSummaries (also run by TestStdChecks) fails on a first sentence
+over 90 bytes, one without a final period, or one that opens with
+`Origin:`. std/uniclass.xo is generated: its summary line is written by
+internal/llvm/unicode_test.go (task #2382).
+
 ## Modules and change logs
 
 Each module's change log is `std/changes/MODULE.md` (decision 0276 item

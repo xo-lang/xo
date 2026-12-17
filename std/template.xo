@@ -1,3 +1,5 @@
+// std/template: Text templates over JSON values, as Go's text/template.
+//
 // std/template (spec/std.md 30, decision 0299). Declaration file;
 // encoding rules are listed at the top of std/prelude.xo. Go's
 // text/template over a json.Value: the same actions, pipelines, built in

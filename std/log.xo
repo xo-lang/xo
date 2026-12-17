@@ -1,3 +1,5 @@
+// std/log: Leveled logging with fields, as text or JSON.
+//
 // std/log (spec/std.md 6). Leveled logging with fields, as text or JSON,
 // through the `log` effect. Declaration file; encoding rules are listed at
 // the top of std/prelude.xo. Logging performs the `log` effect (core 6.1,

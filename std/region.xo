@@ -1,3 +1,5 @@
+// std/region: Read-only ranges of files of any size, mapped a piece at a time.
+//
 // std/region (decision 0754). A Region is a read-only range of a file of any size: a Bytes
 // holds under 4 GiB, a model file or one tensor of it may not. The file
 // is mapped (prelude read_mapped_at) in pieces of CHUNK bytes, so only

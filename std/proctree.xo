@@ -1,3 +1,5 @@
+// std/proctree: Process trees: start a command and stop it with every process it started.
+//
 // std/proctree (spec/std.md, decision 0784). Declaration file; encoding
 // rules are listed at the top of std/prelude.xo. Process trees: start a
 // command as the root of a tree and stop the tree whole, the child and

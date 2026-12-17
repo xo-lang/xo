@@ -1,3 +1,5 @@
+// std/crc32: The 32 bit cyclic redundancy check, IEEE and Castagnoli, as Go's hash/crc32.
+//
 // std/crc32 (spec/std.md 44). Declaration file; encoding rules are
 // listed at the top of std/prelude.xo. Go's hash/crc32: the 32 bit
 // cyclic redundancy check of gzip, zip and PNG (IEEE) and of iSCSI, ext4

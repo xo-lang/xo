@@ -1,3 +1,5 @@
+// std/url: URL query and path escaping and query values, as Go's net/url.
+//
 // std/url (spec/std.md 20, decision 0279). Encoding
 // rules are listed at the top of std/prelude.xo. Go's net/url query and
 // path escaping and url.Values. Pure.

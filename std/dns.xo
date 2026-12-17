@@ -1,3 +1,5 @@
+// std/dns: DNS record lookups (MX, TXT, SRV, CNAME, NS, PTR) over a Net.
+//
 // std/dns (spec/std.md 46, decision 0417). Declaration file; encoding
 // rules are listed at the top of std/prelude.xo. Go's DNS record
 // lookups (net.LookupMX, LookupTXT, LookupSRV, LookupAddr, LookupCNAME,

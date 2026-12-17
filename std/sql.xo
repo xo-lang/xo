@@ -1,3 +1,5 @@
+// std/sql: SQL databases through drivers: queries, rows and transactions.
+//
 // std/sql (spec/std.md 10). SQL databases through drivers: the in-memory
 // one, Postgres and those written in Xo, with parameters, rows and
 // transactions (Go's database/sql). Declaration file; encoding rules are

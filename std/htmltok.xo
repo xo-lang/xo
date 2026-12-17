@@ -1,3 +1,5 @@
+// std/htmltok: An HTML5 tokenizer, as golang.org/x/net/html's Tokenizer.
+//
 // std/htmltok (decision 0548). Encoding rules are listed at
 // the top of std/prelude.xo. golang.org/x/net/html's Tokenizer (token.go, BSD
 // license, Copyright 2010 The Go Authors): the HTML5 tokenization of a text

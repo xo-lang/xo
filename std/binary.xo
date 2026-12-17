@@ -1,3 +1,5 @@
+// std/binary: Byte orders and varints on Bytes, as Go's encoding/binary.
+//
 // std/binary (spec/std.md 22, decision 0279). Encoding
 // rules are listed at the top of std/prelude.xo. Go's encoding/binary
 // byte orders and varints as pure functions on Bytes. An Int is a 64 bit

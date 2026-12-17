@@ -1,3 +1,5 @@
+// std/fnv: The Fowler-Noll-Vo hashes FNV-1 and FNV-1a, as Go's hash/fnv.
+//
 // std/fnv (spec/std.md 45). Encoding rules are listed
 // at the top of std/prelude.xo. Go's hash/fnv: the Fowler-Noll-Vo hashes
 // FNV-1 and FNV-1a, 32, 64 and 128 bits. Fast and not cryptographic: for

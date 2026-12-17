@@ -1,3 +1,5 @@
+// std/safetensors: Reading the safetensors model file format: header, dtypes, shapes and data.
+//
 // std/safetensors: the safetensors file format (github.com/huggingface/
 // safetensors, "Format"): 8 bytes of little endian header length, a JSON
 // header naming each tensor's dtype, shape and byte range, then the

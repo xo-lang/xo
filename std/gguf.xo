@@ -1,3 +1,5 @@
+// std/gguf: Reading the GGUF model file format: metadata, tensor table and tensor data.
+//
 // std/gguf: the GGUF model file format (github.com/ggml-org/ggml,
 // docs/gguf.md; versions 2 and 3, little endian): a header, typed
 // metadata (the model's settings and its tokenizer), a table of tensors,

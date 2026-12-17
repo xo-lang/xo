@@ -1,3 +1,5 @@
+// std/smtp: Sending mail over SMTP, with STARTTLS and authentication, as Go's net/smtp.
+//
 // std/smtp (spec/std.md 29, decision 0290). Encoding
 // rules are listed at the top of std/prelude.xo. Go's net/smtp SendMail
 // as one call: STARTTLS through std/tls, PLAIN and CRAM-MD5, Go's checks

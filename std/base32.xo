@@ -1,3 +1,5 @@
+// std/base32: Base32 encoding as specified by RFC 4648, as Go's encoding/base32.
+//
 // Origin: Go's encoding/base32 (base32.go of go1.26: Encode, and DecodeString:
 // newlines stripped, then decode), with the same output and error offsets.
 // Go returns the bytes decoded before an error; Xo returns the error alone.

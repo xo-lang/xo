@@ -1,3 +1,5 @@
+// std/regexp: Regular expressions with RE2 syntax, in linear time, as Go's regexp.
+//
 // std/regexp (spec/std.md 17, decision 0164). Encoding
 // rules are listed at the top of std/prelude.xo. Regular expressions with
 // RE2 syntax and guarantees (Go's regexp): matching takes time linear in

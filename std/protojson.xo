@@ -1,3 +1,5 @@
+// std/protojson: The Protocol Buffers JSON mapping, driven by descriptors, as protobuf-go's protojson.
+//
 // std/protojson (decision 0546, item 2). Encoding rules are
 // listed at the top of std/prelude.xo. Protocol Buffers' canonical JSON mapping
 // as protobuf-go's encoding/protojson: a message is converted between its wire

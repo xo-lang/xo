@@ -1,3 +1,5 @@
+// std/multipart: Multipart bodies and forms: parse and write, as Go's mime/multipart.
+//
 // std/multipart (spec/std.md 26, decision 0282). Encoding
 // rules are listed at the top of std/prelude.xo. Go's mime/multipart: a
 // body in memory (parse, parse_form), or streamed (Reader, decision

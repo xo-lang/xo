@@ -1,3 +1,5 @@
+// std/sqlite: A SQLite driver for std/sql, linked into the program on native backends.
+//
 // std/sqlite (decision 0534). Declaration file. A SQLite driver for
 // std/sql's open_driver, over the SQLite library (public domain) linked
 // into the program through `use c`: native backends only (XO1201 on the

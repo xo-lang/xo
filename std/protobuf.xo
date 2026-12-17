@@ -1,3 +1,5 @@
+// std/protobuf: The Protocol Buffers wire format, as Go's protowire.
+//
 // std/protobuf (decision 0530): the Protocol Buffers wire format, as Go's
 // google.golang.org/protobuf/encoding/protowire. Declaration file. Pure.
 

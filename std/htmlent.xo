@@ -1,3 +1,5 @@
+// std/htmlent: The HTML entity tables std/html and std/htmltok share (internal).
+//
 // std/htmlent: the HTML entity tables std/html and std/htmltok share (internal; use std/html's
 // escape_string and unescape_string). A declaration file so the Go backend compiles the lookups from
 // std/native/htmlent.xo. Pure.

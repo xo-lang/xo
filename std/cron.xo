@@ -1,3 +1,5 @@
+// std/cron: Crontab schedules and their next fire time, as robfig/cron's standard parser.
+//
 // std/cron (spec/std.md 58, decision 0474). A crontab
 // schedule and its next fire time, a port of robfig/cron v3's standard
 // parser (parser.go) and SpecSchedule.Next (spec.go). Pure: running jobs

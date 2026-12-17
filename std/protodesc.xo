@@ -1,3 +1,5 @@
+// std/protodesc: Protocol Buffers descriptors as Xo values, for reflection and name lookup.
+//
 // std/protodesc (decision 0546, item 1). Encoding rules are
 // listed at the top of std/prelude.xo. The descriptors of google/protobuf/
 // descriptor.proto that reflection, ProtoJSON and Any resolve names through:

@@ -1,3 +1,5 @@
+// std/bufio: A buffered reader over any Stream, after Go's bufio.Reader.
+//
 // std/bufio (spec/std.md 55, decision 0471). A buffered
 // reader over any `Stream` (a Conn, a ServerConn, a TLS connection), after
 // Go's bufio.Reader: the line, delimiter, exact-count and peek reads every

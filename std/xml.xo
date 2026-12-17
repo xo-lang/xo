@@ -1,3 +1,5 @@
+// std/xml: XML: a token decoder, an element tree and an encoder, as Go's encoding/xml.
+//
 // std/xml (spec/std.md 34, decision 0314). Declaration file; encoding
 // rules are listed at the top of std/prelude.xo. Go's encoding/xml: the
 // Decoder's tokens (namespaces resolved, entities and CDATA decoded, Go's

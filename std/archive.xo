@@ -1,3 +1,5 @@
+// std/archive: Gzip compression and tar and zip archives, in memory.
+//
 // std/archive (spec/std.md 18, decision 0164). Declaration file;
 // encoding rules are listed at the top of std/prelude.xo. gzip
 // compression and tar and zip archives, in memory and pure: read and

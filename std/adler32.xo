@@ -1,3 +1,5 @@
+// std/adler32: The Adler-32 checksum of zlib (RFC 1950), as Go's hash/adler32.
+//
 // std/adler32 (spec/std.md 52). Go's hash/adler32: the checksum of zlib
 // (RFC 1950). Fast and weak on short inputs: for detecting corruption,
 // not for hashing. Pure. update is the fast path (decision 0597 part 2),

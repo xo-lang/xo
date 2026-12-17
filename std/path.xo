@@ -1,3 +1,5 @@
+// std/path: Helpers for slash separated paths, the form every Fs uses.
+//
 // std/path (spec/std.md 9). Encoding rules are listed at
 // the top of std/prelude.xo. Pure helpers for `/` separated paths, the form
 // every Fs capability uses on every OS (std.md 3.1).

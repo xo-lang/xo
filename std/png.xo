@@ -1,3 +1,5 @@
+// std/png: PNG images: decode and encode, as Go's image/png.
+//
 // std/png (spec/std.md 43, decision 0466). Encoding
 // rules are listed at the top of std/prelude.xo. Go's image/png, Decode,
 // DecodeConfig and Encode, over whole buffers: the image Go decodes to

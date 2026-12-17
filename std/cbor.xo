@@ -1,3 +1,5 @@
+// std/cbor: CBOR encoding and decoding (RFC 8949) over a value tree.
+//
 // std/cbor (spec/std.md 50, decision 0468). Declaration file. RFC 8949
 // CBOR over a Value tree that holds the whole data model: encode with the
 // preferred serialization (and the deterministic map order of section

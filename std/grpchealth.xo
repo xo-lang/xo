@@ -1,3 +1,5 @@
+// std/grpchealth: The gRPC health checking service and its client, as grpc-go's health package.
+//
 // std/grpchealth: the gRPC health checking service, grpc.health.v1.Health
 // (decision 0546 item 5): Check, List and Watch served on a grpc.Server
 // with a status per service, and a client for the three. A port of

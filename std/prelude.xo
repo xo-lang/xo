@@ -1,3 +1,5 @@
+// std/prelude: The builtin types, interfaces and methods every module has without use.
+//
 // The prelude: builtin types, prelude interfaces, capability interfaces, and
 // methods on builtin types (spec/std.md sections 1 to 3, core 2.1, 5.4, 7.1).
 // Available in every module without `use`.

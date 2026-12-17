@@ -1,3 +1,5 @@
+// std/htmlparse: An HTML5 parser that builds a document tree, as golang.org/x/net/html.
+//
 // std/htmlparse (decision 0570). Encoding rules are listed at
 // the top of std/prelude.xo. golang.org/x/net/html's tree builder (parse.go,
 // node.go, const.go, foreign.go, doctype.go, render.go and escape.go, BSD

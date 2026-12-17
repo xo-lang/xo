@@ -107,6 +107,7 @@ func TestStdChecks(t *testing.T) {
 	}
 	stdDecodedInt(t, root)
 	stdWallBudgets(t, root)
+	stdSummaries(t)
 	stdDeprecateBeforeRemove(t, root)
 	if t.Failed() {
 		return

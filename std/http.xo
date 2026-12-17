@@ -1,3 +1,5 @@
+// std/http: HTTP servers and clients: routing, requests and responses, TLS and compression.
+//
 // std/http (spec/std.md 4). HTTP servers and clients: routing, requests and
 // responses, TLS, and response compression (Go's net/http). Declaration
 // file; encoding rules are listed at the top of std/prelude.xo. Notes for

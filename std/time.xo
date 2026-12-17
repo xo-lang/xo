@@ -1,3 +1,5 @@
+// std/time: Time zones, civil (wall clock) time and layouts with named fields.
+//
 // std/time (spec/std.md 13, decision 0094). Declaration file; encoding
 // rules are listed at the top of std/prelude.xo. Instants, durations, and
 // RFC 3339 in UTC are in the prelude (std.md 2.6); this module adds zones,

@@ -1,3 +1,5 @@
+// std/protowire: The protobuf wire reader and writers std's proto modules share (internal).
+//
 // std/protowire: the protobuf wire reader and writers std/protodesc,
 // std/protowkt and std/protojson share (internal; use std/protobuf for
 // messages). Pure.

@@ -1,3 +1,5 @@
+// std/grpc: gRPC servers and clients over HTTP/2, as grpc-go.
+//
 // std/grpc (decision 0535): gRPC over std/http's HTTP/2. This file is the pure layer: the message frame, the
 // grpc-timeout header, the status codes and the grpc-message percent encoding, as grpc-go does them.
 // The pure layer is pure; the server and the client use std/http.

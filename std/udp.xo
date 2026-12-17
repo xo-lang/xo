@@ -1,3 +1,5 @@
+// std/udp: UDP datagrams over a Net, as Go's net.ListenPacket and DialUDP.
+//
 // std/udp (spec/std.md 3.2a, decision 0406). Declaration file; encoding
 // rules are listed at the top of std/prelude.xo. Go's net.ListenPacket
 // and net.DialUDP: UDP datagrams over a Net.

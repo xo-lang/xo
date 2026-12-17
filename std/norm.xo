@@ -1,3 +1,5 @@
+// std/norm: Unicode normalization: NFC, NFD, NFKC and NFKD (UAX #15).
+//
 // std/norm (spec/std.md 60, decision 0476). Unicode
 // normalization of golang.org/x/text/unicode/norm: the four forms of UAX
 // #15 (NFC, NFD, NFKC, NFKD) on Str, so two spellings of the same text

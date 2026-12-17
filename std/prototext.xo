@@ -1,3 +1,5 @@
+// std/prototext: The Protocol Buffers text format, driven by descriptors, as protobuf-go's prototext.
+//
 // std/prototext: Protocol Buffers' text format as protobuf-go's
 // encoding/prototext (google.golang.org/protobuf v1.36.12; decision 0683
 // item 2), driven by descriptors as std/protojson is: a message is its wire

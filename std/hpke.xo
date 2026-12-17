@@ -1,3 +1,5 @@
+// std/hpke: Hybrid Public Key Encryption (RFC 9180), as Go's crypto/hpke.
+//
 // std/hpke (spec/std.md 84, decision 0646). Encoding rules are listed at
 // the top of std/prelude.xo. Hybrid Public Key Encryption (RFC 9180, the
 // base mode) with its post-quantum KEMs (draft-ietf-hpke-pq), a port of

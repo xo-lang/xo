@@ -1,3 +1,5 @@
+// std/tabwriter: Elastic tabstops: aligned columns of text, as Go's text/tabwriter.
+//
 // std/tabwriter (spec/std.md, decision 0410). Encoding
 // rules are listed at the top of std/prelude.xo. Go's text/tabwriter:
 // elastic tabstops, columns of text terminated by tabs aligned over runs

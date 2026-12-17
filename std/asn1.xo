@@ -1,3 +1,5 @@
+// std/asn1: ASN.1 DER values: parse and encode with Go's encoding/asn1 rules.
+//
 // std/asn1 (spec/std.md 78, decision 0601 stage 1). ASN.1 DER as a value
 // tree with Go's encoding/asn1 rules (asn1.go and marshal.go of go1.26.1):
 // parse reads one DER value as strictly as Go's Unmarshal (minimal

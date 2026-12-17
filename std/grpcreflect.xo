@@ -1,3 +1,5 @@
+// std/grpcreflect: gRPC server reflection: a server lists its services and their descriptors.
+//
 // std/grpcreflect: gRPC server reflection, grpc.reflection.v1 and v1alpha
 // ServerReflection (task #236, grpc.behavior.reflection): a server lists
 // its services and serves the FileDescriptorProtos of the files it was

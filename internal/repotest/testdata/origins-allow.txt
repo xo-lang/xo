@@ -146,6 +146,7 @@ std/native/sqlite.xo	/// A prepared INSERT run per row (SQLite has no COPY), ins
 std/native/sqlite.xo	/// The SQLite library's version, e.g. "3.54.1".
 std/native/sqlite.xo	// mattn runs PRAGMA busy_timeout = n: SQLite reads a value outside its
 std/sql.xo	//   (`fx`, decision 0534): a driver that opens files (std/sqlite) is a
+std/sqlite.xo	// std/sqlite: A SQLite driver for std/sql, linked into the program on native backends.
 std/sqlite.xo	// std/sqlite (decision 0534). Declaration file. A SQLite driver for
 std/sqlite.xo	// std/sql's open_driver, over the SQLite library (public domain) linked
 std/sqlite.xo	//   let db = sql.open_driver(os.net, sqlite.driver(os.fs), "file:app.db?_busy_timeout=5000")?

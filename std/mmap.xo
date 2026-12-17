@@ -1,3 +1,5 @@
+// std/mmap: Memory-mapped file views, zero-copy and effect-tracked.
+//
 // std/mmap: safe, effect-tracked, zero-copy memory-mapped file views.
 //
 // Wraps the prelude's effect-tracked `read_mapped_at` (`uses fs.read`) in a

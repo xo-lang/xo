@@ -1,3 +1,5 @@
+// std/publicsuffix: The public suffix and registrable domain of a name, from Mozilla's list.
+//
 // std/publicsuffix (spec/std.md 83, decision 0617 B). The public suffix
 // of a domain and its registrable domain (eTLD+1), from the Mozilla public
 // suffix list: golang.org/x/net/publicsuffix (list.go of x/net v0.60.0,

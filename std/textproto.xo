@@ -1,3 +1,5 @@
+// std/textproto: The text of line protocols and MIME headers, as Go's net/textproto.
+//
 // std/textproto: the text of line protocols and MIME headers (decision
 // 0598): canonical header keys, a header of every value in field order,
 // and a reader of lines, continued lines, header blocks, numbered reply

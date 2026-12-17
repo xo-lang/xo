@@ -1,3 +1,5 @@
+// std/ndarray: N-dimensional tensor views over packed numeric buffers.
+//
 // std/ndarray (decision 0794): shaped N-dimensional tensor views over Packed
 // numeric buffers (Float, Float32, Float16, BFloat16, Int, and sized ints).
 //

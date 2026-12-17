@@ -1,3 +1,5 @@
+// std/crc64: The 64 bit cyclic redundancy check, ISO and ECMA, as Go's hash/crc64.
+//
 // std/crc64 (spec/std.md 51). Go's hash/crc64: the 64 bit
 // cyclic redundancy check (ISO 3309, used by Redis and HDLC; ECMA 182,
 // used by xz). Pure. update is the fast path (decision 0597 part 2),

@@ -1,3 +1,5 @@
+// std/otlp: OTLP export of spans and metrics to an OpenTelemetry collector.
+//
 // std/otlp (decision 0539): OTLP export of std/trace spans and std/metrics registries, as the
 // opentelemetry-proto 1.x messages (ExportTraceServiceRequest, ExportMetricsServiceRequest) written straight
 // onto std/protobuf's builder, the body of OTLP/HTTP's POST /v1/traces and /v1/metrics

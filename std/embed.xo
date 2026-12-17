@@ -1,3 +1,5 @@
+// std/embed: The files a constant embeds into the program at build time.
+//
 // std/embed (spec/std.md 31, decision 0304). Declaration file. A Dir is
 // the files a constant embeds at build time:
 // `const SITE: embed.Dir = embed("static")`. The checker fills it in, so

@@ -1,3 +1,5 @@
+// std/uuid: UUIDs: parse them and make random, time based and hash based ones, as google/uuid.
+//
 // Origin: uuid github.com/google/uuid v1.6.0 (Parse, NewRandom, NewV7, NewHash, NewUUID, NewV6, Variant, Time), BSD-3 (THIRD_PARTY_NOTICES).
 // v7 has no process wide counter: random bits after the millisecond, no package state.
 // std/uuid (spec/std.md 24, decision 0282). Encoding rules are listed at the

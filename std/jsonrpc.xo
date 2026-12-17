@@ -1,3 +1,5 @@
+// std/jsonrpc: JSON-RPC 2.0 messages, independent of the transport.
+//
 // std/jsonrpc (spec/std.md, decision 0603 stage 1). JSON-RPC 2.0
 // messages, transport-neutral:
 //

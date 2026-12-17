@@ -1,3 +1,5 @@
+// std/websocket: WebSockets (RFC 6455): servers upgrade, clients dial, either side sends messages.
+//
 // std/websocket (spec/std.md 35, decision 0313). Declaration file;
 // encoding rules are listed at the top of std/prelude.xo. WebSockets
 // (RFC 6455) with gorilla/websocket's behavior: a handler upgrades its

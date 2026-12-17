@@ -1,3 +1,5 @@
+// std/toml: TOML 1.0 configuration files, decoded into the same types as JSON.
+//
 // std/toml (spec/std.md 19, decision 0164). Declaration file; encoding
 // rules are listed at the top of std/prelude.xo. TOML 1.0 configuration
 // files decoded into the same types as JSON (`derive Json`, std.md 5):

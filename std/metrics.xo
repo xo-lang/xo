@@ -1,3 +1,5 @@
+// std/metrics: Counters, gauges and histograms, exposed in the Prometheus text format.
+//
 // std/metrics (spec/std.md 37, decision 0325). Encoding
 // rules are listed at the top of std/prelude.xo. Counters, gauges and
 // histograms with label values, and their Prometheus text exposition

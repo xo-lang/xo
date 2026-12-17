@@ -1,3 +1,5 @@
+// std/cli: Command line parsing for tools: flags, positional arguments and subcommands.
+//
 // std/cli (spec/std.md 14, decision 0160). Declaration file; encoding
 // rules are listed at the top of std/prelude.xo. Command line parsing for
 // tools: a command is a value built by functions (flags, positional

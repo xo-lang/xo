@@ -1,3 +1,5 @@
+// std/html: Escaping and unescaping HTML text, as Go's html package.
+//
 // std/html (spec/std.md 39, decision 0408). Encoding
 // rules are listed at the top of std/prelude.xo. Go's html package: the
 // five HTML special characters escaped, and entities (named, including
