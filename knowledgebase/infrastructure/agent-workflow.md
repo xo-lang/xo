@@ -7,7 +7,7 @@ tool answers which symptom. The repository-wide rules are in
 [agent-tools.md](agent-tools.md) indexes. Your queue, your scope, and the
 agents you work beside are in your resume note and xw, not here.
 
-Last verified: 2026-12-16.
+Last verified: 2026-12-17.
 
 ## Safety on the team's machines
 
@@ -133,7 +133,11 @@ prints the rows for a kind. Each row's next step:
 - The Mac: gates under heavy.sh, darwin-only work.
 - Offload hosts ([offload.md](offload.md)): host 2 (`offload-arm64b.env`)
   and host 3 (`offload-arm64c.env`) for linux/arm64 pass/fail; host 1
-  (`offload.env`) for timing only; linux/amd64 (`amd64-run.sh`); Windows
+  (`offload.env`) for timing first: fuzz, race, stress and gates go there
+  only when it is idle (an unpinned stdproven-offload run within 45
+  minutes, or heavyd's overflow of a lease waiting on host 2), and fuzz
+  shards are 40 minutes at most so they fit (owner decision #953,
+  2026-12-17); linux/amd64 (`amd64-run.sh`); Windows
   (`offload-win.env`, `offload-winarm.env`). Any test may run there
   without asking.
 - Test on arm64. An x86 or Windows-only bug gets one targeted job on that

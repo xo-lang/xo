@@ -2,7 +2,11 @@
 
 Status: Accepted (owner, 2026-11-17). Amends 0616 and 0708 (where perf
 evidence is timed); written by the lead. Amended 2026-12-11 (lead, task
-#2011): scaling evidence is timed under the same host rule.
+#2011): scaling evidence is timed under the same host rule. Amended
+2026-12-17 (owner, xw decision #953): host 1 also takes fuzz, race,
+stress and gates when idle (no timing running or waiting, a lease of 45
+minutes at most in its lane), so `--ab` keeps priority; perf rows still
+never come from host 1.
 
 ## Context
 
