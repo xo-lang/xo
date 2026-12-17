@@ -1,12 +1,12 @@
 kind: interop
 module: adler32
 result: pass
-commit: 662b55b4d
-source: 3404e8e15f502d2d00e20369198cc5818488606ad73071f781b925f39c579f9e
-date: 2026-12-06
-host: linux/arm64 host 2
-command: go run ./scripts/stdproven interop -host "linux/arm64 host 2" adler32
-measure: Go's hash/adler32 go1.26.11 through internal/goref/adler32: 20,000 generated cases of the property test (checksums and incremental updates), every answer matched, 3s
+commit: 6bf8dd818
+source: 7a093540eda6fdde5f117a3490f0ab75e04c33f106d4c56a67a0d9c0ae886e68
+date: 2026-12-17
+host: darwin/arm64
+command: go run ./scripts/stdproven interop -host "darwin/arm64" adler32
+measure: Go's hash/adler32 go1.26.11 through internal/goref/adler32: 20,000 generated cases of the property test (checksums and incremental updates), every answer matched, 4s
 
 Interop evidence (decision 0769): std/evidence/adler32/interop/run.sh, the last 40 lines of its output.
 
