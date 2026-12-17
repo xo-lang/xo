@@ -1038,7 +1038,10 @@ const P_SEEN = 288
 /// The response header list's cap the client sent in its SETTINGS (task
 /// #1800).
 const P_CFG_HL = 296
-const P_SIZE = 304 // own: an HTTP/2 connection record's size, not the pool record's
+/// the connection's place under its client's with_max_conns_per_host (a
+/// host record, HE_*), released when it closes (slot_release; 0: none)
+const P_SLOT = 304
+const P_SIZE = 312 // own: an HTTP/2 connection record's size, not the pool record's
 
 /// An exchange on a connection (r's h2, an obj.xo object): the
 /// connection, whether it came from the pool (a failure before an answer
@@ -1089,7 +1092,9 @@ const SH_DIALS = 8
 /// StrictMaxConcurrentStreams): woken when a stream ends, the peer's cap
 /// rises, or a connection stops taking streams
 const SH_SLOTS = 16
-const SH_SIZE = 24
+/// the host records of with_max_conns_per_host (HE_*)
+const SH_HOSTS = 24
+const SH_SIZE = 32
 
 /// A frame longer than 16 KiB (FRAME_SIZE_ERROR; http1.xo CC_TOO_LARGE).
 const CC_TOO_LARGE = 104
@@ -1142,6 +1147,7 @@ fn conn_free(pc: Int) {
   }
   free_c(ld(pc, P_OUT))
   free_c(ld(pc, P_KEY))
+  slot_release(ld(pc, P_SLOT))
   obj.free_obj(pc)
 }
 
@@ -1522,6 +1528,12 @@ fn pool_put(pc: Int, idle_at: Int = 0, pinged: Bool = false) -> Str {
     st(pl, PL_N, n - 1)
     drop = q
   }
+  let e = ld(pc, P_SLOT)
+  if e != 0 {
+    // a request waiting under with_max_conns_per_host takes it (Go's
+    // tryDeliver hands an idle connection to the first waiter)
+    slot_wake(pl, e)
+  }
   pool.unlock(pl + PL_MU)
   conn_free(drop)
   ""
@@ -1727,6 +1739,8 @@ fn h1_put(a: Int, roots: Int, kp: Int, kn: Int) -> Str {
   st(pc, P_KEY, key)
   st4(pc, P_H1, 1)
   st(pc, P_MAX_IDLE, ld(a, R_MAX_IDLE))
+  st(pc, P_SLOT, ld(a, R_SLOT))
+  st(a, R_SLOT, 0)
   rt.mem_set(a + R_C, 0, 72)
   st(a, R_CN, 0)
   st4(a, R_READING, 0)
@@ -1756,6 +1770,7 @@ fn h1_take(a: Int, roots: Int, kp: Int, kn: Int, dl: Int, tr: List[fn(Int, Str) 
     }
     st4(a, R_READING, 1)
     st4(a, R_REUSED, 1)
+    st(a, R_SLOT, ld(pc, P_SLOT))
     // the record keeps the connection now: only the shell goes
     tasks.h_release(ld(pc, P_ROOTS))
     free_c(ld(pc, P_KEY))
@@ -2044,6 +2059,125 @@ fn dial_end(d: Int) {
   pool.unlock(pl + PL_MU)
   free_c(ld(d, DL_KEY))
   obj.free_obj(d)
+}
+
+// ---------------------------------------------------------------------------
+// with_max_conns_per_host (Go's Transport.MaxConnsPerHost, task #2401):
+// a host record per roots and key counts its open connections (dialing,
+// in use, or idle), each holding a place (P_SLOT, R_SLOT) it gives back
+// when it closes; a request finding the count at its client's limit
+// waits on the record. Records live on SH_HOSTS (PL_MU) while a
+// connection or a waiter holds them.
+const HE_NEXT = 0
+const HE_ROOTS = 8
+const HE_KEY = 16
+const HE_KN = 24
+const HE_N = 32
+const HE_WAIT = 40
+const HE_SIZE = 48
+
+/// The host record for roots and key (PL_MU held), made when missing.
+fn host_rec(pl: Int, roots: Int, kp: Int, kn: Int) -> Int {
+  let h = shead(pl)
+  var e = ld(h, SH_HOSTS)
+  while e != 0 {
+    if ld(e, HE_ROOTS) == roots && ld(e, HE_KN) == kn && raw.mem_eq(ld(e, HE_KEY), kp, kn) {
+      return e
+    }
+    e = ld(e, HE_NEXT)
+  }
+  e = obj.alloc_obj(HE_SIZE)
+  rt.mem_set(e, 0, HE_SIZE)
+  let k = rt.heap_large(kn + 1) - 8
+  rt.mem_copy(k, kp, kn)
+  st(e, HE_KEY, k)
+  st(e, HE_KN, kn)
+  st(e, HE_ROOTS, roots)
+  st(e, HE_NEXT, ld(h, SH_HOSTS))
+  st(h, SH_HOSTS, e)
+  e
+}
+
+/// A place for one more connection to roots and key under the limit max:
+/// its host record, counted; 0 after a wait (a connection closed or went
+/// idle: the caller looks at the pool again); -1 at the deadline dl, -2
+/// canceled.
+fn slot_acquire(roots: Int, kp: Int, kn: Int, max: Int, dl: Int) -> Int {
+  let pl = h2pool()
+  let park = park_mine()
+  pool.lock(pl + PL_MU)
+  let e = host_rec(pl, roots, kp, kn)
+  if ld(e, HE_N) < max {
+    st(e, HE_N, ld(e, HE_N) + 1)
+    pool.unlock(pl + PL_MU)
+    return e
+  }
+  let w = obj.alloc_obj(WT_SIZE)
+  st(w, WT_PARK, park)
+  st(w, WT_DONE, 0)
+  st(w, WT_NEXT, ld(e, HE_WAIT))
+  st(e, HE_WAIT, w)
+  pool.unlock(pl + PL_MU)
+  let res = park_wait(dl)
+  pool.lock(pl + PL_MU)
+  if ld(w, WT_DONE) == 0 {
+    // woken early (the deadline, a cancel): off the list; e lives while
+    // w is on it
+    waiter_unlink(e + HE_WAIT, w)
+    host_drop(pl, e)
+  }
+  pool.unlock(pl + PL_MU)
+  obj.free_obj(w)
+  if res == poll.TIMEOUT {
+    return -1
+  }
+  if res != poll.READY {
+    return -2
+  }
+  0
+}
+
+/// Wakes every request waiting on host record e (PL_MU held): each looks
+/// at the pool again, then for a place.
+fn slot_wake(pl: Int, e: Int) {
+  var w = ld(e, HE_WAIT)
+  st(e, HE_WAIT, 0)
+  while w != 0 {
+    let next = ld(w, WT_NEXT)
+    st(w, WT_DONE, 1)
+    park_wake(ld(w, WT_PARK))
+    w = next
+  }
+  host_drop(pl, e)
+}
+
+/// Frees host record e when nothing holds it (PL_MU held).
+fn host_drop(pl: Int, e: Int) {
+  if ld(e, HE_N) != 0 || ld(e, HE_WAIT) != 0 {
+    return
+  }
+  waiter_unlink(shead(pl) + SH_HOSTS, e)
+  free_c(ld(e, HE_KEY))
+  obj.free_obj(e)
+}
+
+/// Gives back a closed connection's place e (0: none) and wakes the
+/// requests waiting for one.
+fn slot_release(e: Int) {
+  if e == 0 {
+    return
+  }
+  let pl = h2pool()
+  pool.lock(pl + PL_MU)
+  st(e, HE_N, ld(e, HE_N) - 1)
+  slot_wake(pl, e)
+  pool.unlock(pl + PL_MU)
+}
+
+/// Moves r's place to the connection pc that took over its dial.
+fn slot_move(r: Int, pc: Int) {
+  st(pc, P_SLOT, ld(r, R_SLOT))
+  st(r, R_SLOT, 0)
 }
 
 /// Wakes every request waiting for a stream slot (PL_MU held): each looks
@@ -2834,7 +2968,11 @@ const R_MAX_IDLE = 208
 /// a failed TLS handshake's typed detail (decision 0644 T12, std/http's
 /// ClientErr.Tls): a kept rt.Any of a TlsFail, 0 for none
 const R_TLS = 216
-const R_SIZE = 224
+/// r's connection's place under with_max_conns_per_host (P_SLOT), and
+/// the client's limit (0: none)
+const R_SLOT = 224
+const R_MAX_CONNS = 232
+const R_SIZE = 240
 
 /// A TLS handshake's failure as tlsio reported it: its own text (Go's
 /// tls error, without the request) and the engine's typed detail.
@@ -2886,7 +3024,7 @@ pub fn cl_deadline(timeout: Int) -> Int { hconn.deadline(timeout) }
 /// Xo reads the response, and end closes. A failure sets r's error. The
 /// method, target, Host and header are the writers' (request,
 /// h2_exchange).
-pub fn cl_start(https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roots: rthttp.Roots, prefix: Str, pool: Bool, h2c: Bool = false, alpn: List[Str] = [], cfg: List[Int] = [], max_idle: Int = 0, tr: List[fn(Int, Str) uses sync] = [], share: Bool = false, tlst: Int = 0, idle: Int = 0) -> rthttp.CResp {
+pub fn cl_start(https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roots: rthttp.Roots, prefix: Str, pool: Bool, h2c: Bool = false, alpn: List[Str] = [], cfg: List[Int] = [], max_idle: Int = 0, tr: List[fn(Int, Str) uses sync] = [], share: Bool = false, tlst: Int = 0, idle: Int = 0, max_conns: Int = 0) -> rthttp.CResp {
   if target.arch == TargetArch.Wasm32 {
     let w = rt.wasi_handle_new(R_SIZE, rt.wasi_hook("cresp_free"))
     st(w, R_PREFIX, cstr_dup(prefix))
@@ -2899,7 +3037,14 @@ pub fn cl_start(https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roo
   let r = tasks.new_handle(R_SIZE, rt.fn_addr("cresp_free"))
   st(r, R_PREFIX, cstr_dup(prefix))
   st(r, R_MAX_IDLE, max_idle)
+  st(r, R_MAX_CONNS, max_conns)
   start(r, https, addr, tls_host, body, dl, rt.obj_addr(roots), prefix, pool, h2c, alpn, cfg, tr, share, tlst: tlst, idle: idle)
+  if ld(r, R_SLOT) != 0 && ld(r, R_CN) == 0 {
+    // the dial failed: its place goes back at once (Go's
+    // decConnsPerHost), not with the response record
+    slot_release(ld(r, R_SLOT))
+    st(r, R_SLOT, 0)
+  }
   let h = rt.obj_at[rthttp.CResp](r)
   tasks.h_release(r)
   h
@@ -3102,7 +3247,7 @@ fn start_h2_wasm(r: Int, c: Int, cna: Int, https: Bool, addr: Str, tls_host: Str
   exchange_start(r, pc, 0, raw.bytes_addr(body), body.len(), dl)
 }
 
-fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roots: Int, prefix: Str, pool: Bool, h2c: Bool, alpn: List[Str], cfg: List[Int], tr: List[fn(Int, Str) uses sync], share: Bool = false, dial_tried: Bool = false, tlst: Int = 0, idle: Int = 0) {
+fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roots: Int, prefix: Str, pool: Bool, h2c: Bool, alpn: List[Str], cfg: List[Int], tr: List[fn(Int, Str) uses sync], share: Bool = false, dial_tried: Bool = false, tlst: Int = 0, idle: Int = 0, queued: Bool = false) {
   let lim = idle_lim(idle)
   // an idle HTTP/2 connection to the same address, server name, and
   // roots (a tunnel's addr names the target, the proxy and its
@@ -3110,13 +3255,17 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
   let key = pool_key(https, addr, tls_host) + cfg_key(cfg)
   let (target_addr, dial_addr, proxy_auth, proxy_tls) = tunnel_parts(addr)
   // GetConn names the first hop (Go's connectMethod.addr: the proxy's)
-  if !dial_tried {
+  if !dial_tried && !queued {
     trace(tr, TR_GET_CONN, dial_addr)
   }
+  let max_conns = ld(r, R_MAX_CONNS)
   if share && !dial_tried && (https || h2c) && pool && (alpn.is_empty() || alpn.contains("h2")) {
     // a stream on a shared connection with a free slot (ADR 0803), after
     // another request's dial for the key if one is in flight
-    let (sc, d) = shared_or_dial(roots, raw.data(key), key.len(), dl, strict: cfg.len() > 7 && cfg[7] > 0, spread: if cfg.len() > 8 { cfg[8] } else { 1 }, lim: lim)
+    // with_max_conns_per_host caps the connections a client spreads over
+    let want = if cfg.len() > 8 { cfg[8] } else { 1 }
+    let spread = if max_conns > 0 && want > max_conns { max_conns } else { want }
+    let (sc, d) = shared_or_dial(roots, raw.data(key), key.len(), dl, strict: cfg.len() > 7 && cfg[7] > 0, spread: spread, lim: lim)
     raw.alive_str(key)
     if sc < 0 {
       fail(r, if sc == -1 { 3 } else { 5 }, "")
@@ -3162,6 +3311,26 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
   // an idle HTTP/1.1 connection (decision 0303)
   if pool && !h2c && h1_take(r, roots, raw.data(key), key.len(), dl, tr, lim) {
     return
+  }
+  if ld(r, R_SLOT) == 0 {
+    // Go's Transport.MaxConnsPerHost: a place among the host's
+    // connections (dialing, in use or idle) before the dial, else a wait
+    // for one to close or go idle, then the pool is looked at again. Every
+    // dial takes one, a client without a limit never waiting: the idle
+    // pool is shared by the process's clients, so an idle connection a
+    // limited client takes is counted already (a test's ten idle ones of
+    // an unlimited client were taken at once, uncounted)
+    let e = slot_acquire(roots, raw.data(key), key.len(), if max_conns > 0 { max_conns } else { 1 << 60 }, dl)
+    raw.alive_str(key)
+    if e == 0 {
+      start(r, https, addr, tls_host, body, dl, roots, prefix, pool, h2c, alpn, cfg, tr, share, dial_tried, tlst: tlst, idle: idle, queued: true)
+      return
+    }
+    if e < 0 {
+      fail(r, if e == -1 { 3 } else { 5 }, "")
+      return
+    }
+    st(r, R_SLOT, e)
   }
   let d = if dl != 0 { dl - fxrec.mono_ns() } else { 0 }
   if dl != 0 && d <= 0 {
@@ -3289,6 +3458,7 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
       let pc = conn_new(cna, c, roots, raw.data(key), key.len(), cfg)
       raw.alive_str(key)
       rt.mem_set(c, 0, 72)
+      slot_move(r, pc)
       exchange_start(r, pc, 0, raw.bytes_addr(body), body.len(), dl)
       if share {
         st(ld(r, R_H2), X_SHARED, 2)
@@ -3303,6 +3473,7 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
     let pc = conn_new(cna, c, roots, raw.data(key), key.len(), cfg)
     raw.alive_str(key)
     rt.mem_set(c, 0, 72)
+    slot_move(r, pc)
     exchange_start(r, pc, 0, raw.bytes_addr(body), body.len(), dl)
     if share {
       st(ld(r, R_H2), X_SHARED, 2)
@@ -3396,6 +3567,9 @@ pub fn cl_close(r: rthttp.CResp) { close_at(rec(r)) }
 fn close_at(a: Int) {
   let cn = ld(a, R_CN)
   if cn == 0 {
+    // a dial that failed or was never made gives back its place
+    slot_release(ld(a, R_SLOT))
+    st(a, R_SLOT, 0)
     return
   }
   let c = a + R_C
@@ -3415,6 +3589,8 @@ fn close_at(a: Int) {
   heapos.retire(c, 72)
   st(a, R_CN, 0)
   st4(a, R_READING, 0)
+  slot_release(ld(a, R_SLOT))
+  st(a, R_SLOT, 0)
 }
 
 /// Frees response record a (its last reference went; cabi_http.xo

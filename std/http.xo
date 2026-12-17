@@ -885,6 +885,16 @@ fn (c: Client) with_redirects(max: Int) -> Client
 /// reused instead of redialed. At most 100 idle connections are kept in
 /// all (Go's MaxIdleConns).
 fn (c: Client) with_max_idle_per_host(n: Int) -> Client
+/// The client keeping at most n connections per host (its address, and
+/// for https its server name) open at once, counting those dialing, in
+/// use and idle (Go's Transport.MaxConnsPerHost): a request past the
+/// limit waits, within its timeout, for one to go idle or close. On
+/// HTTP/2 the requests share the host's connections, at most n of them
+/// (H2Config.conns_per_host is capped at n). The idle connections are
+/// shared by the program's clients (as with_max_idle_per_host's), so the
+/// count is of every client's connections to the host. 0 or less: no
+/// limit, the default. The native backends; on wasm it has no effect.
+fn (c: Client) with_max_conns_per_host(n: Int) -> Client
 /// on false: the client neither asks for gzip (no Accept-Encoding: gzip
 /// of its own) nor decodes a gzip body (Go's Transport.DisableCompression,
 /// task #2349); true, the default, does both.

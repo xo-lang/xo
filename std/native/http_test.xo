@@ -6477,6 +6477,132 @@ test "requests with keepalive PINGs share an HTTP/2 connection, and a dead one f
   expect(conns) == 1
 }
 
+// Go's TestTransportMaxConnsPerHost (task #2401): ten concurrent requests
+// under with_max_conns_per_host(1) take one connection, on HTTP/1.1 and on
+// HTTP/2 alike; without the limit HTTP/1.1 dials more than one. Run
+// with with_keep_alives(false), each request closes its connection and
+// the next dials only then (TestTransportMaxConnsPerHostIncludeDialInProgress:
+// a dial in progress counts), so the server never sees two at once. Each
+// case has a server of its own: the idle pool is the program's, and an
+// earlier case's idle connections would serve the next.
+test "with_max_conns_per_host caps a host's connections and queues the rest (Go's TestTransportMaxConnsPerHost)" uses (net, clock) {
+  let active = Mutex[(Int, Int)].new((0, 0))
+  var r = http.router()
+  r.handle("/slow", fn(_req: http.Request) uses (clock, sync) {
+    active.with(fn(var a) { a = (a.0 + 1, if a.0 + 1 > a.1 { a.0 + 1 } else { a.1 }) })
+    os.clock.sleep(30ms)
+    active.with(fn(var a) { a = (a.0 - 1, a.1) })
+    http.text(200, "foo")
+  })
+  scope s {
+    // a new server's URL (h2c: HTTP/2 with prior knowledge)
+    let fresh = fn(h2c: Bool) -> Str {
+      let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+      let hs = if h2c { http.server(l, r).with_protocols(#{http.Protocol.UnencryptedHttp2}) } else { http.server(l, r) }
+      s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+      "http://${l.addr()}/slow"
+    }
+    // (bodies, dials, the most connections the server served at once)
+    let run = fn(c: http.Client, url: Str) -> (List[Str], Int, Int) {
+      active.with(fn(var a) { a = (0, 0) })
+      let dials = Mutex[Int].new(0)
+      let on = fn(e: http.TraceEvent) uses sync {
+        if let http.TraceEvent.GotConn(reused: false, ..) = e {
+          dials.with(fn(var d) { d += 1 })
+        }
+      }
+      var got: List[Str] = []
+      scope cs {
+        let ts = (0..10).to_list().map(fn(_i) {
+          cs.spawn(fn() -> Str {
+            match c.send(http.new_request("GET", url).with_trace(on)) {
+              Ok(resp) => resp.text() ?? "not text"
+              Err(e) => e.display()
+            }
+          })
+        })
+        for t in ts {
+          got.push(t.await)
+        }
+      }
+      var uniq: List[Str] = []
+      for g in got {
+        if !uniq.contains(g) {
+          uniq.push(g)
+        }
+      }
+      (uniq, dials.with_read(fn(d) { d }), active.with_read(fn(a) { a.1 }))
+    }
+    let base = http.client(os.net, timeout: 10s).with_max_idle_per_host(20)
+    expect(run(base.with_max_conns_per_host(1), fresh(false))) == (["foo"], 1, 1)
+    let (_, free_dials, _) = run(base, fresh(false))
+    expect(free_dials > 1) == true
+    let h2 = base.with_protocols(#{http.Protocol.UnencryptedHttp2}).with_max_conns_per_host(1)
+    expect(run(h2, fresh(true)).1) == 1
+    // each connection closes after its request: ten dials, one at a time
+    expect(run(base.with_keep_alives(false).with_max_conns_per_host(1), fresh(false))) == (["foo"], 10, 1)
+    expect(run(base.with_keep_alives(false).with_max_conns_per_host(3), fresh(false)).2 <= 3) == true
+  }
+}
+
+// Go's TestTransportMaxConnsPerHostDialCancellation (task #2401): a
+// request queued for a place gives up at its timeout without taking one,
+// and a dial that fails gives its place back at once: the next request
+// is served, not queued behind a place no connection holds.
+test "a request queued by with_max_conns_per_host times out cleanly and a failed dial gives back its place (Go's TestTransportMaxConnsPerHostDialCancellation)" uses (net, clock) {
+  var r = http.router()
+  r.handle("/slow", fn(_req: http.Request) uses clock {
+    os.clock.sleep(400ms)
+    http.text(200, "slow")
+  })
+  r.handle("/fast", fn(_req: http.Request) { http.text(200, "fast") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, r)
+  // a plain TCP server that closes each connection: every TLS handshake
+  // to it fails after the dial
+  let bad = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    s.spawn_background(fn() uses net {
+      while true {
+        match bad.accept() {
+          Ok(c) => c.close()
+          Err(_) => return
+        }
+      }
+    })
+    let c = http.client(os.net, timeout: 5s).with_max_conns_per_host(1)
+    let base = "http://${hs.addr()}"
+    scope cs {
+      let slow = cs.spawn(fn() -> Str {
+        match c.get(base + "/slow") {
+          Ok(resp) => resp.text() ?? ""
+          Err(e) => e.display()
+        }
+      })
+      os.clock.sleep(100ms)
+      // the one place is the slow request's: this one waits, then times out
+      let queued = c.send(http.new_request("GET", base + "/fast").with_timeout(100ms))
+      expect(queued.is_err()) == true
+      expect(slow.await) == "slow"
+    }
+    // the timed out waiter left no place taken
+    expect(c.get(base + "/fast").map(fn(resp) { resp.text() ?? "" }).map_err(fn(e) { e.display() })) == Ok("fast")
+    // two failed handshakes in a row: the second fails the same way, not
+    // with a timeout behind the first's place
+    let tc = http.client(os.net, timeout: 2s).with_max_conns_per_host(1)
+    for _ in 0..2 {
+      match tc.get("https://${bad.addr()}/") {
+        Ok(_) => expect("an answer") == "a failed handshake"
+        Err(http.ClientErr.Timeout) => expect("a timeout") == "a failed handshake"
+        Err(_) => {}
+      }
+    }
+    l.close()
+    bad.close()
+  }
+}
+
 // ADR 0803, owner 2026-12-08 (xw #797): H2Config.conns_per_host spreads a
 // client's concurrent HTTP/2 requests to one host over up to that many
 // connections; the default shares one.
