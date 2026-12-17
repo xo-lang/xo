@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -49,6 +51,47 @@ func TestDocStdList(t *testing.T) {
 		if !seen[want] {
 			t.Errorf("xo doc --json std does not list %s", want)
 		}
+	}
+}
+
+// TestDocStdNestedRule: a nested module is std/DIR/NAME.xo under its
+// parent module std/DIR.xo (std/term/vt under std/term); a directory with
+// no parent file (std/llrt's runtime files, any other) lists nothing
+// (lead review of task #2382, 2026-12-17).
+func TestDocStdNestedRule(t *testing.T) {
+	std := filepath.Join(t.TempDir(), "std")
+	for name, text := range map[string]string{
+		"term.xo":     "// std/term: Terminal colors.\n",
+		"term/vt.xo":  "// std/term/vt: A terminal emulator.\n",
+		"llrt/rt.xo":  "// a runtime file\n",
+		"orphan/x.xo": "// no std/orphan.xo\n",
+		"prelude.xo":  "// the prelude\n",
+	} {
+		p := filepath.Join(std, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setenv(t, "XO_STD", std)
+	var out, errOut bytes.Buffer
+	if code := run(t, []string{"doc", "--json", "std"}, &out, &errOut); code != 0 {
+		t.Fatalf("xo doc --json std: exit %d\n%s", code, errOut.String())
+	}
+	var mods []struct {
+		Module string `json:"module"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &mods); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range mods {
+		got = append(got, m.Module)
+	}
+	if strings.Join(got, " ") != "std/term std/term/vt" {
+		t.Errorf("xo doc --json std listed %v, want [std/term std/term/vt]", got)
 	}
 }
 
