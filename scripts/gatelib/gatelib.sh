@@ -186,7 +186,7 @@ gate_release_tag_mode() {
 # GATE_PROVE_ORDER: every proving check (gate.sh prove_NAME), in the order
 # gate.sh runs them serially and PUSHQ_RAN names them. A gate-needs.txt
 # STEP must be one of these (gatesteps_test.sh checks).
-GATE_PROVE_ORDER="codegen wasm cross selfbuild seedbuild fieldgen xounit xounitoff stdfast stdwasmnew staleref checkall clihelp goldenasm tsanmaps testheavy stdobj wasmlist vetcost stdcov harness tracebacks record inputs targetbr pubtree evidence darwin"
+GATE_PROVE_ORDER="codegen wasm cross selfbuild seedbuild fieldgen xounit xounitoff stdfast stdwasmnew staleref checkall clihelp goldenasm tsanmaps testheavy stdobj wasmlist vetcost stdcov harness tracebacks record inputs targetbr pubtree evidence darwin proptests"
 
 # gate_order WORD...: the words that are proving checks, each once, in
 # GATE_PROVE_ORDER

@@ -9748,6 +9748,9 @@ fn llrt_test_next() -> Int {
 }
 
 fn llrt_test_fail(msg: Str) { testworld.fail(msg) }
+/// Reports a property case's drawn choices again before a failed expect
+/// raises test-fail (testmode.xo test_fail): task #2384.
+fn llrt_test_prop_end() { twflags.prop_end() }
 
 fn llrt_test_output(which: Int) -> Str { testworld.output(which) }
 

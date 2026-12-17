@@ -1621,7 +1621,7 @@ fi
 steps=""
 for step in "$@"; do
   case $step in
-  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness|tracebacks|record|inputs|targetbr|pubtree|evidence|darwin)
+  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness|tracebacks|record|inputs|targetbr|pubtree|evidence|darwin|proptests)
     # pushq's proving checks: run after the named steps with the ones the
     # change's paths require (gate_plan), each once, and named in the
     # PUSHQ_RAN line when they pass (lead, 2026-11-08: a named `cross
@@ -2461,6 +2461,10 @@ prove_go() {
   [ "$f0" = 1 ] && failed=1
 }
 prove_clihelp() { prove_go clihelp ./cmd/xo -run '^TestCLIHelp$'; }
+# the property and fuzz tests of cmd/xo (TestProperty*), which the test
+# world's fault exit and compiler/ssa/testmode feed (task #2384: #2339's
+# gate ran none and property expect failures stopped shrinking)
+prove_proptests() { prove_go proptests ./cmd/xo -run '^TestProperty'; }
 prove_goldenasm() { prove_go goldenasm ./internal/arm64 -run '^TestGoldenAsm$'; }
 # the conc_ goldens as a second level: inside the first level's parentheses
 # go test never ran them (#249, TestGateRunPatterns)

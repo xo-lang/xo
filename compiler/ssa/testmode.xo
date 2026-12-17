@@ -295,6 +295,7 @@ fn (var b: Builder) test_fail(msg: Int) {
   // the message, and only the runtime's exit reports XO-TEST-FAIL and
   // exits 1 (task #2339). A call of testworld.fail, whose body ends
   // unreachable, inlined lost that landing pad.
+  b.tw_rt("test_prop_end", -1, [])
   b.fault(msg, TEST_FAIL_LOC)
   b.dead()
 }
