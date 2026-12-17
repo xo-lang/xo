@@ -41,6 +41,27 @@ pub fn executable(env: Env, fs: Fs) -> Str uses (env, fs.read) {
   eval_links(fs, clean(p))
 }
 
+/// Whether rel (a path below the std directory std, without .xo, "/"
+/// separated) is a public std module, as `xo doc std` lists them: NAME
+/// for NAME.xo (not the prelude or std/internal), or DIR/NAME for a
+/// nested module's DIR/NAME.xo under its parent module DIR.xo (std/term/vt
+/// under std/term), DIR not one of std's own directories (native, llrt,
+/// testdata). A `use` resolves any std/P.xo today; restricting it to this
+/// set is an owner decision (task #2382, lead 2026-12-17).
+pub fn std_module_path(fs: Fs, std: Str, rel: Str) -> Bool uses fs.read {
+  let parts = rel.split("/")
+  if rel.is_empty() || rel.ends_with("_test") || parts.any(fn(p) { p.is_empty() || p.starts_with(".") }) {
+    return false
+  }
+  if !(fs.exists("${std}/${rel}.xo").ok() ?? false) {
+    return false
+  }
+  if parts.len() == 1 {
+    return rel != "prelude" && rel != "internal"
+  }
+  parts.len() == 2 && !["native", "llrt", "testdata"].contains(parts[0]) && (fs.exists("${std}/${parts[0]}.xo").ok() ?? false)
+}
+
 /// The std module a file of std belongs to, from its path below the std
 /// directory (rel, "/" separated), named as `xo test --std-module` names
 /// it (Checker.std_test): `std/NAME` for NAME.xo and NAME_test.xo,

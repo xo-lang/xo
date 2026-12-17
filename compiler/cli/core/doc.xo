@@ -449,29 +449,24 @@ fn std_list(os: Os, ctx: Ctx, json: Bool) -> Int {
   }
   var rows: List[(Str, Str)] = []
   for f in files {
+    // the files of std and of one directory below it, each a module when
+    // check.std_module_path says so (std/term/vt; never std/llrt's)
+    var rels: List[Str] = []
     if f.is_dir {
-      // a nested module: std/DIR/NAME.xo under its parent module
-      // std/DIR.xo is std/DIR/NAME (std/term/vt under std/term); a
-      // directory with no parent file (std/llrt's runtime files) holds
-      // none, and std's own directories never do
-      if f.name == "native" || f.name == "llrt" || f.name == "testdata" || f.name.starts_with(".") || !(os.fs.exists("${ctx.std}/${f.name}.xo").ok() ?? false) {
-        continue
-      }
       for g in os.fs.read_dir("${ctx.std}/${f.name}").ok() ?? [] {
-        if g.is_dir || !g.name.ends_with(".xo") || g.name.ends_with("_test.xo") {
-          continue
+        if !g.is_dir && g.name.ends_with(".xo") {
+          rels.push("${f.name}/${g.name.trim_suffix(".xo")}")
         }
-        let src = (os.fs.read("${ctx.std}/${f.name}/${g.name}").ok() ?? b"").to_str() ?? ""
-        rows.push(("std/${f.name}/${g.name.trim_suffix(".xo")}", std_summary(src)))
       }
-      continue
+    } else if f.name.ends_with(".xo") {
+      rels.push(f.name.trim_suffix(".xo"))
     }
-    if !f.name.ends_with(".xo") || f.name.ends_with("_test.xo") || f.name == "prelude.xo" || f.name == "internal.xo" {
-      continue
+    for rel in rels {
+      if check.std_module_path(os.fs, ctx.std, rel) {
+        let src = (os.fs.read("${ctx.std}/${rel}.xo").ok() ?? b"").to_str() ?? ""
+        rows.push(("std/${rel}", std_summary(src)))
+      }
     }
-    let name = "std/${f.name.trim_suffix(".xo")}"
-    let src = (os.fs.read("${ctx.std}/${f.name}").ok() ?? b"").to_str() ?? ""
-    rows.push((name, std_summary(src)))
   }
   rows = rows.sort_by(fn(r: (Str, Str)) -> Str { r.0 })
   if json {
