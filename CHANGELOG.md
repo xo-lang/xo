@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+## v0.64.1 (2026-12-16)
+
 - Added (std/metrics, task #2360, decision #940): native histograms: `Registry.histogram(..., native: Some(NativeOpts{...}))` keeps client_golang's sparse exponential buckets (bucket factor, zero threshold, bucket limit with reset, zero widening and halving, native exemplars), shown in the protobuf exposition; `handler`/`handler_at` take `created_samples` (OpenMetrics `_created` lines), `max_requests_in_flight` (503 past the limit) and `process_start_time` (the `Process-Start-Time-Unix` header).
 - Fixed (xo test, task #2384): a property test whose `expect` fails reports its drawn choices again, so the failing expect cases shrink as before (`property failed on case 6; shrunk in 7 steps to`). Task #2339's test-fail lowering raised the fault without the choices report that `testworld.fail` gave it; the test-fail path now reports them first, and gate-needs runs `cmd/xo`'s `TestProperty*` for `compiler/` and test-world runtime changes.
 - Fixed (wasm tests, task #2385): `xo test --backend=wasm` builds tests that call `os.stdio.set_tty`, `set_size` or `hold_input` (std/term's failed with "the wasm backend does not support the call `rt.tw_hold_input`"): the test world's terminal calls take the native prelude's code on every target. Two std/term tests are listed wasm skips with their reasons (`Stdio.output()` captures nothing in a WASI test module; a WASI heap keeps no allocation counts).
