@@ -97,19 +97,64 @@ func short(h string) string {
 // stdModules: the std modules a release ships (std/*.xo but tests, the
 // prelude and std/internal), sorted.
 func stdModules() []string {
-	ents, err := os.ReadDir(filepath.Join(repo, "std"))
+	std := filepath.Join(repo, "std")
+	ents, err := os.ReadDir(std)
 	if err != nil {
 		die("%v", err)
 	}
 	var mods []string
 	for _, e := range ents {
 		n := e.Name()
-		if strings.HasSuffix(n, ".xo") && !strings.Contains(n, "_test") && n != "internal.xo" && n != "prelude.xo" {
+		if !e.IsDir() && stdPublic(std, strings.TrimSuffix(n, ".xo")) && strings.HasSuffix(n, ".xo") {
 			mods = append(mods, strings.TrimSuffix(n, ".xo"))
+		}
+		if !e.IsDir() {
+			continue
+		}
+		// a nested module std/DIR/NAME.xo (task #2404)
+		sub, err := os.ReadDir(filepath.Join(std, n))
+		if err != nil {
+			die("%v", err)
+		}
+		for _, f := range sub {
+			rel := n + "/" + strings.TrimSuffix(f.Name(), ".xo")
+			if !f.IsDir() && strings.HasSuffix(f.Name(), ".xo") && stdPublic(std, rel) {
+				mods = append(mods, rel)
+			}
 		}
 	}
 	sort.Strings(mods)
 	return mods
+}
+
+// stdPublic: compiler/check/locate.xo's std_public, the one rule for which
+// paths below std/ are public modules (decision 0833): NAME for NAME.xo
+// (not prelude or internal), or DIR/NAME for DIR/NAME.xo beside its parent
+// module DIR.xo, DIR not native, llrt or testdata; never a test file.
+func stdPublic(std, rel string) bool {
+	parts := strings.Split(rel, "/")
+	if rel == "" || strings.HasSuffix(rel, "_test") {
+		return false
+	}
+	for _, p := range parts {
+		if p == "" || strings.HasPrefix(p, ".") {
+			return false
+		}
+	}
+	if len(parts) > 2 || (len(parts) == 2 && (parts[0] == "native" || parts[0] == "llrt" || parts[0] == "testdata")) {
+		return false
+	}
+	has := func(n string) bool {
+		_, err := os.Stat(filepath.Join(std, n+".xo"))
+		return err == nil
+	}
+	if !has(rel) {
+		return false
+	}
+	if len(parts) == 1 {
+		return rel != "prelude" && rel != "internal"
+	}
+	return has(parts[0])
 }
 
 // releaseCheck prints each module short of Proven with its reasons and

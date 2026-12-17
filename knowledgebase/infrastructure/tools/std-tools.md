@@ -74,6 +74,13 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
   (`-today` is ignored); the stdcov page counts the same way.
   `-mode=hash`: any `source:` hash other than `go run
   ./scripts/stdproven hash MODULE`. Last verified: 2026-12-14.
+- The modules stdcov measures (the page, `-release`, `-replay`) are
+  `xo doc std`'s: std/NAME.xo, and a nested std/DIR/NAME.xo beside its
+  parent std/DIR.xo (term/vt), by stdPublic, a Go copy of
+  compiler/check/locate.xo's std_public; TestStdModulesMatchDoc fails
+  when the two lists differ (task #2404). A nested module's evidence and
+  changes are std/evidence/DIR/NAME/ and std/changes/DIR/NAME.md. Last
+  verified: 2026-12-17.
 - Stale (decision 0820): the executed code changed by more than 40
   lines since `commit:` (added plus deleted, without comments, blank
   lines, whitespace and `use` lines). Report: "executed code changed

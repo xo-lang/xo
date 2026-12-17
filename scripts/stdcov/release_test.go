@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -93,5 +95,74 @@ func TestReleaseCheck(t *testing.T) {
 	}
 	if got := strings.Join(releaseShort("zzok"), "|"); got != "no std/evidence/zzok/scaling.md" {
 		t.Errorf("zzok without scaling.md: %q", got)
+	}
+}
+
+// TestStdModulesNested (task #2404): stdModules lists a nested module
+// std/DIR/NAME.xo beside its parent std/DIR.xo, as compiler/check/locate.xo's
+// std_module_path does (term/vt under term), and nothing else below std/:
+// not a directory without a parent module, not std's own directories
+// (native, llrt, testdata), not a test file, not a deeper path.
+func TestStdModulesNested(t *testing.T) {
+	saveRepo := repo
+	defer func() { repo = saveRepo }()
+	repo = t.TempDir()
+	for _, rel := range []string{
+		"std/term.xo", "std/term/vt.xo", "std/term/vt_test.xo", "std/term/testdata/x.xo",
+		"std/term/vt/deep.xo", "std/orphan/x.xo", "std/native/http.xo", "std/native.xo",
+		"std/llrt/rt.xo", "std/testdata/y.xo", "std/prelude.xo", "std/internal.xo", "std/.hid/z.xo",
+	} {
+		p := filepath.Join(repo, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := strings.Join(stdModules(), " "); got != "native term term/vt" {
+		t.Fatalf("stdModules = %q, want %q", got, "native term term/vt")
+	}
+}
+
+// TestStdModulesMatchDoc (task #2404): stdPublic is a Go copy of
+// check.std_module_path, so the real std tree's stdModules must be what
+// `xo doc --json std` lists (the compiler's rule): the two cannot drift.
+// It runs $XO_CLI, else the repository's bin/xo.
+func TestStdModulesMatchDoc(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	xo := os.Getenv("XO_CLI")
+	if xo == "" {
+		xo = filepath.Join(root, "bin", "xo")
+	}
+	if _, err := os.Stat(xo); err != nil {
+		t.Skipf("no xo (%v): build bin/xo with go run ./scripts/xobuild", err)
+	}
+	cmd := exec.Command(xo, "doc", "--json", "std")
+	cmd.Dir = root
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("xo doc --json std: %v", err)
+	}
+	var docs []struct{ Module string }
+	if err := json.Unmarshal(out, &docs); err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, d := range docs {
+		want = append(want, strings.TrimPrefix(d.Module, "std/"))
+	}
+	saveRepo := repo
+	defer func() { repo = saveRepo }()
+	repo = root
+	got := stdModules()
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("stdModules (%d) and xo doc std (%d) differ:\n got %v\nwant %v", len(got), len(want), got, want)
+	}
+	if !strings.Contains(" "+strings.Join(got, " ")+" ", " term/vt ") {
+		t.Fatalf("no term/vt in %v", got)
 	}
 }
