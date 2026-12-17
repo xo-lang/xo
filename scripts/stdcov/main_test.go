@@ -533,3 +533,55 @@ func TestAsOfLine(t *testing.T) {
 		t.Errorf("latestRelease with no release = %q, want empty", got)
 	}
 }
+
+// TestPerfStaleRow (task #2413): a perf.md whose code changed since is
+// still the module's newest row: its own figure at most Solid, with a
+// rerun in missing, never an older bench/results row from perfRows
+// (prelude's "Str.trim_chars 1.62" of 2026-11-03 showed while its perf.md
+// row, worst 1.010, was stale).
+func TestPerfStaleRow(t *testing.T) {
+	old, oldCache := repo, evCache
+	defer func() { repo, evCache = old, oldCache }()
+	repo = t.TempDir()
+	evCache = map[string]map[string]evFile{}
+	write := func(m, measure string) {
+		d := filepath.Join(repo, "std/evidence", m)
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		body := "kind: perf\nmodule: " + m + "\nresult: pass\ndate: 2026-12-14\nhost: linux/amd64 host\narch: linux/amd64\nmeasure: " + measure + "\n"
+		if err := os.WriteFile(filepath.Join(d, "perf.md"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		evCache[m] = map[string]evFile{} // stale: ev leaves it out
+	}
+	write("zzstale", "107 cases of 13 twin directories, worst Xo / Go 1.010 over the cases above 5 ms (Proven at or under 1.05), 6m47s")
+	perfRows["zzstale"] = perfRow{"Early", "bench/results/x-2026-11-03.md", "Str.trim_chars 1.62 of Go's wall (2026-11-03)"}
+	defer delete(perfRows, "zzstale")
+	p := perf("zzstale")
+	if p.level != "Solid" || !strings.Contains(p.text, "1.010") || !strings.Contains(p.text, "stale") {
+		t.Errorf("perf = %s %q, want Solid from the stale perf.md's 1.010", p.level, p.text)
+	}
+	xs := missing("zzstale", mark{level: "Proven"}, mark{level: "Proven"}, p)["performance"]
+	if len(xs) != 1 || !strings.Contains(xs[0], "rerun") || strings.Contains(xs[0], "1.62") {
+		t.Errorf("missing performance = %q, want one rerun of the perf.md", xs)
+	}
+	write("zzslow", "4 cases of 1 twin directories, worst Xo / Go 1.700 over the cases above 5 ms (Proven at or under 1.05), 3m0s")
+	if p := perf("zzslow"); p.level != "Early" {
+		t.Errorf("a stale row over 1.5: perf = %s %q, want Early", p.level, p.text)
+	}
+}
+
+// TestPerfRowsSuperseded (task #2413): no perfRows entry outlives a
+// module's std/evidence/MODULE/perf.md from a host ADR 0712 counts, which
+// supersedes it (a Mac row does not: deque's and tls's stay).
+func TestPerfRowsSuperseded(t *testing.T) {
+	root := filepath.Join("..", "..")
+	for m := range perfRows {
+		path := "std/evidence/" + m + "/perf.md"
+		hdr, ok := readHdr(filepath.Join(root, path))
+		if ok && perfHostWhy(hdr, path) == "" {
+			t.Errorf("perfRows[%q] stays while %s counts: remove the row", m, path)
+		}
+	}
+}

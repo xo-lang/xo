@@ -426,41 +426,18 @@ var beyondGo = map[string]string{
 
 type perfRow struct{ level, ev, fact string }
 
+// perfRows: a module's performance row from a committed bench/results
+// file, for a module with no std/evidence/MODULE/perf.md. Every module
+// that had one has a perf.md now, all but two from a counted host (task #2413: prelude's "Str.trim_chars
+// 1.62" and websocket's "small messages 1.12" from 2026-11-03 showed
+// while their newer perf.md rows, 1.010 and 0.945, were stale), so it is
+// holds only those two; TestPerfRowsSuperseded keeps a row from
+// outliving a perf.md that counts.
 var perfRows = map[string]perfRow{
-	"json":      {"Proven", "bench/results/json-vs-go-2026-10-21.md", "0.33 to 0.49 of Go's instructions on native (2026-10-21)"},
-	"csv":       {"Proven", "bench/results/std-twin-rows-2026-11-03.md", "parse 0.92, format 1.01 of Go's wall (2026-11-03)"},
-	"xml":       {"Solid", "bench/results/std-twin-rows-2026-11-03.md", "tokens 1.15, tree 0.95 of Go's wall (2026-11-03)"},
-	"png":       {"Proven", "bench/results/std-twin-rows5-2026-11-03.md", "decode 1.04, encode 0.94 of Go's wall (2026-11-03)"},
-	"cbor":      {"Proven", "bench/results/std-twin-rows7-2026-11-03.md", "decode 0.43, encode 0.26, deterministic encode 0.62 of fxamacker/cbor's wall (2026-11-03)"},
-	"compress":  {"Proven", "bench/results/std-twin-rows-2026-11-03.md", "gzip 0.96, gunzip 0.92, deflate 0.96, inflate 0.91 of Go's wall (2026-11-03)"},
-	"archive":   {"Solid", "bench/results/std-twin-rows-2026-11-03.md", "zip 1.20, tar 1.04, unzip 0.99, untar 0.27 of Go's wall (2026-11-03)"},
-	"mime":      {"Solid", "bench/results/std-twin-rows-2026-11-03.md", "format 1.28, parse 1.06, detect 0.90 of Go's wall (2026-11-03)"},
-	"mail":      {"Solid", "bench/results/std-twin-rows-2026-11-03.md", "display 1.15, address 0.62, header block 0.45 of Go's wall (2026-11-03)"},
-	"prelude":   {"Early", "bench/results/std-twin-rows2-2026-11-03.md", "Str.trim_chars 1.62 of Go's wall (was 2.24); fs walk_dir_entries 0.91 of Go's wall (decision 0483; walk_dir with a FileInfo each 1.49, 0.94 with Go reading each entry's info); itoa 1.35 (was 1.52), atoi 1.46, sort of strings 1.42; split, search, case and predicate workloads 0.4 to 1.24 (2026-11-03)"},
-	"base64":    {"Proven", "bench/results/std-twin-rows2-2026-11-03.md", "encode 0.57, decode 0.88 of Go's wall (2026-11-03)"},
-	"base32":    {"Proven", "bench/results/std-twin-rows3-2026-11-03.md", "encode 0.98, decode 0.47 of Go's wall (2026-11-03)"},
-	"path":      {"Solid", "bench/results/std-twin-rows2-2026-11-03.md", "clean 1.08, join 1.13, parts 1.40 of Go's wall (2026-11-03)"},
-	"template":  {"Solid", "bench/results/std-twin-rows2-2026-11-03.md", "render 1.36, parse 0.90 of Go's wall (2026-11-03)"},
-	"big":       {"Solid", "bench/results/std-twin-rows2-2026-11-03.md", "mul 1.23, parse 0.49 of Go's wall (2026-11-03)"},
-	"crc32":     {"Proven", "bench/results/std-twin-rows2-2026-11-03.md", "crc32 0.96, crc32c 0.37 of Go's wall (2026-11-03)"},
-	"deque":     {"Proven", "bench/results/std-twin-rows2-2026-11-03.md", "queue and both-ends workloads 0.13 to 0.17 of Go's wall (2026-11-03)"},
-	"dns":       {"Proven", "bench/results/dns-netpoll-2026-11-03.md", "MX lookup over UDP 0.93 of Go's wall (was 4.66), a lookup-less run 0.69 (2026-11-03)"},
-	"x509":      {"Proven", "bench/results/std-twin-rows2-2026-11-03.md", "parse, verify, create and CRL at most 0.98 of Go's wall (2026-11-03)"},
-	"cookie":    {"Proven", "bench/results/std-twin-rows3-2026-11-03.md", "parse cookie 0.76, parse set-cookie 1.02 of Go's wall (2026-11-03)"},
-	"toml":      {"Solid", "bench/results/std-twin-rows3-2026-11-03.md", "decode 1.17, encode 1.32 of Go's wall (2026-11-03)"},
-	"rate":      {"Solid", "bench/results/std-twin-rows3-2026-11-03.md", "allow 1.29 of Go's wall (2026-11-03)"},
-	"aead":      {"Solid", "bench/results/std-twin-rows3-2026-11-03.md", "gcm 0.39 to 1.31, chacha 0.48 to 1.16, hkdf 1.19 of Go's wall (2026-11-03)"},
-	"websocket": {"Solid", "bench/results/std-twin-rows3-2026-11-03.md", "small messages 1.12, big 0.40, dial 0.77 of Go's wall (2026-11-03)"},
-	"xmlcodec":  {"Solid", "bench/results/std-twin-rows-2026-11-03.md", "encode 0.57, decode 1.13 of Go's wall (2026-11-03)"},
-	"otp":       {"Solid", "bench/results/std-twin-otp-2026-11-03.md", "sha1 0.94, sha512 0.94, sha256 1.32 of Go's wall (2026-11-03)"},
-	"netip":     {"Early", "bench/results/std-twin-netip-2026-11-03.md", "1.79 of Go's wall (instructions 1.58 on 2026-10-22); decision 0485 moves the address to a 128-bit value (2026-11-03)"},
-	"regexp":    {"Solid", "bench/results/std-twin-rows2-2026-11-03.md", "match 1.25, find_all 0.89 of Go's wall (2026-11-03)"},
-	"multipart": {"Solid", "bench/results/json-vs-go-2026-10-21.md", "parse 1.15 of Go's instructions (2026-10-21)"},
-	"crypto":    {"Solid", "bench/results/aesgcm-2026-10-22.md", "AES-GCM bulk loop 1.12, ChaCha20-Poly1305 1.2 of Go (2026-10-22)"},
-	"tls":       {"Solid", "bench/results/tls-h2-vs-go-2026-10-21.md", "HTTP/2 14 us a request against Go's 32; handshakes mixed (2026-10-21)"},
-	"http":      {"Solid", "bench/results/tls-h2-vs-go-2026-10-21.md", "HTTP/2 14 us a request against Go's 32; /alloc 0.97 of v0.35.0 (2026-11-02)"},
-	"time":      {"Early", "bench/results/std-twin-rows2-2026-11-03.md", "format 3.7 and parse 3.6 of Go's wall with string layouts (5.4 and 4.7 before the one-scan format and parse), 2.03 and 1.90 with a const Layout; civil 0.46 (2026-11-03)"},
-}
+	// perf.md timed on the Mac, which ADR 0712 does not count: these
+	// rows stay until an amd64 host or host 2 row replaces them
+	"deque": {"Proven", "bench/results/std-twin-rows2-2026-11-03.md", "queue and both-ends workloads 0.13 to 0.17 of Go's wall (2026-11-03)"},
+	"tls":   {"Solid", "bench/results/tls-h2-vs-go-2026-10-21.md", "HTTP/2 14 us a request against Go's 32; handshakes mixed (2026-10-21)"}}
 
 // extraResults names other results files a module's newest row may come from.
 var extraResults = map[string][]string{"dns": {"dns-netpoll"}}
@@ -1035,10 +1012,36 @@ func perf(m string) mark {
 			return mark{lvl, fmt.Sprintf("worst case %s of Go's wall over %s (%s)", mm[1], strings.Split(meas, ",")[0], p.hdr["date"]), p.path}
 		}
 	}
+	// a perf.md whose code changed since (fresh) is still the module's
+	// newest row: its figure, at most Solid until it is rerun (#2413)
+	if p, ok := stalePerf(m); ok && perfHostWhy(p.hdr, p.path) == "" {
+		if mm := reWorst.FindStringSubmatch(p.hdr["measure"]); mm != nil {
+			v, _ := strconv.ParseFloat(mm[1], 64)
+			lvl := "Solid"
+			if v > 1.5 {
+				lvl = "Early"
+			}
+			return mark{lvl, fmt.Sprintf("worst case %s of Go's wall over %s (%s), stale: its code changed since, rerun", mm[1], strings.Split(p.hdr["measure"], ",")[0], p.hdr["date"]), p.path}
+		}
+	}
 	if pr, ok := perfRows[m]; ok {
 		return mark{pr.level, pr.fact, pr.ev}
 	}
 	return mark{"Early", "no committed row against Go", ""}
+}
+
+// stalePerf: module m's perf.md when it counts (evCounts) but is not
+// fresh, so ev(m) left it out. A variable for tests.
+var stalePerf = func(m string) (evFile, bool) {
+	if _, ok := ev(m)["perf"]; ok {
+		return evFile{}, false
+	}
+	path := "std/evidence/" + m + "/perf.md"
+	hdr, ok := readHdr(filepath.Join(repo, path))
+	if !ok || !evCounts("perf", hdr) {
+		return evFile{}, false
+	}
+	return evFile{hdr, path}, true
 }
 
 // ---- short texts of the marks table
@@ -1232,6 +1235,12 @@ func missing(m string, f, t, p mark) map[string][]string {
 				xs = append(xs, "worst Xo / Go "+mm[1]+" over 1.05 ("+pe.path+")")
 			} else {
 				xs = append(xs, "perf evidence without a worst Xo / Go figure ("+pe.path+")")
+			}
+		} else if sp, ok := stalePerf(m); ok {
+			if why := perfHostWhy(sp.hdr, sp.path); why != "" {
+				xs = append(xs, why+" ("+sp.path+")")
+			} else {
+				xs = append(xs, "perf evidence rerun: its code changed since ("+sp.path+")")
 			}
 		} else if _, ok := perfRows[m]; ok {
 			xs = append(xs, "perf evidence with worst Xo / Go at most 1.05 (std/evidence/"+m+"/perf); now: "+p.text)
