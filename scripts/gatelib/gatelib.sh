@@ -427,8 +427,23 @@ def pieces(line):
                 out.add(p)
     return out
 removed, added = set(), []
+# per std file, its hunks that add or remove lines: (old start, old count,
+# net lines), so a golden naming std/FILE.xo:LINE past one is stale
+# (22469514c1 moved region.xo by two lines; region_fault failed only in
+# the 5am ctier, task #2430)
+hunk = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@")
+shifts, cur = {}, None
 for l in sys.stdin:
+    if l.startswith("diff --git "):
+        cur = l.split(" b/", 1)[1].strip() if " b/" in l else None
+        continue
     if l.startswith("---") or l.startswith("+++"):
+        continue
+    m = hunk.match(l)
+    if m:
+        a = int(m.group(1)); b = int(m.group(2) or "1"); d = int(m.group(3) or "1")
+        if cur and cur.endswith(".xo") and b != d:
+            shifts.setdefault(cur, []).append((a, b, d - b))
         continue
     if l.startswith("-"):
         removed |= pieces(l[1:])
@@ -436,8 +451,22 @@ for l in sys.stdin:
         added.append(l[1:])
 alltext = "\n".join(added)
 removed = sorted(p for p in removed if p not in alltext)
-if not removed:
+if not removed and not shifts:
     sys.exit(0)
+posre = re.compile(r"(std/[A-Za-z0-9_/]+\.xo):(\d+):")
+def moved(text):
+    for m in posre.finditer(text):
+        hs = shifts.get(m.group(1))
+        if not hs:
+            continue
+        n, net = int(m.group(2)), 0
+        for a, b, dl in hs:
+            # a pure insertion (b == 0) after old line a; else lines a..a+b-1
+            if (a + b - 1 if b else a) < n:
+                net += dl
+        if net:
+            return "%s:%s" % (m.group(1), m.group(2))
+    return None
 files = subprocess.run(["git", "-C", root, "ls-files", "--", "internal/*want*.txt", "test/*want*.txt"],
                        capture_output=True, text=True).stdout.split()
 hits = set()
@@ -447,6 +476,9 @@ for f in files:
     except OSError:
         continue
     why = [p for p in removed if p in text]
+    mv = moved(text) if shifts else None
+    if mv:
+        why.append(mv)
     if not why:
         continue
     if os.environ.get("GATE_STALE_WHY") == "1":
