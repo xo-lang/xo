@@ -3,14 +3,35 @@
 # is the first of: $XO_LSP_XO, the project's bin/xo (an Xo checkout),
 # the project's .tools/bin/xo, then xo on PATH, the order the VS Code
 # extension uses. stdout is the LSP stream: nothing else may write to it,
-# so the only message goes to stderr.
+# so every message goes to stderr: one line naming the xo started, its
+# version and commit, and a warning when the project's bin/xo was built
+# from a commit whose compiler/ or std/ differs from the checkout's HEAD
+# (a checkout pulled without a rebuild serves an old server: task #2464).
 p=${CLAUDE_PROJECT_DIR:-$PWD}
+
+# note XO: the stderr line for the xo about to run, and the stale warning
+# for the project's own bin/xo
+note() {
+	j=$("$1" version --json 2>/dev/null)
+	v=$(printf '%s' "$j" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
+	c=$(printf '%s' "$j" | sed -n 's/.*"commit":"\([0-9a-f]*\)".*/\1/p')
+	echo "xo-lsp: $1 (xo ${v:-unknown}, commit $(printf '%.10s' "${c:-unknown}"))" >&2
+	if [ "$1" = "$p/bin/xo" ] && [ -n "$c" ] && git -C "$p" rev-parse -q --verify "$c^{commit}" >/dev/null 2>&1; then
+		h=$(git -C "$p" rev-parse HEAD 2>/dev/null)
+		if [ -n "$h" ] && [ "$h" != "$c" ] && ! git -C "$p" diff --quiet "$c" "$h" -- compiler std 2>/dev/null; then
+			echo "xo-lsp: warning: $1 was built at $(printf '%.10s' "$c"), and compiler/ or std/ changed by HEAD $(printf '%.10s' "$h"): rebuild it (go run ./scripts/xobuild) or set XO_LSP_XO to a current xo" >&2
+		fi
+	fi
+}
+
 for x in "${XO_LSP_XO:-}" "$p/bin/xo" "$p/.tools/bin/xo"; do
 	if [ -n "$x" ] && [ -x "$x" ]; then
+		note "$x"
 		exec "$x" lsp
 	fi
 done
 if command -v xo >/dev/null 2>&1; then
+	note "$(command -v xo)"
 	exec xo lsp
 fi
 echo "xo-lsp: no xo found (XO_LSP_XO, $p/bin/xo, $p/.tools/bin/xo, or xo on PATH)" >&2

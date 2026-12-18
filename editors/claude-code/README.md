@@ -14,7 +14,12 @@ Xo code.
 - `xo-lsp/launch/xo-lsp`: starts `xo lsp` with the first xo of
   `$XO_LSP_XO`, the project's `bin/xo` (an Xo checkout), the project's
   `.tools/bin/xo`, then `xo` on PATH (the VS Code extension's order).
-  Claude Code sets `CLAUDE_PROJECT_DIR` to the project.
+  Claude Code sets `CLAUDE_PROJECT_DIR` to the project. It writes one
+  line to stderr naming the xo it started (version and commit), and a
+  warning when the project's `bin/xo` was built from a commit whose
+  `compiler/` or `std/` differs from HEAD's.
+- `launch_test.sh`: the launcher's choice and warning against a fake xo
+  (`sh editors/claude-code/launch_test.sh`; TestClaudeCodeLauncher runs it).
 - `smoke.py`: checks the launcher and server over stdio (initialize, a
   diagnostic, definition, hover, shutdown, nothing but LSP frames on
   stdout): `python3 editors/claude-code/smoke.py [PROJECT_DIR]`.
@@ -47,6 +52,10 @@ To try it for one session without installing:
   that fails to start is logged as `LSP server xo failed to start`.
 - `xo-lsp: no xo found` on the server's stderr: build `bin/xo` (`go run
   ./scripts/xobuild`), set `XO_LSP_XO`, or put an xo on PATH.
+- `xo-lsp: warning: .../bin/xo was built at ...`: the checkout was pulled
+  without a rebuild, so Claude Code talks to an old server. Rebuild
+  `bin/xo`, or, for a checkout nobody rebuilds (agents working in
+  worktrees of it), set `XO_LSP_XO` to an xo kept current elsewhere.
 
 ## What it gives
 

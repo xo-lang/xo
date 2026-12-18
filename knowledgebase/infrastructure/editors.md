@@ -11,12 +11,21 @@ diagnostics after each edit and answers its `LSP` tool (definition,
 references, hover types, symbols, call hierarchy) from `xo lsp`. The launcher
 `xo-lsp/launch/xo-lsp` picks the xo as the VS Code extension does:
 `$XO_LSP_XO`, the project's `bin/xo`, its `.tools/bin/xo`, then PATH.
+It writes one stderr line naming the xo, its version and commit, and
+warns when the project's `bin/xo` was built from a commit whose
+compiler/ or std/ differs from HEAD's: a checkout that is pulled but
+not rebuilt (the main checkout agents' sessions start in) serves an old
+server, and a fixed bug comes back in Claude Code (task #2464: 0.63.0
+two releases behind; its references failed on a deleted worktree's
+open file). Point `XO_LSP_XO` at a current build for such a checkout.
 Install and checks are in editors/claude-code/README.md;
 `python3 editors/claude-code/smoke.py` tests the launcher and server
-over stdio. Needs Claude Code 2.1.283 or later.
+over stdio, and `editors/claude-code/launch_test.sh` (TestClaudeCodeLauncher)
+the launcher's choice and warning. Needs Claude Code 2.1.283 or later.
 
-Last verified: 2026-12-16 (Claude Code 2.1.348; `claude plugin
-validate` passes for the marketplace and the plugin).
+Last verified: 2026-12-18 (the stale warning against the main checkout's
+bin/xo, 0.63.0, at HEAD 5012a63ad8; `claude plugin validate`
+passed 2026-12-16 with Claude Code 2.1.348).
 
 ## VS Code extension (xo-lang/vscode)
 

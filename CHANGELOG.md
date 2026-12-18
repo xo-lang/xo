@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Changed (editors/claude-code, task #2464): the xo-lsp launcher writes one stderr line naming the xo it starts (path, version, commit), and warns when the project's `bin/xo` was built from a commit whose `compiler/` or `std/` differs from the checkout's HEAD, so a pulled but unrebuilt checkout no longer serves an old `xo lsp` to Claude Code unnoticed. Set `XO_LSP_XO` to a current xo for a checkout nobody rebuilds.
+
 ## v0.65.0 (2026-12-18)
 
 - Added (xo bench, task #2443, decision 0835): `xo bench --ab --targets=wasip1/wasm` (or `wasip2/wasm`) runs A and B as wasm modules under `--runtime=wasmtime` (default) or `--runtime=node` (through `compiler/wasm/run.mjs`); the module's timing JSON line supplies its numbers beside `wall_ms`, `cpu_ms` and `max_rss_kb`. `--runtime` without a wasm target, another target, or `--runtime=node` with `wasip2/wasm` is `XO1534`.
