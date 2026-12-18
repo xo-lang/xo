@@ -17,7 +17,8 @@ import (
 // Skipped: testdata/ (test inputs, some deliberately unformatted),
 // vendor/ and govendor/ (third-party Go, copied as written), files whose
 // header says `// Code generated ... DO NOT EDIT.`, and
-// bench/perf/testing/suite/go/t_test.go (written by run.sh).
+// bench/perf/testing/suite/go/t_test.go (written by run.sh), and
+// bench/go/ (the recorded benchmark solutions, scored as written).
 func TestGoFilesGofmt(t *testing.T) {
 	t.Parallel()
 	gofmt, err := exec.LookPath("gofmt")
@@ -81,5 +82,9 @@ func skipGofmtFile(path string) bool {
 			return true
 		}
 	}
-	return path == "bench/perf/testing/suite/go/t_test.go"
+	// bench/go/: the recorded Go solutions; bench/harness scores their
+	// line counts against the published table (score.PUBLISHED), so a
+	// format pass changes a published result (de7fc1f0f1 dropped a line of
+	// 10-log-pipeline, task #2454)
+	return strings.HasPrefix(path, "bench/go/") || path == "bench/perf/testing/suite/go/t_test.go"
 }
