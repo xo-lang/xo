@@ -1,8 +1,10 @@
 # 0832: pkg.xolang.org search and catalog in a Worker with D1
 
-Status: Proposed (xo-1, task #2402, 2026-12-17; owner direction: decision
-#941 and "a Worker with a SQLite DB", 2026-12-17; step 1b, one Worker with
-no D1, measured 2026-12-17). Amends 0589.
+Status: Accepted as step 1b, one Worker with no D1 (owner ask #960, said
+yes 2026-12-18 8:20am; live since 8:35am). Items 2 and 3's D1 are not
+taken. Proposed by xo-1, task #2402, 2026-12-17 (owner direction: decision
+#941 and "a Worker with a SQLite DB"). Amends 0589. What shipped:
+"Outcome" below.
 
 ## Context
 
@@ -146,6 +148,40 @@ change in the home page's script, redeployed by the next build); the
 shard writer is kept for one release after the switch for this. After
 step 4, a rollback is the previous release's builder, which writes the
 shards again in one full run (today's 20 minutes).
+
+## Outcome (2026-12-18)
+
+- Search is the Worker `xo-search` on the route
+  `pkg.xolang.org/api/search*`, the Xo component of step 1b with the
+  packed index embedded; no D1. A route at `pkg.xolang.org/search` never
+  saw `/search?q=`: Cloudflare matches routes on the query string too and
+  refuses patterns that name one (API code 10022), so the Worker sits
+  under `/api/`, where a small JavaScript wrapper (xo-lang/pkgsite
+  worker/live.mjs) maps `/api/search` to the component's `/search`.
+- First deploy (the lead, wrangler OAuth on the Mac): Startup Time 110 ms,
+  then 122 ms after a redeploy from the current catalog (1,887 packages,
+  std at v0.64.1). pkgsite's SearchWorkerTest passed against the live
+  Worker with the index it was packed from.
+- The home page's script asks `/api/search?q=`; the build writes no
+  search shards (pkgsite PR 21, its decision 0004 superseding 0003).
+  The shard files stay on R2 for one release as the rollback.
+- Size: the first Worker was 60,970,697 bytes, 91% of the 64 MiB limit.
+  Pack format XOSRCH03 (pkgsite PR 23, task #2450: u24 and u16 arrays, no
+  case-sensitive trigram index, symbol part offsets in blocks of 16) made
+  it 46,665,501 (69.5%; live version 17435c25, Startup Time 93 ms) with
+  the same rows on 378 live queries and the same query time. build.yml
+  stops a deploy over 64 MiB and warns from 90%.
+- The build deploys the Worker after each publish (pkgsite build.yml's
+  search-worker job), which replaces "The build's token" below: a token
+  the owner creates, the repository secret CLOUDFLARE_API_TOKEN, with
+  Workers Scripts Edit on the account and Workers Routes Edit and Zone
+  Read on the xolang.org zone, plus the repository variable
+  CLOUDFLARE_ACCOUNT_ID. Until both are set the job deploys nothing.
+- pkgsite PR 22 (task #2402; merged after one scheduled run on the
+  shardless build, which gives the before time) makes the upload compare
+  only the build's pages with the bucket, by one head-object each,
+  instead of listing the whole bucket. Per-step times before and after come from real runs and
+  are in task #2402's report.
 
 ## Cost (Cloudflare's pages, read 2026-12-17)
 
