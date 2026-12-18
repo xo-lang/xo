@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -177,67 +178,64 @@ func testCrashReport(t *testing.T, be string) {
 	if sig != syscall.SIGSEGV || !regexp.MustCompile(`(?m)^crash: holding for 1 s, pid [0-9]+$`).MatchString(got) {
 		t.Errorf("XO_CRASH_SLEEP=1: signal %v, stderr:\n%s", sig, got)
 	}
-	// Without the hold the run is shorter than the held one. The two are
-	// measured alternately, and the verdict is the best of each, so the
-	// host's speed and its load cancel instead of deciding the result
-	// (task #2129): runs 49089205463's arm64 copies 14 and 16 compared an
-	// unheld run taken under load (2.989 s, 3.104 s) against a held run
-	// measured earlier on an idle runner (about 3 s) and called it "holds
-	// anyway". Each pair is the same report from the same binary on the same
-	// host moments apart, so the 1 s hold is the difference that shows;
-	// a fixed slack was what failed.
+	// Without the hold, phase 2 follows phase 1 at once; with it, a second
+	// passes between them. The pause is read from stderr's arrival times
+	// (phase 1 ends with the frames line and a blank line, flushed; the
+	// held run's "crash: holding" line comes next): the time from the last
+	// byte of phase 1 (or of that line) to the first byte after it. Whole
+	// run times measured it before: a 2 s run's noise on a loaded GitHub
+	// arm64 runner exceeded the bound even as the best of three, a gap of
+	// 620 ms where the hold was 1 s (task #2438, public CI run 50179551052;
+	// earlier #2129, #2184). Each pair is measured alternately, the best of
+	// three each.
+	gapOf := func(env ...string) (time.Duration, string) {
+		cmd := testtmp.Guard(exec.Command(bin))
+		cmd.Env = append(os.Environ(), env...)
+		w := &arrivals{}
+		cmd.Stderr = w
+		_ = cmd.Run()
+		end := time.Now()
+		return w.pauseAfter(crashPhase1End(w.String()), end), w.String()
+	}
 	var best, bestHeld time.Duration
 	for try := 0; try < 3; try++ {
-		t0 := time.Now()
-		_, errUnheld, _ := run("XO_CRASH_KIND=segv")
-		took := time.Since(t0)
-		t1 := time.Now()
-		_, _, _ = run("XO_CRASH_KIND=segv", "XO_CRASH_SLEEP=1")
-		tookHeld := time.Since(t1)
+		took, errUnheld := gapOf("XO_CRASH_KIND=segv")
+		tookHeld, _ := gapOf("XO_CRASH_KIND=segv", "XO_CRASH_SLEEP=1")
 		// the unheld run's own stderr: the held run's holds by design, so
 		// testing that one would always report "an unheld run held"
 		if strings.Contains(errUnheld, "crash: holding") {
 			t.Errorf("an unheld run held, stderr:\n%s", errUnheld)
 			break
 		}
-		if best == 0 || took < best {
+		if try == 0 || took < best {
 			best = took
 		}
-		if bestHeld == 0 || tookHeld < bestHeld {
+		if try == 0 || tookHeld < bestHeld {
 			bestHeld = tookHeld
 		}
 	}
-	// three quarters of the 1 s hold: a hold that ran anyway lands within a
-	// quarter of the held run (they are the same run), while load that
-	// stretched both leaves the unheld one a whole hold shorter
+	// three quarters of the 1 s hold: a hold that ran anyway (with or
+	// without its line) puts the same pause in both runs
 	//
 	// The check still has to catch a missing hold, so it is stated as its
-	// own condition over a pair rather than inline: crashHoldsTooLong is
-	// what the loop above calls, and a hold granted to the unheld run (the
-	// hook: XO_CRASH_SLEEP=1 on both sides, which is the "hold applied
-	// anyway" case the old bound was for) must make it true.
+	// own condition over a pair rather than inline: a hold granted to the
+	// unheld run (the hook: XO_CRASH_SLEEP=1 on both sides) must make it
+	// true.
 	crashHoldsTooLong := func(unheld, held time.Duration) bool {
 		return held-unheld < 750*time.Millisecond
 	}
+	t.Logf("phase 1 to phase 2: %v unheld, %v held (best of three each)", best, bestHeld)
 	if crashHoldsTooLong(best, bestHeld) {
-		t.Errorf("no XO_CRASH_SLEEP: unheld %v against held %v, a gap of %v, want at least 750ms", best, bestHeld, bestHeld-best)
+		t.Errorf("no XO_CRASH_SLEEP: phase 2 came %v after phase 1 unheld against %v held, a gap of %v, want at least 750ms", best, bestHeld, bestHeld-best)
 	}
 	// the hook: a 1 s hold on both sides is what a hold applied anyway looks
-	// like, and it must be reported as holding, not pass. Measured as the
-	// verdict above is, alternately and the best of three each: a single
-	// pair of held runs on a GitHub arm64 runner took 2.37 s and 3.18 s, a
-	// gap of 806ms past the bound, from the runner's noise alone (task
-	// #2184, public CI run 49271179816)
+	// like, and it must be reported as holding, not pass
 	var hooked, hookedHeld time.Duration
 	for try := 0; try < 3; try++ {
-		h0 := time.Now()
-		_, _, _ = run("XO_CRASH_KIND=segv", "XO_CRASH_SLEEP=1")
-		if d := time.Since(h0); hooked == 0 || d < hooked {
+		if d, _ := gapOf("XO_CRASH_KIND=segv", "XO_CRASH_SLEEP=1"); try == 0 || d < hooked {
 			hooked = d
 		}
-		h1 := time.Now()
-		_, _, _ = run("XO_CRASH_KIND=segv", "XO_CRASH_SLEEP=1")
-		if d := time.Since(h1); hookedHeld == 0 || d < hookedHeld {
+		if d, _ := gapOf("XO_CRASH_KIND=segv", "XO_CRASH_SLEEP=1"); try == 0 || d < hookedHeld {
 			hookedHeld = d
 		}
 	}
@@ -340,4 +338,73 @@ func TestCrashFileFault(t *testing.T) {
 	if ents, _ := os.ReadDir(dir); len(ents) != 1 {
 		t.Errorf("unset XO_CRASH_FILE made a file: %v", ents)
 	}
+}
+
+// arrivals: a process's stderr with the time each read of it arrived.
+type arrivals struct {
+	mu   sync.Mutex
+	b    []byte
+	ends []int
+	at   []time.Time
+}
+
+func (a *arrivals) Write(p []byte) (int, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.b = append(a.b, p...)
+	a.ends = append(a.ends, len(a.b))
+	a.at = append(a.at, time.Now())
+	return len(p), nil
+}
+
+func (a *arrivals) String() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return string(a.b)
+}
+
+// pauseAfter: from the arrival of byte off-1 to the arrival of the first
+// byte at or past off (end when none came); 0 when off is not a boundary
+// reached.
+func (a *arrivals) pauseAfter(off int, end time.Time) time.Duration {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if off <= 0 {
+		return 0
+	}
+	for i, e := range a.ends {
+		if e < off {
+			continue
+		}
+		if e > off {
+			// phase 2's first bytes came in the same read as phase 1's last
+			return 0
+		}
+		if i+1 < len(a.at) {
+			return a.at[i+1].Sub(a.at[i])
+		}
+		return end.Sub(a.at[i])
+	}
+	return 0
+}
+
+// crashPhase1End: the offset just past phase 1 of a crash report (its
+// frames line and the blank line after it) and past a "crash: holding"
+// line that follows; 0 when there is no frames line.
+func crashPhase1End(s string) int {
+	i := strings.Index(s, "\nframes:")
+	if i < 0 {
+		return 0
+	}
+	j := strings.Index(s[i:], "\n\n")
+	if j < 0 {
+		return 0
+	}
+	off := i + j + 2
+	if strings.HasPrefix(s[off:], "crash: holding") {
+		if k := strings.IndexByte(s[off:], '\n'); k >= 0 {
+			off += k + 1
+		}
+	}
+	return off
 }
