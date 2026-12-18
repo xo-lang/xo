@@ -49,6 +49,11 @@ Last verified: 2026-12-17.
 5. Prove a bug fix's test fails before the fix with a build of the old
    code (`XO_CLI_STALE_OK=1`, a private `XO_BACKEND_CACHE_DIR` and
    `XO_CACHE_HOME`), and run it on every backend the change reaches.
+   Before the fix, list every place the same bug can occur (every caller
+   of the faulty helper, every writer of the same format, every backend
+   and target with the same code path), check each, and fix or name each
+   in the commit message (owner decision #957: the #2413 header sweep
+   found a second injection this way).
 6. Gate: `~/xo-lead/agents/pushq.sh WT --needs` lists the steps. Run
    `go test -run TestStdChecks ./cmd/xo` and `go test ./internal/repotest`
    locally first (both fail fast on the host), then the steps with
