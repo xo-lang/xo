@@ -1,0 +1,90 @@
+package main
+
+import (
+	"fmt"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// TestLSPCheckLazy: the editor's check after a change is made as `xo
+// check` makes it (task #2434): lazy runtime bodies (decision 0247) and
+// std's declarations from the record xo check writes (decision 0388).
+// Without them a change to a one-file module took about 1 s to its
+// diagnostics on the Mac against xo check's 60 ms, all of it parsing,
+// declaring and checking std and the runtime. The guard is relative, so
+// the host's speed and load cancel: two servers on the same module, one
+// with XO_CHECK_EAGER=1 (the old check), changed in turn, the best of
+// five round trips each; the default must take under half the eager
+// one's (about 190 ms against 1 s on the Mac, 150 ms of each the
+// debounce).
+func TestLSPCheckLazy(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts two language servers")
+	}
+	text := "fn add(a: Int, b: Int) -> Int {\n  a + b\n}\n\nfn main(os: Os) uses stdio {\n  os.stdio.println(\"${add(1, 2)}\")\n}\n"
+	dir := writeFiles(t, map[string]string{"xo.mod": "module example.com/lsplazy\n", "main.xo": text})
+	// xo check writes std's record, as it does before an editor opens
+	if out, err := command(t, xoBin(t), "check", dir).CombinedOutput(); err != nil {
+		t.Fatalf("xo check: %v\n%s", err, out)
+	}
+	uri := fileURL(filepath.Join(dir, "main.xo"))
+	start := func(env ...string) *lspClient {
+		c := startLSPEnv(t, dir, env...)
+		c.request("initialize", map[string]any{"processId": nil, "rootUri": fileURL(dir), "capabilities": map[string]any{}})
+		c.notify("initialized", map[string]any{})
+		c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "xo", "version": 1, "text": text}})
+		waitPublish(t, c, uri, 1)
+		return c
+	}
+	eager := start("XO_CHECK_EAGER=1")
+	lazy := start()
+	change := func(c *lspClient, v int) time.Duration {
+		t0 := time.Now()
+		c.notify("textDocument/didChange", map[string]any{"textDocument": map[string]any{"uri": uri, "version": v}, "contentChanges": []any{map[string]any{"text": text + fmt.Sprintf("\n// edit %d\n", v)}}})
+		waitPublish(t, c, uri, v)
+		return time.Since(t0)
+	}
+	var bestEager, bestLazy time.Duration
+	for v := 2; v < 7; v++ {
+		if d := change(eager, v); v == 2 || d < bestEager {
+			bestEager = d
+		}
+		if d := change(lazy, v); v == 2 || d < bestLazy {
+			bestLazy = d
+		}
+	}
+	t.Logf("change to diagnostics: %v, eager %v (best of five each)", bestLazy, bestEager)
+	if bestLazy*2 >= bestEager {
+		t.Errorf("the editor's check is not lazy: %v after a change against XO_CHECK_EAGER=1's %v, want under half", bestLazy, bestEager)
+	}
+}
+
+// waitPublish waits for uri's publishDiagnostics of version v.
+func waitPublish(t *testing.T, c *lspClient, uri string, v int) {
+	t.Helper()
+	timeout := time.After(3 * time.Minute)
+	for {
+		select {
+		case msg, ok := <-c.msgs:
+			if !ok {
+				t.Fatalf("server closed its output before the version %d publish", v)
+			}
+			if msg["method"] != "textDocument/publishDiagnostics" {
+				continue
+			}
+			p, _ := msg["params"].(map[string]any)
+			if p["uri"] != uri {
+				continue
+			}
+			if got, _ := p["version"].(float64); int(got) == v {
+				if ds, _ := p["diagnostics"].([]any); len(ds) != 0 {
+					t.Fatalf("version %d published %v", v, ds)
+				}
+				return
+			}
+		case <-timeout:
+			t.Fatalf("no version %d publish", v)
+		}
+	}
+}

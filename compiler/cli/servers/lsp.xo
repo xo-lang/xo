@@ -648,6 +648,24 @@ fn check_view_walk(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], dirs
     c.mod_cache_dir = chk_dir
     c.mod_flags = "xo check\n${chk_id}\nstd=${std_dir}"
     c.mod_skip_on = true
+    // a diagnostics check as `xo check` makes it (core/check.xo): the
+    // runtime's bodies only when a build needs them (decision 0247), and
+    // std's declarations from the record xo check writes (decision 0388),
+    // read only here. Without them every check after an edit parsed,
+    // declared and checked all of std and the runtime: about 1 s a
+    // change on a one-file module against xo check's 60 ms (task #2434).
+    // Not for a directory in std, whose own trees are the ones checked
+    let std_abs = clean_path(std_dir)
+    let in_std = dirs.any(fn(d) { let a = clean_path(d); a == std_abs || a.starts_with("${std_abs}/") })
+    c.lazy = !in_std && preload.is_empty() && (os.env.get("XO_CHECK_EAGER") ?? "") != "1"
+    if c.lazy && (os.env.get("XO_STD_EXPORT") ?? "") != "0" {
+      c.std_export_on = true
+      c.std_export_key = c.std_export_key_of(std_abs)
+      c.trees_lazy = true
+      c.decl_parse = (os.env.get("XO_STD_DECL_PARSE") ?? "") != "off"
+      let k = c.std_export_key
+      let _why = c.load_std_entry(os.fs, os.fs.read("${chk_dir}/stdx/${k[0..2]}/${k}").ok() ?? b"")
+    }
   }
   match c.check_dirs(dirs) {
     Ok(_) => {}
