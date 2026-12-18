@@ -1,0 +1,18 @@
+// TestWasmInlineChecks: checked Int adds and subs and checked Bytes
+// and List indexes in a loop, then one add that overflows (its fault message).
+fn sum(b: Bytes, xs: List[Int], n: Int) -> Int {
+  var s = 0
+  var d = 1000
+  for i in 0..n {
+    s = s + Int(b[i % b.len()]) + xs[i % xs.len()]
+    d = d - i
+  }
+  s + d
+}
+
+fn main(os: Os) uses stdio, env {
+  let b = "hello wasm".bytes()
+  os.stdio.println("sum ${sum(b, [3, 1, 4, 1, 5], 100)}")
+  let big = 9223372036854775800 + os.env.args().len()
+  os.stdio.println("never ${big + 10}")
+}

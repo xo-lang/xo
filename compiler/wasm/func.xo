@@ -1433,6 +1433,46 @@ fn (var g: Gen) checked(v: Int, fname: Str, nargs: Int) {
   g.check_fault(v)
 }
 
+/// A checked Int add or sub inline (task #2439: as a call, $add_chk and
+/// $sub_chk were 35 to 40% of a search Worker's time in V8): the sum, the
+/// sign test of $add_chk (or $sub_chk) on scratch locals, and only on
+/// overflow the call, which faults with the same message, then the fault
+/// test. The operands go to scratch locals first: v's local may be one of
+/// theirs (coalesce.xo).
+fn (var g: Gen) checked_addsub(v: Int, opn: Str) {
+  let sa = g.scratch(["i64"])
+  let sb = g.scratch(["i64"])
+  let sr = g.scratch(["i64"])
+  g.push(g.arg(v, 0))
+  g.set(sa)
+  g.push(g.arg(v, 1))
+  g.set(sb)
+  g.get(sa)
+  g.get(sb)
+  g.e("i64.${opn}")
+  g.set(sr)
+  // add: (a ^ r) & (b ^ r) < 0; sub: (a ^ b) & (a ^ r) < 0
+  g.get(sa)
+  if opn == "add" { g.get(sr) } else { g.get(sb) }
+  g.e("i64.xor")
+  if opn == "add" { g.get(sb) } else { g.get(sa) }
+  g.get(sr)
+  g.e("i64.xor")
+  g.e("i64.and")
+  g.e("i64.const 0")
+  g.e("i64.lt_s")
+  g.e("if")
+  g.get(sa)
+  g.get(sb)
+  g.e(g.locp(v))
+  g.e("call $${opn}_chk")
+  g.e("drop")
+  g.check_fault(v)
+  g.e("end")
+  g.get(sr)
+  g.def(v)
+}
+
 fn (var g: Gen) instr(v: Int, bi: Int) {
   let x = g.f.values[v]
   let t = ssa.ty_of(x.tb)
@@ -1447,6 +1487,8 @@ fn (var g: Gen) instr(v: Int, bi: Int) {
       let opn = if x.op == ssa.Op.Add { "add" } else if x.op == ssa.Op.Sub { "sub" } else { "mul" }
       if g.kind(t) == ssa.Kind.Float {
         g.binop(v, "f64.${opn}")
+      } else if ssa.has_pos(x.lp) && opn != "mul" {
+        g.checked_addsub(v, opn)
       } else if ssa.has_pos(x.lp) {
         g.checked(v, "$${opn}_chk", 2)
       } else {

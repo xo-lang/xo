@@ -476,7 +476,35 @@ fn (var g: Gen) call(v: Int) {
     }
     "bytes.index" => {
       if ssa.has_pos(x.lp) {
-        g.checked(v, "$bidx_chk", 2)
+        // inline (task #2439): the bound test, and only out of range the
+        // $bidx_chk call, which faults with the same message
+        let ss = g.scratch(["i32"])
+        let sn = g.scratch(["i32"])
+        let si = g.scratch(["i64"])
+        g.push(g.f.arg(x.args, 0))
+        g.set(sn)
+        g.set(ss)
+        g.push(g.f.arg(x.args, 1))
+        g.set(si)
+        g.get(si)
+        g.get(sn)
+        g.e("i64.extend_i32_u")
+        g.e("i64.ge_u")
+        g.e("if")
+        g.get(ss)
+        g.get(sn)
+        g.get(si)
+        g.e(g.locp(v))
+        g.e("call $bidx_chk")
+        g.e("drop")
+        g.check_fault(v)
+        g.e("end")
+        g.get(ss)
+        g.get(si)
+        g.e("i32.wrap_i64")
+        g.e("i32.add")
+        g.e("i64.load8_u offset=8")
+        g.def(v)
         return
       }
       g.push_part(g.f.arg(x.args, 0), 0, 1)
@@ -1025,19 +1053,41 @@ fn (var g: Gen) rt_call(v: Int, fname: Str) {
 /// The address of element i of list l (element type et) in a new local,
 /// checked against the length when v has a fault position.
 fn (var g: Gen) elem_addr(v: Int, l: Int, i: Int, et: Int) -> Int {
+  // inline (task #2439: $elem and $idx_chk were calls on every index):
+  // out of range, the $idx_chk call faults with the same message
   let a = g.scratch(["i32"])
+  let sp = g.scratch(["i32"])
+  let si = g.scratch(["i64"])
+  let es = g.size(et)
   g.push(l)
+  g.set(sp)
   g.push(i)
-  g.e("i32.const ${g.size(et)}")
-  if !ssa.has_pos(g.f.values[v].lp) {
-    g.e("call $elem")
-    g.set(a)
-    return a
+  g.set(si)
+  if ssa.has_pos(g.f.values[v].lp) {
+    g.get(si)
+    g.get(sp)
+    g.e("i32.load offset=4")
+    g.e("i64.extend_i32_u")
+    g.e("i64.ge_u")
+    g.e("if")
+    g.get(sp)
+    g.get(si)
+    g.e("i32.const ${es}")
+    g.e(g.locp(v))
+    g.e("call $idx_chk")
+    g.e("drop")
+    g.check_fault(v)
+    g.e("end")
   }
-  g.e(g.locp(v))
-  g.e("call $idx_chk")
+  g.get(sp)
+  g.e("i32.const 16")
+  g.e("i32.add")
+  g.get(si)
+  g.e("i32.wrap_i64")
+  g.e("i32.const ${es}")
+  g.e("i32.mul")
+  g.e("i32.add")
   g.set(a)
-  g.check_fault(v)
   a
 }
 
