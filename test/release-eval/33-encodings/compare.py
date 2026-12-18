@@ -94,7 +94,7 @@ def go_any(fn):
 
 
 # per tag: the error text compared
-ENORM = {"CK": lambda t: "dup" if t in ("dup", "cbor: duplicate map key") else t, "TJ": toml_err, "TD": toml_err, "TS": lambda t: toml_err(t) if t.startswith("syntax") else t}
+ENORM = {"CK": lambda t: "dup" if t in ("dup", "cbor: duplicate map key") or t.startswith("cbor: found duplicate map key ") else t, "TJ": toml_err, "TD": toml_err, "TS": lambda t: toml_err(t) if t.startswith("syntax") else t}
 
 # ---- documented differences: reason -> rule(tag, id, go result, xo result); skipped ----
 
