@@ -836,6 +836,15 @@ fn to_lsp(d: check.Diag, t: Text) -> J {
   if !d.code.is_empty() {
     keys.push("code")
     vals.push(jstr(d.code))
+    // the code's explain page on xolang.dev, where one exists (task #2476)
+    let known = match core.explanation(d.code) {
+      Some(_) => true
+      None => false
+    }
+    if known {
+      keys.push("codeDescription")
+      vals.push(jobj(["href"], [jstr("https://xolang.dev/docs/diagnostics/${d.code.to_lower()}/")]))
+    }
   }
   keys = keys + ["source", "message"]
   vals = vals + [jstr("xo"), jstr(msg)]
@@ -1095,6 +1104,83 @@ fn (var s: Session) code_actions(os: Os, params: J) -> J uses (stdio, fs, env) {
   jarr(out)
 }
 
+// ---------------------------------------------------------------------------
+// pull diagnostics: textDocument/diagnostic and workspace/diagnostic
+// (LSP 3.17, task #2476), the same items publishDiagnostics sends
+
+/// The diagnostics ds of path as a full document report.
+fn (s: Session) report_of(os: Os, path: Str, ds: List[check.Diag]) -> J uses (stdio, fs) {
+  let t = match s.dfiles.get(path) {
+    Some(src) => new_text(src)
+    None => match s.text_of(path) {
+      Some(t) => t
+      None => match os.fs.read(path) {
+        Ok(src) => new_text(src)
+        Err(_) => new_text(b"")
+      }
+    }
+  }
+  var items: List[J] = []
+  for d in ds {
+    items.push(to_lsp(d, t))
+  }
+  jobj(["kind", "resultId", "items"], [jstr("full"), jstr("${s.gen}"), jarr(items)])
+}
+
+fn (var s: Session) text_diagnostic(os: Os, params: J) -> J uses (stdio, fs) {
+  let path = uri_to_path(uri_of(params))
+  s.report_of(os, path, s.diags.get(path) ?? [])
+}
+
+fn (var s: Session) workspace_diagnostic(os: Os, params: J) -> J uses (stdio, fs) {
+  // the ALL check spans every open directory and is not merged into
+  // s.diags (merge keeps each directory's view): read its files' fresh
+  // diagnostics, and the merged ones for files outside those directories
+  // (a std module's open files)
+  let gs = s.groups()
+  let all_view = s.views.get(ALL)
+  var paths: List[Str] = []
+  for (p, _) in s.docs {
+    if !paths.contains(p) {
+      paths.push(p)
+    }
+  }
+  for (p, _) in s.diags {
+    if !paths.contains(p) {
+      paths.push(p)
+    }
+  }
+  if let Some(v) = all_view {
+    for (p, _) in v.diags {
+      if !paths.contains(p) {
+        paths.push(p)
+      }
+    }
+  }
+  paths = paths.sort()
+  var out: List[J] = []
+  for p in paths {
+    let ds = if gs.contains(dir_of(p)) {
+      match all_view {
+        Some(v) => v.diags.get(p) ?? []
+        None => s.diags.get(p) ?? []
+      }
+    } else {
+      s.diags.get(p) ?? []
+    }
+    let rep = s.report_of(os, p, ds)
+    let ver = match s.docs.get(p) {
+      Some(_) => match s.vers.get(p) {
+        Some(n) => jint(n)
+        None => J.Null
+      }
+      None => J.Null
+    }
+    out.push(jobj(["uri", "version", "kind", "resultId", "items"], [jstr(path_to_uri(p)), ver, get(rep, "kind") ?? J.Null, get(rep, "resultId") ?? J.Null, get(rep, "items") ?? J.Null]))
+  }
+  jobj(["items"], [jarr(out)])
+}
+
 fn less(a: (Int, Int), b: (Int, Int)) -> Bool {
   let (al, ac) = a
   let (bl, bc) = b
@@ -1330,11 +1416,12 @@ fn initialize_result(version: Str) -> J {
     tm.push(jstr(x))
   }
   jobj(["capabilities", "serverInfo"], [
-    jobj(["callHierarchyProvider", "codeActionProvider", "completionProvider", "definitionProvider", "documentFormattingProvider", "documentSymbolProvider", "hoverProvider", "implementationProvider", "positionEncoding", "referencesProvider", "renameProvider", "semanticTokensProvider", "signatureHelpProvider", "textDocumentSync", "typeDefinitionProvider", "workspaceSymbolProvider"], [
+    jobj(["callHierarchyProvider", "codeActionProvider", "completionProvider", "definitionProvider", "diagnosticProvider", "documentFormattingProvider", "documentSymbolProvider", "hoverProvider", "implementationProvider", "positionEncoding", "referencesProvider", "renameProvider", "semanticTokensProvider", "signatureHelpProvider", "textDocumentSync", "typeDefinitionProvider", "workspaceSymbolProvider"], [
       jbool(true),
       jobj(["codeActionKinds"], [jarr([jstr("quickfix")])]),
       jobj(["triggerCharacters"], [jarr([jstr(".")])]),
       jbool(true),
+      jobj(["identifier", "interFileDependencies", "workspaceDiagnostics"], [jstr("xo"), jbool(true), jbool(true)]),
       jbool(true),
       jbool(true),
       jbool(true),
@@ -1367,7 +1454,7 @@ fn (var s: Session) request(os: Os, method: Str, params: J, has_params: Bool) ->
   if method == "shutdown" {
     return Ok(J.Null)
   }
-  let reads = method is "textDocument/hover" | "textDocument/definition" | "textDocument/typeDefinition" | "textDocument/implementation" | "textDocument/references" | "textDocument/prepareRename" | "textDocument/rename" | "textDocument/formatting" | "textDocument/codeAction" | "textDocument/documentSymbol" | "textDocument/semanticTokens/full" | "textDocument/completion" | "textDocument/signatureHelp" | "workspace/symbol" | "textDocument/prepareCallHierarchy" | "callHierarchy/incomingCalls" | "callHierarchy/outgoingCalls"
+  let reads = method is "textDocument/hover" | "textDocument/definition" | "textDocument/typeDefinition" | "textDocument/implementation" | "textDocument/references" | "textDocument/prepareRename" | "textDocument/rename" | "textDocument/formatting" | "textDocument/codeAction" | "textDocument/diagnostic" | "workspace/diagnostic" | "textDocument/documentSymbol" | "textDocument/semanticTokens/full" | "textDocument/completion" | "textDocument/signatureHelp" | "workspace/symbol" | "textDocument/prepareCallHierarchy" | "callHierarchy/incomingCalls" | "callHierarchy/outgoingCalls"
   if !reads {
     return Err((-32601, "method not supported: ${method}"))
   }
@@ -1379,6 +1466,12 @@ fn (var s: Session) request(os: Os, method: Str, params: J, has_params: Bool) ->
   }
   if method == "textDocument/codeAction" {
     return Ok(s.code_actions(os, params))
+  }
+  if method == "textDocument/diagnostic" {
+    return Ok(s.text_diagnostic(os, params))
+  }
+  if method == "workspace/diagnostic" {
+    return Ok(s.workspace_diagnostic(os, params))
   }
   if method == "textDocument/documentSymbol" {
     return Ok(s.symbols(params))
@@ -1505,12 +1598,15 @@ fn (var s: Session) forget_vanished(os: Os) uses fs {
 /// The check a request reads: "" for none, ALL, a std module's view
 /// (STD_VIEW + module), or its open directory.
 fn (s: Session) check_key(method: Str, params: J, has_params: Bool) -> Str {
-  let reads = method is "textDocument/hover" | "textDocument/definition" | "textDocument/typeDefinition" | "textDocument/implementation" | "textDocument/references" | "textDocument/prepareRename" | "textDocument/rename" | "textDocument/codeAction" | "textDocument/semanticTokens/full" | "textDocument/completion" | "textDocument/signatureHelp" | "workspace/symbol" | "textDocument/prepareCallHierarchy" | "callHierarchy/incomingCalls" | "callHierarchy/outgoingCalls"
+  let reads = method is "textDocument/hover" | "textDocument/definition" | "textDocument/typeDefinition" | "textDocument/implementation" | "textDocument/references" | "textDocument/prepareRename" | "textDocument/rename" | "textDocument/codeAction" | "textDocument/diagnostic" | "workspace/diagnostic" | "textDocument/semanticTokens/full" | "textDocument/completion" | "textDocument/signatureHelp" | "workspace/symbol" | "textDocument/prepareCallHierarchy" | "callHierarchy/incomingCalls" | "callHierarchy/outgoingCalls"
   if !reads || !has_params {
     return ""
   }
   if method == "workspace/symbol" {
     return WORKSPACE
+  }
+  if method == "workspace/diagnostic" {
+    return ALL
   }
   // a call hierarchy request names its file in the item (lsp_calls.xo)
   let path = uri_to_path(if method.starts_with("callHierarchy/") { uri_of(item_position(params)) } else { uri_of(params) })
