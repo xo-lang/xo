@@ -101,6 +101,34 @@ listentwice() {
 	row "listen twice (xo-lang/xo#4)" "$rc" "$(($(date +%s) - t0))" "$out/listentwice.txt"
 }
 listentwice
+# task #2432: Windows asynchronous preemption while rsp is in a fiber
+# stack's guard page (XO_STACK_SHIFT puts the first frame near it; the
+# program sweeps recursion depths with a large leaf frame, so some depth
+# leaves rsp in the guard page while the task spins for preemption). Both
+# windows/amd64 backends emit xo_async_stub from compiler/ssa budget.xo
+# async_stub_amd64 and redirect through pool.xo win_kick: LLVM and the
+# native amd64 backend.
+preemptguard() {
+	local t0 rc be exe log
+	t0=$(date +%s)
+	rc=0
+	: > "$out/preempt-guard.txt"
+	for be in llvm amd64; do
+		exe="$out/bin/preempt_guard_$be.exe"
+		log="$out/preempt-guard-$be.txt"
+		echo "== backend $be" >> "$out/preempt-guard.txt"
+		if "$xo" build --backend="$be" -o "$(np "$exe")" internal/llvm/testdata/windows/preempt_guard > "$log" 2>&1; then
+			XO_THREADS=1 XO_STACK_SHIFT=62752 XO_RTSTATS=1 tmo "$exe" > "$log.out" 2>&1
+			cat "$log.out" >> "$log"
+			grep -q '^ok 121 ' "$log.out" && grep -Eq 'preempt=[1-9][0-9]*' "$log.out" || rc=1
+		else
+			rc=1
+		fi
+		cat "$log" >> "$out/preempt-guard.txt"
+	done
+	row "preempt into a fiber stack's guard page (task #2432)" "$rc" "$(($(date +%s) - t0))" "$out/preempt-guard.txt"
+}
+preemptguard
 golden inline_noreturn_landing internal/llvm/testdata/golden/inline_noreturn_landing
 golden env_case internal/llvm/testdata/windows/env_case
 

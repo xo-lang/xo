@@ -131,6 +131,7 @@ const W_APOK = layout.W_APOK
 const W_ASYNC = layout.W_ASYNC
 const W_URGSET = layout.W_URGSET
 const W_RUNF = layout.W_RUNF
+const W_ASYNC_PC = layout.W_ASYNC_PC
 const W_SIZE = layout.W_SIZE
 const W_NETWAIT = layout.W_NETWAIT
 const W_IDX = layout.W_IDX
@@ -2109,10 +2110,14 @@ fn async_kick(w: Int) {
 
 /// Windows (no signals): the monitor suspends worker w's thread t, and
 /// when it runs a fiber in the program's code with no runtime lock and an
-/// ask out, pushes the interrupted pc on the fiber's stack and sends the
-/// thread to the emitter's xo_async_stub, then resumes it: the stub saves
-/// the registers, parks the fiber (cabi.xo async_park), and returns to pc
-/// when the fiber runs again.
+/// ask out, sends the thread to the emitter's xo_async_stub with its rsp
+/// unchanged, then resumes it: the stub saves the registers, parks the
+/// fiber (cabi.xo async_park), and jumps to pc when the fiber runs again.
+/// The interrupted pc goes in the worker record (W_ASYNC_PC), not on the
+/// interrupted stack: the monitor's thread cannot touch that stack, whose
+/// guard page moves as it grows and can hold rsp after a frame's sub rsp;
+/// the stub's own pushes run on the worker's thread, where a push into
+/// the guard page grows the stack (task #2432).
 fn win_kick(w: Int, t: Int) {
   if Int(sys_windows.SuspendThread(t)) == -1 {
     return
@@ -2137,17 +2142,15 @@ fn win_kick(w: Int, t: Int) {
       let same = rt.slot_load(w, W_RUNF / 8, ACQUIRE) == f && rt.mem_load(w, W_APOK, 8) != 0 && rt.mem_load(w, W_LOCKS, 8) == 0 && rt.mem_load(f, F_NOPRE, 8) == 0
       if same && a != 0 && off >= ASYNC_ROOM && off < size - win_save(mem, size) && async_pc_ok(pc) && rt.slot_cas(w, W_PREEMPT_I, a, 0, RELAXED) {
         let _d = rt.slot_add[Int](rt.static_word(W_PREEMPT), 0, -1, RELEASE)
-        // as Go's preemptM: a call of xo_async_stub pushed on the
-        // interrupted stack (Windows x64 has no red zone), only rip and
-        // rsp changed (CONTEXT_CONTROL); the stub saves the thread's own
-        // registers and flags and returns to pc. Restoring the CONTEXT
+        // only rip changes (CONTEXT_CONTROL); rsp stays the interrupted
+        // stack pointer and the stub pushes its frame on the worker's own
+        // thread explicitly (task #2432). Restoring the CONTEXT
         // GetThreadContext read (RtlRestoreContext or NtContinue) printed
         // a wrong integer sum in 1 to 3% of async_preempt_regs runs under
         // load (2026-11-02, gotchas/windows-preempt-context-overwrite.md)
-        rt.mem_store(sp.wrapping_sub(8), 0, pc, 8)
+        rt.mem_store(w, W_ASYNC_PC, pc, 8)
         rt.mem_store(nx, 48, 1048577, 4)
         rt.mem_store(nx, 248, rt.sym_addr("xo_async_stub"), 8)
-        rt.mem_store(nx, 152, sp.wrapping_sub(8), 8)
         let _s = sys_windows.SetThreadContext(t, nx)
       }
     }
@@ -2157,7 +2160,8 @@ fn win_kick(w: Int, t: Int) {
 
 /// The park of Windows' preemption through cabi.xo async_park, called by
 /// xo_async_stub with the interrupted registers saved on the fiber's
-/// stack: yields the fiber, which runs again on this worker (the code it
+/// stack (pushed by the stub on the worker's own thread, task #2432):
+/// yields the fiber, which runs again on this worker (the code it
 /// interrupted may hold values derived from this thread), and returns.
 pub fn async_park() {
   let w = rt.tlocal_get(TLS_W)

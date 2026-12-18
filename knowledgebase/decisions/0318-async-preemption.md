@@ -509,3 +509,20 @@ Alternatives: keep the CONTEXT path and find the remaining cause (ten
 experiments did not locate it); NtContinue (still failed); reading the
 CONTEXT twice (narrowed the window to about 0.2%, did not close it).
 
+## Addendum (2026-12-17): the pc moves to the worker record (task #2432)
+
+Status: Accepted (fix, no design change; task #2432).
+
+Context: win_kick's write of the interrupted pc below rsp ran from the
+monitor's thread. A fiber stack's guard page moves as the stack grows, and
+a leaf frame under the 4096-byte probe size can move rsp into the guard
+page without touching it; the monitor's write then faulted on its own
+thread (STATUS_GUARD_PAGE_VIOLATION, pool.xo:2147). See
+gotchas/windows-preempt-guard-page.md.
+
+Decision: win_kick sets only RIP in the CONTEXT and writes pc to the
+worker record (layout.xo W_ASYNC_PC, 3656); rsp stays at the interrupted
+value. xo_async_stub pushes its frame on the worker's own thread (a push
+into the guard page grows the stack there), reads pc from W_ASYNC_PC
+through TLS_W before it calls async_park, and jumps to it in its epilogue.
+The 8-byte W_ASYNC_PC grows the worker record to 3,664 bytes.

@@ -274,22 +274,40 @@ fn runtime_mod(p: Str) -> Bool {
 
 /// The body of xo_async_stub on windows/amd64 (decision 0318): the place
 /// asynchronous preemption sends a thread to (std/native/llrt pool.xo
-/// win_kick pushes the interrupted pc as its return address and changes
-/// only rip and rsp), which keeps every register a callee may change and
-/// the flags itself, as Go's asyncPreempt does, around the runtime's
-/// xo_x_async_park, and returns to the interrupted code. The thread's own
-/// registers are saved, so nothing depends on what GetThreadContext read.
-/// The xmm saves start at 112, 0 mod 16 like the frame (decision 0459's
-/// class: no 16 byte store straddles).
+/// win_kick changes only rip and leaves rsp at the interrupted stack
+/// pointer; the stub pushes its own frame on the worker's thread, where a
+/// push into the stack's guard page grows the stack, and reads the
+/// interrupted pc from the worker record W_ASYNC_PC instead of a return
+/// address the monitor wrote on that stack, task #2432). It keeps every
+/// register a callee may change and the flags itself, as Go's
+/// asyncPreempt does, around the runtime's xo_x_async_park, and jumps to
+/// the interrupted code. The thread's own registers are saved, so nothing
+/// depends on what GetThreadContext read. The xmm saves start at 112,
+/// 0 mod 16 like the frame (decision 0459's class: no 16 byte store
+/// straddles); -16(%rbp) holds the pc and -24(%rsp) is where it sits
+/// after the epilogue restores rsp and rbp.
 pub fn async_stub_amd64() -> List[Str] {
   let gp = ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11"]
-  var b = ["pushq %rbp", "movq %rsp, %rbp", "pushfq", "andq $-16, %rsp", "subq $368, %rsp"]
+  var b = ["pushq %rbp", "movq %rsp, %rbp", "pushfq", "subq $8, %rsp", "andq $-16, %rsp", "subq $368, %rsp"]
   for (i, r) in gp.indexed() {
     b.push("movq %${r}, ${32 + 8 * i}(%rsp)")
   }
   for i in 0..16 {
     b.push("movups %xmm${i}, ${112 + 16 * i}(%rsp)")
   }
+  // fetch the pc from this worker's record (std/native/llrt/layout.xo
+  // W_ASYNC_PC 3656, TLS_W 16) into the frame slot at -16(%rbp) before
+  // the park: while this fiber is parked the worker can run a kick for
+  // another fiber and overwrite W_ASYNC_PC
+  b = b + [
+    "movl _tls_index(%rip), %eax",
+    "movq %gs:88, %r11",
+    "movq (%r11,%rax,8), %r11",
+    "leaq xo_tlocal@SECREL32(%r11), %r11",
+    "movq 16(%r11), %rax",
+    "movq 3656(%rax), %rax",
+    "movq %rax, -16(%rbp)",
+  ]
   b.push("callq xo_x_async_park")
   for i in 0..16 {
     b.push("movups ${112 + 16 * i}(%rsp), %xmm${i}")
@@ -297,7 +315,7 @@ pub fn async_stub_amd64() -> List[Str] {
   for (i, r) in gp.indexed() {
     b.push("movq ${32 + 8 * i}(%rsp), %${r}")
   }
-  b + ["leaq -8(%rbp), %rsp", "popfq", "popq %rbp", "retq"]
+  b + ["leaq -8(%rbp), %rsp", "popfq", "popq %rbp", "jmpq *-24(%rsp)"]
 }
 
 /// The body of xo_preempt_stub on amd64 (decision 0286 step 3; both

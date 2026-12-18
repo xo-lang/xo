@@ -309,7 +309,15 @@ pub const W_SITE_N = 3632
 pub const W_MAINQ_I = 455
 /// 1 once task.pin_main pinned main's fiber to this root (a word index).
 pub const W_MAINPIN_I = 456
-pub const W_SIZE = 3656
+/// The interrupted pc of the worker's thread while Windows' async
+/// preemption sends it to xo_async_stub: written by the monitor before
+/// it resumes the thread and read by the stub (compiler/ssa/budget.xo
+/// async_stub_amd64, task #2432). The pc is not pushed on the interrupted
+/// stack by the monitor: that stack's guard page moves as the stack grows
+/// and rsp can lie in it, where a write from the monitor's thread faults
+/// instead of growing the stack.
+pub const W_ASYNC_PC = 3656
+pub const W_SIZE = 3664
 /// The pool record's size (pool.xo P_*: 16 words, then the 4096 worker
 /// records' addresses; ctx.xo makes it).
 /// The spawn sites' average run times (pool.xo site_note): 256 words after
