@@ -22,6 +22,13 @@ func TestLSPCheckLazy(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts two language servers")
 	}
+	// the record and the module cache live in the backend cache, which
+	// the gate turns off (scripts/gate.sh: XO_BACKEND_CACHE=off), and
+	// with it off xo lsp checks without the cache, lazily or not (the
+	// 5am main check of 2026-12-18 failed 923 ms against 903 ms): a
+	// private one, on
+	setenv(t, "XO_BACKEND_CACHE", "on")
+	setenv(t, "XO_BACKEND_CACHE_DIR", t.TempDir())
 	text := "fn add(a: Int, b: Int) -> Int {\n  a + b\n}\n\nfn main(os: Os) uses stdio {\n  os.stdio.println(\"${add(1, 2)}\")\n}\n"
 	dir := writeFiles(t, map[string]string{"xo.mod": "module example.com/lsplazy\n", "main.xo": text})
 	// xo check writes std's record, as it does before an editor opens
