@@ -1,7 +1,8 @@
 # 0832: pkg.xolang.org search and catalog in a Worker with D1
 
 Status: Proposed (xo-1, task #2402, 2026-12-17; owner direction: decision
-#941 and "a Worker with a SQLite DB", 2026-12-17). Amends 0589.
+#941 and "a Worker with a SQLite DB", 2026-12-17; step 1b, one Worker with
+no D1, measured 2026-12-17). Amends 0589.
 
 ## Context
 
@@ -66,6 +67,14 @@ account, nothing deployed):
    110 modules, a scheduled run's new versions. Target: a whole run in a
    few minutes, measured per step on real runs before and after.
 
+Step 1b (below, measured 2026-12-17) answers search from one Worker
+with the index packed into it and no D1: every measured query under 10 ms
+of CPU, answers equal to today's script on the whole suite. If the owner
+takes it, item 2's D1 is not needed for search: a build packs the index
+and deploys the Worker (the deploy token is then the owner's call, as in
+"The build's token"), pages stay in R2, and the 47,090 shard files leave
+R2 as in step 4. The catalog route would read the same packed file.
+
 ## Rollout
 
 0. A throwaway Worker on workers.dev (no D1, no custom route) serving the
@@ -80,6 +89,45 @@ account, nothing deployed):
    all 20 outcomes ok, none exceededCpu. So the component fits Free's
    10 ms of CPU for this route, with room for a D1 query's own time
    (which step 2 measures).
+   1b. The owner asked (2026-12-17, lead message #2537) whether search
+   can skip D1 and run in one Worker. Built and measured the same night
+   (xo-1, task #2402; pkgsite branch xo-1-2402-pack): builder/searchpack.py
+   packs the live index (pkg.xolang.org/search/index.json, 1,873 packages,
+   637,212 symbols) into one binary file that worker/main.xo, an Xo
+   `wasi:http` component, embeds (`embed("search.bin")`) and reads in
+   place. One instance serves every request of an isolate. Symbols are
+   numbered in rank order (the single-index script's tiers, case, length,
+   path, index order), each a list of parts in a dictionary of distinct
+   parts; postings from each part to its symbols are in rank order, so for
+   each rank key the search merges only the postings that can hold that
+   key's rows and stops at 50. Lowercase and case-sensitive trigram tables
+   and lists of the first symbols of large prefix ranges and common
+   trigrams bound the merges. Locally its answers equal the single-index
+   script's (tests/search_rank.js) on all 240 queries of the suite (the
+   live sample, edge cases, dot-spanning and sparse exact-key queries).
+   The same queries against SQLite (the D1 schema, branch xo-1-2402-step1,
+   pkgsite PR 19): equal answers, median 7.5 ms, p90 25.9 ms, max 228 ms
+   locally, before any network or D1 cost.
+
+   Three throwaway deploys (the lead, wrangler 4.175.0 on the Mac, Free
+   plan, workers.dev, deployed, measured with measure.sh's queries and the
+   tail's cpuTime, then deleted):
+
+   | Deploy (2026-12-17) | Upload (gzip) | Cold request | CPU per request (tail) | Over 10 ms |
+   |---|---|---|---|---|
+   | v1, 9:01pm: a linear scan of names in rank order | 34,552 KiB (9,871) | 119 ms | median 72 ms, max 234 | most: D 145 to 234, client. 106 to 120, example 108 to 121 |
+   | v2, reported 9:26pm: part dictionary, rank-order postings | 45,392 KiB (16,728) | 160 ms | median 3 ms over 36 events | D 37 to 63 (each isolate's first request, which built the instance), Nex 24, deserial 17, serialize 14 to 18 |
+   | v3, reported 9:46pm: v2 plus the trigram and hot-list tables, the instance built and warmed at isolate start | 53,315 KiB (20,055) | 1,826 ms wall (one sample) | median 2 ms, max 9 over 40 events, all ok | none (googlecl 8 to 9, acco 8, tlis 6, D 1 to 4) |
+
+   v3 meets Free's 10 ms of CPU for every measured query. Its startup,
+   profiled locally (`wrangler check startup`), is 30 ms of CPU of the
+   1 s limit (11 ms without the five warm-up searches), so the one 1,826
+   ms cold request is still unexplained (the first fetch of a 53 MB
+   script into that location is the likely cause); the startup time
+   wrangler deploy prints and a second cold sample settle it. The upload
+   is 53 MB of the 64 MiB limit; the index grows with the catalog, so the
+   pack's size is checked on every build.
+
 1. The search tests (pkgsite tests/test_search_shards.py) are ported first
    into one suite that runs the same queries against the static index and
    against the Worker, and must give the same answers from both.
