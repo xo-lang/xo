@@ -28,6 +28,7 @@ testheavy	light	^scripts/lead/(heavyd/heavy\.sh|legacy-heavy\.sh|heavy\.sh|quiet
 stdobj	light	^std/native/[^/]+\.xo$	-	an XO0510 in std/native/http.xo passed the goldens and broke the std store build (4b6058367, 2026-10-29)
 wasmlist	full	^(compiler/wasm/|std/native/netwasi|internal/selfhost/wasm_[^/]*_test\.go$)	-	b3dbdaedb made TestWasmComponentTargets' case stale and no gate ran it (full tier 41, 2026-11-03)
 vetcost	light	^bench/perf/[^/]+/main\.xo$	-	a new bench/perf program reached unvetted std code and TestVetCostStd refused it (2026-11-04)
+evalstages	light	^(std/[a-z0-9_]+\.xo|test/release-eval/[0-9]{2}-[^/]+/.*)$	-	a std/cbor error text change (27d368ebcf, #2363) failed 27 cases of release eval stage 33's Go comparison, found only by the 0.65.0 release eval (task #2460)
 targetbr	light	^std/(native|llrt)/.*\.xo$	-	fd298974f fixed Windows File.read_at, a std/native/llrt/fsops.xo branch no Windows lane ran; 6cac2d436 guarded a native-only rt.str_at the wasm build reached (#362)
 targetbr	light	^internal/(selfhost/testdata/wasm_unsupported|repotest/testdata/target_(dead_arms|branches_allow))\.txt$	-	394900f238 listed golden mutbytes_alloc_lazy as wasm-unsupported, the only wasm program reaching two prelude arms; TestTargetBranchesExercised went red on main and no gate ran it (task #2389, #2388)
 pubtree	light	^(internal/repotest/[^/]+|scripts/[^/]+)$	-	TestTargetBranchesExercised read scripts/lead/riscv64-tier.sh, which the public mirror leaves out, and failed only in public CI (task #1813, 2026-12-08)

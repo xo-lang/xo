@@ -63,7 +63,9 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
   (compiler/ssa borrow and rc), codegen (llrt crypto), testheavy
   (heavy.sh, quiet.sh, hangcheck.sh), stdobj (std/native), wasmlist
   (compiler/wasm, netwasi, selfhost wasm tests), vetcost (bench/perf
-  programs), stdcov (a std file gaining a pub declaration; fails only on
+  programs), evalstages (a top-level std module or a test/release-eval
+  stage's files: the release eval stages that use it, task #2460),
+  stdcov (a std file gaining a pub declaration; fails only on
   the change's own uncovered ones), xounit (compiler cache and store
   formats), wasm (a new fn in std/native/rt.xo, or
   compiler/wasm/asm.xo), harness (full set: internal/xotool,

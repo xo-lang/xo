@@ -1621,7 +1621,7 @@ fi
 steps=""
 for step in "$@"; do
   case $step in
-  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness|tracebacks|record|inputs|targetbr|pubtree|evidence|darwin|amd64|proptests|vettests)
+  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|evalstages|stdcov|harness|tracebacks|record|inputs|targetbr|pubtree|evidence|darwin|amd64|proptests|vettests)
     # pushq's proving checks: run after the named steps with the ones the
     # change's paths require (gate_plan), each once, and named in the
     # PUSHQ_RAN line when they pass (lead, 2026-11-08: a named `cross
@@ -2474,6 +2474,33 @@ prove_goldenasm() { prove_go goldenasm ./internal/arm64 -run '^TestGoldenAsm$'; 
 prove_tsanmaps() { prove_go tsanmaps ./internal/llvm -run '^(TestTSanSharedMaps|TestGolden)$/^(map_log=|conc_)'; }
 prove_stdobj() { prove_go stdobj ./internal/arm64 -run '^(TestStdRecordIdentity|TestStdTreesRebuild)$'; }
 prove_vetcost() { prove_go vetcost ./cmd/xo -run '^TestVetCostStd$'; }
+# evalstages (task #2460): the release eval stages (test/release-eval/NN-*)
+# a change reaches, a stage's own files or a std module one of its .xo
+# files uses (`use std/NAME`, std/NAME.xo or std/NAME/), run against this
+# tree's xo as the releaseeval step runs them. 27d368ebcf changed
+# std/cbor's duplicate key text and stage 33's comparison failed only at
+# the 0.65.0 release eval. No stage reached: a pass that says so.
+prove_evalstages() {
+  local sfb ch d s n m stages=""
+  sfb=${XO_GATE_BASE:-$(git merge-base HEAD origin/main)}
+  ch=$({ git diff --name-only "$sfb" HEAD; git status --porcelain | cut -c4-; } | sort -u)
+  for d in test/release-eval/[0-9][0-9]-*/; do
+    s=$(basename "$d"); n=${s%%-*}
+    if printf '%s\n' "$ch" | grep -q "^test/release-eval/$s/"; then stages="$stages $n"; continue; fi
+    for m in $(grep -rhoE '^use std/[a-z0-9_]+' "$d" --include='*.xo' | sed 's#^use ##' | sort -u); do
+      if printf '%s\n' "$ch" | grep -qE "^$m(\.xo|/)"; then stages="$stages $n"; break; fi
+    done
+  done
+  if [ -z "$stages" ]; then echo "evalstages: no release eval stage uses a changed path"; ran="$ran evalstages"; return; fi
+  # shellcheck disable=SC2086 # the stage list is words
+  if env -u XO_BACKEND_CACHE -u XO_INLINE_STRICT XO_CLI="$wt/bin/xo" bash scripts/release-eval.sh --out "$logs/evalstages" $stages >"$logs/evalstages.txt" 2>&1; then
+    echo "evalstages: pass (stages$stages)"; ran="$ran evalstages"
+  else
+    failed=1; echo "evalstages: FAIL (stages$stages; $logs/evalstages.txt)"
+    sed -n '/^release-eval: summary/,$p' "$logs/evalstages.txt" | head -40
+    grep -h -E -A4 '^ *FAIL' "$logs"/evalstages/*.log 2>/dev/null | cut -c1-400 | head -40
+  fi
+}
 # a module field, XO_* read or file system read the cache keys must
 # classify (#1115: pushq's fast checks were the first to run it)
 prove_inputs() { prove_go inputs ./internal/xotool -run '^TestCodegenInputsClassified$'; }
