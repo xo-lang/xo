@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -695,6 +696,53 @@ func TestLSPStdEvidenceProgram(t *testing.T) {
 	hov, _ = c.request("textDocument/hover", lspPos(uri, nl, nc)).(map[string]any)
 	if h := fmt.Sprint(hov["contents"]); hov == nil || !strings.Contains(h, "fn new") {
 		t.Errorf("hover on deque.new = %v, want std/deque's new", hov)
+	}
+}
+
+// TestLSPRefsSkipDerived: references, rename and incoming calls of a
+// variant of a string-backed enum answer only its source: the checker's
+// expansion of the enum (FILE.xo#derive, a generated file no editor can
+// open) names the variants too, and the server answered its spans as
+// locations in file:///.../main.xo%23derive, and a rename edited that
+// file (task #2467, found by the #2463 audit in the aws SDK: 3 of 4
+// references of MarketType.OnDemand). xo refs skips generated files
+// (user_files).
+func TestLSPRefsSkipDerived(t *testing.T) {
+	t.Parallel()
+	src := "pub enum Market: Str {\n  Spot = \"spot\"\n  OnDemand = \"on-demand\"\n  Unknown(value: Str)\n}\n\nfn main(os: Os) uses stdio {\n  let m = Market.OnDemand\n  os.stdio.println(m.value())\n}\n"
+	dir := writeFiles(t, map[string]string{"xo.mod": "module example.com/lspderive\n", "main.xo": src})
+	c := startLSP(t, dir)
+	c.request("initialize", map[string]any{"processId": nil, "rootUri": fileURL(dir), "capabilities": map[string]any{}})
+	c.notify("initialized", map[string]any{})
+	uri := fileURL(filepath.Join(dir, "main.xo"))
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "xo", "version": 1, "text": src}})
+	if ds := c.diagnostics(uri); len(ds) != 0 {
+		t.Fatalf("diagnostics = %v, want none", ds)
+	}
+	line, ch := lspAt(t, src, "  OnDem")
+	p := lspPos(uri, line, ch)
+	p["context"] = map[string]any{"includeDeclaration": true}
+	locs, _ := c.request("textDocument/references", p).([]any)
+	var got []string
+	for _, l := range locs {
+		m := l.(map[string]any)
+		start := m["range"].(map[string]any)["start"].(map[string]any)
+		got = append(got, fmt.Sprintf("%s:%v", filepath.Base(m["uri"].(string)), start["line"]))
+	}
+	if want := "main.xo:2 main.xo:7"; strings.Join(got, " ") != want {
+		t.Errorf("references of Market.OnDemand: got %v, want %s", got, want)
+	}
+	rp := lspPos(uri, line, ch)
+	rp["newName"] = "Demand"
+	ed, _ := c.request("textDocument/rename", rp).(map[string]any)
+	changes, _ := ed["changes"].(map[string]any)
+	var files []string
+	for u, es := range changes {
+		files = append(files, fmt.Sprintf("%s:%d", filepath.Base(u), len(es.([]any))))
+	}
+	sort.Strings(files)
+	if want := "main.xo:2"; strings.Join(files, " ") != want {
+		t.Errorf("rename of Market.OnDemand edits %v, want %s", files, want)
 	}
 }
 

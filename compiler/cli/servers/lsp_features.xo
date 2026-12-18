@@ -482,7 +482,11 @@ fn (var s: Session) refs_in(tg: LspTarget, with_std: Bool) -> List[(Int, Site)] 
   var paths: List[(Str, Int)] = []
   for (p, f) in s.keys {
     let m = c.files[f].module
-    if m >= 0 && (with_std || !c.mods[m].is_std) {
+    // a derive expansion (FILE.xo#derive, generated) names the declaration
+    // too, but no editor can open it: its spans answered as locations in
+    // FILE.xo%23derive and a rename edited that file (task #2467); xo
+    // refs leaves generated files out (user_files)
+    if m >= 0 && (with_std || !c.mods[m].is_std) && !c.files[f].generated {
       paths.push((p, f))
     }
   }

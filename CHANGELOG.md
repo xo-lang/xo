@@ -15,6 +15,8 @@ the text of every entry is unchanged).
 
 - Fixed (xo lsp, task #2468): hover on a prelude member declared in `std/prelude.xo` (`s.bytes()`, the type `List`) shows its signature and doc comment again, and signature help its doc; since the lazy check after a change (v0.65.0) they showed only the name (`Str.bytes`, `List`).
 
+- Fixed (xo lsp, task #2467): references, rename and incoming calls of a variant of a string-backed enum (`enum E: Str { A = "a" }`) or of another declaration a `derive` expansion names answer only source locations. Before, the expansion's spans came back as locations in `FILE.xo%23derive`, a file no editor can open, and a rename sent edits to it.
+
 ## v0.65.0 (2026-12-18)
 
 - Added (xo bench, task #2443, decision 0835): `xo bench --ab --targets=wasip1/wasm` (or `wasip2/wasm`) runs A and B as wasm modules under `--runtime=wasmtime` (default) or `--runtime=node` (through `compiler/wasm/run.mjs`); the module's timing JSON line supplies its numbers beside `wall_ms`, `cpu_ms` and `max_rss_kb`. `--runtime` without a wasm target, another target, or `--runtime=node` with `wasip2/wasm` is `XO1534`.
