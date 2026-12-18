@@ -170,6 +170,17 @@ struct VetRun {
 /// notes of its check and the vet checks, and its count of check errors.
 fn vet_session(c: check.Checker, diags: List[Diag]) -> (List[Diag], Int) { vet_modules(c, diags, c.root_mods, false) }
 
+/// The vet checks' findings of modules ms (not the warnings and notes
+/// the check itself made, which diags holds): xo lsp adds them to its
+/// published diagnostics (task #2475).
+pub fn vet_view(c: check.Checker, ms: List[Int]) -> List[Diag] {
+  var out: List[Diag] = []
+  for m in ms {
+    out = out + vet_module(c, m)
+  }
+  out
+}
+
 /// vet_session over modules ms; only the check's findings in their files
 /// when own (a std directory loads modules it does not vet).
 fn vet_modules(c: check.Checker, diags: List[Diag], ms: List[Int], own: Bool) -> (List[Diag], Int) {

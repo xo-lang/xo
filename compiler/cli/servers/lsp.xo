@@ -21,6 +21,7 @@
 // server writes it.
 
 use github.com/xo-lang/xo/compiler/check
+use github.com/xo-lang/xo/compiler/cli/core
 use github.com/xo-lang/xo/compiler/hostpath
 use github.com/xo-lang/xo/compiler/parser
 use std/json
@@ -705,6 +706,18 @@ fn check_view_walk(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], dirs
   }
   for d in c.diags {
     v.diags.update(abs_of(wd, d.file), [], fn(var l) { l.push(d) })
+  }
+  // the vet checks (XO0703, XO0207, XO0208, XO0901, ...): advisory
+  // warnings in the open files, their machine fixes code actions (task
+  // #2475); XO_LSP_VET=0 skips them (the latency test's baseline)
+  if !decls_only && words.is_empty() && (os.env.get("XO_LSP_VET") ?? "") != "0" {
+    let user = c.root_mods.filter(fn(m: Int) -> Bool { !c.mods[m].is_std })
+    for d in core.vet_view(c, user) {
+      let p = abs_of(wd, d.file)
+      if overlay.contains(p) {
+        v.diags.update(p, [], fn(var l) { l.push(d) })
+      }
+    }
   }
   v
 }

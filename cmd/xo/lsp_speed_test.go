@@ -95,3 +95,55 @@ func waitPublish(t *testing.T, c *lspClient, uri string, v int) {
 		}
 	}
 }
+
+// TestLSPVetLatency: running the vet checks on every recheck keeps the
+// time from an edit to its diagnostics within 20% of the check without
+// them (task #2475; #2463's report: 0.19 s after an edit, one-file
+// module). Relative, best of five each, as TestLSPCheckLazy: the server
+// with XO_LSP_VET=0 is the baseline.
+func TestLSPVetLatency(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts two language servers")
+	}
+	setenv(t, "XO_BACKEND_CACHE", "on")
+	setenv(t, "XO_BACKEND_CACHE_DIR", t.TempDir())
+	text := "fn add(a: Int, b: Int) -> Int {\n  a + b\n}\n"
+	for i := 0; i < 20; i++ {
+		text += fmt.Sprintf("fn f%d(x: Int) -> Int {\n  if x > %d { x - %d } else { x + %d }\n}\n", i, i, i, i)
+	}
+	text += "\nfn main(os: Os) uses stdio {\n  os.stdio.println(\"${add(1, 2)}\")\n}\n"
+	dir := writeFiles(t, map[string]string{"xo.mod": "module example.com/lspvetlat\n", "main.xo": text})
+	if out, err := command(t, xoBin(t), "check", dir).CombinedOutput(); err != nil {
+		t.Fatalf("xo check: %v\n%s", err, out)
+	}
+	uri := fileURL(filepath.Join(dir, "main.xo"))
+	start := func(env ...string) *lspClient {
+		c := startLSPEnv(t, dir, env...)
+		c.request("initialize", map[string]any{"processId": nil, "rootUri": fileURL(dir), "capabilities": map[string]any{}})
+		c.notify("initialized", map[string]any{})
+		c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "xo", "version": 1, "text": text}})
+		waitPublish(t, c, uri, 1)
+		return c
+	}
+	base := start("XO_LSP_VET=0")
+	vet := start()
+	change := func(c *lspClient, v int) time.Duration {
+		t0 := time.Now()
+		c.notify("textDocument/didChange", map[string]any{"textDocument": map[string]any{"uri": uri, "version": v}, "contentChanges": []any{map[string]any{"text": text + fmt.Sprintf("\n// edit %d\n", v)}}})
+		waitPublish(t, c, uri, v)
+		return time.Since(t0)
+	}
+	var bestBase, bestVet time.Duration
+	for v := 2; v < 7; v++ {
+		if d := change(base, v); v == 2 || d < bestBase {
+			bestBase = d
+		}
+		if d := change(vet, v); v == 2 || d < bestVet {
+			bestVet = d
+		}
+	}
+	t.Logf("change to diagnostics: vet %v, baseline %v (best of five each)", bestVet, bestBase)
+	if bestVet*5 > bestBase*6 {
+		t.Errorf("vet raises the time to diagnostics by over 20%%: %v against %v", bestVet, bestBase)
+	}
+}
