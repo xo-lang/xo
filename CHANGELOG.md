@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Added (xo bench, task #2443, decision 0835): `xo bench --ab --targets=wasip1/wasm` (or `wasip2/wasm`) runs A and B as wasm modules under `--runtime=wasmtime` (default) or `--runtime=node` (through `compiler/wasm/run.mjs`); the module's timing JSON line supplies its numbers beside `wall_ms`, `cpu_ms` and `max_rss_kb`. `--runtime` without a wasm target, another target, or `--runtime=node` with `wasip2/wasm` is `XO1534`.
+
 - Fixed (prelude, wasm, task #2426): `MutBytes` works on wasm (it faulted in every method, though wasip1 `use c` makes windows), and `File.write_at`/`write_ranges` write on wasip1 and wasip2 instead of faulting (decision 0834).
 - Faster: `xo lsp` publishes a one-file module's diagnostics about 190 ms after a change instead of about 1 s: its check after an edit is lazy and reads std's declarations from the record `xo check` writes, as `xo check` does (task #2434).
 - Changed (wasm backend, task #2439): checked Int `+` and `-`, and Bytes and List indexing, are inline in the module; the runtime helper is called only to raise the fault, with the same message. The pkg.xolang.org search Worker's median query took about half the time under Node.

@@ -366,3 +366,51 @@ test "a failed run's reason carries its stderr's last lines (task #1626)" {
   expect(fail_why(2, "a\nb\n\nc\nd\n")) == "exit 2: b | c | d"
   expect(fail_why(1, "x".repeat(700)).len()) == "exit 1: ".len() + 600
 }
+
+test "wasm mode: --targets names a wasm target and --runtime a runner (decision 0835)" {
+  match parse_opts(["--ab", "--targets=wasip1/wasm", "a.wasm", "b.wasm"]) {
+    Ok(o) => expect(o.targets == "wasip1/wasm" && o.runtime == "wasmtime")
+    Err(e) => expect(e == "")
+  }
+  match parse_opts(["--ab", "--targets=wasip2/wasm", "a.wasm", "b.wasm"]) {
+    Ok(o) => expect(o.targets == "wasip2/wasm" && o.runtime == "wasmtime")
+    Err(e) => expect(e == "")
+  }
+  match parse_opts(["--ab", "--targets=wasip1/wasm", "--runtime", "node", "a.wasm", "b.wasm"]) {
+    Ok(o) => expect(o.targets == "wasip1/wasm" && o.runtime == "node")
+    Err(e) => expect(e == "")
+  }
+  // --runtime without a wasm target is XO1534
+  match parse_opts(["--ab", "--runtime=node", "a", "b"]) {
+    Ok(_) => expect(false)
+    Err(e) => expect(e.contains("XO1534"))
+  }
+  // another target, an unknown runtime, and node with a component are errors
+  match parse_opts(["--ab", "--targets=linux/arm64", "a", "b"]) {
+    Ok(_) => expect(false)
+    Err(e) => expect(e.contains("XO1534"))
+  }
+  expect(parse_opts(["--ab", "--targets=wasip1/wasm", "--runtime=deno", "a.wasm", "b.wasm"]).is_err())
+  match parse_opts(["--ab", "--targets=wasip2/wasm", "--runtime=node", "a.wasm", "b.wasm"]) {
+    Ok(_) => expect(false)
+    Err(e) => expect(e.contains("XO1534"))
+  }
+}
+
+test "wasm mode builds the node and wasmtime command lines (decision 0835)" {
+  let h = Host{goos: "darwin", xo: "/src/xo/bin/xo"}
+  let n = parse_opts(["--ab", "--targets=wasip1/wasm", "--runtime=node", "m.wasm", "n.wasm"]).or_fault("opts")
+  let (tool, argv, ok) = wasm_invocation(os.env, h, n, "/tmp/a/m.wasm", ["-x", "1"])
+  expect(ok && tool == "node")
+  expect(argv == ["--no-warnings", "/src/xo/compiler/wasm/run.mjs", "/tmp/a/m.wasm", "-x", "1"])
+  // wasip1/wasm under wasmtime: no component stack flags
+  let w1 = parse_opts(["--ab", "--targets=wasip1/wasm", "a.wasm", "b.wasm"]).or_fault("opts")
+  let (t1, a1, ok1) = wasm_invocation(os.env, h, w1, "/tmp/a/a.wasm", [])
+  expect(ok1 && t1 == "wasmtime")
+  expect(a1 == ["run", "-C", "cache=n", "-S", "inherit-env=y", "--argv0", "/tmp/a/a.wasm", "--dir", ".::.", "--dir", "/::/", "/tmp/a/a.wasm"])
+  // wasip2/wasm runs a component with wasmtime's larger stacks
+  let w2 = parse_opts(["--ab", "--targets=wasip2/wasm", "a.wasm", "b.wasm"]).or_fault("opts")
+  let (t2, a2, ok2) = wasm_invocation(os.env, h, w2, "/tmp/a/b.wasm", [])
+  expect(ok2 && t2 == "wasmtime" && a2.contains("-W") && a2.contains("max-wasm-stack=1073741824,async-stack-size=1077936128"))
+  expect(a2[a2.len() - 1] == "/tmp/a/b.wasm")
+}

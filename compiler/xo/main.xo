@@ -170,7 +170,7 @@ fn main(os0: Os) ! {
       os.stdio.println(cmdhelp.usage("bench"))
       os.proc.exit(0)
     }
-    os.proc.exit(bench.run(os, bench.Host{goos: host_os(os)}, args[1..]))
+    os.proc.exit(bench.run(os, bench.Host{goos: host_os(os), xo: check.executable(os.env, os.fs)}, args[1..]))
   }
   if !args.is_empty() && args[0] == "repl" {
     // the REPL (compiler/cli/repl, decision 0572; on by default since

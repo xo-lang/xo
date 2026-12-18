@@ -16,6 +16,9 @@ use std/task
 pub struct Host {
   /// GOOS of the host ("darwin", "linux", ...).
   pub goos: Str
+  /// the path of the running xo, for compiler/wasm/run.mjs beside its
+  /// checkout (wasm mode's node runner)
+  pub xo: Str = ""
 }
 
 pub fn usage() -> Str {
@@ -24,6 +27,7 @@ pub fn usage() -> Str {
     "                     [--max-load=X] [--load-wait=D] [--guard=CMD] [--no-guard] [--ops=N]",
     "                     [--metrics=a,b] [--keep-loaded] [--allow-fail] [--allow-fallback] [--timeout=D]",
     "                     [--alpha=P] [--seed=N] [--early] [--in-place] [--json] A [B] [-- ARGS...]",
+    "                     [--targets=wasip1/wasm|wasip2/wasm] [--runtime=wasmtime|node]",
   ].join("\n")
 }
 
@@ -61,6 +65,12 @@ struct Opts {
   /// --in-place: measure A and B where they are, not from copies in one
   /// tmpfs directory (stage_root)
   in_place: Bool = false
+  /// --targets=wasip1/wasm|wasip2/wasm: A and B are wasm modules run
+  /// under runtime (decision 964)
+  targets: Str = ""
+  /// --runtime=wasmtime|node (default wasmtime with a wasm target); only
+  /// with a wasm --targets
+  runtime: Str = ""
   progs: List[Str] = []
 }
 
@@ -91,7 +101,7 @@ fn flag_val(a: Str, name: Str) -> Str? {
 /// Whether --name takes a value: given as `--name=V` or as `--name V`
 /// (`--rounds 20` was "unknown flag --rounds" before 2026-10-30).
 fn value_flag(name: Str) -> Bool {
-  name is "rounds" | "warmup" | "env-a" | "env-b" | "args-a" | "args-b" | "max-load" | "load-wait" | "guard" | "ops" | "metrics" | "timeout" | "alpha" | "seed"
+  name is "rounds" | "warmup" | "env-a" | "env-b" | "args-a" | "args-b" | "max-load" | "load-wait" | "guard" | "ops" | "metrics" | "timeout" | "alpha" | "seed" | "targets" | "runtime"
 }
 
 fn words(s: Str) -> List[Str] {
@@ -170,10 +180,32 @@ fn parse_opts(args: List[Str]) -> Opts ! Str {
       o.alpha = Float.parse(v) ?? return Err("--alpha needs a number")
     } else if let Some(v) = flag_val(a, "seed") {
       o.seed = Int.parse(v) ?? return Err("--seed needs an integer")
+    } else if let Some(v) = flag_val(a, "targets") {
+      o.targets = v
+    } else if let Some(v) = flag_val(a, "runtime") {
+      o.runtime = v
     } else if a.starts_with("--") {
       return Err("unknown flag ${a}")
     } else {
       o.progs.push(a)
+    }
+  }
+  let wasm_target = o.targets == "wasip1/wasm" || o.targets == "wasip2/wasm"
+  if o.targets != "" && !wasm_target {
+    return Err("XO1534: --targets=${o.targets}: xo bench --ab runs wasm modules only (--targets=wasip1/wasm or wasip2/wasm)")
+  }
+  if o.runtime != "" && !wasm_target {
+    return Err("XO1534: --runtime=${o.runtime} needs --targets=wasip1/wasm or wasip2/wasm")
+  }
+  if wasm_target {
+    if o.runtime == "" {
+      o.runtime = "wasmtime"
+    }
+    if o.runtime != "wasmtime" && o.runtime != "node" {
+      return Err("--runtime=${o.runtime}: want wasmtime or node")
+    }
+    if o.runtime == "node" && o.targets == "wasip2/wasm" {
+      return Err("XO1534: --runtime=node cannot run a wasip2/wasm component: use --runtime=wasmtime")
     }
   }
   if !ab {
@@ -404,21 +436,80 @@ fn rusage(goos: Str, err: Str) -> Map[Str, Float] {
   out
 }
 
+/// wasm_runner: compiler/wasm/run.mjs for --runtime=node: $XO_WASM_RUNNER,
+/// else beside the xo binary's checkout (as dev goldens' wasm_runner).
+fn wasm_runner(env: Env, h: Host) -> Str uses env {
+  let e = env.get("XO_WASM_RUNNER") ?? ""
+  if !e.is_empty() {
+    return e
+  }
+  let x = h.xo.replace("\\", "/")
+  if x.is_empty() {
+    return ""
+  }
+  "${dir_of(dir_of(x))}/compiler/wasm/run.mjs"
+}
+
+/// wasm_invocation is the command and arguments that run module prog
+/// under o.runtime, with the target's runner flags: node runs it through
+/// compiler/wasm/run.mjs (as the goldens do); wasmtime runs it with its
+/// cache off, the environment inherited and the cwd and root preopened as
+/// run.mjs does, and a wasip2/wasm component with the larger async stack
+/// it needs. ok is false when --runtime=node has no run.mjs.
+fn wasm_invocation(env: Env, h: Host, o: Opts, prog: Str, args: List[Str]) -> (Str, List[Str], Bool) uses env {
+  var argv: List[Str] = []
+  if o.runtime == "node" {
+    let runner = wasm_runner(env, h)
+    if runner.is_empty() {
+      return ("node", argv, false)
+    }
+    argv = ["--no-warnings", runner, prog]
+    for a in args {
+      argv.push(a)
+    }
+    return ("node", argv, true)
+  }
+  argv = ["run", "-C", "cache=n", "-S", "inherit-env=y", "--argv0", prog]
+  if o.targets == "wasip2/wasm" {
+    argv.push("-W")
+    argv.push("max-wasm-stack=1073741824,async-stack-size=1077936128")
+  }
+  argv.push("--dir")
+  argv.push(".::.")
+  argv.push("--dir")
+  argv.push("/::/")
+  argv.push(prog)
+  for a in args {
+    argv.push(a)
+  }
+  ("wasmtime", argv, true)
+}
+
 /// timed_cmd is prog's command. Its cpu_ms and max_rss_kb are the
 /// child's own usage (ProcOutput.usage, decision 0426's addendum) on
 /// every OS; on macOS it runs under `time -l` for the instructions and
 /// cycles only that prints, and the usage is then time's, whose wait4
-/// counts the child it waited for.
-fn timed_cmd(os: Os, h: Host, o: Opts, prog: Str, args: List[Str], env: List[Str]) -> Cmd {
+/// counts the child it waited for. With a wasm target, prog is a module
+/// run by the runtime (wasm_invocation).
+fn timed_cmd(os: Os, h: Host, o: Opts, prog: Str, args: List[Str], env: List[Str]) -> Cmd uses env {
   var argv: List[Str] = []
   var tool = prog
-  if h.goos == "darwin" {
-    tool = "/usr/bin/time"
-    argv.push("-l")
-    argv.push(prog)
+  if !o.targets.is_empty() {
+    let (t, wa, _) = wasm_invocation(os.env, h, o, prog, args)
+    tool = t
+    argv = wa
+  } else {
+    for a in args {
+      argv.push(a)
+    }
   }
-  for a in args {
-    argv.push(a)
+  if h.goos == "darwin" {
+    var wrapped: List[Str] = ["-l", tool]
+    for a in argv {
+      wrapped.push(a)
+    }
+    tool = "/usr/bin/time"
+    argv = wrapped
   }
   var c = os.proc.cmd(tool, argv)
   for kv in env {
@@ -1049,6 +1140,10 @@ pub fn run(os: Os, h: Host, args: List[Str]) -> Int uses (clock, env, fs, proc, 
   let refusal = slot_refusal(os, o0)
   if !refusal.is_empty() {
     os.stdio.eprintln("xo bench: ${refusal}")
+    return 2
+  }
+  if o0.targets != "" && o0.runtime == "node" && wasm_runner(os.env, h).is_empty() {
+    os.stdio.eprintln("xo bench: --runtime=node needs compiler/wasm/run.mjs beside the xo checkout or XO_WASM_RUNNER")
     return 2
   }
   let lrefusal = sepcomp_llvm_refusal(os.env.get("XO_SEPCOMP_LLVM") ?? "")
