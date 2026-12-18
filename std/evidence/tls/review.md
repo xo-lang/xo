@@ -2,12 +2,12 @@ kind: review
 module: tls
 part: the native TLS client and server (std/tls.xo, std/native/tls.xo, std/native/llrt/tls12.xo, tls12srv.xo, tls13.xo, tls13srv.xo, tlsrec.xo, tlsneg.xo, tlsticket.xo, tlscache.xo, tlsech.xo, tlsio.xo); certificate parsing and chain checks are std/evidence/x509/review.md's
 result: pass
-commit: 24fe3f730e
-source: 40f639efa4b6776664bc6f6ba9e6c35084ab5ee4a46730af42d1fe41f5d5626c
-date: 2026-12-17
+commit: e40845618b
+source: 455bfbdd869575326a43e7538e2b38081d325f703c59987ec52482deed34b3db
+date: 2026-12-18
 host: darwin/arm64 (module tests on arm64 and LLVM), linux/arm64 host 1 (dudect, exclusive), linux/arm64 host 2 (gates)
-command: read the changes af4020e93..fa06e580c (the six commits of the 2026-12-13 pass, 39ea5d52cb, 08c4a4ab29, 528997fcb8 task #2116, 8a6d4fd946 task #2123, 2375e4b0b0 task #2104, 2dd0753cde task #2136, and since then be14889582 task #2148, test only) against Go go1.26.11 crypto/tls (/usr/local/go/src/crypto/tls); the prior review of the 15 Go advisories stands, since none of the code they cover changed
-measure: 15 Go advisories re-checked by diffstat (the only change since the last pass is be14889582, a test file, so no advisory row moves): the files carrying the constant-time compares (tls12.xo, cbc), the record and handshake limits (feed: 18432/16640), ECH, ticket keys, RSA key size and ALPN do not appear in any of the five diffs, so their fixes and checks stand; the six commits change the server connection lock (528997fcb8 moves the copy and its drop inside hlock/hunlock, a futex lock taken with ACQUIRE and released with RELEASE), send the TLS 1.3 client Finished before handshake returns (08c4a4ab29, as Go Handshake does), and make the server connection's done word an acquire load with release stores (2dd0753cde, task #2136, the plain load ThreadSanitizer found racing tlssrv.save in the https proxy golden); none of the files the advisories cover appears in the diffs, so the prior fixes and checks stand; no finding
+command: read the changes 24fe3f730e..e40845618b (8594452dd9, task #2427: Go unmarshal checks for TLS 1.2 and 1.3 messages and alert levels) against Go go1.26.11 crypto/tls (/usr/local/go/src/crypto/tls); the prior review of the 15 Go advisories stands, since none of the code they cover changed
+measure: 253 executed lines changed since 24fe3f730e (tls12srv.xo 208, tls13srv.xo 45); every peer-controlled length and index read is bounds-checked before use, the message-type and alert dispatch matches Go conn.go unmarshalHandshakeMessage and readRecordOrCCS, and the advisory table and earlier findings stand; no finding
 
 Security review of std/tls for decision 0616, by Xo Lang 3. Every
 advisory was compared with Go's crypto/tls (go1.26, the source under
@@ -526,3 +526,69 @@ as Go's singleflight does; nothing a peer sends selects which.
 
 1e6c969d81 (header comments) and 5b3cc15d3a (test bounds) change no
 executed code. The advisory table and the earlier findings stand.
+
+
+## Retake 2026-12-18 at e40845618b (task #2442)
+
+253 executed lines changed since 24fe3f730e in one commit, 8594452dd9
+(task #2427): std/native/llrt/tls12srv.xo (208 lines: go_unmarshal_ok and
+the TLS 1.3 ticket, certificate and certificate request decoders) and
+std/native/llrt/tls13srv.xo (45 lines: alert levels and the versioned
+message type/decode dispatch). Read against Go go1.26.11 crypto/tls
+(conn.go unmarshalHandshakeMessage and readRecordOrCCS, and
+handshake_messages.go newSessionTicketMsgTLS13, certificateMsgTLS13,
+unmarshalCertificate and certificateRequestMsgTLS13).
+
+**Versioned message dispatch (go_unmarshal_ok, go_decodes, go_type).**
+Types 4, 11 and 13 choose Go's TLS 1.3 layout when Go's c.vers is
+VersionTLS13 (tls13srv s.vers) and the TLS 1.2 layout otherwise; type 15's
+signature algorithm is present when c.vers >= VersionTLS12. This matches
+conn.go unmarshalHandshakeMessage: type 4 takes newSessionTicketMsgTLS13
+only at VersionTLS13, types 11 and 13 likewise, and the TLS 1.2
+CertificateRequest and CertificateVerify set hasSignatureAlgorithm only
+from VersionTLS12. Before the first ClientHello s.vers is false, as Go's
+c.vers is 0 before negotiation (TLS 1.2 server code keeps its own vers
+flag). An unknown or T not in Go's switch is refused before any decode
+(unexpected_message), and a known type whose unmarshal fails is
+decode_error, as Go's unmarshalHandshakeMessage.
+
+**newSessionTicketMsgTLS13 (ticket13_decodes).** The lifetime and ageAdd
+(8 bytes), uint8-length nonce, uint16-length label and uint16-length
+extensions must fit, with the extensions running exactly to the message
+end; each extension has a 4-byte header and its data inside the
+extensions block, and early_data (42) has exactly 4 bytes, any other
+extension is ignored whatever its length. Every read is preceded by a
+length check against n: no index can fault on a short or hostile message.
+
+**certificateMsgTLS13 and certificateRequestMsgTLS13 (cert13_decodes,
+cert_request13_decodes).** A zero-length context is required; the
+certificate list or extension block must cover the rest exactly. Each
+certificate's uint24 length and each extension's uint16 header and data
+are bounds-checked before slicing. For the leaf's status_request and SCT
+extensions the exact cryptobyte rules of unmarshalCertificate are
+checked (status type OCSP, nonempty OCSP response with an exact length;
+nonempty SCT list of nonzero uint16-length entries); other certificates'
+extensions and unknown extensions are bounds-checked and ignored, as Go.
+CertificateRequest requires empty status_request/SCT data, a nonempty even
+signature_algorithms vector matching its length, and a nonempty
+certificate_authorities vector of nonzero uint16-length names inside its
+length. No input can reach an unchecked read or slice in these decoders.
+
+**Alert records (tls13srv record).** close_notify closes as before. Once
+TLS 1.3 is chosen only user_canceled is dropped and counted (Go's
+retryReadRecord, which enforces maxUselessRecords); any other alert is a
+remote error whatever its level. Before the version is chosen a warning
+(level 1) is dropped and counted, an error (level 2) is the remote error,
+and any other level sends unexpected_message. This matches conn.go
+readRecordOrCCS and retryReadRecord.
+
+The tests are the hostile-record fuzz property and corpus added in
+8594452dd9 ("std/tls's server reads hostile records and handshake bytes
+as Go's crypto/tls does", std/tls fuzz evidence: 1,000,000 cases per
+backend on arm64 and llvm, 0 mismatches) plus tls13srv_test.xo's
+"a first message of a type Go parses but cannot decode is decode_error,
+an unknown type unexpected_message" and "a warning alert before the
+version is dropped and the ClientHello read (Go's retryReadRecord; task
+#2427)".
+
+The advisory table and the earlier findings stand.
