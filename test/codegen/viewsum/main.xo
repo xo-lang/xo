@@ -45,5 +45,7 @@ fn main(os: Os) {
 // amd64: sum and total inlined keep view_at's bounds test, and the
 // latch's back edge to it is the test itself: one taken branch an element
 // (task #2238; before, the latch's jl went to the test and the test's jl
-// to the body, with the bounds message laid out between them)
-// amd64@linux: "addss[^\n]*\n(\t[^\n]*\n){2,3}\tjge [^\n]*\n\tcmpq %r[a-z0-9]+, %r[a-z0-9]+\n\tjge [^\n]*\n\tjmp "
+// to the body, with the bounds message laid out between them; up to four
+// lines from addss to it since cvtss2sd zeroes its destination first,
+// x86_break_dep_unless)
+// amd64@linux: "addss[^\n]*\n(\t[^\n]*\n){2,4}\tjge [^\n]*\n\tcmpq %r[a-z0-9]+, %r[a-z0-9]+\n\tjge [^\n]*\n\tjmp "

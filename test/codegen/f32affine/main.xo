@@ -1,0 +1,25 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): quant.matvec_affine,
+// bench/perf/quant's matvec_q4 workload. On x86-64 cvtsd2ss and cvtss2sd
+// write only the low lane of their destination, so they wait for its last
+// writer: each one zeroes its destination first when that is not its
+// source (x86_break_dep_unless). Without it the loop's cvtsd2ss into the
+// register the accumulator's cvtss2sd wrote ran every element one after
+// another, 3.6 times Go's time on linux/amd64.
+use std/quant
+
+fn main(os: Os) uses stdio {
+  var w: List[Float32] = []
+  for i in 0..256 {
+    w.push(Float32(Float(i % 17) / 8.0 - 1.0))
+  }
+  let q = quant.quantize_affine(w, 4, 64, 4, 64) ?? e => fault(e)
+  var x: List[Float32] = []
+  for i in 0..64 {
+    x.push(Float32(Float(i % 5) / 4.0))
+  }
+  let y = quant.matvec_affine(q, x) ?? e => fault(e)
+  os.stdio.println("${y.len()} ${Float(y[0])}")
+}
+
+// func quant.matvec_affine
+// amd64: "xorpd %xmm[0-9]+, %xmm[0-9]+\n\tcvtsd2ss %xmm[0-9]+, %xmm[0-9]+" "xorpd %xmm[0-9]+, %xmm[0-9]+\n\tcvtss2sd %xmm[0-9]+, %xmm[0-9]+"

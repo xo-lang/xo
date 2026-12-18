@@ -852,6 +852,7 @@ fn (var g: G) x86_line(inst: Inst, var x: XT, m: Str, ops: List[Str], single: Bo
       true
     }
     "fsqrt" => {
+      x86_break_dep_unless(x, xop(ops[0], 8), xop(ops[1], 8))
       x.lines.push("sqrtsd ${xop(ops[1], 8)}, ${xop(ops[0], 8)}")
       true
     }
@@ -869,6 +870,7 @@ fn (var g: G) x86_line(inst: Inst, var x: XT, m: Str, ops: List[Str], single: Bo
         "frintm" => 1
         _ => 2
       }
+      x86_break_dep_unless(x, xop(ops[0], 8), xop(ops[1], 8))
       x.lines.push("roundsd $${mode}, ${xop(ops[1], 8)}, ${xop(ops[0], 8)}")
       true
     }
@@ -903,6 +905,7 @@ fn (var g: G) x86_line(inst: Inst, var x: XT, m: Str, ops: List[Str], single: Bo
     "fcvt" => {
       // to single (the w form) or back to double
       let op = if is_w(ops[0]) { "cvtsd2ss" } else { "cvtss2sd" }
+      x86_break_dep_unless(x, xop(ops[0], 8), xop(ops[1], 8))
       x.lines.push("${op} ${xop(ops[1], 8)}, ${xop(ops[0], 8)}")
       true
     }
@@ -3683,8 +3686,20 @@ fn (var g: G) x86_carry_fuse() {
 /// iteration wrote last, the iterations ran one after another (task #407:
 /// gomath erf slower once Floats stayed in registers across calls). d is
 /// zeroed first, as Go and LLVM do; the source is a general register, so
-/// it never shares d. (sqrtsd, roundsd and cvtss2sd have the same false
-/// dependency, but their source may be allocated to d.)
+/// it never shares d. sqrtsd, roundsd, cvtsd2ss and cvtss2sd have the
+/// same false dependency: x86_break_dep_unless.
 fn x86_break_dep(var x: XT, d: Str) {
   x.lines.push("xorpd ${d}, ${d}")
+}
+
+/// x86_break_dep for an xmm to xmm op that writes only d's low lane
+/// (sqrtsd, roundsd, cvtsd2ss, cvtss2sd): d is zeroed unless it is the
+/// source s, whose dependency is real. In quant.matvec_affine's loop a
+/// cvtsd2ss into the register the accumulator's cvtss2sd wrote last ran
+/// every element one after another: 3.6 times Go's time on linux/amd64,
+/// about Go's on arm64, whose fcvt writes the whole register.
+fn x86_break_dep_unless(var x: XT, d: Str, s: Str) {
+  if d != s {
+    x86_break_dep(x, d)
+  }
 }
