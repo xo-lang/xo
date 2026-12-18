@@ -107,15 +107,13 @@ func TestLSPStdDeclarations(t *testing.T) {
 	}
 }
 
-// TestLSPStdImplementation: go to definition (and peek, and type
-// definition) on a std name answers its implementation in std's native
-// sources where it has one, not the declaration file's bodyless
-// signature (owner, 2026-11-10: Str.split_where opened
-// lsp-std/std/prelude.xo). A method found as a flat fn (Str.split_where is
-// str_split_where in std/native/prelude.xo), a std type (http.Request, a
-// struct in std/native/http.xo, by definition and by type definition of
-// a local), and a name with no implementation (Str.len, an intrinsic)
-// that keeps its declaration.
+// TestLSPStdImplementation: definition and type definition on a std name
+// answer its declaration file (std/NAME.xo, as xo type/def do), while
+// textDocument/implementation answers its native implementation in
+// std/native (task #2471: declaration file for definition, native body
+// for implementation). Covers a split module's method (Str.split_where,
+// str_split_where in std/native/prelude.xo), a std type (http.Request),
+// and an intrinsic with no implementation (Str.len).
 func TestLSPStdImplementation(t *testing.T) {
 	t.Parallel()
 	src := "use std/http\n\nfn main(os: Os) {\n  let parts = \"a b\".split_where(fn(r) { r == ' ' })\n  let req: http.Request = http.new_request(\"GET\", \"/\")\n  os.stdio.println(\"${parts.len()} ${\"ab\".len()} ${req.path}\")\n}\n"
@@ -133,7 +131,15 @@ func TestLSPStdImplementation(t *testing.T) {
 	at := func(method, after string) (string, string) {
 		t.Helper()
 		l, ch := lspAt(t, src, after)
-		loc, _ := c.request(method, lspPos(uri, l, ch)).(map[string]any)
+		res := c.request(method, lspPos(uri, l, ch))
+		if arr, ok := res.([]any); ok {
+			if len(arr) == 0 {
+				t.Errorf("%s after %q = %v, want a location", method, after, res)
+				return "", ""
+			}
+			res = arr[0]
+		}
+		loc, _ := res.(map[string]any)
 		u, _ := loc["uri"].(string)
 		if u == "" {
 			t.Errorf("%s after %q = %v, want a location", method, after, loc)
@@ -157,10 +163,12 @@ func TestLSPStdImplementation(t *testing.T) {
 		return filepath.ToSlash(path), lines[int(line)]
 	}
 	for _, c := range []struct{ method, after, file, line string }{
-		{"textDocument/definition", "\".split_wh", "/std/native/prelude.xo", "fn str_split_where["},
-		{"textDocument/definition", "http.Requ", "/std/native/http.xo", "struct Request"},
-		{"textDocument/typeDefinition", "let re", "/std/native/http.xo", "struct Request"},
+		{"textDocument/definition", "\".split_wh", "/std/prelude.xo", "fn (s: Str) split_where["},
+		{"textDocument/definition", "http.Requ", "/std/http.xo", "struct Request {"},
+		{"textDocument/typeDefinition", "let re", "/std/http.xo", "struct Request {"},
 		{"textDocument/definition", "\"ab\".le", "/std/prelude.xo", "fn (s: Str) len()"},
+		{"textDocument/implementation", "\".split_wh", "/std/native/prelude.xo", "fn str_split_where["},
+		{"textDocument/implementation", "http.Requ", "/std/native/http.xo", "struct Request {"},
 	} {
 		file, line := at(c.method, c.after)
 		if !strings.HasSuffix(file, c.file) || !strings.Contains(line, c.line) {
