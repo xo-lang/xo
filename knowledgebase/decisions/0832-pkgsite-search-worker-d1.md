@@ -72,6 +72,14 @@ account, nothing deployed):
    Xo component of the local check: verifies JSPI in production (an async
    import the component waits on) and measures cold start and CPU time per
    request. Deleted after.
+   Measured 2026-12-17, 7:26pm (the lead, wrangler on the Mac, Free plan,
+   deployed then deleted): JSPI works in production (/now answered with
+   x-jspi-waits 1). /search?q=xml, 20 requests from the Mac: cold 83 to
+   94 ms wall; warm minimum 66 ms, median 83 to 86 ms, p90 92 to 102 ms.
+   CPU per request from 20 tail events: minimum 0, median 2, maximum 4 ms;
+   all 20 outcomes ok, none exceededCpu. So the component fits Free's
+   10 ms of CPU for this route, with room for a D1 query's own time
+   (which step 2 measures).
 1. The search tests (pkgsite tests/test_search_shards.py) are ported first
    into one suite that runs the same queries against the static index and
    against the Worker, and must give the same answers from both.
@@ -113,8 +121,9 @@ FTS5's own index rows, past the Free plan's 100,000 writes a day, so the
 Workers Paid plan is needed (inside its 50 million writes a month). After
 that a std release writes about 110 packages' symbols (tens of
 thousands of rows) and a scheduled run its new versions'. Free's 10 ms of
-CPU per request is likely too little for an instance of a 560 KB module
-plus a query; step 0 measures it. Unmeasured: queries a day (pkg.xolang.org
+CPU per request holds for the component alone (step 0: median 2 ms,
+maximum 4 ms over 20 requests); a D1 query adds its own, which step 2
+measures. Unmeasured: queries a day (pkg.xolang.org
 has no traffic numbers yet), the database's size with FTS5 (must stay
 under 10 GB; step 2 measures it), and how D1 counts rows read for an FTS5
 MATCH (the pricing page does not say; step 2 reads meta.rows_read). At
