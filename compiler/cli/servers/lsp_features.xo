@@ -697,10 +697,17 @@ fn (s: Session) surface(f: Int, d: parser.Decl) -> (Str, Str) {
   }
 }
 
-/// declOf: the file and declaration of a type in its module's files.
+/// declOf: the file and declaration of a type. The object records the
+/// declaration it came from (its module's files can hold the files of
+/// several modules, e.g. std's, so searching them by name found another
+/// module's type of the same name: task #2465).
 fn (s: Session) decl_of_type(to: Int) -> (Int, parser.Decl)? {
   let c = s.res[0].c
-  let m = c.objs[to].module
+  let o = c.objs[to]
+  if o.decl_file >= 0 && o.decl_idx >= 0 && o.decl_idx < c.files[o.decl_file].ast.decls.len() {
+    return Some((o.decl_file, c.files[o.decl_file].ast.decls[o.decl_idx]))
+  }
+  let m = o.module
   if m < 0 {
     return None
   }

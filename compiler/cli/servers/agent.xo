@@ -164,7 +164,7 @@ pub fn run_agent(os: Os, cmd: Str, args: List[Str]) -> Int uses (stdio, fs, env)
     os.stdio.print(cmdhelp.usage(cmd))
     return 0
   }
-  let a = match agent_args(cmd, args) {
+  var a = match agent_args(cmd, args) {
     Ok(x) => x
     Err(e) => {
       os.stdio.eprint("${e}\n${cmdhelp.usage(cmd)}")
@@ -210,8 +210,37 @@ pub fn run_agent(os: Os, cmd: Str, args: List[Str]) -> Int uses (stdio, fs, env)
   // the std the check reads: the tree the directory is in when it is a
   // std tree or a checkout's (agent_std)
   let std = agent_std(os, abs_of(cwd, dir))
+  // a std file is a module of its own, not a file of the std directory
+  // checked as one user module (whose same-named declarations then
+  // collide across modules: task #2465). symbols --file and a position
+  // in a std file check its std module; other files keep the directory
+  // check.
+  let sd = std.trim_suffix("/")
+  var std_mod = ""
+  let std_path = fn(fp: Str) -> Str {
+    if !fp.starts_with(sd + "/") {
+      return ""
+    }
+    check.std_module_name(fp[sd.len() + 1..])
+  }
+  if cmd == "symbols" && !a.file.is_empty() {
+    let sm = std_path(abs_of(cwd, a.file))
+    if !sm.is_empty() {
+      a.module = sm
+      a.file = ""
+      std_mod = sm
+    }
+  }
+  if (cmd == "type" || cmd == "def") && position_of(a.target).is_some() {
+    if let Some((file, _, _)) = position_of(a.target) {
+      std_mod = std_path(abs_of(cwd, file))
+    }
+  }
   // the std and runtime modules a name refers to load with the program
   var preload = if a.target.is_empty() || position_of(a.target).is_some() { [] } else if cmd == "refs" { semantic.preloads_wide(os, std, a.target) } else { semantic.preloads_for(os, std, a.target) }
+  if !std_mod.is_empty() && !preload.contains(std_mod) {
+    preload.push(std_mod)
+  }
   // a position in a runtime file (std/native/llrt/NAME.xo) loads its
   // module, as a name there does (task #1708)
   if let Some((file, _, _)) = position_of(a.target) {
@@ -287,7 +316,8 @@ pub fn run_agent(os: Os, cmd: Str, args: List[Str]) -> Int uses (stdio, fs, env)
   // checked (a position's lookup reads its body)
   let decls_only = (cmd is "def" | "doc" | "symbols") && position_of(a.target).is_none() && !eager
   let named = if decls_only && (cmd is "def" | "doc") { a.target } else { "" }
-  var s = match agent_session_named(os, dir, std, preload, a.testdata, words, decls_only, named) {
+  let open = if !std_mod.is_empty() { std_session(os, std, preload, decls_only) } else { None }
+  var s = match (if let Some(x) = open { Ok(x) } else if !std_mod.is_empty() { Err("std module ${std_mod} did not check") } else { agent_session_named(os, dir, std, preload, a.testdata, words, decls_only, named) }) {
     Ok(x) => x
     Err(e) => {
       // `xo doc NAME` or `xo def NAME` run outside a module (a scratch or
