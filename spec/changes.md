@@ -4,6 +4,10 @@ What each draft of `spec/core.md` changed, newest first (decision 0830:
 core.md states the current language only). A release opens the next
 draft's section here (decision 0089; scripts/specdraft).
 
+## Changes in 0.66
+
+None yet.
+
 ## Changes in 0.65
 
 - 4.1: a program's `use std/...` resolves only std's public modules, the
