@@ -123,7 +123,9 @@ prints the rows for a kind. Each row's next step:
   compiler/ssa, arm64, llvm; `wasm` for std/native/llrt and rt*.xo;
   `darwin` (`HEAVY_CLASS=gate heavy.sh NAME bash WT/scripts/gatelib/darwin-step.sh WT`,
   then `PUSHQ_RAN_HAND='darwin: NAME'`) for any std/native .xo file,
-  compiler/macho. x86 codegen or C compiler flags: the amd64 sample.
+  compiler/macho; `amd64` (`~/xo-lead/agents/amd64-run.sh REV NAME all`,
+  then `PUSHQ_RAN_HAND='amd64: NAME'`) for compiler/arm64/x86*.xo, the
+  x86 emitter (task #2440). C compiler flags: the amd64 sample.
 - No rerun after a rebase unless the incoming commits touch what the
   change depends on, or a conflict changed code. A conflict that changes
   the patch id needs a new gate.

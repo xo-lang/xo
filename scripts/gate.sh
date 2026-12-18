@@ -1621,7 +1621,7 @@ fi
 steps=""
 for step in "$@"; do
   case $step in
-  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness|tracebacks|record|inputs|targetbr|pubtree|evidence|darwin|proptests|vettests)
+  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness|tracebacks|record|inputs|targetbr|pubtree|evidence|darwin|amd64|proptests|vettests)
     # pushq's proving checks: run after the named steps with the ones the
     # change's paths require (gate_plan), each once, and named in the
     # PUSHQ_RAN line when they pass (lead, 2026-11-08: a named `cross
@@ -2522,6 +2522,16 @@ prove_darwin() {
     echo "darwin: FAIL ($logs/darwin.txt: $(tail -1 "$logs/darwin.txt"))"
   fi
   [ "$f0" = 1 ] && failed=1
+}
+# amd64 (task #2440): a change to the x86 emitter (compiler/arm64/x86*.xo)
+# runs the amd64 goldens, which no arm64 step executes: d3c076fae6 passed
+# a full arm64 gate and miscompiled linux/amd64. They run on the amd64
+# host through amd64-run.sh (offload-amd64.sh builds each golden with the
+# amd64 backend and runs scripts/golden-run.sh; internal/arm64's
+# TestGoldenRun skips off arm64), so here a note, as darwin's off the Mac
+prove_amd64() {
+  echo "amd64: not run in a gate: on the Mac, ~/xo-lead/agents/amd64-run.sh REV NAME all (every amd64 golden on the amd64 host, REV committed), then PUSHQ_RAN_HAND=\"amd64: NAME\""
+  return 0
 }
 prove_targetbr() {
   local f0=$failed
