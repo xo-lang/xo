@@ -1426,6 +1426,20 @@ fn (var s: Session) agent_type(os: Os, target: Str) -> J ! Str {
   }
   let found = s.at_position(os, target)?
   let (sig, doc) = s.describe(found.tg)
+  if sig.is_empty() && doc.is_empty() {
+    // no declaration at the identifier (an effect label in `uses`, or a
+    // name that is not an object): the type of the expression at the
+    // position, as hover falls back to (query.TypeAt), else an error
+    let (_, line, col) = position_of(target) ?? ("", 0, 0)
+    let q = semantic.Session{c: s.res[0].c, wd: s.wd}
+    match q.type_at(s.res[0].c.files[found.f].path, line, col) {
+      Ok(r) => if !r.typ.is_empty() {
+        return Ok(jobj(["target", "kind", "signature", "doc", "declaration"], [jstr(target), jstr("expr"), jstr(r.typ), jstr(""), s.decl_json(found)]))
+      }
+      Err(_) => {}
+    }
+    return Err("no declaration or type at ${target}")
+  }
   Ok(jobj(["target", "kind", "signature", "doc", "declaration"], [jstr(target), jstr(found.tg.what), jstr(sig), jstr(doc), s.decl_json(found)]))
 }
 

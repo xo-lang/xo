@@ -1952,6 +1952,10 @@ fn (var c: Checker) type_call(obj0: Int, targs0: List[Int], has_targs0: Bool, ca
 /// variant.
 fn (var c: Checker) construct(en: Int, v: Int, targs: List[Int], has_targs: Bool, call: List[Expr], hint: Int, sp: Span, name: Ident, ekey: Int) -> Int {
   c.ctor_at[ekey] = VRef{en: en, variant: v}
+  // also by the variant name's identifier: a call `Some(x)` records the
+  // call expression's key, and a lookup of the identifier it names (xo
+  // type, hover, xo lsp) has only the name's span (task #2470)
+  c.ctor_at[c.key_of(name.span, 0)] = VRef{en: en, variant: v}
   c.record_text(name, c.variant_text(en, v))
   let nt = c.instantiate(en, targs, has_targs, sp)
   if nt < 0 {
