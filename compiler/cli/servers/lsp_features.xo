@@ -68,7 +68,18 @@ fn (s: Session) toolchain_std_key(path: Str) -> Str {
     return ""
   }
   let k = std_key(s.std_dir, path)
-  if k.is_empty() { "" } else { "std/" + k }
+  if k.is_empty() || !is_std_file(k) { "" } else { "std/" + k }
+}
+
+/// Whether rel, a path under a std root ("json.xo", "term/vt.xo",
+/// "native/llrt/raw.xo"), is one of std's own files: the prelude or a std
+/// module's (check.std_module_name). Any other .xo file in the tree, a
+/// program such as std/evidence/deque/stress/main.xo or a testdata file,
+/// is user code, checked as its directory is (task #2466: the server
+/// published nothing for an evidence program and answered null at every
+/// position).
+fn is_std_file(rel: Str) -> Bool {
+  rel == "prelude.xo" || rel == "native/prelude.xo" || !check.std_module_name(rel).is_empty()
 }
 
 /// The std module an open file of the checker's std belongs to, named as

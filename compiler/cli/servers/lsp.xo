@@ -972,7 +972,8 @@ fn (var s: Session) notification(os: Os, method: Str, params: J) -> Str uses fs.
     let td = get(params, "textDocument") ?? J.Null
     let path = uri_to_path(jstr_of(td, "uri"))
     if !path.is_empty() {
-      if !std_root(os, path).is_empty() {
+      let root = std_root(os, path)
+      if !root.is_empty() && is_std_file(std_key(root, path)) {
         s.std_docs.add(path)
       }
       s.docs[path] = jstr_of(td, "text").bytes()

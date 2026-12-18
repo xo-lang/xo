@@ -646,6 +646,54 @@ func TestLSPStdNestedModuleQueries(t *testing.T) {
 	}
 }
 
+// TestLSPStdEvidenceProgram: a program in the std tree that is no std
+// module's file (std/evidence/deque/stress/main.xo, a main package with no
+// xo.mod) is checked as its directory's program, as xo check and xo type
+// check it: hover and definition answer and its diagnostics are
+// published. Before, every file under the toolchain's std was taken as
+// std (is_std_copy) and std_module_of named no module for it, so the
+// server published nothing and answered null at every position (task
+// #2466, found by the #2463 audit: 30 of 30 sampled positions).
+func TestLSPStdEvidenceProgram(t *testing.T) {
+	t.Parallel()
+	std := xoStdDir(t)
+	path := filepath.Join(std, "evidence", "deque", "stress", "main.xo")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	uri := fileURL(path)
+	c := startLSP(t, repoRoot)
+	c.request("initialize", map[string]any{"processId": nil, "rootUri": fileURL(repoRoot), "capabilities": map[string]any{}})
+	c.notify("initialized", map[string]any{})
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "xo", "version": 1, "text": src}})
+	if ds := c.diagnostics(uri); len(ds) != 0 {
+		t.Errorf("diagnostics of the stress program = %v, want none (it checks clean)", ds)
+	}
+
+	// a call of the program's own replay, and std/deque's new
+	ul, uc := lspAt(t, src, "= repl")
+	decl := strings.Count(src[:strings.Index(src, "fn replay(")], "\n")
+	hov, _ := c.request("textDocument/hover", lspPos(uri, ul, uc)).(map[string]any)
+	if h := fmt.Sprint(hov["contents"]); hov == nil || !strings.Contains(h, "fn replay(cap: Int, ops: Str)") {
+		t.Errorf("hover on replay = %v, want its signature", hov)
+	}
+	loc, _ := c.request("textDocument/definition", lspPos(uri, ul, uc)).(map[string]any)
+	u, _ := loc["uri"].(string)
+	rng, _ := loc["range"].(map[string]any)
+	start, _ := rng["start"].(map[string]any)
+	l, _ := start["line"].(float64)
+	if !strings.HasSuffix(u, "/evidence/deque/stress/main.xo") || int(l) != decl {
+		t.Errorf("definition of replay = %v, want stress/main.xo:%d", loc, decl)
+	}
+	nl, nc := lspAt(t, src, "deque.ne")
+	hov, _ = c.request("textDocument/hover", lspPos(uri, nl, nc)).(map[string]any)
+	if h := fmt.Sprint(hov["contents"]); hov == nil || !strings.Contains(h, "fn new") {
+		t.Errorf("hover on deque.new = %v, want std/deque's new", hov)
+	}
+}
+
 // TestLSPRefsImporters: references and rename of a declaration reach the
 // packages that import its package, though only its own file is open.
 // The session checked the open files' packages and what they import, so
