@@ -49,3 +49,10 @@ scripts/lead/pushq_wasm_goldens_test.sh and gatesteps_test.sh's stdwasmnew
 cases. A removed golden still changes no wasm run, though it can leave a
 target arm unreached: TestTargetBranchesExercised (gate step targetbr)
 catches that (task #2389).
+
+A use_c golden (use_c_*) is listed in wasm_unsupported.txt, so
+TestSelfhostWasm skips it even when pushq names it; TestWasmUseCGoldens is
+what builds its C for wasm32 and runs it. The 7 MutBytes use_c goldens
+failed on wasm from their first commit (2026-12-12) and only the race/long
+rotation saw it four days later (#2426). Since task #2441 pushq also runs
+TestWasmUseCGoldens for the touched use_c goldens (pq_usec_goldens).
