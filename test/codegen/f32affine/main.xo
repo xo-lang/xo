@@ -1,0 +1,37 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): quant.matvec_affine,
+// bench/perf/quant's matvec_q4 workload. On x86-64 cvtsd2ss and cvtss2sd
+// write only the low lane of their destination, so they wait for its last
+// writer: each one zeroes its destination first when that is not its
+// source (x86_break_dep_unless). Without it the loop's cvtsd2ss into the
+// register the accumulator's cvtss2sd wrote ran every element one after
+// another, 3.6 times Go's time on linux/amd64. The zeroing is decided
+// after allocation: never on the op's own source (d3c076fae6 compared
+// template slots, zeroed a source in its destination's register, and the
+// roundtrip loop below printed half its sum on linux/amd64).
+use std/quant
+
+fn main(os: Os) uses stdio {
+  var w: List[Float32] = []
+  for i in 0..256 {
+    w.push(Float32(Float(i % 17) / 8.0 - 1.0))
+  }
+  let q = quant.quantize_affine(w, 4, 64, 4, 64) ?? e => fault(e)
+  var x: List[Float32] = []
+  for i in 0..64 {
+    x.push(Float32(Float(i % 5) / 4.0))
+  }
+  let y = quant.matvec_affine(q, x) ?? e => fault(e)
+  // bench/perf/quant's roundtrip: Float(Float32) of a decoded value
+  var acc = 0
+  for i in 0..512 {
+    let b1 = quant.e4m3_bits(Float(i % 251) * 0.25 - 31.0)
+    acc += Int(b1) + Int(quant.e4m3_bits(Float(quant.e4m3_value(b1))))
+  }
+  os.stdio.println("${y.len()} ${Float(y[0])} ${acc}")
+}
+
+// func quant.matvec_affine
+// amd64: "xorpd %xmm[0-9]+, %xmm[0-9]+\n\tcvtsd2ss %xmm[0-9]+, %xmm[0-9]+" "xorpd %xmm[0-9]+, %xmm[0-9]+\n\tcvtss2sd %xmm[0-9]+, %xmm[0-9]+" -"xorpd (%xmm0, %xmm0\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm0,|%xmm1, %xmm1\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm1,|%xmm2, %xmm2\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm2,|%xmm3, %xmm3\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm3,|%xmm4, %xmm4\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm4,|%xmm5, %xmm5\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm5,|%xmm6, %xmm6\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm6,|%xmm7, %xmm7\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm7,|%xmm8, %xmm8\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm8,|%xmm9, %xmm9\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm9,|%xmm10, %xmm10\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm10,|%xmm11, %xmm11\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm11,|%xmm12, %xmm12\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm12,|%xmm13, %xmm13\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm13,|%xmm14, %xmm14\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm14,|%xmm15, %xmm15\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm15,)"
+
+// func main
+// amd64: -"xorpd (%xmm0, %xmm0\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm0,|%xmm1, %xmm1\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm1,|%xmm2, %xmm2\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm2,|%xmm3, %xmm3\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm3,|%xmm4, %xmm4\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm4,|%xmm5, %xmm5\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm5,|%xmm6, %xmm6\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm6,|%xmm7, %xmm7\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm7,|%xmm8, %xmm8\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm8,|%xmm9, %xmm9\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm9,|%xmm10, %xmm10\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm10,|%xmm11, %xmm11\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm11,|%xmm12, %xmm12\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm12,|%xmm13, %xmm13\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm13,|%xmm14, %xmm14\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm14,|%xmm15, %xmm15\n\t(cvtsd2ss|cvtss2sd|sqrtsd|roundsd \$[0-9]+,) %xmm15,)"

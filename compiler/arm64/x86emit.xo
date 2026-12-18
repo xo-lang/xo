@@ -1246,6 +1246,18 @@ fn (var g: G) x86_emit_plain(var b: List[Str], inst: Inst) {
   if text.starts_with("\t") && x86_label_at(tb, 0) {
     text = text[1..text.len()]
   }
+  // a dependency break of a partial write: decided now that the
+  // registers are known (x86_break_dep_unless)
+  if text.contains("xbreakdep ") {
+    var keep: List[Str] = []
+    for l in text.split("\n") {
+      let k = x86_break_dep_line(l)
+      if !k.is_empty() {
+        keep.push(k)
+      }
+    }
+    text = if keep.is_empty() { "" } else { keep.join("\n") + "\n" }
+  }
   // a copy into the same register is nothing
   if inst.has(IF_CLOB_MID) {
     var keep: List[Str] = []
