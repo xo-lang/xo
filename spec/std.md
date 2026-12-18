@@ -15061,7 +15061,12 @@ fn quantize_affine_f64(w: List[Float], d_out: Int, d_in: Int, bits: Int, group_s
 fn dequantize_affine_f64(w_raw: Bytes, s_raw: Bytes, b_raw: Bytes, d_out: Int, d_in: Int, bits: Int, group_size: Int = 64) -> List[Float] ! Str
 fn quantize_affine_ndarray(w: ndarray.NdArray[Float32], bits: Int, group_size: Int = 64) -> AffineQuantized ! Str
 fn dequantize_affine_ndarray(q: AffineQuantized) -> ndarray.NdArray[Float32] ! Str
+fn dot_affine(q: AffineQuantized, row: Int, x: List[Float32]) -> Float32 ! Str   // row `row` dequantized, dot x
+fn matvec_affine(q: AffineQuantized, x: List[Float32]) -> List[Float32] ! Str     // dot_affine of every row
+fn dot_affine_f64(q: AffineQuantized, row: Int, x: List[Float]) -> Float ! Str
 ```
+
+`dot_affine` is MLX's CPU quantized matrix-vector product for one row: each term `x[k] * (scale * code + bias)` in Float32, added in order, so it equals the dot of `dequantize_affine`'s row with `x` bit for bit without building the row. `dot_affine_f64` dequantizes each code to Float32 as `dequantize_affine_f64` does and adds the products in Float. Each refuses a row outside `0..d_out`, an `x` whose length is not `d_in`, and short or misshapen buffers with an error.
 
 ## 101. std/grapheme
 

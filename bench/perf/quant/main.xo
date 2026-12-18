@@ -1,8 +1,10 @@
 // quant: std/quant's FP8 conversions against the same OCP bit algorithm
 // in Go (twin.go.txt): `encode` converts 1M floats to E4M3 bits 8 times,
 // `decode_e4m3` and `decode_e5m2` widen 1M bytes to float32, `roundtrip`
-// goes value -> E4M3 bits -> value -> bits; `none` is the setup alone.
-// Usage: `<program> none|encode|decode_e4m3|decode_e5m2|roundtrip [REPS]`. Prints
+// goes value -> E4M3 bits -> value -> bits; `matvec_q4` multiplies a
+// [512, 4096] Q4 matrix (group 64, the input bytes as codes) by a vector
+// with quant.matvec_affine; `none` is the setup alone.
+// Usage: `<program> none|encode|decode_e4m3|decode_e5m2|roundtrip|matvec_q4 [REPS]`. Prints
 // `<workload> <checksum>`; the twin prints the same.
 use std/quant
 
@@ -24,6 +26,41 @@ fn main(os: Os) uses stdio, env {
   // 8, for an --ab long enough to judge (task #1872: 8 runs in 24 ms)
   let reps = Int.parse(os.env.args().get(1) ?? "") ?? 8
   let b = bytes_input()
+  if w == "matvec_q4" {
+    // BF16 scales near 1/128 and biases near -1/128, one a group, and a
+    // fixed x; the sum of the results' bits
+    var sb = BytesBuilder.with_capacity(65536)
+    var bb = BytesBuilder.with_capacity(65536)
+    for g in 0..32768 {
+      let s = 0x3C00 + g % 64
+      let bi = 0xBC00 + g % 32
+      sb.write_byte(UInt8(s & 255))
+      sb.write_byte(UInt8(s >> 8))
+      bb.write_byte(UInt8(bi & 255))
+      bb.write_byte(UInt8(bi >> 8))
+    }
+    var x: List[Float32] = List.with_capacity(4096)
+    for k in 0..4096 {
+      x.push(Float32(Float(k % 97) * 0.01 - 0.5))
+    }
+    let q = quant.AffineQuantized{weight: b, scales: sb.freeze(), biases: bb.freeze(), d_out: 512, d_in: 4096, bits: 4, group_size: 64}
+    var acc = 0
+    for _ in 0..reps {
+      match quant.matvec_affine(q, x) {
+        Ok(ys) => {
+          for y in ys {
+            acc += Int(y.to_bits())
+          }
+        }
+        Err(e) => {
+          os.stdio.println("matvec_q4: ${e}")
+          return
+        }
+      }
+    }
+    os.stdio.println("${w} ${acc & 0xffffffff}")
+    return
+  }
   if w == "encode" {
     var acc = 0
     for _ in 0..reps {

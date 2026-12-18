@@ -52,6 +52,16 @@ test "corpus: std/quant public API" {
   }
   let q = quant.quantize_affine(f32s, 2, 8, 4, 8)?
   expect(quant.dequantize_affine(q.weight, q.scales, q.biases, 2, 8, 4, 8)?.len()) == 16
+  // dot products on packed rows equal dequantize then dot
+  let xs: List[Float32] = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+  let dq = quant.dequantize_affine(q.weight, q.scales, q.biases, 2, 8, 4, 8)?
+  var want = Float32(0.0)
+  for k in 0..8 {
+    want += xs[k] * dq[8 + k]
+  }
+  expect(quant.dot_affine(q, 1, xs)?) == want
+  expect(quant.matvec_affine(q, xs)?[1]) == want
+  expect(quant.dot_affine_f64(q, 1, [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0])?) == Float(want)
   let q64 = quant.quantize_affine_f64(f64s, 2, 8, 8, 8)?
   expect(quant.dequantize_affine_f64(q64.weight, q64.scales, q64.biases, 2, 8, 8, 8)?.len()) == 16
   let nd = ndarray.from_list(f32s, [2, 8])?

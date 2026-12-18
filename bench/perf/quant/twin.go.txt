@@ -114,6 +114,50 @@ func main() {
 	}
 	b := buf.Bytes()
 	switch w {
+	case "matvec_q4":
+		// quant.matvec_affine's loop (MLX's _qmm_t): each term
+		// x * (scale * code + bias) rounded to float32 and added in order;
+		// the conversions keep Go from fusing a multiply and add, as Xo
+		// never does (decision 0287)
+		const dOut, dIn, gs = 512, 4096, 64
+		ng := dIn / gs
+		sb := make([]byte, 0, 65536)
+		bb := make([]byte, 0, 65536)
+		for g := 0; g < 32768; g++ {
+			s := 0x3C00 + g%64
+			bi := 0xBC00 + g%32
+			sb = append(sb, byte(s&255), byte(s>>8))
+			bb = append(bb, byte(bi&255), byte(bi>>8))
+		}
+		x := make([]float32, 0, dIn)
+		for k := 0; k < dIn; k++ {
+			x = append(x, float32(float64(k%97)*0.01-0.5))
+		}
+		bf16 := func(raw []byte, off int) float32 {
+			return math.Float32frombits((uint32(raw[off]) | uint32(raw[off+1])<<8) << 16)
+		}
+		rowBytes := dIn / 2
+		acc := uint64(0)
+		for r := 0; r < reps; r++ {
+			for o := 0; o < dOut; o++ {
+				var sum float32
+				k := 0
+				for g := 0; g < ng; g++ {
+					goff := (o*ng + g) * 2
+					s := bf16(sb, goff)
+					bi := bf16(bb, goff)
+					base := o*rowBytes + (g*gs)/2
+					for j := 0; j < gs/2; j++ {
+						p := int(b[base+j])
+						sum = float32(sum + float32(x[k]*float32(float32(s*float32(p&15))+bi)))
+						sum = float32(sum + float32(x[k+1]*float32(float32(s*float32((p>>4)&15))+bi)))
+						k += 2
+					}
+				}
+				acc += uint64(math.Float32bits(sum))
+			}
+		}
+		fmt.Println(w, acc&0xffffffff)
 	case "encode":
 		acc := 0
 		for k := 0; k < reps; k++ {

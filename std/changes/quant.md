@@ -1,5 +1,15 @@
 # std/quant changes
 
+## 2026-12-17: feature: dot products on packed affine rows (task #2437)
+
+- Kind: feature
+- Commit: this push
+- Found by: the feature audit (task #2405): decision 0797 item 2 promised dot-product helpers for affine group-quantized blocks and none was built; owner decision 2026-12-17 (xw #957, option b)
+- Change: `dot_affine(q, row, x)`, `matvec_affine(q, x)` and `dot_affine_f64(q, row, x)`, ported from MLX's CPU quantized product (`_qmm_t` in mlx/backend/cpu/quantized.cpp, MIT License): each term `x * (scale * code + bias)` in Float32, added in order
+- Reference: MLX's _qmm_t; dequantize_affine then a sequential dot
+- Measured: bench/perf/quant `matvec_q4` (a [512, 4096] Q4 matrix by a vector) against the same loop in Go (twin.go.txt), checksums equal; perf row in std/evidence/quant/perf.md
+- Test: std/quant_test.xo "dot_affine, matvec_affine and dot_affine_f64 equal dequantize then dot, bit for bit, for Q4, Q5 and Q8", "dot_affine works one small Q8 and Q4 row by hand", "dot_affine and matvec_affine refuse a row out of range, a wrong x length and short buffers" (arm64, llvm, wasm)
+
 ## 2026-12-17: test: the feature audit (std/evidence/quant/features.md)
 
 - Kind: test

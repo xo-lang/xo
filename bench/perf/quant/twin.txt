@@ -1,11 +1,13 @@
-# twincheck: quant: five workloads (none is the setup alone); checksums
+# twincheck: quant: six workloads (none is the setup alone); checksums
 # sum bit patterns and integers so every value, NaN included, counts the
 # same. The twin is the same OCP FP8 bit algorithm in Go, with no
 # dependencies. The input is built like the Xo side builds it: a
 # bytes.Buffer with Grow(n) and one WriteByte per byte, as the Xo program
-# uses BytesBuilder.with_capacity plus write_byte.
+# uses BytesBuilder.with_capacity plus write_byte. matvec_q4 is
+# quant.matvec_affine's loop (MLX's _qmm_t) on the same bytes as Q4 codes.
 - - none
 - - encode
 - - decode_e4m3
 - - decode_e5m2
 - - roundtrip
+- - matvec_q4

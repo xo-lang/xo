@@ -283,3 +283,88 @@ test "packed_row_bytes sizes a row, and the packers and affine functions refuse 
   let nd = ndarray.from_list(w, [64])?
   expect(quantize_affine_ndarray(nd, 4, 64).is_err()) == true
 }
+
+// The dot of dequantize_affine's row o with x, each product added in order
+// in Float32: what dot_affine must equal bit for bit.
+fn dequant_row_dot(q: AffineQuantized, o: Int, x: List[Float32]) -> Float32 ! Str {
+  let w = dequantize_affine(q.weight, q.scales, q.biases, q.d_out, q.d_in, q.bits, q.group_size)?
+  var sum = Float32(0.0)
+  for k in 0..q.d_in {
+    sum += x[k] * w[o * q.d_in + k]
+  }
+  Ok(sum)
+}
+
+fn dequant_row_dot_f64(q: AffineQuantized, o: Int, x: List[Float]) -> Float ! Str {
+  let w = dequantize_affine_f64(q.weight, q.scales, q.biases, q.d_out, q.d_in, q.bits, q.group_size)?
+  var sum = 0.0
+  for k in 0..q.d_in {
+    sum += x[k] * w[o * q.d_in + k]
+  }
+  Ok(sum)
+}
+
+test "dot_affine, matvec_affine and dot_affine_f64 equal dequantize then dot, bit for bit, for Q4, Q5 and Q8" {
+  let d_out = 6
+  let d_in = 256
+  var ws: List[Float32] = []
+  var seed = 12345
+  for _ in 0..(d_out * d_in) {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    ws.push(Float32(Float(seed % 2001 - 1000) / 357.0))
+  }
+  var x: List[Float32] = []
+  var x64: List[Float] = []
+  for k in 0..d_in {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    let v = Float(seed % 1999 - 999) / 211.0
+    x.push(Float32(v))
+    x64.push(v + Float(k) * 1.0e-9)
+  }
+  for bits in [4, 5, 8] {
+    for gs in [32, 64, 128] {
+      let q = quantize_affine(ws, d_out, d_in, bits, gs)?
+      let mv = matvec_affine(q, x)?
+      expect(mv.len()) == d_out
+      for o in 0..d_out {
+        let want = dequant_row_dot(q, o, x)?
+        expect(dot_affine(q, o, x)?.to_bits()) == want.to_bits()
+        expect(mv[o].to_bits()) == want.to_bits()
+        expect(dot_affine_f64(q, o, x64)?.to_bits()) == dequant_row_dot_f64(q, o, x64)?.to_bits()
+      }
+    }
+  }
+}
+
+test "dot_affine works one small Q8 and Q4 row by hand" {
+  // scale 0.5 (BF16 0x3F00) and bias 1.0 (0x3F80), one group of 8:
+  // codes 0..7 dequantize to 1.0, 1.5, ..., 4.5
+  let scales = pack_q8([0x00, 0x3F])
+  let biases = pack_q8([0x80, 0x3F])
+  let x: List[Float32] = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0]
+  let q8 = AffineQuantized{weight: pack_q8([0, 1, 2, 3, 4, 5, 6, 7]), scales: scales, biases: biases, d_out: 1, d_in: 8, bits: 8, group_size: 8}
+  // 1.0 + 1.5 + 2.0 + 2.5 + 3.0 + 3.5 + 4.0 + 2 * 4.5
+  expect(dot_affine(q8, 0, x)?) == Float32(26.5)
+  let q4 = AffineQuantized{weight: pack_q4([0, 1, 2, 3, 4, 5, 6, 15])?, scales: scales, biases: biases, d_out: 1, d_in: 8, bits: 4, group_size: 8}
+  // ... + 2 * (0.5 * 15 + 1.0)
+  expect(dot_affine(q4, 0, x)?) == Float32(34.5)
+  expect(matvec_affine(q4, x)?) == [Float32(34.5)]
+  expect(dot_affine_f64(q4, 0, [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0])?) == 34.5
+}
+
+test "dot_affine and matvec_affine refuse a row out of range, a wrong x length and short buffers" {
+  let q = quantize_affine([Float32(1.0), 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0], 1, 8, 4, 8)?
+  let x: List[Float32] = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+  expect(dot_affine(q, 1, x).is_err()) == true
+  expect(dot_affine(q, -1, x).is_err()) == true
+  expect(dot_affine(q, 0, [Float32(1.0)]).is_err()) == true
+  expect(matvec_affine(q, [Float32(1.0)]).is_err()) == true
+  expect(dot_affine_f64(q, 0, [1.0]).is_err()) == true
+  expect(dot_affine_f64(q, 2, [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]).is_err()) == true
+  let short = AffineQuantized{weight: q.weight[0..2], scales: q.scales, biases: q.biases, d_out: 1, d_in: 8, bits: 4, group_size: 8}
+  expect(dot_affine(short, 0, x).is_err()) == true
+  let noscale = AffineQuantized{weight: q.weight, scales: q.scales[0..1], biases: q.biases, d_out: 1, d_in: 8, bits: 4, group_size: 8}
+  expect(matvec_affine(noscale, x).is_err()) == true
+  let badbits = AffineQuantized{weight: q.weight, scales: q.scales, biases: q.biases, d_out: 1, d_in: 8, bits: 3, group_size: 8}
+  expect(dot_affine(badbits, 0, x).is_err()) == true
+}
