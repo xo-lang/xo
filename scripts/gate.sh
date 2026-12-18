@@ -2538,9 +2538,13 @@ prove_targetbr() {
 # evidence (task #2019): each evidence program directory the change
 # touches (gatelib.sh gate_evidence_dirs) builds with the change's xo
 # (main.xo), its scripts parse (bash -n), and a Go twin under it (a
-# go.mod: a scaling or interop program's Go side) vets and builds
+# go.mod: a scaling or interop program's Go side) vets and builds; a
+# changed stress program also passes internal/stdtest's source rules for
+# every stress program (TestStressRssMedians, -short: the shared median
+# helper and decision 0717's mark). db134b059b's maphash stress program
+# built, landed, and failed only in the long stdtest rotation (task #2435)
 prove_evidence() {
-  local f0=$failed sfb d m g bad=0
+  local f0=$failed sfb d m g bad=0 stress=0
   failed=0
   sfb=${XO_GATE_BASE:-$(git merge-base HEAD origin/main)}
   for d in $({ git diff --name-only "$sfb" HEAD; git status --porcelain --untracked-files=all | cut -c4-; } | sort -u | gate_evidence_dirs); do
@@ -2558,8 +2562,17 @@ prove_evidence() {
     done
     echo "evidence $d: $m"
     [ "$m" = ok ] || bad=1
+    case "$d" in */stress) stress=1 ;; esac
   done
   rm -f "$logs/evidence-bin"
+  if [ "$stress" = 1 ]; then
+    if XO_CLI="$XO_CLI" go test -count=1 -short -run 'TestStressRssMedians$' ./internal/stdtest >>"$logs/evidence.txt" 2>&1; then
+      echo "evidence stress rules: ok"
+    else
+      echo "evidence stress rules: FAIL (TestStressRssMedians: $logs/evidence.txt)"
+      bad=1
+    fi
+  fi
   if [ "$bad" = 0 ]; then ran="$ran evidence"; else failed=1; fi
   [ "$f0" = 1 ] && failed=1
 }

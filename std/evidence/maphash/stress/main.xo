@@ -63,20 +63,6 @@ fn rss_kib(os: Os) -> Int {
   0
 }
 
-fn rss_median(xs: List[Int]) -> Int {
-  let s = xs.sort()
-  s[s.len() / 2]
-}
-
-fn rss_medians(xs: List[Int]) -> (Int, Int) {
-  if xs.is_empty() {
-    return (0, 0)
-  }
-  let early = if xs.len() >= 30 { 12 } else { (xs.len() + 2) / 3 }
-  let late = if xs.len() >= 30 { 18 } else { (xs.len() + 2) / 3 }
-  (rss_median(xs[0..early]), rss_median(xs[xs.len() - late..]))
-}
-
 fn main(os: Os) ! uses (rand, clock, env, fs.read, stdio) {
   let seed = maphash.make_seed(random.seeded(b"ABCDEFGHIJKLMNOPQRSTUVWXYZ123456"))
   let args = os.env.args()
@@ -85,7 +71,7 @@ fn main(os: Os) ! uses (rand, clock, env, fs.read, stdio) {
   let clock = os.clock
   let start = clock.now()
   let end = start + Duration.from_secs(Float(minutes * 60))
-  let mark_s = if minutes >= 30 { 900 } else { minutes * 30 }
+  let mark_s = if minutes >= 30 { 900 } else { minutes * 30 }   // decision 0717: minute 15 of a 30 minute run
   let mark = start + Duration.from_secs(Float(mark_s))
   let none_yet: List[Int] = []
   let samples = Mutex.new((none_yet, 0))
@@ -134,4 +120,23 @@ fn main(os: Os) ! uses (rand, clock, env, fs.read, stdio) {
   if !ok {
     return Err("memory grew ${growth}%")
   }
+}
+
+/// The resident set early and late, in KiB (decision 0616 as amended
+/// 2026-11-17, owner): the median of the samples in the 2 minutes after
+/// the mark (minutes 15 to 17 of a 30 minute run, decision 0717) and the median of the last
+/// 3 minutes' samples, 10 s apart, so one dip or spike does not decide; a
+/// short run takes a third of its samples each. (0, 0) when none.
+fn rss_medians(xs: List[Int]) -> (Int, Int) {
+  if xs.is_empty() {
+    return (0, 0)
+  }
+  let early = if xs.len() >= 30 { 12 } else { (xs.len() + 2) / 3 }
+  let late = if xs.len() >= 30 { 18 } else { (xs.len() + 2) / 3 }
+  (rss_median(xs[0..early]), rss_median(xs[xs.len() - late..]))
+}
+
+fn rss_median(xs: List[Int]) -> Int {
+  let s = xs.sort()
+  s[s.len() / 2]
 }
