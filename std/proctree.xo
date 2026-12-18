@@ -31,7 +31,11 @@ struct ProcInfo {
 /// (Cmd.new_group's), or with session in a new session with no
 /// controlling terminal (setsid, Go's Setsid); on Windows in a new job
 /// object with kill-on-close, the child created suspended, put in the
-/// job, then resumed, and session ignored. The Child works as any other.
+/// job, then resumed. The Child works as any other. With session: true on
+/// Windows the child starts detached outside the parent's job; when the
+/// parent's job does not allow breakaway the spawn still succeeds and
+/// the child starts detached in the parent's job instead, so closing that
+/// job ends it with the parent.
 fn spawn(cmd: Cmd, session: Bool = false) -> (Tree, Child) ! ProcErr uses proc
 /// Kills every process in the tree: on Unix SIGSTOP to the group, then
 /// in up to 10 rounds to each process descended from a stopped one that

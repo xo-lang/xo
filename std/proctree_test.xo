@@ -410,13 +410,66 @@ test "detach on a FakeProc is a no-op" {
   expect(os.proc.detach().is_ok()) == true
 }
 
-test "Windows: session spawn is outside the job and its tree can be killed" uses (proc, clock) {
+test "Windows: session spawn is outside the parent's job where breakaway is allowed, in it where refused, and its tree can be killed" uses (proc, clock, fs, env) {
   if target.os != TargetOs.Windows {
     return
   }
   let (t, c) = spawn(os.proc.cmd("cmd.exe", ["/c", "ping -n 60 127.0.0.1 > NUL"]), session: true)?
   os.clock.sleep(300ms)
   expect(t.pids()?.contains(c.pid()))
+  // the child's job: outside any job when the parent is not in one or its
+  // job allows breakaway (0x800); in the parent's job when it refuses
+  // (the detached fallback). QueryInformationJobObject(NULL) answers for
+  // the job of its own process, powershell.exe, which inherits this test
+  // process's job.
+  let dir = redir_dir(os.fs, os.env)
+  let ps1 = "${dir}/jobof.ps1"
+  os.fs.write(ps1, r"""
+param([int]$ChildPid)
+$src = @'
+using System;
+using System.Runtime.InteropServices;
+public static class XoJob {
+  [DllImport("kernel32.dll")] static extern bool IsProcessInJob(IntPtr h, IntPtr j, out bool r);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint a, bool i, int pid);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll")] static extern bool QueryInformationJobObject(IntPtr j, int cls, IntPtr info, int len, out int ret);
+  public static bool InJob(int pid) {
+    IntPtr h = OpenProcess(4096, false, pid);
+    if (h == IntPtr.Zero) return false;
+    bool r = false;
+    bool ok = IsProcessInJob(h, IntPtr.Zero, out r);
+    CloseHandle(h);
+    return ok && r;
+  }
+  public static int Limits() {
+    IntPtr b = Marshal.AllocHGlobal(144);
+    for (int i = 0; i < 144; i++) Marshal.WriteByte(b, i, 0);
+    int ret = 0;
+    bool ok = QueryInformationJobObject(IntPtr.Zero, 9, b, 144, out ret);
+    int v = ok ? Marshal.ReadInt32(b, 16) : 0;
+    Marshal.FreeHGlobal(b);
+    return v;
+  }
+}
+'@
+Add-Type -TypeDefinition $src
+Write-Output ("in_job=" + [XoJob]::InJob($PID) + " limits=" + [XoJob]::Limits() + " child_in_job=" + [XoJob]::InJob($ChildPid))
+""".bytes())?
+  let o = os.proc.cmd("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps1, "${c.pid()}"]).output()?
+  let line = (o.stdout.to_str() ?? "").trim().to_lower()
+  if line.contains("in_job=true") {
+    let lim = (Int.parse(line.split(" ")[1].replace("limits=", "")) ?? 0)
+    if (lim & 2048) != 0 {
+      expect(line.contains("child_in_job=false")) == true
+    } else {
+      expect(line.contains("child_in_job=true")) == true
+    }
+  } else {
+    if !line.contains("child_in_job=false") {
+      fault("ps exit ${o.code} out [${line}] err [${(o.stderr.to_str() ?? "").trim()}]")
+    }
+  }
   t.kill()?
   expect(c.wait()?) == 137
   t.close()
