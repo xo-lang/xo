@@ -51,8 +51,8 @@ func TestWasmStdTests(t *testing.T) {
 		{mod: "base32"},
 		{mod: "native/time"},
 		{mod: "uuid"},
-		// MutBytes.alloc faults in a WASI module (task #2372)
-		{mod: "native/prelude", skip: 1, reason: "MutBytes.alloc is native only"},
+		// MutBytes.alloc's page alignment is native only (task #2372, #2426)
+		{mod: "native/prelude", skip: 1, reason: "MutBytes.alloc's page alignment is native only"},
 		// its tests reach the test world's terminal (set_tty, set_size,
 		// hold_input: rt.tw_* has no wasm lowering, so the llrt calls
 		// serve every target); output capture and heap counts are native

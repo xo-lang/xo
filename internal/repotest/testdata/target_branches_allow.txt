@@ -8,19 +8,16 @@ std/native/llrt/heapos.xo host_page freebsd/amd64,freebsd/arm64,windows/amd64,wi
 
 # wasm lane gaps
 std/native/llrt/proclist.xo list wasi/wasm32 # no processes in a WASI world: proctree is wasm_unsupported (#740)
-std/native/prelude.xo mutbytes_load_acquire_u8 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
-std/native/prelude.xo mutbytes_load_acquire_u16 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
-std/native/prelude.xo mutbytes_load_acquire_u32 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
-std/native/prelude.xo mutbytes_load_acquire_u64 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
-std/native/prelude.xo mutbytes_store_release_u8 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
-std/native/prelude.xo mutbytes_store_release_u16 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
-std/native/prelude.xo mutbytes_store_release_u32 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
-std/native/prelude.xo mutbytes_store_release_u64 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
-std/native/prelude.xo mutbytes_store_relaxed_u16 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
-std/native/prelude.xo mutbytes_copy_from_mut wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2121)
-std/native/prelude.xo mutbytes_copy_from wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2121)
+std/native/prelude.xo mutbytes_load_acquire_u8 wasi/wasm32 # the wasm arm (a plain access: one thread, decision 0834) runs in a `use c` wasm build only (TestWasmUseCGoldens); no scheduled lane builds one (#2426)
+std/native/prelude.xo mutbytes_load_acquire_u16 wasi/wasm32 # the wasm arm (a plain access: one thread, decision 0834) runs in a `use c` wasm build only (TestWasmUseCGoldens); no scheduled lane builds one (#2426)
+std/native/prelude.xo mutbytes_load_acquire_u32 wasi/wasm32 # the wasm arm (a plain access: one thread, decision 0834) runs in a `use c` wasm build only (TestWasmUseCGoldens); no scheduled lane builds one (#2426)
+std/native/prelude.xo mutbytes_load_acquire_u64 wasi/wasm32 # the wasm arm (a plain access: one thread, decision 0834) runs in a `use c` wasm build only (TestWasmUseCGoldens); no scheduled lane builds one (#2426)
+std/native/prelude.xo mutbytes_store_release_u8 wasi/wasm32 # the wasm arm (a plain access: one thread, decision 0834) runs in a `use c` wasm build only (TestWasmUseCGoldens); no scheduled lane builds one (#2426)
+std/native/prelude.xo mutbytes_store_release_u16 wasi/wasm32 # the wasm arm (a plain access: one thread, decision 0834) runs in a `use c` wasm build only (TestWasmUseCGoldens); no scheduled lane builds one (#2426)
+std/native/prelude.xo mutbytes_store_release_u32 wasi/wasm32 # the wasm arm (a plain access: one thread, decision 0834) runs in a `use c` wasm build only (TestWasmUseCGoldens); no scheduled lane builds one (#2426)
+std/native/prelude.xo mutbytes_store_release_u64 wasi/wasm32 # the wasm arm (a plain access: one thread, decision 0834) runs in a `use c` wasm build only (TestWasmUseCGoldens); no scheduled lane builds one (#2426)
+std/native/prelude.xo mutbytes_store_relaxed_u16 wasi/wasm32 # the wasm arm (a plain access: one thread, decision 0834) runs in a `use c` wasm build only (TestWasmUseCGoldens); no scheduled lane builds one (#2426)
 
 
 # windows lane gaps
 std/native/llrt/stdio.xo errno_text windows/amd64,windows/arm64 # a failed write to standard output (read-only stdout); no golden can make one, internal/arm64 TestStdioWriteError runs it on the Windows host (#1916)
-std/native/prelude.xo mutbytes_is_zero wasi/wasm32 # no MutBytes exists on wasm (decision 0821 keeps it so: alloc and into_mut_bytes fault there as every MutBytes call does): the fault only stops a build that names it (#2224)

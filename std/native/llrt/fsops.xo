@@ -1123,9 +1123,11 @@ pub fn file_read_at(f: rt.FsFile, offset: Int, max: Int, x: Str) -> List[Bytes] 
 /// (short writes retried), the position untouched; the status. A wasm
 /// build has no positioned write (status ENOSYS).
 pub fn file_write_at(f: rt.FsFile, offset: Int, data: Bytes, x: Str) -> Int {
+  // a wasm build: fd_pwrite (wasi:filesystem's descriptor.write on
+  // wasip2; task #2426: it failed through rt.fs_set_err, which a WASI
+  // module cannot call)
   if sysio.layer() == 0 {
-    fail(1, 38, x)
-    return 38
+    return rt.fs_file_write_at(f, offset, data, x)
   }
   let l = layer()
   let fd = rt.mem_load(rt.obj_addr(f), F_FD, 8)

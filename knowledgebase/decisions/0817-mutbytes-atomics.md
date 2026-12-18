@@ -154,3 +154,5 @@ fn (static: MutBytes) fence()                         // a full (sequentially co
   plain access to memory another thread writes is a data race the
   compiler may tear or reorder; relaxed atomics cost the same
   instruction and are defined.
+
+Amended by 0834 (2026-12-18): MutBytes exists on wasm (wasip1 `use c`, decision 0759); its wasm notes here no longer hold.

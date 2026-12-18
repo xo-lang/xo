@@ -46,10 +46,11 @@ fn wasm_test_skip(m0: Str, name: Str) -> Str {
     return "wasm: the native runtimes' services record, which a WASI module does not have"
   }
   // decision 0821's alloc: host page alignment and fresh mappings are the
-  // native runtimes' (heapos); MutBytes.alloc faults in a WASI module
+  // native runtimes' (heapos); a WASI module's MutBytes.alloc has no page
+  // alignment (no mapping; task #2426)
   // (golden mutbytes_rmw's want_wasm.txt holds that fault; task #2372)
   if m == "native/prelude" && name == "MutBytes.alloc: host page aligned, zero when reused" {
-    return "wasm: MutBytes.alloc is native only (no MutBytes exists in a WASI module)"
+    return "wasm: MutBytes.alloc's page alignment and fresh mappings are native only"
   }
   // a WASI test module's writes go to the real standard output (the wasm
   // runtime's $stdio_out_write, $print), so FakeStdio.output() reads

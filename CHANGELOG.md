@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (prelude, wasm, task #2426): `MutBytes` works on wasm (it faulted in every method, though wasip1 `use c` makes windows), and `File.write_at`/`write_ranges` write on wasip1 and wasip2 instead of faulting (decision 0834).
 - Changed (wasm backend, task #2439): checked Int `+` and `-`, and Bytes and List indexing, are inline in the module; the runtime helper is called only to raise the fault, with the same message. The pkg.xolang.org search Worker's median query took about half the time under Node.
 - Fixed (amd64 codegen, task #2437): `sqrtsd`, `roundsd`, `cvtsd2ss` and `cvtss2sd` zero their destination first unless it is their source, so a Float32 loop no longer waits on the register's previous writer (std/quant `matvec_affine` ran 3.6 times Go's time on linux/amd64).
 - Fixed (xo test, task #2396): a property corpus file may store an answer per architecture (`want@amd64 KIND HEX ANSWER`), used there in place of the plain `want` lines; std/metrics' corpus case whose summary sum is the default NaN (negative on amd64) now passes on amd64.

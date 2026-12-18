@@ -55,3 +55,5 @@ target_branches_allow.txt.
   `Bytes` (0771).
 - Faulting when the lengths differ: rejected for Go's `copy` count,
   which callers already know.
+
+Amended by 0834 (2026-12-18): MutBytes exists on wasm (wasip1 `use c`, decision 0759); its wasm notes here no longer hold.

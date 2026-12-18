@@ -94,7 +94,7 @@ fn le64(n: Int) -> Bytes {
 
 /// The runtime functions of rt4.xo called with the operands' leaves.
 fn rt4_direct(name: Str) -> Bool {
-  name is "fs_read" | "fs_write" | "fs_status" | "fs_msg" | "fs_stat" | "fs_info" | "fs_names" | "fs_read_link" | "fs_open" | "fs_file_none" | "fs_lock_none" | "fs_file_closed" | "fs_file_read" | "fs_file_read_at" | "fs_file_seek" | "fs_file_read_line" | "fs_file_write" | "fs_file_close" | "fs_raw_mkdir" | "fs_raw_rmdir" | "fs_raw_unlink" | "fs_raw_kind" | "fs_raw_names" | "fs_raw_errno" | "fs_raw_create" | "fs_raw_fail" | "fs_rename" | "fs_remove" | "fs_chtimes" | "fs_symlink" | "fs_copy" | "fs_perm" | "fs_chmod" | "fs_lock" | "fs_lock_shared" | "fs_lock_held" | "fs_unlock" | "fs_case_sensitive" | "any_new" | "any_get" | "any_take" | "tz_table" | "const_once" | "time_of" | "time_ns" | "crypto_sha256"
+  name is "fs_read" | "fs_write" | "fs_status" | "fs_msg" | "fs_stat" | "fs_info" | "fs_names" | "fs_read_link" | "fs_open" | "fs_file_none" | "fs_lock_none" | "fs_file_closed" | "fs_file_read" | "fs_file_read_at" | "fs_file_write_at" | "fs_file_seek" | "fs_file_read_line" | "fs_file_write" | "fs_file_close" | "fs_raw_mkdir" | "fs_raw_rmdir" | "fs_raw_unlink" | "fs_raw_kind" | "fs_raw_names" | "fs_raw_errno" | "fs_raw_create" | "fs_raw_fail" | "fs_rename" | "fs_remove" | "fs_chtimes" | "fs_symlink" | "fs_copy" | "fs_perm" | "fs_chmod" | "fs_lock" | "fs_lock_shared" | "fs_lock_held" | "fs_unlock" | "fs_case_sensitive" | "any_new" | "any_get" | "any_take" | "tz_table" | "const_once" | "time_of" | "time_ns" | "crypto_sha256"
 }
 
 /// The WASI imports of rt4.xo.
@@ -103,6 +103,7 @@ fn rt4_imports() -> Str {
     (import "wasi_snapshot_preview1" "path_open" (func $path_open (param i32 i32 i32 i32 i32 i64 i64 i32 i32) (result i32)))
     (import "wasi_snapshot_preview1" "fd_read" (func $fd_read (param i32 i32 i32 i32) (result i32)))
     (import "wasi_snapshot_preview1" "fd_pread" (func $fd_pread (param i32 i32 i32 i64 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "fd_pwrite" (func $fd_pwrite (param i32 i32 i32 i64 i32) (result i32)))
     (import "wasi_snapshot_preview1" "fd_seek" (func $fd_seek (param i32 i64 i32 i32) (result i32)))
     (import "wasi_snapshot_preview1" "fd_close" (func $fd_close (param i32) (result i32)))
     (import "wasi_snapshot_preview1" "path_filestat_get" (func $path_filestat_get (param i32 i32 i32 i32 i32) (result i32)))
@@ -3252,6 +3253,68 @@ ${tz_fn}
           local.tee $e
           if
             local.get $e
+            local.get $x
+            local.get $xn
+            call $fs_fail
+            return
+          end
+          local.get $off
+          i32.const 8
+          i32.load
+          i32.add
+          local.set $off
+          br $l
+        end
+      end
+      i64.const 0
+      global.set $fsst
+      i64.const 0)
+
+    ;; f.write_at(offset, data): every byte at offset on, 0 or the status
+    ;; (fsops.xo file_write_at); the handle's position is not used
+    (func $fs_file_write_at (param $f i32) (param $at i64) (param $d i32) (param $dn i32) (param $x i32) (param $xn i32) (result i64) (local $off i32) (local $e i32)
+      block $x
+        loop $l
+          local.get $off
+          local.get $dn
+          i32.ge_u
+          br_if $x
+          i32.const 0
+          local.get $d
+          i32.const 8
+          i32.add
+          local.get $off
+          i32.add
+          i32.store
+          i32.const 4
+          local.get $dn
+          local.get $off
+          i32.sub
+          i32.store
+          local.get $f
+          i32.load offset=8
+          i32.const 0
+          i32.const 1
+          local.get $at
+          local.get $off
+          i64.extend_i32_u
+          i64.add
+          i32.const 8
+          call $fd_pwrite
+          local.tee $e
+          if
+            local.get $e
+            local.get $x
+            local.get $xn
+            call $fs_fail
+            return
+          end
+          i32.const 8
+          i32.load
+          i32.eqz
+          if
+            ;; nothing written and no error: the disk is full
+            i32.const 28
             local.get $x
             local.get $xn
             call $fs_fail

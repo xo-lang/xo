@@ -1,5 +1,16 @@
 # prelude changes
 
+## 2026-12-18: fix: MutBytes and File.write_at work on wasm (task #2426)
+
+- Kind: fix
+- Commit: this commit
+- Found by: race/long rotation, long:internal/selfhost:3 (TestWasmUseCGoldens) at 8259cf348b and f66e40e5f8
+- Go reference: none (target support)
+- Test: internal/selfhost TestWasmUseCGoldens (7 goldens faulted before), TestSelfhostWasm mutbytes_fill_u8, mutbytes_rmw, mutbytes_rmw_align, mutbytes_with_bytes (their wasm answer was the fault)
+- Shipped in: not yet released
+
+Every MutBytes method faulted on wasm ("MutBytes.X on wasm, where no MutBytes exists"), though wasip1 `use c` makes windows. They now work there (decision 0834): a wasm instance has one thread, so ordered accesses are plain ones. File.write_at, and write_ranges through it, write with fd_pwrite (wasip2: descriptor.write at an offset) instead of faulting.
+
 ## 2026-12-17: fix: a KeepAliveConfig idle or interval near Duration's most no longer faults the dial or listen (task #2413)
 
 - Kind: fix

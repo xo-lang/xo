@@ -399,3 +399,5 @@ after step 3, device tasks sharing guest RAM after step 4.
 - **Keep the gathers and surfaces in C.** The audit's starting point:
   two copies a frame, and C that the Xo tools (memory checks, the race
   detector, coverage) cannot see into.
+
+Amended by 0834 (2026-12-18): MutBytes exists on wasm (wasip1 `use c`, decision 0759); its wasm notes here no longer hold.

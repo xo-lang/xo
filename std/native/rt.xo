@@ -929,6 +929,9 @@ fn fs_file_seek(f: FsFile, offset: Int, whence: Int, x: Str) -> Int
 /// A line without \n or \r\n in a list of one, or the empty list.
 fn fs_file_read_line(f: FsFile, x: Str) -> List[Str]
 fn fs_file_write(f: FsFile, data: Bytes, x: Str) -> Int
+/// data written at offset (a wasm build's File.write_at; natively
+/// fsops.xo's pwrite): 0, or the status set.
+fn fs_file_write_at(f: FsFile, offset: Int, data: Bytes, x: Str) -> Int
 fn fs_file_close(f: FsFile, x: Str) -> Int
 /// a into b with a's permission bits; errors name xa or xb (fs_msg).
 fn fs_copy(a: Str, b: Str, xa: Str, xb: Str) -> Int
