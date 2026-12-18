@@ -27,7 +27,7 @@ pubtree 1900
 stdfast 5900
 clihelp 100
 after 6600
-sepcomp 4200
+sepcomp 4300
 riscv64 2700
 short 11800
 corpora-all 14500
