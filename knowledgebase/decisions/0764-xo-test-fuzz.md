@@ -1192,3 +1192,16 @@ decode or a replay against the same bytes (see #1519's addendum).
 - Coverage-guided first: needs instrumentation on three backends before
   any harness is ported; random with hostile bias is what the Go
   harnesses do today, so stage D compares like for like.
+
+## Addendum (task #2396, 2026-12-17): answers per architecture
+
+A stored answer can depend on the architecture: Go's reference gives an
+invalid operation's default NaN with the hardware's sign (negative on
+x86_64, positive on arm64), and std/metrics' protobuf exposition writes a
+summary sum's bits, so its corpus file recorded on arm64 failed on the
+amd64 host. A corpus file may hold `want@ARCH KIND HEX ANSWER` lines
+(ARCH amd64, arm64, riscv64 or wasm, the test binary's): on ARCH they
+replace the plain `want` lines, and other architectures' lines are
+skipped. `--ref` still writes plain lines; the per-architecture lines are
+added by hand from the reference run on that architecture.
+

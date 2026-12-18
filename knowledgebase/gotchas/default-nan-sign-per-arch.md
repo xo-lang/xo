@@ -35,3 +35,11 @@ Code that must give one NaN's bits on every backend (a Go port whose
 output writes a NaN's bits) chooses the NaN itself before the add:
 std/metrics' `float_sum` returns the first NaN operand, quieted, and adds
 only two non-NaN values (task #1959).
+
+A stored Go answer whose bytes hold a default NaN (a property corpus
+file's `want` line) is that architecture's: std/metrics' corpus case
+with a summary sum of -inf + +inf, recorded on arm64 (0x7ff8...), failed
+on the amd64 host's race rotation (0xfff8..., Go's answer there too;
+task #2396). The file stores the amd64 answers as `want@amd64` lines
+(decision 0764 addendum).
+

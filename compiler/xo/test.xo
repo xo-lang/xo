@@ -1394,17 +1394,34 @@ fn corpus_dir(name: Str) -> Str {
 /// std/rt's parseCorpus: a corpus file's choices (`xo fuzz v1`, then
 /// decimal uint64s separated by commas, spaces or newlines) and its
 /// stored answers (`want KIND HEX ANSWER` lines, without `want `), or why
-/// it is not one.
-fn parse_corpus(text: Str) -> Result[(List[Int], List[Str]), Str] {
+/// it is not one. arch is the test binary's architecture (amd64, arm64,
+/// riscv64, wasm): when the file holds `want@ARCH KIND HEX ANSWER` lines
+/// for it, those are its answers in place of the plain ones (an answer
+/// that depends on the architecture, such as a default NaN's sign, which
+/// Go's reference gives as the hardware does); other architectures'
+/// lines are skipped.
+fn parse_corpus(text: Str, arch: Str) -> Result[(List[Int], List[Str]), Str] {
   let lines = text.split("\n")
   if lines[0].trim() != "xo fuzz v1" {
     return Err("the first line is not `xo fuzz v1`")
   }
   var cs: List[Int] = []
   var wants: List[Str] = []
+  var own: List[Str] = []
   for l in lines[1..lines.len()] {
     if l.starts_with("want ") {
       wants.push(l.trim_prefix("want ").trim_suffix("\r"))
+      continue
+    }
+    if l.starts_with("want@") {
+      let rest = l.trim_prefix("want@").trim_suffix("\r")
+      let a = rest.split(" ")[0]
+      if a.is_empty() || a == rest {
+        return Err("\"${l}\" is not a `want@ARCH KIND HEX ANSWER` line")
+      }
+      if a == arch {
+        own.push(rest.trim_prefix(a + " "))
+      }
       continue
     }
     for f in l.replace(",", " ").replace("\t", " ").replace("\r", " ").split(" ") {
@@ -1417,7 +1434,7 @@ fn parse_corpus(text: Str) -> Result[(List[Int], List[Str]), Str] {
       }
     }
   }
-  Ok((cs, wants))
+  Ok((cs, if own.is_empty() { wants } else { own }))
 }
 
 /// The corpus of property test t (decision 0764): each file of its
@@ -1442,7 +1459,9 @@ fn corpus_case(os: Os, bin: Str, limit: Duration, t: TestInfo, seed: Int, single
       Ok(b) => b.to_str() ?? ""
       Err(err) => return Some(Outcome{status: "fail", msg: "corpus file ${p}: ${err}\n"})
     }
-    let (cs, wants) = match parse_corpus(text) {
+    // the test binary's architecture: a wasm module runs one test per
+    // process (TestOpts.single), else the host's
+    let (cs, wants) = match parse_corpus(text, if single { "wasm" } else { host_arch() }) {
       Ok(v) => v
       Err(why) => return Some(Outcome{status: "fail", msg: "corpus file ${p}: ${why}\n"})
     }

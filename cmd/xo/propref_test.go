@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -54,6 +55,49 @@ func TestPropertyRef(t *testing.T) {
 		code, out = xoTest(t, "--backend="+be, dir)
 		if w := "property failed on " + rel + " with\n    g = testing.Gen\n    (3 choices drawn)\n    expect hibits 00ff: Xo answered \"0\", the corpus file stores \"1\"\n"; code != 1 || !strings.Contains(out, w) {
 			t.Errorf("%s: plain run: exit %d, no %q in\n%s", be, code, w, out)
+		}
+	}
+}
+
+// TestPropertyCorpusArchAnswers (task #2396): a corpus file's
+// `want@ARCH KIND HEX ANSWER` lines are the answers on ARCH in place of
+// its plain `want` lines (Go's reference gives an architecture's default
+// NaN sign as its hardware does; std/metrics' corpus stored arm64's and
+// failed on the amd64 host), and other architectures' lines are skipped.
+// testdata/propref's Xo answers "0" where its corpus stores "1".
+func TestPropertyCorpusArchAnswers(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds and runs test binaries")
+	}
+	sum := sha256.Sum256([]byte("2,0,255"))
+	rel := "testdata/fuzz/ref_hibits/" + hex.EncodeToString(sum[:])[:16]
+	other := "amd64"
+	if runtime.GOARCH == "amd64" {
+		other = "arm64"
+	}
+	be := nativeBackends(t)[0]
+	for _, c := range []struct {
+		name, file string
+		code       int
+	}{
+		{"plain only", "xo fuzz v1\n2,0,255\nwant hibits 00ff 1\n", 1},
+		{"this arch's line", "xo fuzz v1\n2,0,255\nwant hibits 00ff 1\nwant@" + runtime.GOARCH + " hibits 00ff 0\n", 0},
+		{"another arch's line", "xo fuzz v1\n2,0,255\nwant hibits 00ff 1\nwant@" + other + " hibits 00ff 0\n", 1},
+	} {
+		dir := filepath.Join(t.TempDir(), "propref")
+		if err := os.CopyFS(dir, os.DirFS(filepath.Join("testdata", "propref"))); err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(c.file), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if code, out := xoTest(t, "--backend="+be, dir); code != c.code {
+			t.Errorf("%s: exit %d, want %d\n%s", c.name, code, c.code, out)
 		}
 	}
 }
