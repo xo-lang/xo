@@ -1473,6 +1473,203 @@ fn (var g: Gen) checked_addsub(v: Int, opn: Str) {
   g.def(v)
 }
 
+/// A checked Int mul inline (task #2444): the product on scratch locals,
+/// and only on overflow the $mul_chk call, which faults with the same
+/// message, then the fault test. The overflow test is $mul_chk's: a is 0
+/// never overflows; a is -1 overflows only with b == MIN_INT; otherwise
+/// r / a != b overflows (safe: a is then neither 0 nor -1).
+fn (var g: Gen) checked_mul(v: Int) {
+  let sa = g.scratch(["i64"])
+  let sb = g.scratch(["i64"])
+  let sr = g.scratch(["i64"])
+  g.push(g.arg(v, 0))
+  g.set(sa)
+  g.push(g.arg(v, 1))
+  g.set(sb)
+  g.get(sa)
+  g.get(sb)
+  g.e("i64.mul")
+  g.set(sr)
+  g.get(sa)
+  g.e("i64.const -1")
+  g.e("i64.eq")
+  g.e("if")
+  g.get(sb)
+  g.e("i64.const ${MIN_INT}")
+  g.e("i64.eq")
+  g.e("if")
+  g.get(sa)
+  g.get(sb)
+  g.e(g.locp(v))
+  g.e("call $mul_chk")
+  g.e("drop")
+  g.check_fault(v)
+  g.e("end")
+  g.e("else")
+  g.get(sa)
+  g.e("i64.eqz")
+  g.e("i32.eqz")
+  g.e("if")
+  g.get(sr)
+  g.get(sa)
+  g.e("i64.div_s")
+  g.get(sb)
+  g.e("i64.ne")
+  g.e("if")
+  g.get(sa)
+  g.get(sb)
+  g.e(g.locp(v))
+  g.e("call $mul_chk")
+  g.e("drop")
+  g.check_fault(v)
+  g.e("end")
+  g.e("end")
+  g.e("end")
+  g.get(sr)
+  g.def(v)
+}
+
+/// A checked Int shl inline (task #2444): the shift on scratch locals,
+/// $shl_chk's shift count test and round-trip test, and only on either
+/// failure the $shl_chk call, which faults with the same message, then
+/// the fault test.
+fn (var g: Gen) checked_shl(v: Int) {
+  let sa = g.scratch(["i64"])
+  let sb = g.scratch(["i64"])
+  let sr = g.scratch(["i64"])
+  g.push(g.arg(v, 0))
+  g.set(sa)
+  g.push(g.arg(v, 1))
+  g.set(sb)
+  g.get(sa)
+  g.get(sb)
+  g.e("i64.shl")
+  g.set(sr)
+  g.get(sb)
+  g.e("i64.const 64")
+  g.e("i64.ge_u")
+  g.e("if")
+  g.get(sa)
+  g.get(sb)
+  g.e(g.locp(v))
+  g.e("call $shl_chk")
+  g.e("drop")
+  g.check_fault(v)
+  g.e("else")
+  g.get(sr)
+  g.get(sb)
+  g.e("i64.shr_s")
+  g.get(sa)
+  g.e("i64.ne")
+  g.e("if")
+  g.get(sa)
+  g.get(sb)
+  g.e(g.locp(v))
+  g.e("call $shl_chk")
+  g.e("drop")
+  g.check_fault(v)
+  g.e("end")
+  g.e("end")
+  g.get(sr)
+  g.def(v)
+}
+
+/// A checked Int neg inline (task #2444): the negation on scratch locals,
+/// and only for MIN_INT the $neg_chk call, which faults with the same
+/// message, then the fault test.
+fn (var g: Gen) checked_neg(v: Int) {
+  let sa = g.scratch(["i64"])
+  let sr = g.scratch(["i64"])
+  g.push(g.arg(v, 0))
+  g.set(sa)
+  g.e("i64.const 0")
+  g.get(sa)
+  g.e("i64.sub")
+  g.set(sr)
+  g.get(sa)
+  g.e("i64.const ${MIN_INT}")
+  g.e("i64.eq")
+  g.e("if")
+  g.get(sa)
+  g.e(g.locp(v))
+  g.e("call $neg_chk")
+  g.e("drop")
+  g.check_fault(v)
+  g.e("end")
+  g.get(sr)
+  g.def(v)
+}
+
+/// A checked Int abs inline (task #2444): the absolute value on scratch
+/// locals, and only for MIN_INT the $abs_chk call, which faults with the
+/// same message, then the fault test.
+fn (var g: Gen) checked_abs(v: Int) {
+  let sa = g.scratch(["i64"])
+  let sr = g.scratch(["i64"])
+  g.push(g.arg(v, 0))
+  g.set(sa)
+  g.e("i64.const 0")
+  g.get(sa)
+  g.e("i64.sub")
+  g.get(sa)
+  g.get(sa)
+  g.e("i64.const 0")
+  g.e("i64.lt_s")
+  g.e("select")
+  g.set(sr)
+  g.get(sa)
+  g.e("i64.const ${MIN_INT}")
+  g.e("i64.eq")
+  g.e("if")
+  g.get(sa)
+  g.e(g.locp(v))
+  g.e("call $abs_chk")
+  g.e("drop")
+  g.check_fault(v)
+  g.e("end")
+  g.get(sr)
+  g.def(v)
+}
+
+/// A checked Float to Int inline (task #2444): the truncation and
+/// $ftoi_chk's range test ([MIN_INT, 2^63) as floats) on scratch locals,
+/// the conversion when in range, and otherwise the $ftoi_chk call, which
+/// faults with the same NaN or range message, then the fault test.
+fn (var g: Gen) checked_ftoi(v: Int) {
+  let sx = g.scratch(["f64"])
+  let st = g.scratch(["f64"])
+  let sr = g.scratch(["i64"])
+  g.push(g.arg(v, 0))
+  g.set(sx)
+  g.get(sx)
+  g.e("f64.trunc")
+  g.set(st)
+  g.get(st)
+  g.e("i64.const -4332462841530417152")
+  g.e("f64.reinterpret_i64")
+  g.e("f64.ge")
+  g.get(st)
+  g.e("i64.const 4890909195324358656")
+  g.e("f64.reinterpret_i64")
+  g.e("f64.lt")
+  g.e("i32.and")
+  g.e("if")
+  g.get(st)
+  g.e("i64.trunc_f64_s")
+  g.set(sr)
+  g.e("else")
+  g.get(sx)
+  g.e(g.locp(v))
+  g.e("call $ftoi_chk")
+  g.e("drop")
+  g.check_fault(v)
+  g.e("i64.const 0")
+  g.set(sr)
+  g.e("end")
+  g.get(sr)
+  g.def(v)
+}
+
 fn (var g: Gen) instr(v: Int, bi: Int) {
   let x = g.f.values[v]
   let t = ssa.ty_of(x.tb)
@@ -1487,10 +1684,10 @@ fn (var g: Gen) instr(v: Int, bi: Int) {
       let opn = if x.op == ssa.Op.Add { "add" } else if x.op == ssa.Op.Sub { "sub" } else { "mul" }
       if g.kind(t) == ssa.Kind.Float {
         g.binop(v, "f64.${opn}")
-      } else if ssa.has_pos(x.lp) && opn != "mul" {
-        g.checked_addsub(v, opn)
+      } else if ssa.has_pos(x.lp) && opn == "mul" {
+        g.checked_mul(v)
       } else if ssa.has_pos(x.lp) {
-        g.checked(v, "$${opn}_chk", 2)
+        g.checked_addsub(v, opn)
       } else {
         g.binop(v, "i64.${opn}")
       }
@@ -1511,7 +1708,7 @@ fn (var g: Gen) instr(v: Int, bi: Int) {
         g.e("f64.neg")
         g.def(v)
       } else if ssa.has_pos(x.lp) {
-        g.checked(v, "$neg_chk", 1)
+        g.checked_neg(v)
       } else {
         g.e("i64.const 0")
         g.push(g.arg(v, 0))
@@ -1535,9 +1732,10 @@ fn (var g: Gen) instr(v: Int, bi: Int) {
       g.def(v)
     }
     Shl | Shr => {
-      let opn = if x.op == ssa.Op.Shl { "shl" } else { "shr" }
-      if ssa.has_pos(x.lp) {
-        g.checked(v, "$${opn}_chk", 2)
+      if ssa.has_pos(x.lp) && x.op == ssa.Op.Shl {
+        g.checked_shl(v)
+      } else if ssa.has_pos(x.lp) {
+        g.checked(v, "$shr_chk", 2)
       } else {
         g.binop(v, if x.op == ssa.Op.Shl { "i64.shl" } else { "i64.shr_s" })
       }
@@ -1550,7 +1748,7 @@ fn (var g: Gen) instr(v: Int, bi: Int) {
     }
     FloatToInt => {
       if ssa.has_pos(x.lp) {
-        g.checked(v, "$ftoi_chk", 1)
+        g.checked_ftoi(v)
         return
       }
       g.push(g.arg(v, 0))

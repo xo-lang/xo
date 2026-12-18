@@ -1,5 +1,5 @@
 exit 70
 --- stdout
-sum 6370
+sum 193493
 --- stderr
-fault: integer overflow: 9223372036854775800 + 10 does not fit Int at main.xo:17:29
+fault: integer overflow: 9223372036854775800 + 10 does not fit Int at main.xo:70:31

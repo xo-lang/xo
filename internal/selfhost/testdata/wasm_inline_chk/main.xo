@@ -1,18 +1,72 @@
-// TestWasmInlineChecks: checked Int adds and subs and checked Bytes
-// and List indexes in a loop, then one add that overflows (its fault message).
+// TestWasmInlineChecks: checked Int mul, shl, neg, abs and Float to Int,
+// adds and subs and checked Bytes and List indexes in a loop, then one
+// add that overflows (its fault message); an argument selects one fault
+// of each newly inlined operation.
 fn sum(b: Bytes, xs: List[Int], n: Int) -> Int {
   var s = 0
   var d = 1000
+  var m = 1
+  var q = 1
   for i in 0..n {
-    s = s + Int(b[i % b.len()]) + xs[i % xs.len()]
+    let v = Int(b[i % b.len()]) + xs[i % xs.len()]
+    s = s + v
     d = d - i
+    m = (m * 3) % 1000003
+    q = ((q << 1) & 65535) | (i & 1)
+    let a = (i - 50).abs()
+    let t = Int(Float(i % 97) / 3.0)
+    let neg = -(v + a + t)
+    s = s + neg - (v * (i % 3))
   }
-  s + d
+  s + d + m + q
+}
+
+fn boom(which: Str, n: Int) -> Int {
+  let z = n - 1
+  match which {
+    "mul" => {
+      let a = 9223372036854775807 - z
+      let b = 2 + z
+      a * b
+    }
+    "shl" => {
+      let a = 1 + z
+      let b = 64 + z
+      a << b
+    }
+    "shl_overflow" => {
+      let a = 4611686018427387904 + z
+      let b = 1 + z
+      a << b
+    }
+    "neg" => {
+      let a = -9223372036854775807 - 1 + z
+      -a
+    }
+    "abs" => {
+      let a = -9223372036854775807 - 1 + z
+      a.abs()
+    }
+    "ftoi_nan" => {
+      let f = Float(z) / Float(z)
+      Int(f)
+    }
+    "ftoi_range" => {
+      let f = 1.0e30 + Float(z)
+      Int(f)
+    }
+    _ => 0
+  }
 }
 
 fn main(os: Os) uses stdio, env {
-  let b = "hello wasm".bytes()
-  os.stdio.println("sum ${sum(b, [3, 1, 4, 1, 5], 100)}")
-  let big = 9223372036854775800 + os.env.args().len()
-  os.stdio.println("never ${big + 10}")
+  let args = os.env.args()
+  if args.len() > 0 {
+    os.stdio.println("boom ${boom(args[0], args.len())}")
+  } else {
+    let b = "hello wasm".bytes()
+    os.stdio.println("sum ${sum(b, [3, 1, 4, 1, 5], 100)}")
+    let big = 9223372036854775800 + os.env.args().len()
+    os.stdio.println("never ${big + 10}")
+  }
 }
