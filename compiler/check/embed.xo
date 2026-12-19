@@ -503,3 +503,35 @@ fn (var c: Checker) embed_path_check(x: Expr, args: List[parser.Arg]) {
     c.note(d, "its files: ${paths.map(fn(k) { "`${k}`" }).join(", ")}")
   }
 }
+
+/// What the check read from disk, for `xo mcp`'s stamp of an answer it
+/// keeps (decision 0836 addendum): `dir D` for the directory of each
+/// source file (std's too, its files made from the std record included)
+/// and `file F` for each file an embed constant embeds (F relative to
+/// its source file's directory, joined).
+pub fn (c: Checker) reads() -> Set[Str] {
+  var out: Set[Str] = #{}
+  for f in c.files {
+    out.add("dir ${dir_of_path(f.path)}")
+  }
+  for (f, es) in c.embeds {
+    let d = dir_of_path(c.files[f].path)
+    for e in es {
+      out.add("file ${if d.is_empty() { e.rel } else { "${d}/${e.rel}" }}")
+    }
+  }
+  out
+}
+
+/// The report of reads that XO_INTERNAL_MCP_READS asks for: a header
+/// line, the reads sorted, and an end line, so a cut report is told from
+/// a whole one.
+pub fn reads_report(reads: Set[Str]) -> Str {
+  var b = StrBuilder.new()
+  b.write("xo reads 1\n")
+  for r in reads.to_list().sort() {
+    b.write("${r}\n")
+  }
+  b.write("end\n")
+  b.freeze()
+}

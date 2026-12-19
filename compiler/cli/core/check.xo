@@ -181,6 +181,10 @@ pub struct Session {
   pub diags: List[Diag]
   /// Whether ctx.member_support ran on each member (load_each).
   pub supported: Bool = false
+  /// What every checker of the check read (Checker.reads): c holds only
+  /// the last member's of a per module check, so they are gathered here
+  /// for `xo mcp`'s stamp of a kept answer (decision 0836 addendum).
+  pub reads: Set[Str] = #{}
 }
 
 /// Checks dirs and, unless exact, the other modules of their workspace
@@ -317,17 +321,21 @@ fn load_walked(os: Os, ctx: Ctx, dirs: List[Str], exact: Bool, overlay: Map[Str,
     }
   }
   var all_diags = c.diags
+  var read = c.reads()
   // each module left out for its module path, checked on its own: its
   // diagnostics and its root modules join this check's
   for (root, _, _) in c.same_path {
     let sub = load_walked(os, ctx, [root], true, overlay, preload, native, cached, [root])?
     all_diags = all_diags + sub.diags
+    for d in sub.reads {
+      read.add(d)
+    }
     for m in sub.mods {
       mods.push(m)
     }
   }
   let ds = sort_diags(all_diags)
-  Ok(Session{c: c, mods: mods, diags: ds})
+  Ok(Session{c: c, mods: mods, diags: ds, reads: read})
 }
 
 /// The workspace members from which a whole-workspace `xo check` holds
@@ -343,6 +351,7 @@ fn load_each(os: Os, ctx: Ctx, base_dirs: List[Str], members: List[Str], walk_me
   var diags: List[Diag] = []
   var seen: Set[Str] = #{}
   var last: Session? = None
+  var read: Set[Str] = #{}
   // the first directory's checker is the base the others start from (a
   // copy; run skips its modules)
   let extra0 = shared_imports(os, ctx, base_dirs[0], members)
@@ -421,9 +430,15 @@ fn load_each(os: Os, ctx: Ctx, base_dirs: List[Str], members: List[Str], walk_me
               ms.push(sub.c.mods[m].path)
             }
           }
-          sub = Session{c: sub.c, mods: ms, diags: sub.diags}
+          sub = Session{c: sub.c, mods: ms, diags: sub.diags, reads: sub.reads}
         }
       }
+    }
+    for rd in sub.reads {
+      read.add(rd)
+    }
+    for rd in sub.c.reads() {
+      read.add(rd)
     }
     if let Some(sup) = ctx.member_support {
       // the member's support check on its own checker (decision 0523),
@@ -450,7 +465,7 @@ fn load_each(os: Os, ctx: Ctx, base_dirs: List[Str], members: List[Str], walk_me
     last = Some(sub)
   }
   match last {
-    Some(s) => Ok(Session{c: s.c, mods: mods, diags: sort_diags(diags), supported: ctx.member_support.is_some()})
+    Some(s) => Ok(Session{c: s.c, mods: mods, diags: sort_diags(diags), supported: ctx.member_support.is_some(), reads: read})
     None => Err("no directory to check")
   }
 }
@@ -678,6 +693,12 @@ fn run_check(os: Os, ctx: Ctx, args: List[Str], support_fn: fn(check.Checker) ->
       os.stdio.eprintln("xo check: ${e}")
       return 2
     }
+  }
+  // `xo mcp` keeps this answer while what the check read is unchanged
+  // (decision 0836 addendum): the reads, to the file it names
+  let rp = os.env.get("XO_INTERNAL_MCP_READS") ?? ""
+  if !rp.is_empty() {
+    os.fs.write(rp, check.reads_report(s.reads).bytes()).ignore_err("no report: xo mcp keeps no answer")
   }
   if fl.get_bool("wip") {
     s.diags = soften_wip(s.diags)

@@ -1,0 +1,158 @@
+// `xo mcp`'s check and query answers kept (decision 0836 stage (b), its
+// addendum): the command line computes every answer, as before, and
+// reports what its check read (XO_INTERNAL_MCP_READS, check.reads_report);
+// the answer is kept with a stamp of those files, and a call whose stamp
+// still holds is answered from it without running the command again.
+
+use github.com/xo-lang/xo/compiler/cli/cmdhelp
+
+/// The answers kept (each the command's output: a few kilobytes).
+const MCP_KEPT = 16
+
+/// A kept answer and what it holds while its files do not change.
+struct Kept {
+  /// the command line it answers
+  key: Str
+  /// the directories and the files the command's check read (absolute)
+  dirs: List[Str]
+  files: List[Str]
+  /// the directories the command named
+  named: List[Str]
+  stamps: Map[Str, Stamp]
+  out: ExecOut
+}
+
+/// The stamp of a kept answer: dir_stamps of dirs (each one's .xo files,
+/// so an edit, a new file and a removed one move it, and xo.mod, xo.lock
+/// and xo.work in it and above it), each of files (a file gone is left
+/// out, so its return moves it), and the directories directly below each
+/// named directory, so a package added under a named root moves it too.
+fn kept_stamps(os: Os, dirs: List[Str], files: List[Str], named: List[Str]) -> Map[Str, Stamp] uses fs.read {
+  var out = dir_stamps(os, dirs + named)
+  for p in files {
+    match os.fs.stat(p) {
+      Ok(Some(fi)) => out[p] = Stamp{modified: fi.modified, size: fi.size}
+      _ => {}
+    }
+  }
+  for d in named {
+    for fi in os.fs.read_dir(d).ok() ?? [] {
+      if fi.is_dir {
+        out[join(d, fi.name) + "/"] = Stamp{modified: fi.modified, size: 0}
+      }
+    }
+  }
+  out
+}
+
+/// The directories and files of a report of reads (check.reads_report),
+/// made absolute against wd; None for a report that is missing, cut or
+/// not one, whose answer is then not kept.
+fn parse_reads(text: Str, wd: Str) -> (List[Str], List[Str])? {
+  let lines = text.split("\n")
+  if lines.len() < 3 || lines[0] != "xo reads 1" || lines[lines.len() - 1] != "" || lines[lines.len() - 2] != "end" {
+    return None
+  }
+  var dirs: List[Str] = []
+  var files: List[Str] = []
+  for l in lines[1..lines.len() - 2] {
+    if l.starts_with("dir ") {
+      dirs.push(abs_of(wd, l.trim_prefix("dir ")))
+    } else if l.starts_with("file ") {
+      files.push(abs_of(wd, l.trim_prefix("file ")))
+    } else {
+      return None
+    }
+  }
+  Some((dirs, files))
+}
+
+/// Whether check or query arguments leave the answer unkept: a walk
+/// (DIR/...), whose stamp would be the whole tree below it.
+fn walks(args: List[Str]) -> Bool {
+  args.any(fn(a) { cmdhelp.is_pattern(a) })
+}
+
+/// The index of the kept answer to key, -1 for none.
+fn (m: McpLsp) kept_index(key: Str) -> Int {
+  for (i, k) in m.kept.indexed() {
+    if k.key == key {
+      return i
+    }
+  }
+  -1
+}
+
+fn (var m: McpLsp) drop_kept(i: Int) {
+  var out: List[Kept] = []
+  for (j, k) in m.kept.indexed() {
+    if j != i {
+      out.push(k)
+    }
+  }
+  m.kept = out
+}
+
+/// keep: k as the newest answer, in place of one to its key; past
+/// MCP_KEPT the oldest goes.
+fn (var m: McpLsp) keep(k: Kept) {
+  let i = m.kept_index(k.key)
+  if i >= 0 {
+    m.drop_kept(i)
+  }
+  m.kept.push(k)
+  if m.kept.len() > MCP_KEPT {
+    m.drop_kept(0)
+  }
+}
+
+/// The answer of the command line args (`xo check --json DIRS`, `xo
+/// query KIND --json ...`) naming the directories named: the kept one
+/// while its stamp holds, else the command's, kept when it reported what
+/// it read. The files of the earlier answer are stamped before the
+/// command runs, so an edit while it runs moves the next call's stamp.
+fn (var m: McpLsp) kept_exec(os: Os, ex: Exec, args: List[Str], named0: List[Str]) -> ExecOut uses (fs, env, proc) {
+  if (os.env.get("XO_INTERNAL_MCP_KEEP") ?? "") == "off" {
+    // every answer the command's (the reference of the equality test)
+    return exec(os, ex, args)
+  }
+  let key = args.join("\n")
+  var named: List[Str] = []
+  for d in named0 {
+    named.push(abs_of(m.s.wd, d).trim_suffix("/"))
+  }
+  var pre_dirs = named
+  var pre_files: List[Str] = []
+  let i = m.kept_index(key)
+  if i >= 0 {
+    let k = m.kept[i]
+    if same_stamps(kept_stamps(os, k.dirs, k.files, k.named), k.stamps) {
+      // the newest again
+      m.keep(k)
+      return k.out
+    }
+    pre_dirs = k.dirs
+    pre_files = k.files
+    m.drop_kept(i)
+  }
+  let pre = kept_stamps(os, pre_dirs, pre_files, named)
+  let tmp = match os.fs.create_temp(temp_dir(os), "xo-mcp-reads-") {
+    Ok(p) => p
+    // no report: the command's answer, not kept
+    Err(_) => return exec(os, ex, args)
+  }
+  let r = exec(os, Exec{program: ex.program, env: ex.env + [("XO_INTERNAL_MCP_READS", tmp)]}, args)
+  let report = os.fs.read(tmp).ok() ?? b""
+  os.fs.remove(tmp).ignore_err("a temporary report left behind")
+  match parse_reads(report.to_str() ?? "", m.s.wd) {
+    Some((dirs, files)) => {
+      var st = kept_stamps(os, dirs, files, named)
+      for (p, x) in pre {
+        st[p] = x
+      }
+      m.keep(Kept{key: key, dirs: dirs, files: files, named: named, stamps: st, out: r})
+    }
+    None => {}
+  }
+  r
+}

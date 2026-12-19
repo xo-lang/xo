@@ -20,6 +20,8 @@ struct McpLsp {
   /// a repeated refs NAME skips the name lookup (Session.targets)
   named: Map[Str, J] = {}
   named_gen: Int = -1
+  /// the check and query answers kept (mcp_kept.xo)
+  kept: List[Kept] = []
 }
 
 fn new_mcp_lsp(os: Os, version: Str, chk: (Str, Str)) -> McpLsp uses (fs, env, proc) {

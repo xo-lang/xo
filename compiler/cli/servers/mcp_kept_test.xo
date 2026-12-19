@@ -1,0 +1,23 @@
+// Tests of mcp_kept.xo's report parsing: `xo test ./compiler/cli/servers`.
+
+test "a whole report of reads parses, made absolute (decision 0836 addendum)" {
+  let r = "xo reads 1\ndir /w/app\ndir lib\nfile app/testdata/x.txt\nend\n"
+  expect(parse_reads(r, "/w") == Some((["/w/app", "/w/lib"], ["/w/app/testdata/x.txt"])))
+  // a check that read nothing still reports
+  expect(parse_reads("xo reads 1\nend\n", "/w") == Some(([], [])))
+}
+
+test "a missing, cut or foreign report keeps no answer (task #2485)" {
+  let bad = [
+    "",
+    "xo reads 1\n",
+    "xo reads 1\ndir /w/app\n",
+    "xo reads 1\ndir /w/app\nend",
+    "xo reads 2\ndir /w/app\nend\n",
+    "xo reads 1\nsomething /w/app\nend\n",
+    "dir /w/app\nend\n",
+  ]
+  for r in bad {
+    expect(parse_reads(r, "/w") == None)
+  }
+}

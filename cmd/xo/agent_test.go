@@ -164,12 +164,20 @@ func startMCP(t *testing.T) (c *mcpClient, wait func() (int, string)) {
 // the test's).
 func startMCPIn(t *testing.T, dir string) (c *mcpClient, wait func() (int, string)) {
 	t.Helper()
+	return startMCPEnv(t, dir)
+}
+
+// startMCPEnv is startMCPIn with env (KEY=VALUE) added to the server's
+// environment.
+func startMCPEnv(t *testing.T, dir string, env ...string) (c *mcpClient, wait func() (int, string)) {
+	t.Helper()
 	cmd := command(t, xoBin(t), "mcp")
 	if dir != "" {
 		cmd.Dir = dir
 		// xo reads its working directory from $PWD (decision 0218)
 		cmd.Env = append(cmd.Env, "PWD="+dir)
 	}
+	cmd.Env = append(cmd.Env, env...)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)

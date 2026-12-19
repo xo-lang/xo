@@ -1403,6 +1403,12 @@ fn semantic_query(os: Os, kind: Str, dirs: List[Str], rest: List[Str], file: Str
       return 2
     }
   }
+  // `xo mcp` keeps this answer while what the check read is unchanged
+  // (decision 0836 addendum): the reads, to the file it names
+  let rp = os.env.get("XO_INTERNAL_MCP_READS") ?? ""
+  if !rp.is_empty() {
+    os.fs.write(rp, check.reads_report(s.c.reads()).bytes()).ignore_err("no report: xo mcp keeps no answer")
+  }
   var res = JVal.Null
   var text = ""
   var err = ""

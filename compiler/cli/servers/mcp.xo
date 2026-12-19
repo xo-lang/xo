@@ -2,8 +2,10 @@
 // (decision 0178 stage 5). JSON-RPC 2.0 over standard input and output,
 // one message per line; the tools run the xo command line (this program,
 // as a child process, where the Go server calls `run` in process) with
-// --json and reshape the result. The JSON-RPC envelope is std/jsonrpc's
-// (decision 0603); the results keep the Go server's field order for
+// --json and reshape the result. check and query keep that result while
+// the files their check read are unchanged (mcp_kept.xo); the lookups
+// answer from a resident lsp Session (mcp_lsp.xo). The JSON-RPC envelope
+// is std/jsonrpc's (decision 0603); the results keep the Go server's field order for
 // structs and sorted keys for maps (json.xo).
 
 use std/json
@@ -387,8 +389,8 @@ fn run_tool(os: Os, ex: Exec, lsp: Mutex[McpLsp], name: Str, args: J) -> J ! Str
     return lookup_tool(os, lsp, name, args)
   }
   match name {
-    "check" => tool_check(os, ex, args)
-    "query" => tool_query(os, ex, args)
+    "check" => tool_check(os, ex, lsp, args)
+    "query" => tool_query(os, ex, lsp, args)
     "edit" => tool_edit(os, ex, args)
     "explain" => tool_explain(os, ex, args)
     "fmt" => tool_fmt(os, ex, args)
@@ -459,14 +461,23 @@ fn raws_json(raws: List[Str]?) -> J {
   }
 }
 
-fn tool_check(os: Os, ex: Exec, args: J) -> J ! Str {
+/// The answer of the command line args naming the directories named: the
+/// one kept while what its check read is unchanged (decision 0836
+/// addendum), else the command's.
+fn kept_answer(os: Os, ex: Exec, lsp: Mutex[McpLsp], args: List[Str], named: List[Str]) -> ExecOut ! Str uses (proc, fs, env, sync) {
+  lsp.with(fn(var m: McpLsp) -> ExecOut ! Str uses (proc, fs, env) { Ok(m.kept_exec(os, ex, args, named)) })
+}
+
+fn tool_check(os: Os, ex: Exec, lsp: Mutex[McpLsp], args: J) -> J ! Str uses (proc, fs, env, sync) {
   let dirs = strs_arg(args, "dirs", ["."])?
   var cl = no_gc_flag(["check", "--json"], args)?
   let do_fix = bool_arg(args, "fix")?
   if do_fix {
     cl.push("--fix")
   }
-  let r = exec(os, ex, cl + dirs)
+  // --fix writes files and a walk's stamp would be its whole tree: run,
+  // never kept
+  let r = if do_fix || walks(dirs) { exec(os, ex, cl + dirs) } else { kept_answer(os, ex, lsp, cl + dirs, dirs)? }
   usage_err(r)?
   let out = match parse(r.stdout) {
     Ok(v) => v
@@ -512,7 +523,7 @@ fn tool_check(os: Os, ex: Exec, args: J) -> J ! Str {
   Ok(gmap(keys, vals))
 }
 
-fn tool_query(os: Os, ex: Exec, args: J) -> J ! Str {
+fn tool_query(os: Os, ex: Exec, lsp: Mutex[McpLsp], args: J) -> J ! Str uses (proc, fs, env, sync) {
   let kind = str_arg(args, "kind")?
   let arg = str_arg(args, "arg")?
   let dir = str_arg(args, "dir")?
@@ -523,7 +534,7 @@ fn tool_query(os: Os, ex: Exec, args: J) -> J ! Str {
   if !arg.is_empty() {
     cl.push(arg)
   }
-  let r = exec(os, ex, cl)
+  let r = if walks([dir, arg]) { exec(os, ex, cl) } else { kept_answer(os, ex, lsp, cl, [if dir.is_empty() { "." } else { dir }])? }
   if r.code != 0 {
     return Err(r.stderr.trim())
   }

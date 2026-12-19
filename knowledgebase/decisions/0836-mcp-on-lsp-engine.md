@@ -144,3 +144,78 @@ re-checked for this record (unverified).
   responses by directory stamp. It has no Session to answer positions
   from, and making it one is this decision with a socket in between.
   Rejected.
+
+## Addendum (stage (b), task #2485, 2026-12-19): check and query keep the command's answer
+
+Status: Accepted (lead, xw message #2704, option 2 of #2703, after
+option A of #2700 was built and measured).
+
+**Decision.** Point 7's stage (b) does not move the check into the
+server. `check` and `query` still run the command line (`xo check
+--json`, `xo query --json`), which computes every answer, so each is the
+command's by construction. What moves is the reuse: the server keeps each
+answer, and a call whose stamp still holds is answered from it without
+running the command.
+
+- **What the command reports.** With `XO_INTERNAL_MCP_READS=FILE` in its
+  environment, `xo check` (run_check) and `xo query` (semantic_query,
+  its one-check path) write to FILE what their check read
+  (Checker.reads, check.reads_report): a header line `xo reads 1`, a
+  line `dir D` for the directory of every source file each checker read
+  (std's too, its files made from the std record included; core
+  Session.reads gathers the members of a per module check) and `file F`
+  for every file an embed constant embeds, then `end`. The variable is
+  internal, for `xo mcp` alone; no user-facing page names it.
+- **The stamp (point 2)** of a kept answer covers what the report names:
+  the .xo files of each directory (so an edit, a new file and a removed
+  one move it), each embedded file, xo.mod, xo.lock and xo.work in those
+  directories and above them, and the directories just below each
+  directory the call named. The stamp of the earlier answer's files is
+  taken before the command runs, so an edit during the run is seen by the
+  next call. A report that is missing, cut or not one (mcp_kept.xo
+  parse_reads) keeps no answer.
+- **Kept.** One answer per command line (the key is its arguments), at
+  most MCP_KEPT = 16, the oldest dropped: each is the command's output, a
+  few kilobytes. No checker is kept.
+- **Never kept.** `check` with `fix` (it writes files), a walk
+  (`DIR/...`, whose stamp would be the whole tree), a query whose check
+  went member by member (callers past 32 importers) and `query hash`
+  (no check): their reports are absent, so the rule above applies.
+  `XO_INTERNAL_MCP_KEEP=off` keeps nothing: the reference server of the
+  equality test.
+
+**Why option A was dropped.** Option A ran `xo check`'s loader
+(core.load_check) in the server's process and kept the answers there.
+It answered the same text as the command on every test call, but on
+compiler/xo (the Mac, support check on, interleaved rounds of six
+calls with an edit before each, heavy.sh c1-2485-ab1) a check after an
+edit took 4.86 and 4.76 s in process against 4.47 and 4.37 s as a child,
+about 9% more, and the server's resident set stayed at about 2.0 GB
+after its first check and 2.2 GB after 20 (c1-2485-mem1, c1-2485-ab1),
+against 7 MB. Nothing was kept but JSON: the size class free lists keep
+the check's peak, and decision 0676's page sweep returns idle pages on
+Linux only, so on darwin, where agents run `xo mcp`, the memory stays
+(task #2495 files the darwin sweep). A check after every edit is the
+case MCP_INSTRUCTIONS asks agents for, so A made that case slower and
+held the memory for the win of unchanged repeats alone, which the
+hybrid keeps.
+
+**Tests.** TestMCPCheckQueryMatchChild asks a keeping server and an
+`XO_INTERNAL_MCP_KEEP=off` one the same 31 calls (a clean package, an
+error, an error with a machine fix, `fix=true` on two copies, the module
+root, a two module workspace, every query kind, repeated calls answered
+from what was kept, and error answers) and requires the same text.
+TestMCPCheckSeesDiskEdit edits an imported package, a doc comment and a
+new file between calls; TestMCPCheckSeesOtherModuleEdit edits a file of
+another workspace module the checked package imports. A build whose kept
+answers never go stale fails both on five calls (heavy.sh c1-2485-mut2).
+mcp_kept_test.xo
+holds that a missing, cut or foreign report keeps nothing.
+
+**Consequences.** On compiler/xo (the Mac, a quiet round of ten calls
+each, heavy.sh c1-2485-hyb-meas): an unchanged repeat answers in 0.00 s
+against 4.28 s for the first call; with an edit before each call the
+median is 4.26 s kept against 4.30 s with nothing kept (each runs the
+command), and the server stays at 8 MB resident against 7 MB. A stamp
+walks the directories the answer's check read, std's included, at
+each call to that answer.

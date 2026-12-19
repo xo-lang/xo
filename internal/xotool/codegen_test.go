@@ -57,6 +57,7 @@ var codegenEnv = map[string]inputClass{
 	"XO_STD_OBJ":              {"content", ""}, // decision 0388 stage 4: std's object (XO_STD_ROOTS, the program's functions left out, weak helpers: " weak=1" in the fn and part keys); written to a directory, not linked
 	"XO_CHECK_NO_PARSE_CACHE": {"none", ""},
 	"XO_LOOKUP_EAGER":         {"none", ""}, // xo refs and the agent server's lookups (cli/semantic, reached through compiler/wasm's --play repl): no code
+	"XO_INTERNAL_MCP_READS":   {"none", ""}, // xo check and xo query write the files their check read there, for xo mcp's kept answers (cli/core, cli/semantic): no code
 	"XO_REPL_HISTORY":         {"none", ""}, // xo repl's history file (cli/repl, reached through compiler/wasm's --play repl): no code
 	"XO_REPL_WARM":            {"none", ""}, // xo repl's warm-up build (cli/repl): no code
 	"XO_STD":                  {"content", ""},
