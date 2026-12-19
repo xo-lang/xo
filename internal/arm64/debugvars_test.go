@@ -249,6 +249,12 @@ var (
 // unit differs between the two builds when one has a function more
 // (task #601: http_max_idle differed by the padding, grpc_balance by the
 // marker and the padding), so both are dropped from a function's end.
+// A fault stub's position record (decision 0796 part 2: `bl _xo_fpos_K`,
+// `brk #0x1`, then a 32 bit pc relative offset to the file name and the
+// line and column) reads as `pos record` for its two words: the offset
+// changes with the function's place, and otool prints it as udf or .long
+// by its value (task #2496: conc_stress, 0x105c1 against 0xe486, both to
+// main.xo).
 func sameCodeFuncs(otool string) map[string]string {
 	out := map[string]string{}
 	var name string
@@ -256,6 +262,9 @@ func sameCodeFuncs(otool string) map[string]string {
 	// tail: how many of body's last lines are zero words, and whether
 	// the line before them is the unit end marker
 	zeros, marker := 0, false
+	// fpos: the last instruction was a bl to a fault position thunk;
+	// rec: the record words still to read after its brk
+	fpos, rec := false, 0
 	flush := func() {
 		if name != "" {
 			n := len(body) - zeros
@@ -268,6 +277,7 @@ func sameCodeFuncs(otool string) map[string]string {
 			out[name] = strings.Join(body[:n], "\n") + "\n"
 		}
 		body, zeros, marker = body[:0:0], 0, false
+		fpos, rec = false, 0
 	}
 	for _, l := range strings.Split(otool, "\n") {
 		switch {
@@ -276,6 +286,16 @@ func sameCodeFuncs(otool string) map[string]string {
 			name = strings.TrimSuffix(l, ":")
 		case name != "" && len(l) > 17 && l[16] == '\t':
 			raw := l[17:]
+			if rec > 0 {
+				rec--
+				zeros, marker = 0, false
+				body = append(body, "pos record")
+				continue
+			}
+			if fpos && raw == "brk\t#0x1" {
+				rec = 2
+			}
+			fpos = strings.HasPrefix(raw, "bl\t") && strings.Contains(raw, "_xo_fpos_")
 			l = sameCodeAddr.ReplaceAllString(raw, "X")
 			l = sameCodePage.ReplaceAllString(l, "$1, N")
 			l = sameCodeSym.ReplaceAllString(l, "S")
@@ -326,6 +346,50 @@ func TestSameCodeFuncsUnitEnd(t *testing.T) {
 	// real code after the same start is still a difference
 	if got := sameCodeFuncs(head + "0000000100000008\tbrk\t#0x1\n" + next)["_xo_f_a"]; got == sameCodeFuncs(head + next)["_xo_f_a"] {
 		t.Errorf("a trailing brk #0x1 was dropped")
+	}
+}
+
+// TestSameCodeFuncsPosRecord is task #2496: a fault stub's position
+// record reads the same whatever its pc relative word and however otool
+// prints it, and a real instruction difference around it still differs.
+func TestSameCodeFuncsPosRecord(t *testing.T) {
+	stub := func(word, line, after string) string {
+		return "_xo_f_a:\n" +
+			"0000000100000000\tmov\tx1, #0x2b\n" +
+			"0000000100000004\tbl\t_xo_fpos_overflow\n" +
+			"0000000100000008\tbrk\t#0x1\n" +
+			"000000010000000c\t" + word + "\n" +
+			"0000000100000010\t" + line + "\n" +
+			"0000000100000014\t" + after + "\n" +
+			"_xo_f_b:\n0000000100000020\tret\n"
+	}
+	base := sameCodeFuncs(stub(".long\t0x000105c1", ".long\t0x0003f00d", "ret"))["_xo_f_a"]
+	if !strings.Contains(base, "pos record\npos record\n") {
+		t.Fatalf("the record is not read as one: %q", base)
+	}
+	for _, c := range []struct{ name, word, line, after string }{
+		{"offset printed as udf", "udf\t#0xe486", ".long\t0x0003f00d", "ret"},
+		{"another line and column", ".long\t0x000105c1", ".long\t0x0004000d", "ret"},
+	} {
+		if got := sameCodeFuncs(stub(c.word, c.line, c.after))["_xo_f_a"]; got != base {
+			t.Errorf("%s: %q, want %q", c.name, got, base)
+		}
+	}
+	// a real instruction after the record still differs
+	if got := sameCodeFuncs(stub("udf\t#0xe486", ".long\t0x0003f00d", "mov\tx0, xzr"))["_xo_f_a"]; got == base {
+		t.Errorf("an instruction after the record was dropped: %q", got)
+	}
+	// and before it: another argument register (an immediate is
+	// normalized with every hex number)
+	other := strings.Replace(stub(".long\t0x000105c1", ".long\t0x0003f00d", "ret"), "mov\tx1, #0x2b", "mov\tx2, #0x2b", 1)
+	if got := sameCodeFuncs(other)["_xo_f_a"]; got == base {
+		t.Errorf("an instruction before the record was dropped: %q", got)
+	}
+	// words after a brk that follows no fault thunk call are code
+	plain := strings.Replace(stub(".long\t0x000105c1", ".long\t0x0003f00d", "ret"), "bl\t_xo_fpos_overflow", "bl\t_xo_f_c", 1)
+	plain2 := strings.Replace(stub("udf\t#0xe486", ".long\t0x0003f00d", "ret"), "bl\t_xo_fpos_overflow", "bl\t_xo_f_c", 1)
+	if sameCodeFuncs(plain)["_xo_f_a"] == sameCodeFuncs(plain2)["_xo_f_a"] {
+		t.Errorf("words after a brk with no fault thunk call were read as a record")
 	}
 }
 

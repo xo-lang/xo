@@ -227,6 +227,7 @@
 1 TestLayoutStoreOrder
 1 TestMachoBinCache
 1 TestOnceGetFast
+1 TestSameCodeFuncsPosRecord
 1 TestSameCodeFuncsUnitEnd
 1 TestScratchShapes
 1 TestSepcompDebugInfo

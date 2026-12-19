@@ -4961,7 +4961,15 @@ func TestFrontCachePredecode(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "main.xo"), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		out := filepath.Join(work, name+progExe)
+		// one file name for every build, each in its own directory: a darwin
+		// binary's ad hoc signature names its output file, so two names
+		// differ there alone (gotchas/darwin-binary-identity-output-name.md;
+		// task #2496: edit and off failed on the Mac only)
+		odir := filepath.Join(work, name)
+		if err := os.MkdirAll(odir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(odir, "prog"+progExe)
 		cmd := testtmp.Guard(exec.Command(xo, "build", "--backend=arm64", "-o", out, "."))
 		cmd.Dir = dir
 		cmd.Env = append(append(os.Environ(), "XO_BACKEND_CACHE_DIR="+filepath.Join(work, "cache"), "XO_BACKEND_CACHE=on", "XO_FE_STATS=1"), env...)
