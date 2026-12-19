@@ -460,6 +460,10 @@ struct Session {
   /// agent.xo's def, doc and symbols by name: no body checked
   /// (Checker.decls_only)
   decls_only: Bool = false
+  /// agent.xo's refs of names: only the bodies that spell one of these
+  /// are checked (Checker.body_words), in recheck as in a root's check
+  /// (task #2486: refs --dir=std checked every std body, 4 minutes)
+  words: List[Str] = []
   /// the texts the published diagnostics' positions are in
   dfiles: Map[Str, Bytes] = {}
   /// the versions of those texts that were open documents when their
@@ -819,7 +823,7 @@ fn (var s: Session) use_view(v: View) {
 /// diagnostics.
 fn (var s: Session) recheck(os: Os) uses (stdio, fs, env) {
   let overlay = s.overlay()
-  var v = check_view_excluding(os, s.std_dir, s.wd, overlay, dirs_of(overlay), s.preload, [], false, [], s.decls_only, s.native)
+  var v = check_view_excluding(os, s.std_dir, s.wd, overlay, dirs_of(overlay), s.preload, [], false, s.words, s.decls_only, s.native)
   v.vers = s.vers_of(overlay)
   s.use_view(v)
   s.diags = v.diags

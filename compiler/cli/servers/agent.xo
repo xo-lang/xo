@@ -838,7 +838,7 @@ fn agent_session(os: Os, dir: Str, std: Str, preload: List[Str], testdata: Bool,
 /// imports are checked (decision 0515 point 3).
 fn agent_session_named(os: Os, dir: Str, std: Str, preload: List[Str], testdata: Bool, words: List[Str], decls_only: Bool, name: Str) -> Session ! Str uses (stdio, fs, env) {
   let wd = os.fs.cwd_path().ok() ?? os.env.get("PWD") ?? ""
-  var s = Session{version: "", std_dir: std, wd: wd, lsp_std: "", quiet: true, preload: preload, decls_only: decls_only}
+  var s = Session{version: "", std_dir: std, wd: wd, lsp_std: "", quiet: true, preload: preload, decls_only: decls_only, words: words}
   let d = abs_of(wd, dir)
   if decls_only && !name.is_empty() {
     var probe = new_lsp_checker(os, std, wd, {}, false)
@@ -1171,7 +1171,7 @@ fn (var s: Session) at_position(os: Os, target: Str) -> Found ! Str {
 /// declarations of a name: those `xo query def` resolves it to (one
 /// resolver for every tool, decision 0289), else the members of the
 /// checked modules whose qualified name ends with it.
-fn (var s: Session) targets(os: Os, target: Str) -> List[Found] ! Str uses fs {
+fn (var s: Session) targets(os: Os, target: Str) -> List[Found] ! Str uses (stdio, fs, env) {
   if position_of(target).is_some() {
     return Ok([s.at_position(os, target)?])
   }
@@ -1195,6 +1195,15 @@ fn (var s: Session) targets(os: Os, target: Str) -> List[Found] ! Str uses fs {
   }
   if out.is_empty() {
     out = s.declarations(target)
+  }
+  if out.is_empty() && !s.words.is_empty() && !s.docs.is_empty() {
+    // the check of the directory's own files skipped the bodies that do
+    // not spell the name, and with them a stop the error names (a `use
+    // c` binding missing): a miss checks them all once (task #2486)
+    s.words = []
+    s.dirty = true
+    s.recheck(os)
+    return s.targets(os, target)
   }
 
   if out.is_empty() {

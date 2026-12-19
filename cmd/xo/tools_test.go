@@ -1831,6 +1831,26 @@ func TestAgentRefsSpellFilter(t *testing.T) {
 	}
 }
 
+// TestAgentRefsStdDirBudget: refs of a name with --dir=std checks only
+// the function bodies that spell it, as refs at a root does
+// (Checker.body_words); with every std file opened as a document the
+// check took every body: 241 s on the Mac for time.LayoutErr, 2 s with
+// the filter (task #2486). The budget is a guard, wide for slow hosts.
+func TestAgentRefsStdDirBudget(t *testing.T) {
+	t.Parallel()
+	const budget = 60 * time.Second
+	start := time.Now()
+	v := agentJSON(t, 0, "refs", "--dir="+xoStd(), "time.LayoutErr")
+	took := time.Since(start)
+	refs, _ := v["references"].([]any)
+	if len(refs) < 3 {
+		t.Errorf("refs --dir=std time.LayoutErr: %d references: %v", len(refs), v)
+	}
+	if took > budget {
+		t.Errorf("refs --dir=std time.LayoutErr took %v, over its %v budget (every std body checked?)", took.Round(time.Second), budget)
+	}
+}
+
 // TestAgentRefsPositionAcrossModules: refs of a method by position
 // lists its uses in the modules that import the declaring one, as refs
 // of its name does; before, a position checked only the file's own
