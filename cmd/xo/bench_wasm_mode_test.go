@@ -56,7 +56,7 @@ func TestBenchWasmMode(t *testing.T) {
 		t.Run("wasip1/node", func(t *testing.T) {
 			mod := filepath.Join(dir, "a.wasm")
 			xo(t, "build", "--targets=wasip1/wasm", "-o", mod, dir).want(0)
-			r := xo(t, "bench", "--ab", "--no-guard", "--rounds=1", "--warmup=0",
+			r := xo(t, "bench", "--ab", "--no-guard", "--in-place", "--rounds=1", "--warmup=0",
 				"--metrics=work_us,ops", "--targets=wasip1/wasm", "--runtime=node", mod, mod)
 			if r.code != 0 || !strings.Contains(r.out, "work_us") || !strings.Contains(r.out, "ops") {
 				t.Errorf("xo bench --runtime=node: exit %d\nstdout:\n%s\nstderr:\n%s", r.code, r.out, r.err)
@@ -69,7 +69,7 @@ func TestBenchWasmMode(t *testing.T) {
 		t.Run("wasip2/wasmtime", func(t *testing.T) {
 			comp := filepath.Join(dir, "c.wasm")
 			xo(t, "build", "--targets=wasip2/wasm", "-o", comp, dir).want(0)
-			r := xo(t, "bench", "--ab", "--no-guard", "--rounds=1", "--warmup=0",
+			r := xo(t, "bench", "--ab", "--no-guard", "--in-place", "--rounds=1", "--warmup=0",
 				"--metrics=work_us", "--targets=wasip2/wasm", comp, comp)
 			if r.code != 0 || !strings.Contains(r.out, "work_us") {
 				t.Errorf("xo bench --targets=wasip2/wasm: exit %d\nstdout:\n%s\nstderr:\n%s", r.code, r.out, r.err)
