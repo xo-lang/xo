@@ -3057,6 +3057,18 @@ corpora_group() { # corpora then corpora-all, as named: one job (shared logs)
 }
 tsteps=$(date +%s)
 if [ "$conc" = 1 ]; then
+  # job waits for capacity before submitting the next step. Admit the
+  # writer of golden-sel.txt before arm64_goldens or ir_first_wait can
+  # hold the only slot or memory it needs (#2498). Keep the other steps
+  # in order and use the same admission rules even for an oversized llvm.
+  case " $steps " in
+  *" llvm "*)
+    if [ "${XO_GATE_IR_FIRST:-0}" = 1 ] ||
+       { [[ " $steps " == *" arm64 "* ]] && [ -z "${XO_GATE_ARM64_GOLDENS:-}" ] && ! bin_select_ok && arm64_select_ok; }; then
+      steps=" $steps "
+      steps=" llvm${steps/ llvm / }"
+    fi ;;
+  esac
   echo "gate.sh: concurrent, at most $gjobs jobs$([ "$gmem" -gt 0 ] && echo " and $gmem MB of their measured peaks (scripts/gatelib/step-mem.txt)"):$steps"
   cg=0
   for step in $steps; do

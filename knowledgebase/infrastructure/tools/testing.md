@@ -300,8 +300,10 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
   prints `gate.sh: KEY waits for memory: its N MB beside the running
   jobs' would pass B MB`. Each job records `KEY (peak) MB mem` in
   times.tsv and `gate.sh: KEY peak N MB resident`; remeasure with
-  `XO_GATE_JOBS=1`. No `OFF_MEM_SLOTS=2` needed. Last verified:
-  2026-12-14.
+  `XO_GATE_JOBS=1`. A concurrent gate admits `llvm` first when arm64
+  uses its golden selection or `XO_GATE_IR_FIRST=1` makes other steps
+  wait for it. Otherwise a waiting reader could hold the only slot or
+  memory the writer needs (#2498). Last verified: 2026-12-19.
 - `scripts/lead/stepmemsched.sh` raises the table daily (`stepmem 1d
   agents/stepmemsched.sh`; pushed with `pushq.sh --docs`) via `xw gates
   --since 7d | bash scripts/gatelib/step-mem-update.sh` (7 day max plus
