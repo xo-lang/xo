@@ -311,3 +311,43 @@ func TestLSPStdModuleDiagnostics(t *testing.T) {
 	c.notify("textDocument/didChange", map[string]any{"textDocument": map[string]any{"uri": docs[0].uri, "version": 2}, "contentChanges": []any{map[string]any{"text": docs[0].orig}}})
 	wait("uuid.xo restored", func() bool { d, ok := last[docs[0].uri]; return ok && len(d) == 0 })
 }
+
+// TestLSPStdRefsOtherModules: references to a std declaration, asked in
+// its std file, include its uses in the other std modules (std/timego.xo
+// uses time.Zone.abbreviation_at), as `xo refs --dir=std` finds them. The
+// std module's own view holds only the module and its imports, never the
+// modules that import it (task #2469, found by the #2463 audit: 16 of 32
+// sampled std declarations).
+func TestLSPStdRefsOtherModules(t *testing.T) {
+	t.Parallel()
+	std := xoStdDir(t)
+	b, err := os.ReadFile(filepath.Join(std, "time.xo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	uri := fileURL(filepath.Join(std, "time.xo"))
+	c := startLSP(t, repoRoot)
+	c.request("initialize", map[string]any{"processId": nil, "rootUri": fileURL(repoRoot), "capabilities": map[string]any{}})
+	c.notify("initialized", map[string]any{})
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "xo", "version": 1, "text": src}})
+	l, ch := lspAt(t, src, "fn (z: Zone) abbreviation_a")
+	refs, _ := c.request("textDocument/references", map[string]any{"textDocument": map[string]any{"uri": uri}, "position": map[string]any{"line": l, "character": ch - 1}, "context": map[string]any{"includeDeclaration": false}}).([]any)
+	var got []string
+	timego := 0
+	for _, r := range refs {
+		loc, _ := r.(map[string]any)
+		u, _ := loc["uri"].(string)
+		rng, _ := loc["range"].(map[string]any)
+		start, _ := rng["start"].(map[string]any)
+		ln, _ := start["line"].(float64)
+		got = append(got, fmt.Sprintf("%s:%d", filepath.Base(u), int(ln)+1))
+		if strings.HasSuffix(u, "/timego.xo") {
+			timego++
+		}
+	}
+	// std/timego.xo uses it four times (xo refs --dir=std)
+	if timego < 4 {
+		t.Errorf("references to time.Zone.abbreviation_at = %v, want its 4 uses in timego.xo", got)
+	}
+}

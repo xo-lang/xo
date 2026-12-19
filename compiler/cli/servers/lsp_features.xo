@@ -512,35 +512,62 @@ fn (var s: Session) refs_in(tg: LspTarget, with_std: Bool) -> List[(Int, Site)] 
 /// across packages (tg.obj), the modules under the working directory are
 /// checked as `xo refs` checks them: only bodies that spell the name.
 /// The target comes back resolved in the new session (an object's name,
-/// tg.obj, is its index in one check). None keeps the open files' check (a
-/// local, a std declaration, a check that failed or stopped, a directory
-/// too wide to walk).
+/// tg.obj, is its index in one check). For a std declaration asked in a
+/// std file, the std modules that spell its name are checked with its
+/// module (task #2469). None keeps the open files' check (a local, a std
+/// declaration asked from a program, a check that failed or stopped, a
+/// directory too wide to walk).
 fn (var s: Session) wide_session(os: Os, tg: LspTarget) -> (Session, LspTarget)? uses (fs, env) {
   if tg.obj.is_empty() || tg.def_file.is_empty() || s.res.is_empty() {
     return None
   }
-  let f = s.keys.get(abs_of(s.wd, tg.def_file)) ?? -1
+  // a std declaration's file is named by its std key (std/time.xo)
+  let f = s.keys.get(abs_of(s.wd, tg.def_file)) ?? s.file_named(tg.def_file)
   if f < 0 {
     return None
   }
   let m = s.res[0].c.files[f].module
-  if m < 0 || s.res[0].c.mods[m].is_std || !abs_of(s.wd, tg.def_file).starts_with("${s.wd.trim_suffix("/")}/") {
-    return None
-  }
-  if too_wide(os, s.wd).is_some() {
+  if m < 0 {
     return None
   }
   let word = match decl_site(s.sites_of(f), tg) {
     Some(site) => check.text(site.id.name)
     None => return None
   }
-  let (v, _) = check_root_view(os, s.std_dir, s.wd, s.overlay(), s.wd, s.preload, false, [word], false, s.native)
+  let def_abs = abs_of(s.wd, tg.def_file)
+  let (v, _) = if s.res[0].c.mods[m].is_std {
+    // a std declaration: the std modules that spell its name load with
+    // the open files, as `xo refs` preloads them for a std name
+    // (preloads_wide); its own module's view holds only it and its
+    // imports, never the modules that import it (task #2469). Asked
+    // from a program (its view is no std module's check), the program's
+    // own check answers, as before
+    if s.std_dir.is_empty() || s.res[0].c.std_test.is_empty() {
+      return None
+    }
+    let sm = check.std_module_name(tg.def_file.trim_prefix("std/"))
+    if sm.is_empty() {
+      return None
+    }
+    var preload: List[Str] = []
+    for p in semantic.preloads_wide(os, s.std_dir, "${s.res[0].c.mods[m].path}.${word}") {
+      if !preload.contains(p) {
+        preload.push(p)
+      }
+    }
+    (check_std_view_with(os, s.std_dir, s.wd, s.std_overlay(), sm, preload), [])
+  } else {
+    if !def_abs.starts_with("${s.wd.trim_suffix("/")}/") || too_wide(os, s.wd).is_some() {
+      return None
+    }
+    check_root_view(os, s.std_dir, s.wd, s.overlay(), s.wd, s.preload, false, [word], false, s.native)
+  }
   if !v.err.is_empty() || !v.stopped.is_empty() || v.res.is_empty() {
     return None
   }
   var w = Session{version: s.version, std_dir: s.std_dir, wd: s.wd, lsp_std: s.lsp_std, native: s.native, quiet: true, preload: s.preload}
   w.use_view(v)
-  let wf = w.keys.get(abs_of(s.wd, tg.def_file)) ?? -1
+  let wf = w.keys.get(abs_of(s.wd, tg.def_file)) ?? w.file_named(tg.def_file)
   if wf < 0 {
     return None
   }

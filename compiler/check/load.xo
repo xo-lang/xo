@@ -946,6 +946,21 @@ pub fn (var c: Checker) check_dirs(dirs: List[Str]) -> () ! Str uses fs.read {
   if !c.walk_err.is_empty() {
     return Err(c.walk_err)
   }
+  c.load_preloads()
+  if c.native {
+    c.load_native()
+  }
+  if c.unsupported.is_empty() {
+    c.run()?
+  }
+  if c.bodies_filtered() {
+    c.empty_lazy_bodies()
+  }
+}
+
+/// Loads the modules preload names (std, runtime, implementation, or a
+/// dependency's), for check_dirs and check_std_test.
+fn (var c: Checker) load_preloads() uses fs.read {
   for p in c.preload {
     if p.starts_with("native/llrt/") {
       c.load_runtime_module(p)
@@ -975,15 +990,6 @@ pub fn (var c: Checker) check_dirs(dirs: List[Str]) -> () ! Str uses fs.read {
         }
       }
     }
-  }
-  if c.native {
-    c.load_native()
-  }
-  if c.unsupported.is_empty() {
-    c.run()?
-  }
-  if c.bodies_filtered() {
-    c.empty_lazy_bodies()
   }
 }
 
@@ -1055,6 +1061,9 @@ fn (var c: Checker) check_std_test() -> () ! Str uses fs.read {
     c.mods[em].root = true
     c.root_mods.push(em)
   }
+  // the modules that use the module under test, for references to its
+  // declarations from xo lsp (task #2469); none for xo test
+  c.load_preloads()
   if c.unsupported.is_empty() {
     c.run()?
   }

@@ -741,9 +741,18 @@ fn check_view_walk(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], dirs
 /// and for requests in the open std files (task #2314): it keeps the
 /// check's keys and resolution, as check_view_walk does for user files.
 fn check_std_view(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], m: Str) -> View uses (fs, env) {
+  check_std_view_with(os, std_dir, wd, overlay, m, [])
+}
+
+/// check_std_view, with the std modules preload names checked too (their
+/// bodies): the modules that import m, for references to its
+/// declarations (task #2469).
+fn check_std_view_with(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], m: Str, preload: List[Str]) -> View uses (fs, env) {
   var v = View{}
   var c = new_lsp_checker(os, std_dir, wd, overlay, true)
   c.std_test = m
+  c.preload = preload
+  c.check_bodies_of = preload
   c.runtime_files = true
   c.view_only = true
   match c.check_dirs([]) {

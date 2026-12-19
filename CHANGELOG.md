@@ -15,6 +15,8 @@ the text of every entry is unchanged).
 
 - Changed (xo lsp, task #2472): completion after `x.` checks as the diagnostics check does (lazy runtime bodies, std's declarations from xo check's record): about 35 ms on a one-file module (was 850 ms) and 0.4 s in compiler/ (was 1.9 s); the items keep their declaration lines and docs.
 
+- Fixed (xo lsp, task #2469): references to a std declaration asked in its std file include its uses in the other std modules (`Zone.abbreviation_at` in `std/timego.xo`), as `xo refs --dir=std` finds them; they held only its own module and its test file.
+
 - Fixed (xo lsp, task #2468): hover on a prelude member declared in `std/prelude.xo` (`s.bytes()`, the type `List`) shows its signature and doc comment again, and signature help its doc; since the lazy check after a change (v0.65.0) they showed only the name (`Str.bytes`, `List`).
 
 - Fixed (xo lsp, task #2467): references, rename and incoming calls of a variant of a string-backed enum (`enum E: Str { A = "a" }`) or of another declaration a `derive` expansion names answer only source locations. Before, the expansion's spans came back as locations in `FILE.xo%23derive`, a file no editor can open, and a rename sent edits to it.
