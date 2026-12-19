@@ -56,7 +56,10 @@ Last verified: 2026-12-19.
    and target with the same code path), check each, and fix or name each
    in the commit message (owner decision #957: the #2413 header sweep
    found a second injection this way).
-6. Gate: `~/xo-lead/agents/pushq.sh WT --needs` lists the steps. Run
+6. Gate: `~/xo-lead/agents/pushq.sh WT --needs` lists the steps. If it
+   lists `targetbr`, run the local sweep it prints on stderr under
+   heavy.sh before offloading. Keep `XO_TARGETBR_SWEEP=1` and the
+   worktree's `XO_CLI`: without the sweep flag both tests skip. Run
    `go test -run TestStdChecks ./cmd/xo` and `go test ./internal/repotest`
    locally first (both fail fast on the host), then the steps with
    `OFFGATE_AGENT=NAME ~/xo-lead/agents/offload-gate.sh WT STEP...` plus
