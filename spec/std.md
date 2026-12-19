@@ -7642,7 +7642,7 @@ pub fn get_bools(b: Bytes, at: Int, n: Int) -> List[Bool] ! BinaryErr
 ## 23. std/mime
 
 Status: implemented on every backend (decision 0282, 2026-10-20): Go's
-mime (mediatype.go, type.go of go1.26) and net/http's sniff.go, on the
+mime (mediatype.go, type.go of go1.26.12) and net/http's sniff.go, on the
 Go backend through Go's mime (the sniffing copied into std/rt) and
 ported natively (`std/native/mime.xo`; Go's results on 1,300 generated
 cases in `mime_test.xo`); golden `mime_basic`. Pure.
@@ -7712,7 +7712,12 @@ pub fn qp_decode(data: Bytes) -> Bytes ! MimeErr              // Go's quotedprin
   name`. Go also returns the media type with the first error; Xo returns
   the error alone. A value that decodes to bytes that are not UTF-8 is
   dropped (an RFC 2231 continued value whole: its sections' bytes join
-  first, as Go's).
+  first, as Go's). Go 1.26.12 keeps these rules (`mime.ParseMediaType` is
+  unchanged) and moves the strict parameter parser mime/multipart and
+  net/http use to `internal/mediatype`; std/mime.xo has that parser
+  (`parse_media_type_prefix`, `next_media_param`, `parse_params` and
+  `decode_ext_value`, internal to std) for spec 26's Content-Disposition
+  and std/http's Content-Type.
 - `format_media_type` is `mime.FormatMediaType`: lower cased type and
   names, parameters sorted by name, a value written as a token, quoted
   (`\"` and `\\` escaped), or RFC 2231 encoded when it holds a control or
@@ -7922,7 +7927,15 @@ pub fn file_content_disposition(fieldname: Str, filename: Str) -> Str
   part cut short, `malformed MIME header line: ...`). A part's `name` is
   Content-Disposition `form-data`'s `name` and `filename` the last
   element of its `filename` (Go's `FileName`; `/` separated on every
-  OS); `headers` holds the first value of each header, keys canonical.
+  OS), read as Go 1.26.12's mime/multipart does through its
+  `internal/mediatype`: parameters are not RFC 2231 joined (`filename*0=`,
+  `filename*1=` are ignored), `name*=` is ignored (name takes a plain
+  parameter only), `filename*=` with a US-ASCII or UTF-8 charset overrides
+  a plain `filename` (another charset leaves it), and a repeated `name`
+  or `filename` with a different value or any malformed parameter leaves
+  both empty; a name or file name more than 64 bytes shorter than its
+  header value is copied so it does not pin the whole header. `headers`
+  holds the first value of each header, keys canonical.
 - `parse_form` is `Reader.ReadForm` with the 32 MB of http's
   `ParseMultipartForm`: parts without a name are skipped, parts without a
   file name become `values` (in order of appearance), the others `files`;

@@ -1146,6 +1146,158 @@ test "go parse_media_type" {
   }
 }
 
+// go: internal/mediatype TestConsumeToken (go1.26.12; moved from mime/mediatype_test.go)
+test "Go 1.26.12 mediatype consume_token (TestConsumeToken)" {
+  let cases: List[(Str, Str, Str)] = [
+    ("foo bar", "foo", " bar"),
+    ("bar", "bar", ""),
+    ("", "", ""),
+    (" foo", "", " foo"),
+  ]
+  for (input, want, rest) in cases {
+    let (token, left) = consume_token(input)
+    expect((input, token, left)) == (input, want, rest)
+  }
+}
+
+// go: internal/mediatype TestConsumeValue (go1.26.12; moved from mime/mediatype_test.go)
+test "Go 1.26.12 mediatype consume_value (TestConsumeValue)" {
+  let cases: List[(Str, Str, Str)] = [
+    ("foo bar", "foo", " bar"),
+    ("bar", "bar", ""),
+    (" bar ", "", " bar "),
+    ("\"My value\"end", "My value", "end"),
+    ("\"My value\" end", "My value", " end"),
+    ("\"\\\\\" rest", "\\", " rest"),
+    ("\"My \\\" value\"end", "My \" value", "end"),
+    ("\"\\\" rest", "", "\"\\\" rest"),
+    ("\"C:\\dev\\go\\robots.txt\"", "C:\\dev\\go\\robots.txt", ""),
+    ("\"C:\\新建文件夹\\中文第二次测试.mp4\"", "C:\\新建文件夹\\中文第二次测试.mp4", ""),
+  ]
+  for (input, want, rest) in cases {
+    let (value, left) = consume_value(input)
+    expect((input, value, left)) == (input, want, rest)
+  }
+}
+
+// go: internal/mediatype TestConsumeMediaParam (go1.26.12; moved from mime/mediatype_test.go)
+test "Go 1.26.12 mediatype consume_media_param (TestConsumeMediaParam)" {
+  let cases: List[(Str, Str, Str, Str)] = [
+    (" ; foo=bar", "foo", "bar", ""),
+    ("; foo=bar", "foo", "bar", ""),
+    (";foo=bar", "foo", "bar", ""),
+    (";FOO=bar", "foo", "bar", ""),
+    (";foo=\"bar\"", "foo", "bar", ""),
+    (";foo=\"bar\"; ", "foo", "bar", "; "),
+    (";foo=\"bar\"; foo=baz", "foo", "bar", "; foo=baz"),
+    (" ; boundary=----CUT;", "boundary", "----CUT", ";"),
+    (" ; key=value;  blah=\"value\";name=\"foo\" ", "key", "value", ";  blah=\"value\";name=\"foo\" "),
+    (";  blah=\"value\";name=\"foo\" ", "blah", "value", ";name=\"foo\" "),
+    (";name=\"foo\" ", "name", "foo", " "),
+  ]
+  for (input, want_p, want_v, want_r) in cases {
+    let (p, v, rest) = consume_media_param(input)
+    expect((input, p, v, rest)) == (input, want_p, want_v, want_r)
+  }
+}
+
+// go: internal/mediatype TestParseAndNextParam (go1.26.12)
+test "Go 1.26.12 mediatype Parse and NextParam (TestParseAndNextParam)" {
+  let cases: List[(Str, Str, List[(Str, Str)], Str)] = [
+    ("text/plain", "text/plain", [], ""),
+    ("  TEXT/PLAIN ; charset=utf-8 ", "text/plain", [("charset", "utf-8")], ""),
+    ("text/plain;", "text/plain", [], ""),
+    ("text/plain; charset=utf-8; ", "text/plain", [("charset", "utf-8")], ""),
+    ("form-data; name=\"foo\"; filename=\"bar.txt\"", "form-data", [("name", "foo"), ("filename", "bar.txt")], ""),
+    ("form-data; name=\"a\\\"b\\\\c\"; filename=\"\"", "form-data", [("name", "a\"b\\c"), ("filename", "")], ""),
+    ("form-data; name=\"file\"; filename=\"C:\\dev\\go\\robots.txt\"", "form-data", [("name", "file"), ("filename", "C:\\dev\\go\\robots.txt")], ""),
+    ("form-data; name=\"foo\"; filename*=UTF-8''bar%20baz.txt; a*0=\"x\"; a*1=\"y\"", "form-data", [("name", "foo"), ("filename*", "UTF-8''bar%20baz.txt"), ("a*0", "x"), ("a*1", "y")], ""),
+    ("", "", [], "mime: no media type"),
+    ("\"attachment\"", "", [], "mime: no media type"),
+    ("bogus bogus", "", [], "mime: expected slash after first token"),
+    ("bogus/<script>alert</script>", "", [], "mime: expected token after slash"),
+    ("bogus/bogus<script>alert</script>", "", [], "mime: unexpected content after media subtype"),
+    ("text/plain; boundary=", "text/plain", [], "mime: invalid media parameter"),
+    ("text/plain; ;a=1", "text/plain", [], "mime: invalid media parameter"),
+    ("text/plain; a=\"1\" b=\"2\"", "text/plain", [("a", "1")], "mime: invalid media parameter"),
+    ("text/plain; a=\"unclosed", "text/plain", [], "mime: invalid media parameter"),
+    ("text/plain; a=\"line1\nline2\"", "text/plain", [], "mime: invalid media parameter"),
+  ]
+  for (input, want_mt, want_p, want_err) in cases {
+    match parse_media_type_prefix(input) {
+      Err(e) => {
+        expect((input, e.msg)) == (input, want_err)
+        expect((input, want_mt)) == (input, "")
+      }
+      Ok((mt, rest)) => {
+        expect((input, mt)) == (input, want_mt)
+        var got: List[(Str, Str)] = []
+        var v = rest
+        var got_err = ""
+        while !v.is_empty() {
+          match next_media_param(v) {
+            Ok((k, val, r)) => {
+              if k.is_empty() {
+                break
+              }
+              got.push((k, val))
+              v = r
+            }
+            Err(e) => {
+              got_err = e.msg
+              break
+            }
+          }
+        }
+        expect((input, got)) == (input, want_p)
+        expect((input, got_err)) == (input, want_err)
+      }
+    }
+  }
+}
+
+// go: internal/mediatype TestDecodeExtValue (go1.26.12)
+test "Go 1.26.12 mediatype DecodeExtValue (TestDecodeExtValue)" {
+  let cases: List[(Str, Str?)] = [
+    ("UTF-8''foo-%c3%a4-%e2%82%ac.html", Some("foo-ä-€.html")),
+    ("us-ascii'en'hello%20world.txt", Some("hello world.txt")),
+    ("utf-8''plain.txt", Some("plain.txt")),
+    ("''foo.html", None),
+    ("ISO-8859-1''foo.html", None),
+    ("UTF-8'missing-second-quote", None),
+    ("UTF-8''bad%2", None),
+    ("UTF-8''bad%zz", None),
+  ]
+  for (input, want) in cases {
+    expect((input, decode_ext_value(input))) == (input, want)
+  }
+}
+
+// go: internal/mediatype TestParseParams (go1.26.12)
+test "Go 1.26.12 mediatype ParseParams (TestParseParams)" {
+  let cases: List[(Str, Str, Bool, Str, Bool, Str)] = [
+    ("; name=\"foo\"; filename=\"bar.txt\"", "foo", true, "bar.txt", true, ""),
+    ("; name=\"foo\"; filename=\"fallback.txt\"; filename*=UTF-8''bar-%c3%a4.txt", "foo", true, "bar-ä.txt", true, ""),
+    ("; filename*=UTF-8''bar-%c3%a4.txt; filename=\"fallback.txt\"", "", false, "bar-ä.txt", true, ""),
+    ("; filename=\"fallback.txt\"; filename*=ISO-8859-1''bar.txt", "", false, "fallback.txt", true, ""),
+    ("; filename*=UTF-8''a%20b.txt; filename*=UTF-8''a%20b.txt", "", false, "a b.txt", true, ""),
+    ("; filename*=UTF-8''a.txt; filename*=UTF-8''b.txt", "", false, "", false, "mime: invalid media parameter"),
+    ("; name=\"a\"; name=\"b\"", "", false, "", false, "mime: invalid media parameter"),
+    ("; name=\"a\"; name=\"a\"; name*=UTF-8''ignored", "a", true, "", false, ""),
+    ("; filename=\"foo.txt\"; bogus", "", false, "", false, "mime: invalid media parameter"),
+  ]
+  for (input, want_name, name_set, want_file, file_set, want_err) in cases {
+    match parse_params(input, [media_param("name", false), media_param("filename", true)]) {
+      Err(e) => expect((input, e.msg)) == (input, want_err)
+      Ok(ps) => {
+        expect((input, want_err)) == (input, "")
+        expect((input, ps[0].value, ps[0].is_set)) == (input, want_name, name_set)
+        expect((input, ps[1].value, ps[1].is_set)) == (input, want_file, file_set)
+      }
+    }
+  }
+}
+
 test "go format_media_type" {
   for (kind, params, want) in FORMAT {
     var m: Map[Str, Str] = {}

@@ -1179,16 +1179,24 @@ fn base(p: Str) -> Str {
   s[i + 1..]
 }
 
-/// FormName and FileName from Content-Disposition.
+/// FormName and FileName from Content-Disposition, as Go 1.26.12's
+/// Part.parseContentDisposition: mime.parse_content_disposition applies
+/// internal/mediatype's strict Parse and ParseParams (no RFC 2231
+/// continuation join; filename* overrides a plain filename). The file
+/// name is passed through base, and a small extracted value is copied
+/// when the header is more than 64 bytes longer so it does not pin the
+/// whole header value (CVE-2026-97049).
 fn names(h: Header) -> (Str, Str) {
-  match mime.parse_media_type(h.get("Content-Disposition")) {
-    Ok(m) => {
-      let name = if m.kind == "form-data" { m.params.get("name") ?? "" } else { "" }
-      let f = m.params.get("filename") ?? ""
-      (name, if f.is_empty() { "" } else { base(f) })
-    }
-    Err(_) => ("", "")
+  let v = h.get("Content-Disposition")
+  var (name, f) = mime.parse_content_disposition(v)
+  var file = if f.is_empty() { "" } else { base(f) }
+  if v.len() - name.len() > 64 {
+    name = name.clone()
   }
+  if v.len() - file.len() > 64 {
+    file = file.clone()
+  }
+  (name, file)
 }
 
 fn first_values(h: Header) -> Map[Str, Str] {

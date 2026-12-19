@@ -4,6 +4,7 @@
 // the allocator's counters).
 
 use std/http
+use std/multipart
 use std/testing
 
 test "mem_peak is never below a mem_mapped read before it, with tasks mapping at once" {
@@ -218,4 +219,90 @@ test "the scheduler route answers in linear time (scaling guard: sched)" uses cl
     Ok(v)
   })
   expect(g.or_fault("growth")) < 24.0
+}
+
+// The two CVE-2026-97048/97049 bounds below test std/multipart (via
+// parse_content_disposition and multipart.parse), but live in
+// std/debug_test.xo because the memory measures (mem_peak, mem_mapped,
+// mem_trim) are std/debug's: importing std/debug from std/mime_test.xo or
+// std/multipart_test.xo is an import cycle (std/debug imports std/http,
+// which imports std/mime and std/multipart), and native/llrt/heapos is
+// native only (these run on every backend, where mem_mapped is 0 and the
+// bounds hold trivially). A change to std/mime or std/multipart must run
+// this module's tests (xo test --std-module=debug) as well: mime's and
+// multipart's own test modules do not run these bounds.
+fn cont_body_2231(n: Int) -> Bytes {
+  var b = BytesBuilder.new()
+  b.write_str("--b\r\nContent-Disposition: form-data; name=x")
+  for i in 0..n {
+    b.write_str("; a*${i}=")
+    b.write_str("0123456789abcdef0123456789abcdef")
+  }
+  b.write_str("\r\n\r\ndata\r\n--b--\r\n")
+  b.freeze()
+}
+
+fn padded_parts_2231(n: Int) -> Bytes {
+  var b = BytesBuilder.new()
+  let pad = "a".repeat(3500)
+  for _i in 0..n {
+    b.write_str("--b\r\nContent-Disposition: form-data; name=x; pad=")
+    b.write_str(pad)
+    b.write_str("\r\n\r\nd\r\n")
+  }
+  b.write_str("--b--\r\n")
+  b.freeze()
+}
+
+fn keep_header_names(body: Bytes) -> List[Str] {
+  let ps = multipart.parse(body, "b").or_fault("parse")
+  var out: List[Str] = []
+  for p in ps {
+    out.push(p.name)
+  }
+  out
+}
+
+test "CVE-2026-97048: RFC 2231 continuations in Content-Disposition allocate no joined values" {
+  // Go 1.26.12 internal/mediatype ParseParams (multipart.go
+  // parseContentDisposition): before it, mime.parse_media_type built a
+  // continuation map and joined every value; a 1.9 MB header with 40000
+  // unused a*i parameters allocated 80103 blocks and raised mem_peak by
+  // 7352928 bytes (probed on a pre-fix build). Now 22 blocks, no joined
+  // value. heap_allocs is the bound (mem_peak also depends on an
+  // allocator chunk the platform maps; the Go backend reports none, -1).
+  let body = cont_body_2231(40000)
+  let _ = heap_count_on()
+  let a0 = runtime_stat("heap_allocs") ?? -1
+  let ps = multipart.parse(body, "b").or_fault("parse")
+  let a1 = runtime_stat("heap_allocs") ?? -1
+  expect((ps.len(), ps[0].name)) == (1, "x")
+  expect((a1 - a0 < 1000)) == true
+}
+
+test "CVE-2026-97049: a short name does not pin the part header after parse" uses env {
+  // A Content-Disposition header of 65..4096 bytes kept its name and file
+  // name as views (mime's OWN_MIN copied only above 4096); 1000 parts of
+  // 3.5 KB headers held 3.5 MB more per parse. After the clone (Go's
+  // 64 byte rule in Part.parseContentDisposition) a second parse adds 0
+  // mapped bytes (4,194,304 before; mem_mapped is 0 on the Go backend).
+  // The bound is for the normal run (stdfast's --real). Under
+  // --check=free,guard (XO_FREE_CHECK=1) the guarded allocator keeps the
+  // freed body mapping either way, so the old and new builds measure the
+  // same mapped bytes; skip it there.
+  let guarded = match os.env.get("XO_FREE_CHECK") {
+    Some(v) => v != "0"
+    None => false
+  }
+  let base = mem_mapped()
+  let a = keep_header_names(padded_parts_2231(1000))
+  mem_trim()
+  let one = mem_mapped() - base
+  let b = keep_header_names(padded_parts_2231(1000))
+  mem_trim()
+  let two = mem_mapped() - base
+  expect((a.len(), b.len(), a[0], b[0])) == (1000, 1000, "x", "x")
+  if !guarded {
+    expect((two - one < 1048576)) == true
+  }
 }

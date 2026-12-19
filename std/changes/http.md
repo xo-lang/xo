@@ -1,5 +1,14 @@
 # std/http changes
 
+## 2026-12-18: security: request form and multipart Content-Type parsed with Go 1.26.12's strict ParseParams (task #2483)
+
+- Kind: security
+- Commit: this push
+- Found by: task #2483 (Go 1.26.12 CVE-2026-97048; Go issue 83243, https://go.dev/issue/83243, names the CVE; go commit 96d7537b57)
+- Go reference: net/http request.go parsePostForm and Request.multipartReader (mediatype.Parse then mediatype.ParseParams, go1.26.12)
+- Change: request_form, request_multipart_form and BodyReader.multipart read Content-Type with mime.parse_media_type, whose RFC 2231 continuation join let a header with many unused continuations allocate and join them. They now use mime.parse_media_type_prefix then mime.parse_params (nil for parsePostForm, boundary for multipart): parameters are validated, continuations and `boundary*` are not boundaries, and a repeated boundary with a different value is not multipart. ReverseProxy's flush check already reads the prefix without parsing, so it is not affected.
+- Test: std/native/http_test.xo "request Content-Type parameters use Go 1.26.12's strict ParseParams"
+
 ## 2026-12-17: fix: the idle cap per host holds when connections come back at once (task #2425)
 
 - Kind: fix

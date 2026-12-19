@@ -8,30 +8,26 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
-	"mime"
 	"mime/multipart"
 	"net/textproto"
 	"net/url"
-	"path"
 	"sort"
 	"strings"
 )
 
-// mpNames is std/rt's multipartNames with Go's mime.ParseMediaType.
+// mpNames is Go 1.26.12's multipart.Part.FormName and FileName, which
+// parse Content-Disposition through internal/mediatype (strict RFC 2231
+// parameters, no continuation join), on the part's headers.
 func mpNames(h textproto.MIMEHeader) (string, string) {
-	kind, ps, err := mime.ParseMediaType(h.Get("Content-Disposition"))
+	var b bytes.Buffer
+	b.WriteString("--b\r\nContent-Disposition: ")
+	b.WriteString(h.Get("Content-Disposition"))
+	b.WriteString("\r\n\r\nx\r\n--b--\r\n")
+	p, err := multipart.NewReader(&b, "b").NextPart()
 	if err != nil {
 		return "", ""
 	}
-	name := ""
-	if kind == "form-data" {
-		name = ps["name"]
-	}
-	f := ps["filename"]
-	if f == "" {
-		return name, ""
-	}
-	return name, path.Base(f)
+	return p.FormName(), p.FileName()
 }
 
 // mpPart is the corpus's text of a part: name, file name, the headers'

@@ -18,6 +18,9 @@ import (
 var minGo = map[string]string{
 	"x509":       "go1.27.4",
 	"x509create": "go1.27.4",
+	// mime/multipart Part.FormName and FileName parse Content-Disposition
+	// through internal/mediatype in Go 1.26.12 (CVE-2026-97048, task #2483)
+	"multipart": "go1.26.12",
 }
 
 // needsNewerGo is the Go release module m's corpus needs when the running

@@ -1127,17 +1127,21 @@ fn (b: BodyReader) multipart(req: Request) -> PartReader ! multipart.MultipartEr
   if ct.is_empty() {
     return Err(not_multipart)
   }
-  let m = match mime.parse_media_type(ct) {
-    Ok(m) => m
+  let (kind, rest) = match mime.parse_media_type_prefix(ct) {
+    Ok(x) => x
     Err(_) => return Err(not_multipart)
   }
-  if m.kind != "multipart/form-data" {
+  let ps = match mime.parse_params(rest, [mime.media_param("boundary", false)]) {
+    Ok(x) => x
+    Err(_) => return Err(not_multipart)
+  }
+  if kind != "multipart/form-data" {
     return Err(not_multipart)
   }
-  let boundary = match m.params.get("boundary") {
-    Some(b) => b
-    None => return Err(multipart.MultipartErr{msg: "no multipart boundary param in Content-Type"})
+  if !ps[0].is_set {
+    return Err(multipart.MultipartErr{msg: "no multipart boundary param in Content-Type"})
   }
+  let boundary = ps[0].value
   let src = fn() -> Bytes? ! Str {
     match b.read(READ_MAX) {
       Ok(d) => Ok(d)
@@ -2077,11 +2081,15 @@ fn request_form(r: Request) -> url.Values ! url.EscapeErr {
   if ct.is_empty() {
     ct = "application/octet-stream"
   }
-  let m = match mime.parse_media_type(ct) {
-    Ok(m) => m
+  let (kind, rest) = match mime.parse_media_type_prefix(ct) {
+    Ok(x) => x
     Err(e) => return Err(url.EscapeErr{msg: e.msg})
   }
-  if m.kind != "application/x-www-form-urlencoded" {
+  match mime.parse_params(rest, []) {
+    Err(e) => return Err(url.EscapeErr{msg: e.msg})
+    Ok(_) => {}
+  }
+  if kind != "application/x-www-form-urlencoded" {
     return url.values()
   }
   url.parse_query(form_text(r.body))
@@ -2095,18 +2103,21 @@ fn request_multipart_form(r: Request) -> multipart.Form ! multipart.MultipartErr
   if ct.is_empty() {
     return Err(not_multipart)
   }
-  let m = match mime.parse_media_type(ct) {
-    Ok(m) => m
+  let (kind, rest) = match mime.parse_media_type_prefix(ct) {
+    Ok(x) => x
     Err(_) => return Err(not_multipart)
   }
-  if m.kind != "multipart/form-data" {
+  let ps = match mime.parse_params(rest, [mime.media_param("boundary", false)]) {
+    Ok(x) => x
+    Err(_) => return Err(not_multipart)
+  }
+  if kind != "multipart/form-data" {
     return Err(not_multipart)
   }
-  let boundary = match m.params.get("boundary") {
-    Some(b) => b
-    None => return Err(multipart.MultipartErr{msg: "no multipart boundary param in Content-Type"})
+  if !ps[0].is_set {
+    return Err(multipart.MultipartErr{msg: "no multipart boundary param in Content-Type"})
   }
-  multipart.parse_form(r.body, boundary)
+  multipart.parse_form(r.body, ps[0].value)
 }
 
 /// The body as Str, each byte of an invalid UTF-8 sequence as `%XX`.

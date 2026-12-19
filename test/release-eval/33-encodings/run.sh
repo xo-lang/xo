@@ -2,7 +2,7 @@
 # The data formats (0.55.0: std/toml, std/cbor, std/csv, std/xml with
 # derive Xml, std/base64, std/base32, std/mime, std/multipart, std/mail,
 # std/textproto) against the Go packages they port or name as their
-# reference (compare/, Go 1.26.11 through its toolchain line;
+# reference (compare/, Go 1.26.12 through its toolchain line;
 # pelletier/go-toml/v2 v2.4.3, fxamacker/cbor/v2 v2.9.0), on gen.py's
 # seeded corpus (N=, default 1000; about 50k cases): generated valid
 # inputs plus deterministic mutations. Per case (tags; see main.xo):
@@ -29,14 +29,13 @@
 cd "$(dirname "$0")"
 export PATH="$PATH:$HOME/.local/xo/current/bin" # appended: the runner's xo comes first
 export LC_ALL=C
-# The Go oracle is Go 1.26.11 exactly, not "1.26 or newer": compare/go.mod's
+# The Go oracle is Go 1.26.12 exactly, not "1.26 or newer": compare/go.mod's
 # toolchain line is only a minimum, so a newer installed Go builds the
-# oracle instead (the public runner's Go 1.26.12, 2026-12-18: its
-# mime/multipart reads Content-Disposition through internal/mediatype, with
-# different name and filename rules from 1.26.11, and MP/MPF/MPR differ on
-# 57 results; task #2481). GOTOOLCHAIN names the toolchain go itself fetches
-# and uses when it is not the local one.
-export GOTOOLCHAIN=go1.26.11
+# oracle instead. Go 1.26.12 reads mime/multipart's Content-Disposition
+# through internal/mediatype with strict RFC 2231 parameter rules (and
+# Rfc6266 name/filename handling; task #2483); GOTOOLCHAIN names the
+# toolchain go itself fetches and uses when it is not the local one.
+export GOTOOLCHAIN=go1.26.12
 N=${N:-1000}
 W=$(mktemp -d)
 trap '[ -n "$KEEP" ] && echo "kept $W" || rm -rf "$W"' EXIT

@@ -1,5 +1,15 @@
 # std/mime changes
 
+## 2026-12-18: security: the strict internal/mediatype parser for multipart Content-Disposition and http Content-Type (task #2483)
+
+- Kind: security
+- Commit: this push
+- Found by: task #2483 (Go 1.26.12 CVE-2026-97048; Go issue 83243, https://go.dev/issue/83243, names the CVE; go commit 96d7537b57)
+- Go reference: internal/mediatype/mediatype.go Parse, NextParam, ParseParams, DecodeExtValue (go1.26.12), which mime/multipart and net/http use; mime/mediatype.go ParseMediaType keeps the RFC 2231 continuation join
+- Change: `parse_media_type` keeps Go's `mime.ParseMediaType` behavior. std/mime.xo now holds the ported internal/mediatype strict parser (parse_media_type_prefix, next_media_param, parse_params with MediaParam, decode_ext_value, percent_hex_bytes) and parse_content_disposition for mime/multipart; std/multipart and std/native/http use it (CVE-2026-97048: no continuation joining or allocation in those callers).
+- Test: std/mime_test.xo ports the tests of Go 1.26.12 internal/mediatype: "Go 1.26.12 mediatype consume_token (TestConsumeToken)", "consume_value (TestConsumeValue)", "consume_media_param (TestConsumeMediaParam)", "Parse and NextParam (TestParseAndNextParam)", "DecodeExtValue (TestDecodeExtValue)" and "ParseParams (TestParseParams)"; the existing Go mime RFC 2231 tables still pass (parse_media_type unchanged)
+- Shipped in: not yet released
+
 ## 2026-12-04: test: encoded words in the Go reference property (task #1415)
 
 - Kind: test

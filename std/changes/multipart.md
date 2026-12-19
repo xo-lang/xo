@@ -1,5 +1,17 @@
 # std/multipart changes
 
+## 2026-12-18: security: Content-Disposition read as Go 1.26.12's mime/multipart does (task #2483)
+
+- Kind: security
+- Commit: this push
+- Found by: task #2483 (Go 1.26.12 security fixes; Go issues 83243 and 83244, https://go.dev/issue/83243 and https://go.dev/issue/83244, name CVE-2026-97048 and CVE-2026-97049; go commit 96d7537b57)
+- Go reference: mime/multipart multipart.go Part.parseContentDisposition and internal/mediatype/mediatype.go Parse, NextParam, ParseParams, DecodeExtValue (go1.26.12); multipart_test.go TestNameAccessors
+- Change: `names` read Content-Disposition with `mime.parse_media_type`, joining RFC 2231 continuations (CVE-2026-97048: many unused continuation parameters allocated and joined; `name*=` decoded a name), and returned slices of the header value (CVE-2026-97049: a short name in a long header pinned the header in memory). It now uses mime.parse_content_disposition: strict Parse and ParseParams, no continuation join (`filename*0`/`filename*1` ignored, `name*=` ignored), `filename*` (US-ASCII or UTF-8) overrides a plain filename, malformed parameters or a repeated name/filename with a different value leave both empty; a name or file name more than 64 bytes shorter than the header is cloned.
+- Test: std/multipart_test.xo "Content-Disposition name and filename as Go 1.26.12 reads them (TestNameAccessors)" (Go multipart_test.go), the PARSE/FORM bodies updated for the new `name*=` result; std/debug_test.xo "CVE-2026-97048: RFC 2231 continuations in Content-Disposition allocate no joined values" (heap_allocs 80103 before, 22 after; mem_peak 7,352,928 bytes before, 0 after) and "CVE-2026-97049: a short name does not pin the part header after parse" (two parses: 4,194,304 bytes more mapped before, 0 after); std/mime_test.xo ports Go's internal/mediatype tests (consume_test.go and mediatype_test.go); release eval 33-encodings against Go 1.26.12: 0 different
+- Affected: every release up to v0.65.0 (all backends)
+- Shipped in: not yet released
+- Remote trigger: any client posting a multipart body whose part Content-Disposition has many RFC 2231 continuation parameters (CVE-2026-97048, memory) or a long header with a short name (CVE-2026-97049, memory)
+
 ## 2026-12-08: test: the last 15 mime/multipart tests cited (task #1769)
 
 - Kind: test

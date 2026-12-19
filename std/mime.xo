@@ -30,32 +30,20 @@ pub fn (e: MimeErr) display() -> Str { e.msg }
 /// `text/html; charset=utf-8` into its parts (mime.ParseMediaType): RFC
 /// 2231 continuations and charsets (utf-8, us-ascii) decoded.
 pub fn parse_media_type(v: Str) -> MediaType ! MimeErr {
-  let base = match v.find(";") {
-    Some(i) => v[0..i]
-    None => v
-  }
   // kind and the parameters are stored in the result: copies for a long v0,
   // so a long-lived token does not keep it alive (decision 0330, Str.clone;
   // a copy per token is +14% on a 40 byte media type)
   let big = v.len() > OWN_MIN
-  let kind = own(base.to_lower().trim(), big)
-  check_media_type_disposition(kind)?
+  let (kind0, rest0) = parse_media_type_prefix(v)?
+  let kind = own(kind0, big)
   var params: Map[Str, Str] = {}
   // the RFC 2231 pieces of each name: name*, name*0, name*0*, ...
   var cont: Map[Str, Map[Str, Str]] = {}
-  var v1 = v[base.len()..]
+  var v1 = rest0
   while !v1.is_empty() {
-    v1 = v1.trim_start()
-    if v1.is_empty() {
-      break
-    }
-    let (key, value, rest) = consume_media_param(v1)
+    let (key, value, rest) = next_media_param(v1)?
     if key.is_empty() {
-      if rest.trim() == ";" {
-        // a trailing semicolon
-        break
-      }
-      return Err(err("mime: invalid media parameter"))
+      break
     }
     match key.find("*") {
       Some(i) => {
@@ -86,7 +74,7 @@ pub fn parse_media_type(v: Str) -> MediaType ! MimeErr {
   }
   for (key, pieces) in cont.entries() {
     if let Some(single) = pieces.get(key + "*") {
-      if let Some(d) = decode_2231(single) {
+      if let Some(d) = decode_ext_value(single) {
         params.put(own(key, big), own(d, big))
       }
       continue
@@ -111,7 +99,7 @@ pub fn parse_media_type(v: Str) -> MediaType ! MimeErr {
         Some(p) => {
           valid = true
           if n == 0 {
-            if let Some(d) = decode_2231_bytes(p) {
+            if let Some(d) = decode_ext_value_bytes(p) {
               buf.write(d)
             }
           } else {
@@ -488,13 +476,50 @@ fn percent_hex_bytes(s: Str) -> Bytes? {
   Some(out.freeze())
 }
 
-/// decode2231Enc: charset'language'value with utf-8 or us-ascii.
-fn decode_2231(v: Str) -> Str? {
-  decode_2231_bytes(v)?.to_str()
+/// Go 1.26.12's internal/mediatype Parse: the media type or disposition
+/// prefix of v (lower cased, trimmed, checked) and the parameters' text
+/// from its first semicolon ("" when there is none).
+fn parse_media_type_prefix(v: Str) -> (Str, Str) ! MimeErr {
+  let (base, has) = match v.find(";") {
+    Some(i) => (v[0..i], true)
+    None => (v, false)
+  }
+  let mt = base.to_lower().trim()
+  check_media_type_disposition(mt)?
+  Ok((mt, if has { v[base.len()..] } else { "" }))
 }
 
-/// decode2231Enc's bytes.
-fn decode_2231_bytes(v: Str) -> Bytes? {
+/// Go 1.26.12's internal/mediatype NextParam: the next parameter as
+/// (lower case name, unquoted value, rest), ("", "", "") at the end
+/// (including after a trailing semicolon), or Err invalid media
+/// parameter. It does not join RFC 2231 continuations or decode *-encoded
+/// values.
+fn next_media_param(params: Str) -> (Str, Str, Str) ! MimeErr {
+  let v = params.trim_start()
+  if v.is_empty() {
+    return Ok(("", "", ""))
+  }
+  let (key, value, rest) = consume_media_param(v)
+  if key.is_empty() {
+    if rest.trim() == ";" {
+      // a trailing semicolon
+      return Ok(("", "", ""))
+    }
+    return Err(err("mime: invalid media parameter"))
+  }
+  Ok((key, value, rest))
+}
+
+/// Go 1.26.12's internal/mediatype DecodeExtValue: charset'language'value
+/// with the charset us-ascii or utf-8 (lower case); None otherwise, or
+/// when the value is not UTF-8 text.
+fn decode_ext_value(v: Str) -> Str? {
+  decode_ext_value_bytes(v)?.to_str()
+}
+
+/// decode_ext_value's bytes: a UTF-8 sequence split across RFC 2231
+/// continuation sections is text once joined.
+fn decode_ext_value_bytes(v: Str) -> Bytes? {
   let q1 = v.find("'")?
   let charset = v[0..q1].to_lower()
   let rest = v[q1 + 1..]
@@ -503,6 +528,97 @@ fn decode_2231_bytes(v: Str) -> Bytes? {
     return None
   }
   percent_hex_bytes(rest[q2 + 1..])
+}
+
+/// A parameter parse_params fills: its name in lower case, whether
+/// name*=charset'language'value is permitted, and the value and whether it
+/// was set (Go 1.26.12's internal/mediatype.Param).
+pub struct MediaParam {
+  pub name: Str
+  pub allow_ext: Bool
+  pub is_set: Bool
+  pub value: Str
+  ext_value: Str
+  ext_is_set: Bool
+}
+
+pub fn media_param(name: Str, allow_ext: Bool) -> MediaParam {
+  MediaParam{name: name, allow_ext: allow_ext, is_set: false, value: "", ext_value: "", ext_is_set: false}
+}
+
+/// Go 1.26.12's internal/mediatype ParseParams: parse the parameters in v
+/// (the remainder parse_media_type_prefix returns) and fill the matching
+/// entries of params. Unknown parameters are validated syntactically and
+/// ignored. A repeated parameter with a different value is Err invalid
+/// media parameter; name* values are refused unless the entry allows an
+/// extended value, and an extended filename* with a US-ASCII or UTF-8
+/// charset overrides the plain value.
+fn parse_params(v: Str, params: List[MediaParam]) -> List[MediaParam] ! MimeErr {
+  var out = params
+  var v1 = v
+  while !v1.is_empty() {
+    let (raw, val, rest) = next_media_param(v1)?
+    if raw.is_empty() {
+      break
+    }
+    v1 = rest
+    let is_ext = raw.ends_with("*")
+    let key = if is_ext { raw[0..raw.len() - 1] } else { raw }
+    var i = 0
+    while i < out.len() {
+      if out[i].name == key {
+        if is_ext {
+          if !out[i].allow_ext {
+            break
+          }
+          if out[i].ext_is_set && out[i].ext_value != val {
+            return Err(err("mime: invalid media parameter"))
+          }
+          out[i].ext_value = val
+          out[i].ext_is_set = true
+          break
+        }
+        if out[i].is_set && out[i].value != val {
+          return Err(err("mime: invalid media parameter"))
+        }
+        out[i].value = val
+        out[i].is_set = true
+        break
+      }
+      i += 1
+    }
+  }
+  for i in 0..out.len() {
+    if out[i].ext_is_set {
+      if let Some(d) = decode_ext_value(out[i].ext_value) {
+        out[i].value = d
+        out[i].is_set = true
+      }
+    }
+  }
+  Ok(out)
+}
+
+/// A Content-Disposition header's form field name and file name, as Go
+/// 1.26.12's mime/multipart Part.parseContentDisposition reads them:
+/// internal/mediatype's strict Parse and ParseParams, not ParseMediaType's
+/// RFC 2231 continuation join. Only name (plain; name*=... is ignored) and
+/// filename (filename* may decode a US-ASCII or UTF-8 extended value and
+/// overrides a plain filename) are read; filename*0, filename*1 and other
+/// parameters are validated and ignored. A repeated name or filename with
+/// a different value, or a malformed parameter, returns both empty. The
+/// name is kept only when the media type is "form-data"; the file name is
+/// returned as written (the caller takes filepath.Base).
+fn parse_content_disposition(v: Str) -> (Str, Str) {
+  let (kind, rest) = match parse_media_type_prefix(v) {
+    Ok(x) => x
+    Err(_) => return ("", "")
+  }
+  let ps = match parse_params(rest, [media_param("name", false), media_param("filename", true)]) {
+    Ok(x) => x
+    Err(_) => return ("", "")
+  }
+  (if kind == "form-data" { ps[0].value } else { "" }, ps[1].value)
 }
 
 /// A media type longer than this has its tokens copied (Str.clone). The rule

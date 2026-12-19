@@ -65,6 +65,27 @@ test "go TestParseFormUnknownContentType" {
   expect(form_of("GET", Some("text/plain; boundary="), "a=1").map(fn(v) { v.keys() })) == Ok([])
 }
 
+// go: net/http parsePostForm and Request.MultipartReader via internal/mediatype.ParseParams (go1.26.12; CVE-2026-97048)
+test "request Content-Type parameters use Go 1.26.12's strict ParseParams" {
+  // ParseParams with no tracked names validates the syntax and ignores unknown names' duplicates and ext forms
+  expect(form_of("POST", Some("application/x-www-form-urlencoded; a=x; a=y"), "a=1").map(fn(v) { v.keys() })) == Ok(["a"])
+  expect(form_of("POST", Some("application/x-www-form-urlencoded; a*=UTF-8''x"), "a=1").map(fn(v) { v.keys() })) == Ok(["a"])
+  // a malformed parameter is still mime's error, as Go's parsePostForm
+  expect(form_of("POST", Some("application/x-www-form-urlencoded; a=\"open"), "a=1").map_err(fn(e) { e.msg })) == Err("mime: invalid media parameter")
+  let body = "--ab\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nv\r\n--ab--\r\n".bytes()
+  // boundary*0 and boundary*1 are not joined into a boundary (ParseParams does not read continuations)
+  let c1 = new_request("POST", "http://x/", headers: {"Content-Type": "multipart/form-data; boundary*0=\"a\"; boundary*1=\"b\""}, body: body)
+  expect(request_multipart_form(c1).map_err(fn(e) { e.msg })) == Err("no multipart boundary param in Content-Type")
+  // an extended boundary*= is ignored for boundary (AllowExt is false)
+  let c2 = new_request("POST", "http://x/", headers: {"Content-Type": "multipart/form-data; boundary*=UTF-8''ab"}, body: body)
+  expect(request_multipart_form(c2).map_err(fn(e) { e.msg })) == Err("no multipart boundary param in Content-Type")
+  // a repeated boundary with a different value fails ParseParams: not multipart
+  let c3 = new_request("POST", "http://x/", headers: {"Content-Type": "multipart/form-data; boundary=\"a\"; boundary=\"b\""}, body: body)
+  expect(request_multipart_form(c3).map_err(fn(e) { e.msg })) == Err("request Content-Type isn't multipart/form-data")
+  let c4 = new_request("POST", "http://x/", headers: {"Content-Type": "multipart/form-data; boundary=ab"}, body: body)
+  expect(request_multipart_form(c4).map(fn(f) { f.values.all("a") })) == Ok(["v"])
+}
+
 test "go TestParseFormSemicolonSeparator: query_all skips a pair with a semicolon" {
   let r = new_request("GET", "http://www.google.com/search?q=foo;q=bar&a=1")
   expect(request_query_all(r, "a")) == ["1"]
