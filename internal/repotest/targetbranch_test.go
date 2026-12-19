@@ -203,7 +203,10 @@ func (p *condParser) and() int {
 }
 
 var (
-	cmpRe   = regexp.MustCompile(`^target\.(os|arch) *(==|!=) *Target(?:Os|Arch)\.(\w+)`)
+	cmpRe = regexp.MustCompile(`^target\.(os|arch) *(==|!=) *Target(?:Os|Arch)\.(\w+)`)
+	// `target.os is TargetOs.A | TargetOs.B` (task #2502): target_test
+	// decides an or-pattern of variants as it does ==
+	isRe    = regexp.MustCompile(`^target\.(os|arch) +is +(Target(?:Os|Arch)\.\w+(?: *\| *Target(?:Os|Arch)\.\w+)*)`)
 	layerRe = regexp.MustCompile(`^(sysio\.layer\(\)|layer\(\)|netconn\.os\(\)|os\(\)) *(==|!=) *([0-9]+)\b`)
 	// the build flag calls target_test decides false in a default build
 	// (no test world, no --det, --ring, --check)
@@ -247,6 +250,23 @@ func (p *condParser) unary() int {
 			return vTrue
 		}
 		return vFalse
+	}
+	if m := isRe.FindStringSubmatch(rest); m != nil {
+		p.pos += len(m[0])
+		have := p.t.os
+		if m[1] == "arch" {
+			have = p.t.arch
+		}
+		v := vFalse
+		for _, alt := range strings.Split(m[2], "|") {
+			name := strings.TrimSpace(alt)
+			name = name[strings.LastIndex(name, ".")+1:]
+			p.named = append(p.named, name)
+			if name == have {
+				v = vTrue
+			}
+		}
+		return v
 	}
 	if m := layerRe.FindStringSubmatch(rest); m != nil && (m[1] != "os()" || strings.HasSuffix(p.file, "/netconn.xo")) && (m[1] != "layer()" || strings.HasSuffix(p.file, "/sysio.xo")) {
 		p.pos += len(m[0])
@@ -1442,6 +1462,12 @@ func TestTargetFold(t *testing.T) {
 		{"det.built() && x", "x.xo", lin, vFalse},
 		{"concflag.built()", "x.xo", lin, vNone},
 		{`s == "a&&b" || target.os == TargetOs.Linux`, "x.xo", lin, vNone},
+		// an is-pattern of variants (task #2502), as ==
+		{"target.os is TargetOs.Linux | TargetOs.Darwin", "x.xo", lin, vTrue},
+		{"target.os is TargetOs.Linux | TargetOs.Darwin", "x.xo", win, vFalse},
+		{"target.arch is TargetArch.Wasm32", "x.xo", wasm, vTrue},
+		{"target.os is TargetOs.Darwin | TargetOs.FreeBSD || n > 0", "x.xo", win, vNone},
+		{"!(target.os is TargetOs.Linux | TargetOs.Darwin) || x", "x.xo", win, vTrue},
 	} {
 		if got, _ := foldCond(c.cond, c.file, c.t); got != c.want {
 			t.Errorf("foldCond(%q, %s, %s) = %d, want %d", c.cond, c.file, c.t, got, c.want)

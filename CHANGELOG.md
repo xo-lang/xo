@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Changed (compiler, task #2502): an `if` on `target.os is TargetOs.A | TargetOs.B` (an `is` pattern of target variants) builds only the arm the target takes, as `==` and `!=` already did, so the other platforms' code in it is no longer compiled or linked (std's poll, sanitizer hook and process entry had such tests).
 - Fixed (native backends, xo-lang/xo#14): setting a field of a large struct after a loop that called a `var` method on another value of the same type (a.inner.x = 1 after `for _ in 0..1 { b.touch() }`) wrote into b's memory: a's other fields read b's (a.list came back empty) and a freed list was used after its free. Structs past the argument registers (7 words or more on amd64, 9 or more on arm64) were affected; the LLVM backend was not.
 - Changed (runtime, darwin, task #2495, decision 0676 addendum): a native program on macOS gives the pages of its idle small-block free lists back to the system, as on Linux: after a 70 MB burst of small allocations is freed, the footprint returns from 71.6 MB to 2.8 MB within three idle periods (about 90 s). macOS counts these pages out of the footprint (Activity Monitor's Memory, memory pressure), but `ps` and `top` keep showing them resident until the system needs the memory.
 - Changed (xo refs, task #2486): `xo refs --dir=std NAME` (and any --dir whose files are read directly) checks only the function bodies that spell the name, as refs at a root does: time.LayoutErr with --dir=std took 241 s on the Mac and now 2 s, the same 6 references.

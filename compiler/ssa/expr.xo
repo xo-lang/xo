@@ -881,6 +881,16 @@ fn (var b: Builder) target_test(e: Expr) -> Bool? {
       }
       None
     }
+    // `target.os is TargetOs.Linux | TargetOs.Darwin` (task #2502): the
+    // pattern of variants decides it as `==` does (target_pattern); it
+    // lowered as a run-time tag test, so every arm built and linked
+    IsExpr(x: x, pattern: p, ..) => {
+      let part = b.target_part(x)
+      if part.is_empty() {
+        return None
+      }
+      b.target_pattern(part, p)
+    }
     BinaryExpr(op: op, x: x, y: y, ..) => {
       if op == lexer.Kind.AndAnd || op == lexer.Kind.OrOr {
         let l = b.target_test(x)?

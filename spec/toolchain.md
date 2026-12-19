@@ -1280,6 +1280,9 @@ pub fn config_dir(env: Env) -> Str ! Error uses env {
   target is a breaking change that shows every branch to port.
 - A `match` on `target.os` or `target.arch` is resolved at compile time; only
   the chosen arm is code generated.
+- So is an `if` whose condition tests them: `==` and `!=` against a variant,
+  an `is` pattern of variants (`target.os is TargetOs.Linux | TargetOs.Darwin`),
+  and `!`, `&&` and `||` of such tests where the target decides the result.
 - **Every arm is type checked for every target on every `xo check` and
   `xo build`**, so a broken Windows branch fails on a macOS machine. A missing
   OS is a non exhaustive match error.
