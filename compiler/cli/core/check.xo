@@ -631,9 +631,23 @@ fn store_check_entries(os: Os, c: check.Checker) uses fs, rand {
   }
 }
 
+/// How many diagnostics `xo check` prints without --all (task #2506,
+/// owner 2026-12-19): a check gone wrong (a module path mistake gave
+/// 17,624 errors) printed every one, 4.9 MB of JSON that ended an agent's
+/// session past its model's context. The counts, the summary line and the
+/// exit code still cover every diagnostic.
+pub const CHECK_SHOWN = 200
+
+/// The diagnostics a check prints: all of them with --all, else the first
+/// CHECK_SHOWN.
+pub fn check_shown(diags: List[Diag], all: Bool) -> List[Diag] {
+  if all || diags.len() <= CHECK_SHOWN { diags } else { diags[0..CHECK_SHOWN] }
+}
+
 fn run_check(os: Os, ctx: Ctx, args: List[Str], support_fn: fn(check.Checker) -> List[Diag] uses (clock, env, fs, proc, rand, stdio)) -> Int {
   var fl = new_flags_anywhere("check")
   fl.bool_flag("json", "print diagnostics as JSON")
+  fl.bool_flag("all", "print every diagnostic; without it the first 200 are printed, with the total (task #2506)")
   fl.str_flag("backend", "", "the build backend whose rules to check by (default the native backends', as xo build builds)")
   fl.opt_bool_flag("support", "the native backends' support check (XO1201: what they cannot build yet), which lowers every function of the checked modules: on by default, except for a walk (DIR/...), about 10 times the plain check there; --support turns it on for every walked module, --support=false skips it (decision 0523)")
   fl.bool_flag("no-gc", "the same as --support (its old name)")
@@ -712,8 +726,12 @@ fn run_check(os: Os, ctx: Ctx, args: List[Str], support_fn: fn(check.Checker) ->
       warns += 1
     }
   }
+  let shown = check_shown(s.diags, fl.get_bool("all"))
   if fl.get_bool("json") {
-    var fields = [("modules", jstrs(s.mods)), ("diagnostics", diags_json(s.diags))]
+    var fields = [("modules", jstrs(s.mods)), ("diagnostics", diags_json(shown)), ("errors", "${errs}"), ("warnings", "${warns}")]
+    if shown.len() < s.diags.len() {
+      fields.push(("truncated", jobj([("shown", "${shown.len()}"), ("total", "${s.diags.len()}")])))
+    }
     if do_fix {
       fields.push(("applied", changes_json(applied)))
     }
@@ -726,9 +744,12 @@ fn run_check(os: Os, ctx: Ctx, args: List[Str], support_fn: fn(check.Checker) ->
     if do_fix {
       b.write("${applied.len()} fix(es) applied\n")
     }
-    for d in s.diags {
+    for d in shown {
       b.write(human(d))
       b.write("\n")
+    }
+    if shown.len() < s.diags.len() {
+      b.write("... ${s.diags.len() - shown.len()} more not shown (xo check --all prints every one)\n")
     }
     b.write("${s.mods.len()} module(s), ${errs} error(s), ${warns} warning(s)\n")
     os.stdio.eprint(b.freeze())

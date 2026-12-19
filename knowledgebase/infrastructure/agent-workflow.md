@@ -18,6 +18,10 @@ Last verified: 2026-12-19.
 - No subagents or forks. Prompts written for another agent repeat the
   safety rules.
 - The OCI host is hosting only: never tests, gates, or benchmarks there.
+- Output that can be large (a check, test, or log of a whole tree) goes to a
+  file first; read it with `head`, `grep`, or `wc`. A 4.9 MB `xo check` report
+  read whole ended an agent's session past its context (2026-12-19);
+  `xo check` now prints the first 200 diagnostics unless `--all`.
 
 ## Each task
 

@@ -272,7 +272,7 @@ fn simple(name: Str, typ: Str, desc: Str) -> Prop { prop(name, ["type", "descrip
 /// The tools in the order internal/mcp registers them.
 fn tools() -> List[Tool] {
   [
-    Tool{name: "check", desc: "Type check the modules under dirs. Returns {ok, errors, warnings, modules, diagnostics}; each diagnostic has code, severity, message, span, notes, and fixes (machine applicable edits). With fix=true (`xo check --fix`, decision 0096) every unambiguous machine fix is applied and the changed files reformatted first; the result then also has applied: [{file, line, rule, title}].", props: [dirs_prop(), no_gc_prop(), simple("fix", "boolean", "apply the unambiguous machine fixes and reformat before reporting (default false: read only)")], required: []},
+    Tool{name: "check", desc: "Type check the modules under dirs. Returns {ok, errors, warnings, modules, diagnostics}; each diagnostic has code, severity, message, span, notes, and fixes (machine applicable edits). With fix=true (`xo check --fix`, decision 0096) every unambiguous machine fix is applied and the changed files reformatted first; the result then also has applied: [{file, line, rule, title}]. At most the first 200 diagnostics are listed (errors and warnings count all of them); a longer list adds truncated: {shown, total}, and all=true lists every one.", props: [dirs_prop(), no_gc_prop(), simple("fix", "boolean", "apply the unambiguous machine fixes and reformat before reporting (default false: read only)"), simple("all", "boolean", "list every diagnostic (default false: the first 200)")], required: []},
     Tool{name: "query", desc: "Semantic query: type (arg file:line:col, the file relative to dir), def (arg name, Type.member, module.name), callers (arg module.fn), effects (arg module.fn, with the call chain per effect), holes (no arg), api (arg module import path or directory), imports (arg package: its use lines, with any deny rule that forbids one), deps (arg package: imports, transitively), hash (arg name: the content hash of a definition, local names erased; core 4.3).", props: [enum_prop("kind", ["type", "def", "callers", "effects", "holes", "api", "imports", "deps", "hash"]), simple("arg", "string", "the query argument; omitted for holes"), simple("dir", "string", "directory checked (default .)")], required: ["kind"]},
     Tool{name: "edit", desc: "Semantic edit through resolved symbols (toolchain 10.4), atomic across the modules: rename (args [name, new name]), add-field (args [Struct, \"name: Type = default\"]), change-sig (args [fn, \"(params) -> Result ! Err\"]). Rejected, with nothing written, unless the program checks clean before and after. Returns {op, target, ok, written, reason, files, edits, diagnostics, sites}.", props: [enum_prop("op", ["rename", "add-field", "change-sig"]), prop("args", ["type", "items", "description"], str_array("the operation's arguments")), simple("dir", "string", "directory checked and edited (default .)"), simple("dry_run", "boolean", "check the edit without writing files")], required: ["op", "args"]},
     Tool{name: "explain", desc: "Long form explanation of a diagnostic code: title, summary, detail, example, fix.", props: [simple("code", "string", "diagnostic code such as XO0201 (or 0201)")], required: ["code"]},
@@ -474,6 +474,9 @@ fn tool_check(os: Os, ex: Exec, lsp: Mutex[McpLsp], args: J) -> J ! Str uses (pr
   if do_fix {
     cl.push("--fix")
   }
+  if bool_arg(args, "all")? {
+    cl.push("--all")
+  }
   // --fix writes files and a walk's stamp would be its whole tree: run,
   // never kept
   let r = if do_fix || walks(dirs) { exec(os, ex, cl + dirs) } else { kept_answer(os, ex, lsp, cl + dirs, dirs)? }
@@ -513,8 +516,20 @@ fn tool_check(os: Os, ex: Exec, lsp: Mutex[McpLsp], args: J) -> J ! Str uses (pr
       _ => warns += 1
     }
   }
+  // xo check prints at most 200 diagnostics (task #2506): its counts
+  // cover every one
+  if let Some(J.Num(n)) = get(out, "errors") {
+    errs = Int.parse(n) ?? errs
+  }
+  if let Some(J.Num(n)) = get(out, "warnings") {
+    warns = Int.parse(n) ?? warns
+  }
   var keys = ["ok", "errors", "warnings", "modules", "diagnostics"]
   var vals = [jbool(errs == 0), jint(errs), jint(warns), modules, raws_json(diags)]
+  if let Some(t) = get(out, "truncated") {
+    keys.push("truncated")
+    vals.push(t)
+  }
   if do_fix {
     keys.push("applied")
     vals.push(raws_json(Some(applied ?? [])))

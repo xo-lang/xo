@@ -252,7 +252,7 @@ func Build(dirs []string, o Options) (*Result, error) {
 		}
 	}
 	if res.Failed {
-		cargs := append(append([]string{}, cli[1:]...), "check", "--json")
+		cargs := append(append([]string{}, cli[1:]...), "check", "--json", "--all")
 		if o.NoGC {
 			cargs = append(cargs, "--no-gc")
 		}
@@ -449,7 +449,7 @@ func Check(dirs []string, flags ...string) ([]Diagnostic, error) {
 	if err != nil {
 		return nil, err
 	}
-	args := append(append([]string{}, cli[1:]...), "check", "--json")
+	args := append(append([]string{}, cli[1:]...), "check", "--json", "--all")
 	args = append(append(args, flags...), dirs...)
 	cmd := testtmp.Guard(exec.Command(cli[0], args...))
 	var stderr bytes.Buffer

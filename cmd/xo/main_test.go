@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -136,6 +137,54 @@ func TestCheckJSON(t *testing.T) {
 	}
 	if len(res.Modules) != 1 || len(res.Diagnostics) != 1 || res.Diagnostics[0].Code != "XO0201" || len(res.Diagnostics[0].Fixes) == 0 {
 		t.Errorf("result = %+v", res)
+	}
+}
+
+// TestCheckShownCap: xo check prints at most 200 diagnostics unless --all
+// (task #2506): a check gone wrong printed 17,624, 4.9 MB of JSON that
+// ended an agent's session; the counts and exit code cover every one.
+func TestCheckShownCap(t *testing.T) {
+	t.Parallel()
+	var b strings.Builder
+	b.WriteString("fn main(os: Os) {\n")
+	for i := 0; i < 230; i++ {
+		fmt.Fprintf(&b, "  let x%d: Int = \"s\"\n  os.stdio.println(\"${x%d}\")\n", i, i)
+	}
+	b.WriteString("}\n")
+	dir := writeFiles(t, map[string]string{"app/main.xo": b.String()})
+	type report struct {
+		Diagnostics []json.RawMessage `json:"diagnostics"`
+		Errors      int               `json:"errors"`
+		Warnings    int               `json:"warnings"`
+		Truncated   *struct {
+			Shown int `json:"shown"`
+			Total int `json:"total"`
+		} `json:"truncated"`
+	}
+	check := func(args ...string) (report, string) {
+		var out, errOut bytes.Buffer
+		if code := run(t, append([]string{"check"}, args...), &out, &errOut); code != 1 {
+			t.Fatalf("check %v: exit %d, want 1: %s", args, code, errOut.String())
+		}
+		var r report
+		if len(args) > 0 && args[0] == "--json" {
+			if err := json.Unmarshal(out.Bytes(), &r); err != nil {
+				t.Fatalf("bad JSON: %v", err)
+			}
+		}
+		return r, errOut.String()
+	}
+	capped, _ := check("--json", dir+"/...")
+	if len(capped.Diagnostics) != 200 || capped.Truncated == nil || capped.Truncated.Shown != 200 || capped.Truncated.Total < 230 || capped.Errors+capped.Warnings != capped.Truncated.Total {
+		t.Errorf("capped: %d diagnostics, errors %d, warnings %d, truncated %+v", len(capped.Diagnostics), capped.Errors, capped.Warnings, capped.Truncated)
+	}
+	all, _ := check("--json", "--all", dir+"/...")
+	if capped.Truncated != nil && (len(all.Diagnostics) != capped.Truncated.Total || all.Truncated != nil) {
+		t.Errorf("--all: %d diagnostics, truncated %+v; want %d and none", len(all.Diagnostics), all.Truncated, capped.Truncated.Total)
+	}
+	_, text := check(dir + "/...")
+	if !strings.Contains(text, "more not shown (xo check --all prints every one)") || strings.Count(text, "\n") > 210 {
+		t.Errorf("text: %d lines, no more-not-shown line: %.300s", strings.Count(text, "\n"), text)
 	}
 }
 

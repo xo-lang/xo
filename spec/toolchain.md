@@ -107,6 +107,16 @@ loop's check: an agent runs `xo check --fix` and then `xo test`, so a
 diagnostic with an exact fix never costs a run (decision 0096). The MCP
 `check` tool takes `fix: true` for the same.
 
+**Long reports.** `xo check` prints at most the first 200 diagnostics.
+Past that, the text report ends with `... N more not shown (xo check
+--all prints every one)`, and the JSON adds `"truncated": {"shown":
+200, "total": N}`. The JSON's `errors` and `warnings`, the summary line,
+and the exit status count every diagnostic. `--all` prints them all, and
+the MCP `check` tool takes `all: true` for the same. A check gone wrong,
+such as a module path mistake, can report tens of thousands of errors;
+the first 200 say what went wrong, and the whole list would not fit in
+an agent's context.
+
 **Backends.** `xo build`, `run`, and `test` compile natively by default
 (decision 0248): the arm64 backend on arm64 hosts, the LLVM backend (which
 needs clang) otherwise. The Go backend (`--backend=go`, decision 0167) was

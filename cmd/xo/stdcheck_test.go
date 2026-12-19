@@ -63,7 +63,7 @@ func nativeCheck(t *testing.T, dir string) []stdDiag {
 	// them all
 	setenv(t, "XO_CHECK_EAGER", "1")
 	var out, errOut bytes.Buffer
-	run(t, []string{"check", "--no-gc", "--json", "."}, &out, &errOut)
+	run(t, []string{"check", "--no-gc", "--json", "--all", "."}, &out, &errOut)
 	var r struct {
 		Diagnostics []stdDiag `json:"diagnostics"`
 	}

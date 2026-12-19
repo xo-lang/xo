@@ -19,7 +19,7 @@ import tempfile
 
 
 def check(xo, d):
-    out = subprocess.run([xo, "check", "--json", d], capture_output=True, text=True).stdout
+    out = subprocess.run([xo, "check", "--json", "--all", d], capture_output=True, text=True).stdout
     try:
         res = json.loads(out)
     except ValueError:
