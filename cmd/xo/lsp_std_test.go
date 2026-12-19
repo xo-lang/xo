@@ -351,3 +351,44 @@ func TestLSPStdRefsOtherModules(t *testing.T) {
 		t.Errorf("references to time.Zone.abbreviation_at = %v, want its 4 uses in timego.xo", got)
 	}
 }
+
+// TestLSPStdRefsTestsAndPrograms: references to a std declaration, asked
+// in its std file, include its uses in other std modules' test files and
+// in the workspace's programs, as `xo refs --dir=std NAME` and `xo refs
+// NAME` at the root list them; the std module's check held neither
+// (task #2480: std/testing_test.xo for Zone.abbreviation_at,
+// bench/perf/png/main.xo for png.encode).
+func TestLSPStdRefsTestsAndPrograms(t *testing.T) {
+	t.Parallel()
+	std := xoStdDir(t)
+	c := startLSP(t, repoRoot)
+	c.request("initialize", map[string]any{"processId": nil, "rootUri": fileURL(repoRoot), "capabilities": map[string]any{}})
+	c.notify("initialized", map[string]any{})
+	for _, tc := range []struct{ file, at, want string }{
+		{"time.xo", "fn (z: Zone) abbreviation_a", "/std/testing_test.xo"},
+		{"png.xo", "pub fn encode(", "/bench/perf/png/main.xo"},
+	} {
+		b, err := os.ReadFile(filepath.Join(std, tc.file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		src := string(b)
+		uri := fileURL(filepath.Join(std, tc.file))
+		c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "xo", "version": 1, "text": src}})
+		l, ch := lspAt(t, src, tc.at)
+		refs, _ := c.request("textDocument/references", map[string]any{"textDocument": map[string]any{"uri": uri}, "position": map[string]any{"line": l, "character": ch - 1}, "context": map[string]any{"includeDeclaration": false}}).([]any)
+		var got []string
+		found := false
+		for _, r := range refs {
+			loc, _ := r.(map[string]any)
+			u, _ := loc["uri"].(string)
+			got = append(got, filepath.Base(u))
+			if strings.HasSuffix(u, tc.want) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("references at %s in std/%s = %v, want a use in %s", tc.at, tc.file, got, tc.want)
+		}
+	}
+}

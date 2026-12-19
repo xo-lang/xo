@@ -555,9 +555,20 @@ fn (var s: Session) wide_session(os: Os, tg: LspTarget) -> (Session, LspTarget)?
   if !v.err.is_empty() || !v.stopped.is_empty() || v.res.is_empty() {
     return None
   }
+  s.wide_on(v, wkey, tg)
+}
+
+/// A session on wide check v (cached under wkey) with tg resolved in it,
+/// for a request wide_session or std_extra widens.
+fn (s: Session) wide_on(v: View, wkey: Str, tg: LspTarget) -> (Session, LspTarget)? {
   var w = Session{version: s.version, std_dir: s.std_dir, wd: s.wd, lsp_std: s.lsp_std, native: s.native, quiet: true, preload: s.preload, wide_key: wkey}
   w.use_view(v)
-  let wf = w.keys.get(abs_of(s.wd, tg.def_file)) ?? w.file_named(tg.def_file)
+  // a std declaration by its std key (std/time.xo) first: with std under
+  // the working directory, its absolute path is also a module the walk
+  // of the std directory loads as a program's, whose declarations the
+  // std module's importers do not name (task #2480)
+  let std_key = if tg.def_file.starts_with("std/") { w.keys.get(tg.def_file) ?? -1 } else { -1 }
+  let wf = if std_key >= 0 { std_key } else { w.keys.get(abs_of(s.wd, tg.def_file)) ?? w.file_named(tg.def_file) }
   if wf < 0 {
     return None
   }
@@ -571,6 +582,62 @@ fn (var s: Session) wide_session(os: Os, tg: LspTarget) -> (Session, LspTarget)?
     }
     None => None
   }
+}
+
+/// The other checks that references to a std declaration asked in a std
+/// file read, after wide_session's (task #2480): the std directory
+/// checked as a directory, which holds every std module's test file (a
+/// std module's check holds only its own), and the working directory's
+/// modules, for the programs there that use it, as `xo refs NAME` at the
+/// root finds them. Each checks only the bodies that spell the name and is
+/// kept for the generation, as wide_session's is.
+fn (var s: Session) std_extra(os: Os, tg: LspTarget) -> List[(Session, LspTarget)] uses (fs, env) {
+  var out: List[(Session, LspTarget)] = []
+  if tg.obj.is_empty() || tg.def_file.is_empty() || s.res.is_empty() || s.std_dir.is_empty() {
+    return out
+  }
+  let f = s.keys.get(abs_of(s.wd, tg.def_file)) ?? s.file_named(tg.def_file)
+  if f < 0 {
+    return out
+  }
+  let m = s.res[0].c.files[f].module
+  if m < 0 || !s.res[0].c.mods[m].is_std {
+    return out
+  }
+  let word = match decl_site(s.sites_of(f), tg) {
+    Some(site) => check.text(site.id.name)
+    None => return out
+  }
+  if s.wide_gen != s.gen {
+    s.wide = {}
+    s.wide_gen = s.gen
+  }
+  var kinds = ["std"]
+  if !s.wd.is_empty() && s.wd.trim_suffix("/") != s.std_dir.trim_suffix("/") && too_wide(os, s.wd).is_none() {
+    kinds.push("root")
+  }
+  for k in kinds {
+    let wkey = "${k}\n${word}"
+    let v = if let Some(c) = s.wide.get(wkey) { c } else {
+      let x = if k == "std" {
+        check_view_excluding(os, s.std_dir, s.wd, s.std_overlay(), [s.std_dir], [], [], false, [word], false, s.native)
+      } else {
+        let (r, _) = check_root_view(os, s.std_dir, s.wd, s.overlay(), s.wd, s.preload, false, [word], false, s.native)
+        r
+      }
+      if x.err.is_empty() && x.stopped.is_empty() && !x.res.is_empty() {
+        s.wide[wkey] = x
+      }
+      x
+    }
+    if !v.err.is_empty() || !v.stopped.is_empty() || v.res.is_empty() {
+      continue
+    }
+    if let Some(p) = s.wide_on(v, wkey, tg) {
+      out.push(p)
+    }
+  }
+  out
 }
 
 /// keep_wide: what a request on wide_session's w cached (identifier
@@ -633,13 +700,28 @@ fn decl_site(sites: List[Site], tg: LspTarget) -> Site? {
 /// session when there is one (wide_session); with_std also searches the
 /// std files of a std module view (in_std).
 fn (var s: Session) ref_locations(os: Os, tg: LspTarget, with_std: Bool) -> List[(Str, Int, Int, J)] uses (stdio, fs, env) {
-  if let Some((w0, wt)) = s.wide_session(os, tg) {
+  var out = if let Some((w0, wt)) = s.wide_session(os, tg) {
     var w = w0
-    let out = w.ref_locations_here(os, wt, with_std)
+    let r = w.ref_locations_here(os, wt, with_std)
     s.keep_wide(w)
-    return out
+    r
+  } else {
+    s.ref_locations_here(os, tg, with_std)
   }
-  s.ref_locations_here(os, tg, with_std)
+  if with_std {
+    // asked in a std file: std's test files and the workspace's programs
+    // too (task #2480)
+    for (w0, wt) in s.std_extra(os, tg) {
+      var w = w0
+      for (file, a, b, loc) in w.ref_locations_here(os, wt, with_std) {
+        if !out.any(fn(x) { x.0 == file && x.1 == a && x.2 == b }) {
+          out.push((file, a, b, loc))
+        }
+      }
+      s.keep_wide(w)
+    }
+  }
+  out
 }
 
 fn (var s: Session) ref_locations_here(os: Os, tg: LspTarget, with_std: Bool) -> List[(Str, Int, Int, J)] uses fs {
