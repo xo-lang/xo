@@ -148,7 +148,8 @@ func TestStdUseMatchesDocList(t *testing.T) {
 		}
 		chdir(t, dir)
 		var o, e bytes.Buffer
-		run(t, []string{"check", "--json", "."}, &o, &e)
+		// --all: one XO0612 per unlisted use, far past check's 200 (#2506)
+		run(t, []string{"check", "--json", "--all", "."}, &o, &e)
 		var res struct {
 			Diagnostics []struct {
 				Code string `json:"code"`
