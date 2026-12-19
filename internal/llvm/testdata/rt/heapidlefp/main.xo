@@ -1,0 +1,79 @@
+// heapidlefp (decision 0676, darwin; task #2495): heapidle's burst of
+// about 64 MB of small blocks, made and freed, then three of the age
+// pass's periods idle (pool.xo SCAV_EVERY_NS, 30 s). macOS has no
+// /proc/self/status and gives pages back by MADV_FREE_REUSABLE, which
+// leaves them in ps's resident size and takes them out of the process's
+// footprint, so TestRuntimeHeapIdleDarwin reads the footprint from
+// outside: the program prints `before`, `peak` and `after` and waits for
+// a line on standard input after each, then prints `reuse ok` after a
+// second burst that carves from the pages given back and waits at `held`
+// while it holds it, so the footprint counts those pages again
+// (MADV_FREE_REUSE: without it the reused pages stay out of it).
+
+fn wait(os: Os, phase: Str) {
+  os.stdio.println(phase)
+  os.stdio.read_line().ignore_err("the test closed its input: go on")
+}
+
+/// The burst: the strings are made, summed and dropped here; the program
+/// waits at `peak` while they are held.
+fn burst(os: Os) -> Int {
+  let small = "s".repeat(100)
+  let big = "b".repeat(1000)
+  var held: List[Str] = []
+  for i in 0..400000 {
+    held.push("${i}${small}")
+  }
+  for i in 0..16000 {
+    held.push("${i}${big}")
+  }
+  var n = 0
+  for s in held {
+    n += s.len()
+  }
+  wait(os, "peak")
+  n
+}
+
+fn main(os: Os) {
+  // one spawn first: the freed blocks overflow to the central lists the
+  // sweep walks (heapidle's reason)
+  scope s {
+    let t = s.spawn(fn() {})
+    t.await
+  }
+  wait(os, "before")
+  if burst(os) == 0 {
+    os.stdio.println("empty burst")
+  }
+  let secs = Int.parse(os.env.args().get(0) ?? "") ?? 95
+  os.clock.sleep(Duration.from_secs(Float(secs)))
+  wait(os, "after")
+  os.stdio.println("reuse ${check(os)}")
+}
+
+/// The burst again, each string checked after all are made: "ok" or the
+/// first one that differs; the program waits at `held` before they go.
+fn check(os: Os) -> Str {
+  let small = "s".repeat(100)
+  let big = "b".repeat(1000)
+  var held: List[Str] = []
+  for i in 0..400000 {
+    held.push("${i}${small}")
+  }
+  for i in 0..16000 {
+    held.push("${i}${big}")
+  }
+  wait(os, "held")
+  for i in 0..400000 {
+    if held[i] != "${i}${small}" {
+      return "bad small ${i}"
+    }
+  }
+  for i in 0..16000 {
+    if held[400000 + i] != "${i}${big}" {
+      return "bad big ${i}"
+    }
+  }
+  "ok"
+}

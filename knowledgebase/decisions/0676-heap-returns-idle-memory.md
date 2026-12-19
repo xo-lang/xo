@@ -231,3 +231,76 @@ to 1.21.4 ran out of mappings that way), while a chunk's advice is
 idempotent and its mapping merges again. Same program after: 2.7 MB from
 70 s to 120 s. TestRuntimeHeapIdleTHP (150 s idle, arm64 and LLVM, Linux
 with huge pages not `never`) holds it within 8 MB of the start.
+
+## Addendum 2026-12-19: the sweep on darwin (task #2495, xo-claude-1)
+
+Status: Accepted (owner, through the lead, xw message #2705: ships in
+0.65.1).
+
+The stage 2 addendum left darwin "the next step": the sweep ran on Linux
+only, so on the Mac a long-lived program kept its peak (`xo mcp` held
+about 2 GB idle after in-process checks of compiler/, task #2485's
+measurement). Now:
+
+- **sweep runs on darwin.** Its walk, aging and pooling are the Linux
+  ones; the 2 MiB half rule (`dense`) is Linux's alone, since darwin has
+  no transparent huge pages (thp_mode stayed 0 there, which read as
+  dense, so only units of halves at least half whole free would have gone
+  back).
+- **advise_run gives darwin's whole pages back with
+  MADV_FREE_REUSABLE**: the 16 KiB pages (host_page) inside each run of
+  4 KiB units; a run with no whole page inside it is pooled unadvised.
+- **pool_take pairs it with MADV_FREE_REUSE** on the same whole pages
+  when the bump carves the run again, so the footprint counts them while
+  they are in use (Go's sysUsed; without it a reused page stays out of the
+  footprint). A region's release pools through the same advise_run, so
+  its runs are given back on darwin too.
+
+MADV_FREE_REUSABLE takes the pages out of the process's footprint at once
+and leaves them in ps's resident size until memory is short
+(gotchas/darwin-reusable-pages-stay-in-rss.md): on darwin idle memory is
+measured by footprint. Pooled runs never assumed zeroed pages (only a new
+mapping sets the fresh mark), so the undefined contents of a reusable page
+change nothing.
+
+The proving test, internal/llvm TestRuntimeHeapIdleDarwin
+(testdata/rt/heapidlefp, heapidle's burst, the footprint read from
+outside with footprint(1)), arm64 and LLVM: before, the footprint was
+2.0 and 2.3 MB before the burst, 71.6 and 71.9 MB after three idle
+periods (heavy.sh c1-2495-before2); after, 2.3 and 2.0 MB before, 2.8 and
+2.5 MB after, and 78.8 and 78.5 MB while a second burst holds the reused
+pages (c1-2495-after1); every string of the second burst reads as
+written.
+
+`xo lsp` on a copy of compiler/ (the Mac; check, 100 s idle, then its
+views dropped by a watched file change and 100 s idle; heavy.sh
+c1-2495-lsp4), footprint with ps rss in brackets: before, 2,503 MB
+(2,522) after the check, 2,493 (2,513) after the idle, 2,683 (2,763) with
+the views dropped (the probe's next request checks again) and 2,675
+(2,739) after that idle: an idle gave back 8 to 10 MB. After, 2,174
+(2,191), 2,111 (2,133), 2,307 (2,387) and 2,161 (2,364): the idles gave
+back 63 and 146 MB, and the server ended 514 MB under the old one. Most
+of the 2.1 GB left is the server's live views and lists, which no sweep
+returns.
+
+`xo mcp` on the same copy (hover, symbols and refs, its in-process tools;
+100 s idle; an edit on disk and refs again; 100 s idle; heavy.sh
+c1-2495-mcp2) read the same footprint before and after, to the MB: 3,394,
+3,390, 6,297 and 6,241 MB. Nothing it holds is free: it keeps the old
+views beside the new ones after an edit (3,070 MB after the first refs,
+11,296 after five edits, 11,240 after an idle; c1-2495-mcpgrow), which is
+a retention to fix, not memory a sweep can return. The 2 GB idle that
+started this was task #2485's in-process check, which was not adopted:
+check and query run as a child there.
+
+Speed, `xo bench --ab` on the Mac, A the toolchain before (its std and
+xo) and B this one, 8 interleaved rounds each: alloc small x10, mixed x10
+and tasks x20 (285, 226 and 226 ms) within noise on wall, CPU,
+instructions and cycles (B/A 1.002, 1.008, 1.005 wall; instructions 1.0;
+heavy.sh c1-2495-ab3); jsonmap small and large within noise on
+instructions, too short for wall (10 and 22 ms); `xo check compiler/xo`
+with the module check cache off within noise (wall 0.896, 0.869 to 1.18,
+under a load of 6.6; c1-2495-ab2). An earlier one round alloc small
+(32 ms) read 0.05% more instructions; ten times the work read 0.007%
+fewer, so it was a fixed difference of the run, not a cost per
+allocation.

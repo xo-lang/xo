@@ -11,11 +11,13 @@
 # none", and the wasip2 build, XO1515). It read as reached only while
 # golden mutbytes_alloc_lazy, which built on neither target, was in the
 # wasm lane (ce4e847c1 to 394900f238), and 6a5c38d676 banked that.
+# Task #2495 (2026-12-19): darwin/amd64 24, not 25: heapos's sweep runs
+# on darwin, so advise_run's darwin arm is linked there.
 linux/arm64 2
 linux/amd64 2
 linux/riscv64 16
 darwin/arm64 3
-darwin/amd64 25
+darwin/amd64 24
 windows/amd64 21
 windows/arm64 31
 freebsd/amd64 21

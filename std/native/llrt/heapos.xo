@@ -1057,7 +1057,13 @@ pub fn pool_take(h: Int, n: Int) -> Bool {
         huge_in(a, len.wrapping_shl(PUNIT_SH))
       }
     }
-    TargetOs.Darwin | TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => {}
+    // the run's pages are in use again: darwin counts them in the
+    // footprint after MADV_FREE_REUSE (advise_run gave them as
+    // MADV_FREE_REUSABLE; without it they stay out of the footprint while
+    // in use, task #2495). A unit pooled unadvised (a region's release)
+    // takes it too, as Go's sysUsed does on any range
+    TargetOs.Darwin => darwin_pages(a, len, 8)
+    TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => {}
   }
   bump_retire(h)
   rt.mem_store(h, 24, a, 8)
@@ -1833,8 +1839,13 @@ pub fn region_rel_finish() -> Int {
   nw
 }
 
-/// [a, a + len units) advised away on Linux (one call a run: a call a
-/// unit was 160,000 calls for the gcp aiplatform client's release).
+/// [a, a + len units) advised away (one call a run: a call a unit was
+/// 160,000 calls for the gcp aiplatform client's release): Linux
+/// MADV_DONTNEED; darwin MADV_FREE_REUSABLE on the whole pages inside the
+/// run (16 KiB on Apple silicon: a unit is 4 KiB, and madvise takes whole
+/// pages), which leaves the process's footprint at once and is taken back
+/// with MADV_FREE_REUSE when pool_take reuses the run (reuse_run; task
+/// #2495).
 fn advise_run(a: Int, len: Int) {
   if len <= 0 {
     return
@@ -1855,7 +1866,19 @@ fn advise_run(a: Int, len: Int) {
         let _n = linux.madvise(lo, half_up(a.wrapping_add(len.wrapping_shl(PUNIT_SH))).wrapping_sub(lo), 15)
       }
     }
-    TargetOs.Darwin | TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => {}
+    TargetOs.Darwin => darwin_pages(a, len, 7)
+    TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => {}
+  }
+}
+
+/// madvise(advice) on darwin over the whole host pages inside the run
+/// [a, a + len units): nothing when no whole page is inside it.
+fn darwin_pages(a: Int, len: Int, advice: Int) {
+  let pg = host_page()
+  let lo = a.wrapping_add(pg - 1) & (0).wrapping_sub(pg)
+  let hi = a.wrapping_add(len.wrapping_shl(PUNIT_SH)) & (0).wrapping_sub(pg)
+  if hi > lo {
+    let _a = sys_darwin.madvise(lo, hi.wrapping_sub(lo), advice)
   }
 }
 
@@ -2302,8 +2325,11 @@ fn sweep(h: Int, now: Bool = false) -> Int {
     TargetOs.Linux => linux.auxval(linux.AT_PAGESZ)
     _ => 0
   }
-  // Linux only for now: darwin's pool units are not advised (advise_run)
-  if target.os != TargetOs.Linux || !pool_on(pg) {
+  // Linux and darwin (task #2495): advise_run gives the units back on
+  // both; elsewhere they would only leave their lists. Two compares, not
+  // an `is` pattern: these fold at compile time, so no other target's
+  // build links the rest of the sweep (the target branch ratchet)
+  if target.os != TargetOs.Linux && target.os != TargetOs.Darwin || !pool_on(pg) {
     return 0
   }
   let hc = heaps_head()
@@ -2434,7 +2460,7 @@ fn sweep(h: Int, now: Bool = false) -> Int {
     }
     // the whole free units, ascending; with huge pages possible only those
     // of 2 MiB halves at least half whole free (age_sparse's reason)
-    let dense = !thp_off()
+    let dense = target.os == TargetOs.Linux && !thp_off()
     var ncur = 0
     for wi in 0..nw {
       let base = sw_base(tab, arr, rt.mem_load(wins, wi.wrapping_shl(3), 8))
