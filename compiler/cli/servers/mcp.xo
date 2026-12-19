@@ -411,22 +411,18 @@ fn lookup_tool(os: Os, lsp: Mutex[McpLsp], name: Str, args: J) -> J ! Str uses (
     return Err("symbols: give query or file, not both")
   }
   let dirs = if name == "vet" { strs_arg(args, "dirs", ["."])? } else { [] }
-  // the tool's error rides in the result, not as the closure's Err
-  let (v, e) = lsp.with(fn(var m: McpLsp) -> (J, Str) ! Str uses (stdio, fs, env) {
-    m.refresh(os)
-    let got = match name {
-      "refs" => m.tool_refs(os, target)
-      "hover" => m.tool_hover(os, position)
-      "symbols" => m.tool_symbols(os, query, file)
-      _ => m.tool_vet(os, dirs)
-    }
-    m.restamp(os)
-    Ok(match got {
-      Ok(x) => (x, "")
-      Err(msg) => (J.Null, msg)
-    })
-  })?
-  if e.is_empty() { Ok(v) } else { Err(e) }
+  // the McpLsp's only holder while the tool runs (take_lsp)
+  var m = take_lsp(lsp)
+  m.refresh(os)
+  let got = match name {
+    "refs" => m.tool_refs(os, target)
+    "hover" => m.tool_hover(os, position)
+    "symbols" => m.tool_symbols(os, query, file)
+    _ => m.tool_vet(os, dirs)
+  }
+  m.restamp(os)
+  put_lsp(lsp, m)
+  got
 }
 
 /// An optional string argument: "" when missing.
@@ -465,7 +461,10 @@ fn raws_json(raws: List[Str]?) -> J {
 /// one kept while what its check read is unchanged (decision 0836
 /// addendum), else the command's.
 fn kept_answer(os: Os, ex: Exec, lsp: Mutex[McpLsp], args: List[Str], named: List[Str]) -> ExecOut ! Str uses (proc, fs, env, sync) {
-  lsp.with(fn(var m: McpLsp) -> ExecOut ! Str uses (proc, fs, env) { Ok(m.kept_exec(os, ex, args, named)) })
+  var m = take_lsp(lsp)
+  let out = m.kept_exec(os, ex, args, named)
+  put_lsp(lsp, m)
+  Ok(out)
 }
 
 fn tool_check(os: Os, ex: Exec, lsp: Mutex[McpLsp], args: J) -> J ! Str uses (proc, fs, env, sync) {

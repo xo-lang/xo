@@ -219,3 +219,15 @@ median is 4.26 s kept against 4.30 s with nothing kept (each runs the
 command), and the server stays at 8 MB resident against 7 MB. A stamp
 walks the directories the answer's check read, std's included, at
 each call to that answer.
+
+## Addendum (task #2500, 2026-12-19): the tools hold the McpLsp alone
+
+The lookups changed the resident McpLsp inside `Mutex.with`, whose
+closure keeps the value it was given (core 5.4), so the Session's views
+map was shared at every store, became a log table (decision 0291) and
+kept each replaced check: about 1.6 GB more per on-disk edit (on
+compiler/, 3,070 to 11,296 MB over five edits). A tool now takes the
+McpLsp out of its mutex (take_lsp: an empty one stays; xo mcp serves one
+call at a time), works on it as its only holder and puts it back
+(put_lsp): 3,957 MB at each of the five edits. The check and query
+tools' kept answers go the same way. gotchas/mutex-with-map-log-keeps-replaced-values.md.

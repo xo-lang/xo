@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -358,5 +361,81 @@ func TestMCPLookupsSeeDiskEdit(t *testing.T) {
 	h, _ := mcp.tool("hover", map[string]any{"position": fmt.Sprintf("app/main.xo:%d:%d", l, c)})
 	if items, _ := h["items"].([]any); len(items) != 1 {
 		t.Errorf("hover on the added use: %v", h)
+	}
+}
+
+// residentMB is process pid's resident set in MB now: /proc on Linux, ps
+// on macOS; -1 elsewhere.
+func residentMB(t *testing.T, pid int) int {
+	t.Helper()
+	switch runtime.GOOS {
+	case "linux":
+		b, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			if f := strings.Fields(line); len(f) >= 2 && f[0] == "VmRSS:" {
+				kb, _ := strconv.Atoi(f[1])
+				return kb / 1024
+			}
+		}
+		t.Fatalf("no VmRSS in /proc/%d/status", pid)
+	case "darwin":
+		out, err := exec.Command("ps", "-o", "rss=", "-p", strconv.Itoa(pid)).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		kb, _ := strconv.Atoi(strings.TrimSpace(string(out)))
+		return kb / 1024
+	}
+	return -1
+}
+
+// TestMCPLookupsFlatAcrossEdits: the in-process tools hold one check per
+// view however many times a file changes on disk (task #2500). The
+// McpLsp was changed inside Mutex.with, whose closure keeps the value it
+// was given (core 5.4), so the views map was shared at every store and
+// became a log table (decision 0291) that kept each replaced check: on
+// this fixture, refs after each edit added about 1.6 GB (resident MB
+// 1806 2918 2929 3501 5084 6666 8250 9833 on the Mac, heavy.sh
+// c1-2500-test-before), where it now stays near 2,280 MB
+// (c1-2500-test-ab). The loop stops once the bound is passed, so a
+// regression costs a few GB, not ten.
+func TestMCPLookupsFlatAcrossEdits(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs xo mcp checks after seven edits (a few GB before the fix)")
+	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("reads the resident set from /proc or ps")
+	}
+	// not parallel: the server's resident set is the measure
+	dir := writeFiles(t, mcpLookupFiles)
+	mcp, wait := startMCPIn(t, dir)
+	defer wait()
+	mcp.call("initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "test", "version": "1"}})
+	p := filepath.Join(dir, "lib", "lib.xo")
+	var rss []int
+	for i := 0; i <= 7; i++ {
+		if i > 0 {
+			f, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprintf(f, "\n// edit %d\n", i)
+			f.Close()
+		}
+		got, isErr := mcp.tool("refs", map[string]any{"target": "greet"})
+		if isErr {
+			t.Fatalf("refs greet after edit %d: %v", i, got)
+		}
+		rss = append(rss, residentMB(t, mcp.pid))
+		if i > 2 && rss[i]-rss[2] > 512 {
+			break
+		}
+	}
+	t.Logf("resident MB after the first refs and after each edit: %v", rss)
+	if last := len(rss) - 1; rss[last]-rss[2] > 512 {
+		t.Errorf("xo mcp's resident set grew %d MB from the second edit to edit %d (%v): want at most 512, one check per view", rss[last]-rss[2], last, rss)
 	}
 }

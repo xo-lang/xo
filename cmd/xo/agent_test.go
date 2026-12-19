@@ -191,7 +191,7 @@ func startMCPEnv(t *testing.T, dir string, env ...string) (c *mcpClient, wait fu
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	c = &mcpClient{t: t, in: in, out: bufio.NewReader(out)}
+	c = &mcpClient{t: t, in: in, out: bufio.NewReader(out), pid: cmd.Process.Pid}
 	// a hard deadline: a hung xo mcp (or a child it runs) fails the test
 	// instead of holding the run (TestMCPSession on a Windows host,
 	// 2026-11-10: a check --fix child outlived its client and the test
@@ -236,6 +236,7 @@ type mcpClient struct {
 	in  io.WriteCloser
 	out *bufio.Reader
 	id  int
+	pid int
 }
 
 func (c *mcpClient) send(method string, params any, notify bool) {

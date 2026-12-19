@@ -31,6 +31,30 @@ fn new_mcp_lsp(os: Os, version: Str, chk: (Str, Str)) -> McpLsp uses (fs, env, p
   McpLsp{s: s}
 }
 
+/// take_lsp: the resident McpLsp moved out of its mutex, which holds an
+/// empty one until put_lsp gives it back (xo mcp serves one call at a
+/// time, run_mcp). A tool changes the McpLsp as its only holder: inside
+/// `Mutex.with` the closure's value stays held by the call, to hand back
+/// on an Err or a fault (core 5.4), so every Map of the McpLsp a tool
+/// wrote there was shared. The first put copied the views map and the
+/// second made it a log table (decision 0291), which keeps each
+/// replaced View, a whole check of the checked packages, until it
+/// flattens, and the held McpLsp kept the last checks alive while the
+/// new ones ran: refs on compiler/ after each of five edits took xo mcp
+/// from 3,070 to 11,296 MB, where xo lsp stays at about 3 GB (task #2500).
+fn take_lsp(lsp: Mutex[McpLsp]) -> McpLsp uses sync {
+  lsp.with(fn(var m: McpLsp) -> McpLsp {
+    let t = m
+    m = McpLsp{s: Session{version: "", std_dir: "", wd: ""}}
+    t
+  })
+}
+
+/// put_lsp: m back in its mutex (take_lsp).
+fn put_lsp(lsp: Mutex[McpLsp], m: McpLsp) uses sync {
+  lsp.with(fn(var x: McpLsp) { x = m })
+}
+
 fn same_stamps(a: Map[Str, Stamp], b: Map[Str, Stamp]) -> Bool {
   if a.len() != b.len() {
     return false
