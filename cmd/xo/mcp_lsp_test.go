@@ -364,6 +364,78 @@ func TestMCPLookupsSeeDiskEdit(t *testing.T) {
 	}
 }
 
+// TestMCPLookupsUseCheckCache: xo mcp's resident lsp Session checks
+// through xo check's module check cache, as xo lsp does (decision 0526):
+// a lookup stores the entries of the modules its check checked. compiler/xo
+// gave the cache to `xo lsp` alone, so every mcp lookup checked all of std
+// and the runtime eagerly: the first refs on a two-file module held 1,447
+// MB, 779 MB with the cache (task #2512, heavy.sh c1-2512-bc3).
+func TestMCPLookupsUseCheckCache(t *testing.T) {
+	t.Parallel()
+	cache := t.TempDir()
+	dir := writeFiles(t, mcpLookupFiles)
+	// the cache on: a gate exports XO_BACKEND_CACHE=off
+	mcp, wait := startMCPEnv(t, dir, "XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR="+cache)
+	defer wait()
+	mcp.call("initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "test", "version": "1"}})
+	l, c := at(t, mcpLookupFiles["app/main.xo"], "greet(", 0)
+	if h, isErr := mcp.tool("hover", map[string]any{"position": fmt.Sprintf("app/main.xo:%d:%d", l, c)}); isErr {
+		t.Fatalf("hover: %v", h)
+	}
+	var entries []string
+	filepath.WalkDir(cache, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.Contains(filepath.ToSlash(p), "/chk/") {
+			entries = append(entries, p)
+		}
+		return nil
+	})
+	if len(entries) == 0 {
+		t.Errorf("xo mcp's hover stored no module check cache entry under %s: its lookups do not check through xo check's cache", cache)
+	}
+}
+
+// TestMCPFirstRefsLazyStd: with xo check's record of std in its cache, the
+// first refs reads std's declarations from it (the lazy check, decision
+// 0526) instead of checking all of std and the runtime: its resident set
+// stays well under the eager check's (XO_CHECK_EAGER=1). Before xo mcp had
+// the cache both were eager: 1,806 MB each on the Mac; now 1,138 MB
+// against 1,806 (task #2512, heavy.sh c1-2512-restest).
+func TestMCPFirstRefsLazyStd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs two xo mcp servers' checks (about 1.5 GB eager)")
+	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("reads the resident set from /proc or ps")
+	}
+	// not parallel: the servers' resident sets are the measure
+	cache := t.TempDir()
+	dir := writeFiles(t, mcpLookupFiles)
+	// xo check writes std's record into the cache
+	chk := command(t, xoBin(t), "check", "./...")
+	chk.Dir = dir
+	// the cache on: a gate exports XO_BACKEND_CACHE=off
+	chk.Env = append(chk.Env, "PWD="+dir, "XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR="+cache)
+	if out, err := chk.CombinedOutput(); err != nil {
+		t.Fatalf("xo check: %v\n%s", err, out)
+	}
+	first := func(env ...string) int {
+		t.Helper()
+		mcp, wait := startMCPEnv(t, dir, append([]string{"XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR=" + cache}, env...)...)
+		defer wait()
+		mcp.call("initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "test", "version": "1"}})
+		if got, isErr := mcp.tool("refs", map[string]any{"target": "greet"}); isErr {
+			t.Fatalf("refs greet: %v", got)
+		}
+		return residentMB(t, mcp.pid)
+	}
+	lazy := first()
+	eager := first("XO_CHECK_EAGER=1")
+	t.Logf("resident MB after the first refs: %d with std's record, %d with XO_CHECK_EAGER=1", lazy, eager)
+	if lazy*4 > eager*3 {
+		t.Errorf("the first refs held %d MB against the eager check's %d MB, want at most three quarters: xo mcp's checks do not read std's record", lazy, eager)
+	}
+}
+
 // residentMB is process pid's resident set in MB now: /proc on Linux, ps
 // on macOS; -1 elsewhere.
 func residentMB(t *testing.T, pid int) int {

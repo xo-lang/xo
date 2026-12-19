@@ -43,7 +43,9 @@ fn exec(os: Os, ex: Exec, args: List[Str]) -> ExecOut {
 }
 
 /// `xo mcp [flags]`: serves until standard input ends; the exit status.
-/// chk: the module check cache of the resident lsp Session (run_lsp's).
+/// chk: the module check cache's directory and toolchain id for the
+/// resident lsp Session, as run_lsp's (decision 0526; compiler/xo gives
+/// both servers check_cache's, task #2512).
 pub fn run_mcp(os: Os, ex: Exec, version: Str, args: List[Str], chk: (Str, Str)) -> Int uses (stdio, proc, env, fs) {
   match parse_flags("mcp", [], args) {
     Ok(_) => {}

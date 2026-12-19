@@ -37,7 +37,7 @@ pub fn self_program(os: Os) -> Str uses env {
 
 /// Runs the command (is_command) with its arguments: the exit status.
 /// chk: the module check cache's directory and toolchain id for `xo lsp`
-/// (decision 0526), or empty.
+/// and `xo mcp` (decision 0526), or empty.
 pub fn run(os: Os, cmd: Str, args: List[Str], version: Str, chk: (Str, Str)) -> Int uses (stdio, proc, env, fs, net, clock, rand) {
   let ex = Exec{program: self_program(os), env: [("XO_NO_SERVE", "1")]}
   match cmd {
