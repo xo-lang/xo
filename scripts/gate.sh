@@ -1621,7 +1621,7 @@ fi
 steps=""
 for step in "$@"; do
   case $step in
-  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|evalstages|stdcov|harness|tracebacks|record|inputs|targetbr|pubtree|evidence|darwin|amd64|proptests|vettests)
+  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|evalstages|cmdtests|stdcov|harness|tracebacks|record|inputs|targetbr|pubtree|evidence|darwin|amd64|proptests|vettests)
     # pushq's proving checks: run after the named steps with the ones the
     # change's paths require (gate_plan), each once, and named in the
     # PUSHQ_RAN line when they pass (lead, 2026-11-08: a named `cross
@@ -2474,6 +2474,21 @@ prove_goldenasm() { prove_go goldenasm ./internal/arm64 -run '^TestGoldenAsm$'; 
 prove_tsanmaps() { prove_go tsanmaps ./internal/llvm -run '^(TestTSanSharedMaps|TestGolden)$/^(map_log=|conc_)'; }
 prove_stdobj() { prove_go stdobj ./internal/arm64 -run '^(TestStdRecordIdentity|TestStdTreesRebuild)$'; }
 prove_vetcost() { prove_go vetcost ./cmd/xo -run '^TestVetCostStd$'; }
+# cmdtests (task #2487): every Test function in a cmd/xo test file the
+# change adds or changes, run on this (Linux) host with -count=1 and no
+# -short. dd54dfc2fb's TestBenchWasmMode passed on the Mac and failed on
+# every Linux host (noexec /dev/shm); its gate ran no cmd/xo step.
+prove_cmdtests() {
+  local sfb files names f0=$failed
+  sfb=${XO_GATE_BASE:-$(git merge-base HEAD origin/main)}
+  files=$({ git diff --name-only --diff-filter=AM "$sfb" HEAD; git status --porcelain | cut -c4-; } | sort -u | grep -E '^cmd/xo/[^/]+_test\.go$')
+  names=$(for f in $files; do [ -f "$f" ] && grep -hoE '^func (Test[A-Za-z0-9_]+)\(t \*testing\.T\)' "$f" | sed -E 's/^func (Test[A-Za-z0-9_]+).*/\1/'; done | sort -u | paste -sd'|' -)
+  if [ -z "$names" ]; then echo "cmdtests: no Test function in the changed cmd/xo test files"; ran="$ran cmdtests"; return; fi
+  failed=0
+  full cmdtests ./cmd/xo -count=1 -run "^($names)\$"
+  [ "$failed" = 0 ] && ran="$ran cmdtests"
+  [ "$f0" = 1 ] && failed=1
+}
 # evalstages (task #2460): the release eval stages (test/release-eval/NN-*)
 # a change reaches, a stage's own files or a std module one of its .xo
 # files uses (`use std/NAME`, std/NAME.xo or std/NAME/), run against this
