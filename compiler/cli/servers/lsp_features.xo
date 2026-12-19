@@ -744,6 +744,55 @@ fn (s: Session) file_named(p: Str) -> Int {
   s.res[0].idx.get(p) ?? -1
 }
 
+/// describe, for a std declaration the check holds no syntax of: the
+/// check after a change (check_view_cached) reads std's declarations from
+/// the record xo check writes (decision 0388), with no file or syntax, so
+/// describe had only the name (`Str.bytes`, `List`). The declaration is
+/// parsed from its file under the std directory, found by its name and
+/// line (task #2468).
+fn (s: Session) describe_at(os: Os, tg: LspTarget) -> (Str, Str) uses fs.read {
+  let (sig, doc) = s.describe(tg)
+  if tg.oi < 0 || !(tg.what is "func" | "type" | "const") || s.std_dir.is_empty() {
+    return (sig, doc)
+  }
+  let c = s.res[0].c
+  let o = c.objs[tg.oi]
+  let held = match tg.what {
+    "func" => !o.fn_decl.is_empty() && s.file_named(o.file) >= 0
+    "type" => s.decl_of_type(tg.oi).is_some()
+    _ => o.decl_file >= 0
+  }
+  if held || !o.file.starts_with("std/") || o.line <= 0 {
+    return (sig, doc)
+  }
+  let src = match os.fs.read("${s.std_dir}/${o.file[4..]}") {
+    Ok(b) => b
+    Err(_) => return (sig, doc)
+  }
+  let name = check.text(o.name)
+  for d in parser.parse_file(o.file.bytes(), src, false).file.decls {
+    let id = match d {
+      FnDecl(d: x) => Some(x.name)
+      StructDecl(d: x) => Some(x.name)
+      EnumDecl(d: x) => Some(x.name)
+      InterfaceDecl(d: x) => Some(x.name)
+      TypeDecl(d: x) => Some(x.name)
+      ConstDecl(d: x) => Some(x.name)
+      _ => None
+    }
+    if let Some(n) = id {
+      if n.span.start.line == o.line && check.text(n.name) == name {
+        let mp = if o.module >= 0 { c.mods[o.module].path } else { "" }
+        return match semantic.decl_surface(mp, o.file, src, d, true) {
+          Some(def) => (def.signature, trim_doc(def.doc))
+          None => (sig, doc)
+        }
+      }
+    }
+  }
+  (sig, doc)
+}
+
 /// describe: a declaration line and doc text for a hover.
 fn (s: Session) describe(tg: LspTarget) -> (Str, Str) {
   let c = s.res[0].c
@@ -861,7 +910,7 @@ fn (var s: Session) hover(os: Os, params: J) -> J ! Str uses (stdio, fs, env) {
     let sp = site.id.span
     rng.push(range_json(at.t.offset_position(sp.start.offset), at.t.offset_position(sp.end.offset)))
     let tg = s.resolve(at.f, site)
-    let (sig, doc) = s.describe(tg)
+    let (sig, doc) = s.describe_at(os, tg)
     if !sig.is_empty() {
       parts.push("```xo\n${sig}\n```")
     }

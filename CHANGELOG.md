@@ -13,6 +13,8 @@ the text of every entry is unchanged).
 
 - Fixed (xo lsp, task #2466): a program in the std tree that is no std module's file, such as `std/evidence/deque/stress/main.xo`, is checked as its directory's program: its diagnostics are published and hover, definition and the other position queries answer. Before, every file under the toolchain's std was taken as std, so the server published nothing for such a file and answered null at every position.
 
+- Fixed (xo lsp, task #2468): hover on a prelude member declared in `std/prelude.xo` (`s.bytes()`, the type `List`) shows its signature and doc comment again, and signature help its doc; since the lazy check after a change (v0.65.0) they showed only the name (`Str.bytes`, `List`).
+
 ## v0.65.0 (2026-12-18)
 
 - Added (xo bench, task #2443, decision 0835): `xo bench --ab --targets=wasip1/wasm` (or `wasip2/wasm`) runs A and B as wasm modules under `--runtime=wasmtime` (default) or `--runtime=node` (through `compiler/wasm/run.mjs`); the module's timing JSON line supplies its numbers beside `wall_ms`, `cpu_ms` and `max_rss_kb`. `--runtime` without a wasm target, another target, or `--runtime=node` with `wasip2/wasm` is `XO1534`.

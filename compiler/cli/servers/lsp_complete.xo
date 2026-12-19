@@ -774,7 +774,7 @@ fn (var s: Session) signature_help(os: Os, params: J) -> J uses (stdio, fs, env)
   } else {
     return J.Null
   }
-  let (_, doc) = v.describe(tg)
+  let (_, doc) = v.describe_at(os, tg)
   var text = label + "("
   var pj: List[J] = []
   for (k, p) in ps.indexed() {

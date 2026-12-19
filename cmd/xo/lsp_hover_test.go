@@ -74,3 +74,35 @@ func TestLSPHoverDocLinks(t *testing.T) {
 		t.Errorf("hoverDocLinks false: hover on charset.decode = %s\nwant no link", got)
 	}
 }
+
+// TestLSPHoverPreludeDeclaration: hover on a prelude member declared in
+// std/prelude.xo (Str.bytes, the type List) gives its signature and doc
+// comment, as xo type does. The check after a change (check_view_cached)
+// reads std's declarations from the record xo check writes (decision
+// 0388): no file and no syntax for them, so hover answered only the name
+// ("Str.bytes", "List") until the declaration is parsed from its std file
+// (task #2468, found by the #2463 audit: 12 of 150 compiler positions).
+func TestLSPHoverPreludeDeclaration(t *testing.T) {
+	t.Parallel()
+	src := "fn main(os: Os) {\n  let b = \"hi\".bytes()\n  let xs: List[Int] = [b.len()]\n  os.stdio.println(\"${xs}\")\n}\n"
+	dir := writeFiles(t, map[string]string{"xo.mod": "module example.com/hovprelude\n", "main.xo": src})
+	uri := fileURL(filepath.Join(dir, "main.xo"))
+	c := startLSP(t, dir)
+	c.request("initialize", map[string]any{"processId": nil, "rootUri": fileURL(dir), "capabilities": map[string]any{}})
+	c.notify("initialized", map[string]any{})
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "xo", "version": 1, "text": src}})
+	if ds := c.diagnostics(uri); len(ds) != 0 {
+		t.Fatalf("diagnostics = %v, want none", ds)
+	}
+	hover := func(mark string) string {
+		l, ch := lspAt(t, src, mark)
+		h, _ := c.request("textDocument/hover", lspPos(uri, l, ch-1)).(map[string]any)
+		return fmt.Sprint(h["contents"])
+	}
+	if got := hover(".byt"); !strings.Contains(got, "fn (s: Str) bytes() -> Bytes") || !strings.Contains(got, "UTF-8") {
+		t.Errorf("hover on Str.bytes = %s\nwant its signature and its doc comment (UTF-8)", got)
+	}
+	if got := hover("xs: Lis"); !strings.Contains(got, "struct List[T]") {
+		t.Errorf("hover on List = %s\nwant its declaration (struct List[T])", got)
+	}
+}
