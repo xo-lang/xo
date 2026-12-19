@@ -144,7 +144,8 @@ module) and checks initialize's capabilities, completion after `p.`,
 ranking, signature help in an open call, and hover and definition into
 std. TestLSPWorkspaceSymbol (task #2315) checks workspace/symbol's
 capability and SymbolInformation results from the workspace roots'
-declarations; TestLSPImplementation (task #2316) checks interface types
+declarations, and TestLSPWorkspaceSymbolStdUnderRoot (task #2479) std's
+declarations with std under the root; TestLSPImplementation (task #2316) checks interface types
 and interface methods' implementations across packages;
 TestLSPStdFilePositionQueries (task #2314) opens std/sse.xo from the
 repository root. Run one with `go test -run TestLSPCompletion ./cmd/xo`
@@ -153,9 +154,15 @@ repository root. Run one with `go test -run TestLSPCompletion ./cmd/xo`
 workspace/symbol answers SymbolInformation (name, kind, location,
 containerName) from a declarations-only check of the workspace roots
 (workspaceFolders, else rootUri, else the working directory): the
-workspace's own modules, not std or its native implementation files. Its
-query is a case-insensitive substring of the symbol's name or module
-path; empty returns every symbol. Task #2315.
+workspace's own modules, not std's native implementation files. std's
+public modules (the ones `xo doc std` lists) are included only when the
+checker's std is at or under a workspace root, as in the xo checkout,
+where std is the workspace's own code; they come after the workspace's
+other matches. In any other workspace std is left out: listing it there
+cost about 130 ms and 130 MB more for the first request on a one-file
+module (measured 2026-12-18, task #2479). Its query is a case-insensitive
+substring of the symbol's name or module path; empty returns every
+symbol. Tasks #2315 and #2479. Last verified: 2026-12-18.
 
 Hand testing without an editor: send `initialize`, `textDocument/didOpen`,
 then a request, each framed as `Content-Length: N\r\n\r\n<json>` on the

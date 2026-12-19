@@ -52,6 +52,31 @@ pub fn std_module_path(fs: Fs, std: Str, rel: Str) -> Bool uses fs.read {
   std_public(rel, fn(n: Str) -> Bool uses fs.read { fs.exists("${std}/${n}.xo").ok() ?? false })
 }
 
+/// The public std modules (std_module_path) as "std/REL", sorted: the
+/// files of std and of one directory below it. `xo doc std` lists them;
+/// `xo lsp`'s workspace/symbol searches their declarations.
+pub fn std_modules(fs: Fs, std: Str) -> List[Str] uses fs.read {
+  var out: List[Str] = []
+  for f in fs.read_dir(std).ok() ?? [] {
+    var rels: List[Str] = []
+    if f.is_dir {
+      for g in fs.read_dir("${std}/${f.name}").ok() ?? [] {
+        if !g.is_dir && g.name.ends_with(".xo") {
+          rels.push("${f.name}/${g.name.trim_suffix(".xo")}")
+        }
+      }
+    } else if f.name.ends_with(".xo") {
+      rels.push(f.name.trim_suffix(".xo"))
+    }
+    for rel in rels {
+      if std_module_path(fs, std, rel) {
+        out.push("std/${rel}")
+      }
+    }
+  }
+  out.sort()
+}
+
 /// std_module_path's rule, with has(N) whether std/N.xo exists.
 pub fn std_public[e: Effects](rel: Str, has: fn(Str) -> Bool uses e) -> Bool uses e {
   let parts = rel.split("/")

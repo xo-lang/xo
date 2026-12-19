@@ -658,7 +658,10 @@ fn use_check_cache(os: Os, var c: check.Checker, std_dir: Str, dirs: List[Str], 
   // change on a one-file module against xo check's 60 ms (task #2434).
   // Not for a directory in std, whose own trees are the ones checked
   let std_abs = clean_path(std_dir)
-  let in_std = dirs.any(fn(d) { let a = clean_path(d); a == std_abs || a.starts_with("${std_abs}/") })
+  let in_std = dirs.any(fn(d) {
+    let a = clean_path(d)
+    a == std_abs || a.starts_with("${std_abs}/")
+  })
   c.lazy = !in_std && preload.is_empty() && (os.env.get("XO_CHECK_EAGER") ?? "") != "1"
   if c.lazy && (os.env.get("XO_STD_EXPORT") ?? "") != "0" {
     c.std_export_on = true
@@ -804,7 +807,10 @@ fn std_abs(std_dir: Str, wd: Str, p: Str) -> Str {
 /// the workspace roots, declarations only (no bodies parsed or checked),
 /// as check_view_walk builds a user directory's view (task #2315).
 fn workspace_view(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], roots: List[Str]) -> View uses (fs, env) {
-  check_view_walk(os, std_dir, wd, overlay, roots, [], [], false, [], true, true, ("", ""), true)
+  // the checker's std under a root (the xo checkout): its public modules'
+  // declarations too (task #2479)
+  let pre = if std_under(std_dir, roots) { check.std_modules(os.fs, std_dir) } else { [] }
+  check_view_walk(os, std_dir, wd, overlay, roots, pre, [], false, [], true, true, ("", ""), true)
 }
 
 /// use_view: answer requests from v.
@@ -1357,86 +1363,119 @@ fn (s: Session) workspace_symbol(params: J) -> J {
     if fp.starts_with("std/") || fp.starts_with("native/") {
       continue
     }
-    let src = c.files[f].src
-    let t = new_text(src)
-    let uri = path_to_uri(abs_of(s.wd, fp))
-    let modp = if m >= 0 { c.mods[m].path } else { "" }
-    for d in c.files[f].ast.decls {
-      match d {
-        parser.Decl.FnDecl(x) => {
-          let name = ident_text(x.name)
-          if name.is_empty() {
-            continue
-          }
-          var kind = 12
-          var full = name
-          var container = modp
-          match x.recv {
-            Some(r) => {
-              kind = 6
-              match r.typ {
-                parser.Type.NamedType(_, path, _) => {
-                  if !path.is_empty() {
-                    let rn = ident_text(path[path.len() - 1])
-                    full = rn + "." + name
-                    container = rn
-                  }
-                }
-                _ => {}
-              }
-            }
-            None => {}
-          }
-          ws_add(out, uri, t, full, x.name.span, kind, container, query)
-        }
-        parser.Decl.StructDecl(x) => {
-          let tn = ident_text(x.name)
-          ws_add(out, uri, t, tn, x.name.span, 23, modp, query)
-          for fld in x.fields {
-            let fname = ident_text(fld.name)
-            if !fname.is_empty() {
-              ws_add(out, uri, t, tn + "." + fname, fld.name.span, 8, tn, query)
-            }
-          }
-        }
-        parser.Decl.EnumDecl(x) => {
-          let tn = ident_text(x.name)
-          ws_add(out, uri, t, tn, x.name.span, 10, modp, query)
-          for v in x.variants {
-            let vn = ident_text(v.name)
-            if !vn.is_empty() {
-              ws_add(out, uri, t, tn + "." + vn, v.name.span, 22, tn, query)
-            }
-          }
-        }
-        parser.Decl.InterfaceDecl(x) => {
-          let tn = ident_text(x.name)
-          ws_add(out, uri, t, tn, x.name.span, 11, modp, query)
-          for im in x.methods {
-            let mn = ident_text(im.name)
-            if !mn.is_empty() {
-              ws_add(out, uri, t, tn + "." + mn, im.name.span, 6, tn, query)
-            }
-          }
-        }
-        parser.Decl.TypeDecl(x) => {
-          let tn = ident_text(x.name)
-          if !tn.is_empty() {
-            ws_add(out, uri, t, tn, x.name.span, 5, modp, query)
-          }
-        }
-        parser.Decl.ConstDecl(x) => {
-          let cn = ident_text(x.name)
-          if !cn.is_empty() {
-            ws_add(out, uri, t, cn, x.name.span, 14, modp, query)
-          }
-        }
-        parser.Decl.BadDecl(_) => {}
-        parser.Decl.TestDecl(_) => {}
+    s.ws_file(out, f, path_to_uri(abs_of(s.wd, fp)), query)
+  }
+  // the checker's std under a workspace root (the xo checkout): its
+  // modules are the workspace's too, listed after the rest (task #2479)
+  if std_under(s.std_dir, s.roots) {
+    var done: Set[Int] = #{}
+    var std: List[(Str, Int)] = []
+    for (_, f) in s.keys {
+      let m = c.files[f].module
+      let fp = c.files[f].path
+      if m >= 0 && c.mods[m].std_tree && !c.mods[m].native && fp.starts_with("std/") && !fp.ends_with("_test.xo") && !c.files[f].generated && !done.contains(f) {
+        done.add(f)
+        std.push((fp, f))
       }
+    }
+    for (fp, f) in std.sort_by(fn(x) { x.0 }) {
+      s.ws_file(out, f, path_to_uri(s.std_dir.trim_suffix("/") + "/" + fp.trim_prefix("std/")), query)
     }
   }
   jarr(out)
+}
+
+/// Whether the std directory std is one of roots or under one.
+fn std_under(std: Str, roots: List[Str]) -> Bool {
+  let sd = clean_path(host_slash(std)).trim_suffix("/")
+  !sd.is_empty() && roots.any(fn(r) {
+    let rr = clean_path(host_slash(r)).trim_suffix("/")
+    sd == rr || sd.starts_with(rr + "/")
+  })
+}
+
+/// The workspace/symbol entries of file f's declarations (uri its
+/// location) that match query.
+fn (s: Session) ws_file(var out: List[J], f: Int, uri: Str, query: Str) {
+  let c = s.res[0].c
+  let m = c.files[f].module
+  let src = c.files[f].src
+  let t = new_text(src)
+  let modp = if m >= 0 { c.mods[m].path } else { "" }
+  for d in c.files[f].ast.decls {
+    match d {
+      parser.Decl.FnDecl(x) => {
+        let name = ident_text(x.name)
+        if name.is_empty() {
+          continue
+        }
+        var kind = 12
+        var full = name
+        var container = modp
+        match x.recv {
+          Some(r) => {
+            kind = 6
+            match r.typ {
+              parser.Type.NamedType(_, path, _) => {
+                if !path.is_empty() {
+                  let rn = ident_text(path[path.len() - 1])
+                  full = rn + "." + name
+                  container = rn
+                }
+              }
+              _ => {}
+            }
+          }
+          None => {}
+        }
+        ws_add(out, uri, t, full, x.name.span, kind, container, query)
+      }
+      parser.Decl.StructDecl(x) => {
+        let tn = ident_text(x.name)
+        ws_add(out, uri, t, tn, x.name.span, 23, modp, query)
+        for fld in x.fields {
+          let fname = ident_text(fld.name)
+          if !fname.is_empty() {
+            ws_add(out, uri, t, tn + "." + fname, fld.name.span, 8, tn, query)
+          }
+        }
+      }
+      parser.Decl.EnumDecl(x) => {
+        let tn = ident_text(x.name)
+        ws_add(out, uri, t, tn, x.name.span, 10, modp, query)
+        for v in x.variants {
+          let vn = ident_text(v.name)
+          if !vn.is_empty() {
+            ws_add(out, uri, t, tn + "." + vn, v.name.span, 22, tn, query)
+          }
+        }
+      }
+      parser.Decl.InterfaceDecl(x) => {
+        let tn = ident_text(x.name)
+        ws_add(out, uri, t, tn, x.name.span, 11, modp, query)
+        for im in x.methods {
+          let mn = ident_text(im.name)
+          if !mn.is_empty() {
+            ws_add(out, uri, t, tn + "." + mn, im.name.span, 6, tn, query)
+          }
+        }
+      }
+      parser.Decl.TypeDecl(x) => {
+        let tn = ident_text(x.name)
+        if !tn.is_empty() {
+          ws_add(out, uri, t, tn, x.name.span, 5, modp, query)
+        }
+      }
+      parser.Decl.ConstDecl(x) => {
+        let cn = ident_text(x.name)
+        if !cn.is_empty() {
+          ws_add(out, uri, t, cn, x.name.span, 14, modp, query)
+        }
+      }
+      parser.Decl.BadDecl(_) => {}
+      parser.Decl.TestDecl(_) => {}
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------

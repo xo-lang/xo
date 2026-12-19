@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -855,6 +857,68 @@ func TestLSPWorkspaceSymbol(t *testing.T) {
 	}
 	if none := query("no-such-name"); len(none) != 0 {
 		t.Errorf("query no-such-name = %v, want none", none)
+	}
+}
+
+// copyStd copies the checker's std to DIR/std and returns that path.
+func copyStd(t *testing.T, dir string) string {
+	t.Helper()
+	dst := filepath.Join(dir, "std")
+	err := filepath.WalkDir(xoStd(), func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(xoStd(), p)
+		if d.IsDir() {
+			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dst, rel), data, 0o644)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dst
+}
+
+// TestLSPWorkspaceSymbolStdUnderRoot: with the checker's std under a
+// workspace root (the xo checkout), workspace/symbol lists std's
+// declarations too, after the workspace's own; with std outside every
+// root it lists none (task #2479). Before, std/time.LayoutErr gave no
+// result from the xo checkout's root.
+func TestLSPWorkspaceSymbolStdUnderRoot(t *testing.T) {
+	t.Parallel()
+	dir := writeFiles(t, map[string]string{
+		"app/xo.mod":  "module example.com/app\n",
+		"app/main.xo": "struct LayoutBox {\n  w: Int\n}\n\nfn main(os: Os) uses stdio {\n  os.stdio.println(\"${LayoutBox{w: 1}.w}\")\n}\n",
+	})
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = r
+	}
+	std := copyStd(t, dir)
+	names := func(root string) []string {
+		c := startLSPEnv(t, root, "XO_STD="+std)
+		c.request("initialize", map[string]any{"rootUri": fileURL(root), "capabilities": map[string]any{}})
+		c.notify("initialized", map[string]any{})
+		var out []string
+		for _, x := range c.request("workspace/symbol", map[string]any{"query": "Layout"}).([]any) {
+			m := x.(map[string]any)
+			u := m["location"].(map[string]any)["uri"].(string)
+			rel, _ := filepath.Rel(dir, uriPath(t, u))
+			out = append(out, m["name"].(string)+" "+filepath.ToSlash(rel))
+		}
+		return out
+	}
+	own := []string{"LayoutBox app/main.xo", "LayoutBox.w app/main.xo"}
+	got := names(dir)
+	if len(got) < 3 || !slices.Equal(got[:2], own) || !slices.Contains(got[2:], "LayoutErr std/time.xo") {
+		t.Errorf("workspace/symbol Layout with std under the root: %v, want %v first, then LayoutErr std/time.xo", got, own)
+	}
+	if got := names(filepath.Join(dir, "app")); !slices.Equal(got, own) {
+		t.Errorf("workspace/symbol Layout with std outside the root: %v, want %v alone", got, own)
 	}
 }
 

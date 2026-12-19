@@ -440,33 +440,20 @@ fn doc_json(d: DocModule) -> Str {
 /// comment says about it after the module line and the declaration file
 /// boilerplate; JSON with json.
 fn std_list(os: Os, ctx: Ctx, json: Bool) -> Int {
-  let files = match os.fs.read_dir(ctx.std) {
-    Ok(fs) => fs
+  match os.fs.read_dir(ctx.std) {
+    Ok(_) => {}
     Err(e) => {
       os.stdio.eprintln("xo doc: std at ${ctx.std}: ${e}")
       return 1
     }
   }
   var rows: List[(Str, Str)] = []
-  for f in files {
-    // the files of std and of one directory below it, each a module when
-    // check.std_module_path says so (std/term/vt; never std/llrt's)
-    var rels: List[Str] = []
-    if f.is_dir {
-      for g in os.fs.read_dir("${ctx.std}/${f.name}").ok() ?? [] {
-        if !g.is_dir && g.name.ends_with(".xo") {
-          rels.push("${f.name}/${g.name.trim_suffix(".xo")}")
-        }
-      }
-    } else if f.name.ends_with(".xo") {
-      rels.push(f.name.trim_suffix(".xo"))
-    }
-    for rel in rels {
-      if check.std_module_path(os.fs, ctx.std, rel) {
-        let src = (os.fs.read("${ctx.std}/${rel}.xo").ok() ?? b"").to_str() ?? ""
-        rows.push(("std/${rel}", std_summary(src)))
-      }
-    }
+  // the files of std and of one directory below it, each a module when
+  // check.std_module_path says so (std/term/vt; never std/llrt's)
+  for m in check.std_modules(os.fs, ctx.std) {
+    let rel = m.trim_prefix("std/")
+    let src = (os.fs.read("${ctx.std}/${rel}.xo").ok() ?? b"").to_str() ?? ""
+    rows.push((m, std_summary(src)))
   }
   rows = rows.sort_by(fn(r: (Str, Str)) -> Str { r.0 })
   if json {
@@ -642,4 +629,3 @@ fn port_suffix(s: Str) -> Str {
     "${body} (port of ${head})"
   }
 }
-
