@@ -83,6 +83,8 @@ internal/llvm TestTZDiff @time @llvmbe
 internal/llvm TestStrippedNoDWARF @debuginfo @llvmbe
 
 # ---- internal/arm64 (the arm64 step)
+# the codegen step runs the struct-size sweep (#2510)
+internal/arm64 TestStructSizeSweep tier
 # the chkcache step runs these when compiler/check, ssa or xo changes, and
 # the tier always: the arm64 step ran them a second time (532 s in tier 915)
 internal/arm64 TestModuleCheckAuto tier

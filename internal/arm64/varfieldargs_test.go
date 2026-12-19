@@ -2,6 +2,7 @@ package arm64
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,144 @@ import (
 	"github.com/xo-lang/xo/internal/testtmp"
 	"github.com/xo-lang/xo/internal/xotool"
 )
+
+// TestStructSizeSweep crosses the native argument register boundaries
+// (6 words on amd64, 8 on arm64). One build per operation and backend,
+// not per width. Both must agree with the same independently computed
+// rows, including the fields and the second value a write must not touch.
+func TestStructSizeSweep(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs native and LLVM programs")
+	}
+	if runtime.GOARCH != "arm64" && runtime.GOARCH != "amd64" {
+		t.Skip("needs a native arm64 or amd64 host")
+	}
+	for _, op := range []string{"field", "nested", "loop", "method", "list", "return", "var"} {
+		t.Run(op, func(t *testing.T) {
+			src, want := structSizeProgram(op)
+			dir := t.TempDir()
+			for file, text := range map[string]string{"xo.mod": "module sweep\n", "main.xo": src, "env.txt": "XO_FREE_CHECK=1\n"} {
+				if err := os.WriteFile(filepath.Join(dir, file), []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, backend := range []string{runtime.GOARCH, xotool.BackendLLVM} {
+				t.Run(backend, func(t *testing.T) {
+					// Keep the calls across the native ABI. In the main module
+					// SSA names are writeN and ValueN.touch, without a module prefix.
+					env := []string{"XO_HEAP_GUARD=1", "XO_INLINE_DENY=write*,Value*"}
+					got, err := buildRunWith(t, dir, xotool.Options{Backend: backend, Env: env})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got != (runResult{stdout: want}) {
+						t.Errorf("want exit 0 and rows:\n%s--- got\n%s", want, got)
+					}
+				})
+			}
+		})
+	}
+}
+
+func structSizeProgram(op string) (string, string) {
+	var src, calls, want strings.Builder
+	for words := 1; words <= 12; words++ {
+		id := strconv.Itoa(words)
+		typ, inner := "Value"+id, "Inner"+id
+		// Int and List each take one word. Use two independently owned
+		// lists as soon as they fit, and fill the remaining words with
+		// distinct sentinels. Nesting adds no words.
+		ints := max(1, words-2)
+		fields := "  x: Int = 0\n"
+		for i := 1; i < ints; i++ {
+			fields += fmt.Sprintf("  p%d: Int = %d\n", i, i)
+		}
+		prefix, init := "", ""
+		if op != "field" {
+			fmt.Fprintf(&src, "struct %s {\n%s}\n", inner, fields)
+			fields = "  inner: " + inner + "\n"
+			prefix, init = "inner.", "inner: "+inner+"{}"
+		}
+		setup, touch := "", "  v."+prefix+"x += 1\n"
+		if words >= 2 {
+			fields = "  list: List[Int] = []\n" + fields
+			setup = "  a.list.push(7)\n"
+		}
+		if words >= 3 {
+			fields += "  other: List[Int] = []\n"
+			touch = "  for i in 0..v.other.len() {\n    v.other[i] = 0\n  }\n"
+		}
+		fmt.Fprintf(&src, "struct %s {\n%s}\n", typ, fields)
+		x := prefix + "x"
+		switch op {
+		case "method", "loop":
+			fmt.Fprintf(&src, "fn (var v: %s) touch() {\n%s}\n", typ, touch)
+		case "return":
+			fmt.Fprintf(&src, "fn write%s(v: %s) -> %s {\n  var r = v\n  r.%s = 42\n  r\n}\n", id, typ, typ, x)
+		case "var":
+			fmt.Fprintf(&src, "fn write%s(var v: %s) {\n  v.%s = 42\n}\n", id, typ, x)
+		}
+		fmt.Fprintf(&src, "fn row%s(os: Os) {\n  var a = %s{%s}\n%s  var b = %s{%s}\n", id, typ, init, setup, typ, init)
+		if words >= 3 {
+			src.WriteString("  b.other.push(3)\n")
+		}
+		bx, other := 0, 3
+		switch op {
+		case "field", "nested":
+			fmt.Fprintf(&src, "  a.%s = 42\n", x)
+		case "loop":
+			// #14: a owns the home before the loop, b on its back edge.
+			fmt.Fprintf(&src, "  a.touch()\n  for _ in 0..2 {\n    b.touch()\n  }\n  a.%s = 42\n", x)
+			if words < 3 {
+				bx = 2
+			}
+			other = 0
+		case "method":
+			fmt.Fprintf(&src, "  a.touch()\n  a.%s = 42\n", x)
+		case "list":
+			fmt.Fprintf(&src, "  var items = [b, a]\n  items[1].%s = 42\n  a = items[1]\n  b = items[0]\n", x)
+		case "return":
+			fmt.Fprintf(&src, "  a = write%s(a)\n", id)
+		case "var":
+			fmt.Fprintf(&src, "  write%s(a)\n", id)
+		}
+		fmt.Fprintf(&src, "  os.stdio.println(\"%d:", words)
+		fmt.Fprintf(&want, "%d:", words)
+		for _, v := range []string{"a", "b"} {
+			fmt.Fprintf(&src, " ${%s.%s}", v, x)
+			if v == "a" {
+				want.WriteString(" 42")
+			} else {
+				fmt.Fprintf(&want, " %d", bx)
+			}
+			for i := 1; i < ints; i++ {
+				fmt.Fprintf(&src, " ${%s.%sp%d}", v, prefix, i)
+				fmt.Fprintf(&want, " %d", i)
+			}
+			if words >= 2 {
+				fmt.Fprintf(&src, " ${%s.list}", v)
+				if v == "a" {
+					want.WriteString(" [7]")
+				} else {
+					want.WriteString(" []")
+				}
+			}
+			if words >= 3 {
+				fmt.Fprintf(&src, " ${%s.other}", v)
+				if v == "a" {
+					want.WriteString(" []")
+				} else {
+					fmt.Fprintf(&want, " [%d]", other)
+				}
+			}
+		}
+		src.WriteString("\")\n}\n\n")
+		want.WriteByte('\n')
+		fmt.Fprintf(&calls, "  row%s(os)\n", id)
+	}
+	fmt.Fprintf(&src, "fn main(os: Os) {\n%s}\n", calls.String())
+	return src.String(), want.String()
+}
 
 // varFieldArgsProg updates two List fields of a struct through a call
 // that takes both by var, after a write to a third field.

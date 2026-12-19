@@ -2536,6 +2536,14 @@ the golden programs. Since 2026-10-19 (owner approved, Xo lang 4):
   and TestGoldenASan on that quarter, about 220 s on host 4; task #1452),
   so 4 runs (about 2 days) cover all 339; `CTIER_SAN_SHARDS=0` turns it
   off. Last verified: 2026-12-05.
+  The codegen step runs `internal/arm64` TestStructSizeSweep after the
+  assembly patterns (`structsize.txt`). It generates one program per
+  operation for structs of 1 to 12 words, checks the host native backend
+  and LLVM against the same expected rows, and uses the heap guard, free
+  check and leak check. The linux/amd64 `all` job runs it too: the first
+  width past the argument registers is 7 there, 9 on arm64 (xo-lang/xo#14,
+  7acef24211). To reproduce one case: `go test -count=1 ./internal/arm64
+  -run '^TestStructSizeSweep$/loop'`. Last verified: 2026-12-19.
   The arm64 step's tests that build every golden (TestGoldenRun,
   TestGoldenRunSpill, TestGoldenRunHeapGuard, TestGoldenPassesOff,
   TestDebugInfoSameCode) follow the llvm step's selection

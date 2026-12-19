@@ -2258,14 +2258,20 @@ after_steps() {
 # ran. Serial order (codegen, wasm, cross, selfbuild, seedbuild, fieldgen)
 # is the PUSHQ_RAN order.
 prove_codegen() {
+  local f0=$failed
+  failed=0
   # amd64 too (lead, 2026-11-24): its patterns are cross emitted on any
   # host, and ungated they broke twice unseen (task #841's --fn markers;
   # accrange's byte_sum when vec_loops became the default, task #713)
   if "$XO_CLI" dev codegen --backend=arm64,llvm,amd64 test/codegen >"$logs/codegen.txt" 2>&1; then
-    echo "codegen: $(tail -1 "$logs/codegen.txt")"; ran="$ran codegen"
+    echo "codegen: $(tail -1 "$logs/codegen.txt")"
+    # Execute the generated programs as well as checking assembly patterns.
+    full structsize ./internal/arm64 -run '^TestStructSizeSweep$'
+    [ "$failed" = 0 ] && ran="$ran codegen"
   else
     failed=1; echo "codegen: FAIL ($logs/codegen.txt)"
   fi
+  [ "$f0" = 1 ] && failed=1
 }
 prove_wasm() {
   # the goldens the branch touches, and the concurrency, atomics and map

@@ -48,6 +48,7 @@
 243 TestStdRecordJsonVia
 237 TestSwitch65535Arms
 223 TestStdFailedMarkerPerTree
+196 TestStructSizeSweep
 191 TestFrontCacheVerifyAcrossPrograms
 189 TestProgramTypeNamedLikeRuntimeHandle
 171 TestStdTreesRebuild
