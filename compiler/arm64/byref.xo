@@ -1223,6 +1223,15 @@ fn (var g: G) compute_held(mems: List[HMem]) {
             }
           }
           SetField => {
+            // what an earlier round found is redone from this round's
+            // state: the first round sees a loop's head before its back
+            // edge, where a home still held a value the loop's own
+            // block parameter displaced, and a set field of that value
+            // after the loop stayed marked in place (a.inner.x = 1 wrote
+            // into the home holding b; xo-lang/xo#14)
+            g.held.in_place.remove(v)
+            g.held.set_done.remove(v)
+            g.held.nested.remove(v)
             let u = g.f.arg(x.args, 0)
             let m = g.held_mem_of(g.vty(u))
             if m >= 0 && st[m] == g.key_of(u) {

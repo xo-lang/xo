@@ -1,0 +1,5 @@
+exit 0
+--- stdout
+outer a: list [7] x 1 other []; b: list [] x 0 other [0]
+wide a: list [7] x 1 r 5; b: list [] x 0
+--- stderr

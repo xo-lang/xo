@@ -1,0 +1,80 @@
+// A set field of a value in a memory home after a loop whose block
+// parameter took that home (xo-lang/xo#14): the first round of the
+// held dataflow saw the loop's head before its back edge, marked
+// a.inner.x = 1 in place, and the mark stayed after the loop's own
+// parameter displaced a, so the store went into the home holding b
+// and a.list read b's freed list. Outer is 7 words (past x86-64's 6
+// argument registers: the report, windows/amd64), Wide 10 (past
+// arm64's 8).
+
+struct Inner {
+  x: Int = 0
+  y: Int = 0
+  z: Int = 0
+}
+
+struct Outer {
+  list: List[Int] = []
+  inner: Inner
+  time: Time
+  other: List[Int] = []
+}
+
+fn (var o: Outer) touch() {
+  for i in 0..o.other.len() {
+    o.other[i] = 0
+  }
+}
+
+struct WInner {
+  x: Int = 0
+  y: Int = 0
+  z: Int = 0
+  p: Int = 0
+  q: Int = 0
+  r: Int = 0
+}
+
+struct Wide {
+  list: List[Int] = []
+  inner: WInner
+  time: Time
+  other: List[Int] = []
+}
+
+fn (var o: Wide) touch() {
+  for i in 0..o.other.len() {
+    o.other[i] = 0
+  }
+}
+
+fn outer(os: Os) {
+  var a = Outer{inner: Inner{}, time: Time.UNIX_EPOCH}
+  a.list.push(7)
+  var b = Outer{inner: Inner{}, time: Time.UNIX_EPOCH}
+  b.other.push(3)
+  a.touch()
+  for _ in 0..2 {
+    b.touch()
+  }
+  a.inner.x = 1
+  os.stdio.println("outer a: list ${a.list} x ${a.inner.x} other ${a.other}; b: list ${b.list} x ${b.inner.x} other ${b.other}")
+}
+
+fn wide(os: Os) {
+  var a = Wide{inner: WInner{}, time: Time.UNIX_EPOCH}
+  a.list.push(7)
+  var b = Wide{inner: WInner{}, time: Time.UNIX_EPOCH}
+  a.touch()
+  for _ in 0..1 {
+    b.touch()
+  }
+  a.inner.x = 1
+  a.inner.r = 5
+  os.stdio.println("wide a: list ${a.list} x ${a.inner.x} r ${a.inner.r}; b: list ${b.list} x ${b.inner.x}")
+}
+
+fn main(os: Os) {
+  outer(os)
+  wide(os)
+}
