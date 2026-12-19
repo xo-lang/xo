@@ -668,8 +668,12 @@ func TestLSPStdEvidenceProgram(t *testing.T) {
 	c.request("initialize", map[string]any{"processId": nil, "rootUri": fileURL(repoRoot), "capabilities": map[string]any{}})
 	c.notify("initialized", map[string]any{})
 	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "xo", "version": 1, "text": src}})
-	if ds := c.diagnostics(uri); len(ds) != 0 {
-		t.Errorf("diagnostics of the stress program = %v, want none (it checks clean)", ds)
+	// published, and no error: vet's warnings (XO0903 on a `.ok() ?? ...`)
+	// come too since xo lsp runs vet
+	for _, d := range c.diagnosticsMaps(uri) {
+		if sev, _ := d["severity"].(float64); sev == 1 {
+			t.Errorf("error diagnostic of the stress program = %v, want none (it checks clean)", d["message"])
+		}
 	}
 
 	// a call of the program's own replay, and std/deque's new
