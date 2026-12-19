@@ -403,6 +403,10 @@ struct Session {
   /// the workspace roots initialize named (workspaceFolders, else
   /// rootUri, else wd): workspace/symbol checks them (task #2315)
   roots: List[Str] = []
+  /// std's public modules' declarations for workspace/symbol, built at
+  /// its first request (task #2489)
+  ws_std: StdSymbols = StdSymbols{}
+  ws_std_built: Bool = false
   /// the editor's session checks by the native backends' rules (xo lsp);
   /// the agent tools' lookups (xo def, refs, doc) keep the default rules,
   /// whose std modules do not load std/native's implementation files
@@ -807,10 +811,9 @@ fn std_abs(std_dir: Str, wd: Str, p: Str) -> Str {
 /// the workspace roots, declarations only (no bodies parsed or checked),
 /// as check_view_walk builds a user directory's view (task #2315).
 fn workspace_view(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], roots: List[Str]) -> View uses (fs, env) {
-  // the checker's std under a root (the xo checkout): its public modules'
-  // declarations too (task #2479)
-  let pre = if std_under(std_dir, roots) { check.std_modules(os.fs, std_dir) } else { [] }
-  check_view_walk(os, std_dir, wd, overlay, roots, pre, [], false, [], true, true, ("", ""), true)
+  // std's declarations come from the Session's symbols-only list
+  // (workspace_symbol, task #2489), not from this check
+  check_view_walk(os, std_dir, wd, overlay, roots, [], [], false, [], true, true, ("", ""), true)
 }
 
 /// use_view: answer requests from v.
@@ -1344,65 +1347,121 @@ fn ws_add(var out: List[J], uri: Str, t: Text, name: Str, sp: parser.Span, kind:
 
 /// workspace/symbol: the declarations of the workspace's user files that
 /// match the query, as SymbolInformation, from the declarations-only
-/// check of the workspace roots (task #2315).
-fn (s: Session) workspace_symbol(params: J) -> J {
-  if s.res.is_empty() {
-    return jarr([])
-  }
+/// check of the workspace roots (task #2315), then those of std's public
+/// modules from the Session's symbols-only list (task #2489).
+fn (var s: Session) workspace_symbol(os: Os, params: J) -> J uses fs.read {
   let query = jstr_of(params, "query").to_lower()
-  let c = s.res[0].c
   var out: List[J] = []
-  for f in s.user_files() {
-    let m = c.files[f].module
-    // native implementation modules load as non-std modules in native
-    // mode (lsp); they are std's, not the workspace's (task #2315)
-    if m >= 0 && (c.mods[m].native || c.mods[m].std_tree) {
-      continue
-    }
-    let fp = c.files[f].path
-    if fp.starts_with("std/") || fp.starts_with("native/") {
-      continue
-    }
-    s.ws_file(out, f, path_to_uri(abs_of(s.wd, fp)), query)
-  }
-  // the checker's std under a workspace root (the xo checkout): its
-  // modules are the workspace's too, listed after the rest (task #2479)
-  if std_under(s.std_dir, s.roots) {
-    var done: Set[Int] = #{}
-    var std: List[(Str, Int)] = []
-    for (_, f) in s.keys {
+  if !s.res.is_empty() {
+    let c = s.res[0].c
+    for f in s.user_files() {
       let m = c.files[f].module
+      // native implementation modules load as non-std modules in native
+      // mode (lsp); they are std's, not the workspace's (task #2315)
+      if m >= 0 && (c.mods[m].native || c.mods[m].std_tree) {
+        continue
+      }
       let fp = c.files[f].path
-      if m >= 0 && c.mods[m].std_tree && !c.mods[m].native && fp.starts_with("std/") && !fp.ends_with("_test.xo") && !c.files[f].generated && !done.contains(f) {
-        done.add(f)
-        std.push((fp, f))
+      if fp.starts_with("std/") || fp.starts_with("native/") {
+        continue
+      }
+      let t = new_text(c.files[f].src)
+      let uri = path_to_uri(abs_of(s.wd, fp))
+      let modp = if m >= 0 { c.mods[m].path } else { "" }
+      for (name, sp, kind, container) in ws_decls(c.files[f].ast.decls, modp) {
+        ws_add(out, uri, t, name, sp, kind, container, query)
       }
     }
-    for (fp, f) in std.sort_by(fn(x) { x.0 }) {
-      s.ws_file(out, f, path_to_uri(s.std_dir.trim_suffix("/") + "/" + fp.trim_prefix("std/")), query)
+  }
+  // std's public modules, in every workspace, after the workspace's own:
+  // the list is built at the first request from a parse of each module
+  // (bodies skipped, nothing checked) and kept for the Session, about
+  // 100 ms and 20 MB (task #2489)
+  // WS_WARM (xo mcp's target_params) wants only the workspace's check:
+  // no std list, which would add its build to every `xo def NAME`
+  if query == WS_WARM {
+    return jarr(out)
+  }
+  if !s.ws_std_built {
+    s.ws_std = std_symbols(os, s.std_dir)
+    s.ws_std_built = true
+  }
+  let files = s.ws_std.files
+  for y in s.ws_std.syms {
+    if !query.is_empty() && !y.lower.contains(query) && !y.container.to_lower().contains(query) {
+      continue
     }
+    out.push(jobj(["name", "kind", "location", "containerName"], [
+      jstr(y.name),
+      jint(y.kind),
+      jobj(["uri", "range"], [jstr(files[y.file]), range_json((y.line, y.ch), (y.end_line, y.end_ch))]),
+      jstr(y.container),
+    ]))
   }
   jarr(out)
 }
 
-/// Whether the std directory std is one of roots or under one.
-fn std_under(std: Str, roots: List[Str]) -> Bool {
-  let sd = clean_path(host_slash(std)).trim_suffix("/")
-  !sd.is_empty() && roots.any(fn(r) {
-    let rr = clean_path(host_slash(r)).trim_suffix("/")
-    sd == rr || sd.starts_with(rr + "/")
-  })
+/// The workspace/symbol query that only brings the workspace's check up
+/// to date (xo mcp's target_params): no name holds a newline.
+const WS_WARM = "\n"
+
+/// One declaration of std's symbols-only list (StdSymbols): its name and
+/// LSP SymbolKind, file (an index into StdSymbols.files), the name's
+/// range (0 based line, UTF-16 character) and container.
+struct StdSym {
+  name: Str
+  /// name, lower case: the query matches it
+  lower: Str
+  kind: Int
+  file: Int
+  line: Int
+  ch: Int
+  end_line: Int
+  end_ch: Int
+  container: Str
 }
 
-/// The workspace/symbol entries of file f's declarations (uri its
-/// location) that match query.
-fn (s: Session) ws_file(var out: List[J], f: Int, uri: Str, query: Str) {
-  let c = s.res[0].c
-  let m = c.files[f].module
-  let src = c.files[f].src
-  let t = new_text(src)
-  let modp = if m >= 0 { c.mods[m].path } else { "" }
-  for d in c.files[f].ast.decls {
+/// The declarations of std's public modules for workspace/symbol, built
+/// once per Session (task #2489): files are their URIs.
+struct StdSymbols {
+  files: List[Str] = []
+  syms: List[StdSym] = []
+}
+
+/// std_symbols: the declarations of each public std module (check.std_modules,
+/// the list `xo doc std` prints) under std_dir, from a parse with bodies
+/// skipped; a file that does not read is left out.
+fn std_symbols(os: Os, std_dir: Str) -> StdSymbols uses fs.read {
+  var r = StdSymbols{}
+  if std_dir.is_empty() {
+    return r
+  }
+  let dir = std_dir.trim_suffix("/")
+  for m in check.std_modules(os.fs, dir) {
+    let path = "${dir}/${m.trim_prefix("std/")}.xo"
+    let src = match os.fs.read(path) {
+      Ok(b) => b
+      Err(_) => continue
+    }
+    let pr = parser.parse_file_lazy(path.bytes(), src, false)
+    let t = new_text(src)
+    let file = r.files.len()
+    r.files.push(path_to_uri(path))
+    for (name, sp, kind, container) in ws_decls(pr.file.decls, m) {
+      let (line, ch) = t.offset_position(sp.start.offset)
+      let (end_line, end_ch) = t.offset_position(sp.end.offset)
+      r.syms.push(StdSym{name: name, lower: name.to_lower(), kind: kind, file: file, line: line, ch: ch, end_line: end_line, end_ch: end_ch, container: container})
+    }
+  }
+  r
+}
+
+/// The workspace/symbol entries of decls, a file of module modp: each
+/// declaration's (name, name span, SymbolKind, container), a struct's
+/// fields, an enum's variants and an interface's methods after it.
+fn ws_decls(decls: List[parser.Decl], modp: Str) -> List[(Str, parser.Span, Int, Str)] {
+  var out: List[(Str, parser.Span, Int, Str)] = []
+  for d in decls {
     match d {
       parser.Decl.FnDecl(x) => {
         let name = ident_text(x.name)
@@ -1428,54 +1487,55 @@ fn (s: Session) ws_file(var out: List[J], f: Int, uri: Str, query: Str) {
           }
           None => {}
         }
-        ws_add(out, uri, t, full, x.name.span, kind, container, query)
+        out.push((full, x.name.span, kind, container))
       }
       parser.Decl.StructDecl(x) => {
         let tn = ident_text(x.name)
-        ws_add(out, uri, t, tn, x.name.span, 23, modp, query)
+        out.push((tn, x.name.span, 23, modp))
         for fld in x.fields {
           let fname = ident_text(fld.name)
           if !fname.is_empty() {
-            ws_add(out, uri, t, tn + "." + fname, fld.name.span, 8, tn, query)
+            out.push((tn + "." + fname, fld.name.span, 8, tn))
           }
         }
       }
       parser.Decl.EnumDecl(x) => {
         let tn = ident_text(x.name)
-        ws_add(out, uri, t, tn, x.name.span, 10, modp, query)
+        out.push((tn, x.name.span, 10, modp))
         for v in x.variants {
           let vn = ident_text(v.name)
           if !vn.is_empty() {
-            ws_add(out, uri, t, tn + "." + vn, v.name.span, 22, tn, query)
+            out.push((tn + "." + vn, v.name.span, 22, tn))
           }
         }
       }
       parser.Decl.InterfaceDecl(x) => {
         let tn = ident_text(x.name)
-        ws_add(out, uri, t, tn, x.name.span, 11, modp, query)
+        out.push((tn, x.name.span, 11, modp))
         for im in x.methods {
           let mn = ident_text(im.name)
           if !mn.is_empty() {
-            ws_add(out, uri, t, tn + "." + mn, im.name.span, 6, tn, query)
+            out.push((tn + "." + mn, im.name.span, 6, tn))
           }
         }
       }
       parser.Decl.TypeDecl(x) => {
         let tn = ident_text(x.name)
         if !tn.is_empty() {
-          ws_add(out, uri, t, tn, x.name.span, 5, modp, query)
+          out.push((tn, x.name.span, 5, modp))
         }
       }
       parser.Decl.ConstDecl(x) => {
         let cn = ident_text(x.name)
         if !cn.is_empty() {
-          ws_add(out, uri, t, cn, x.name.span, 14, modp, query)
+          out.push((cn, x.name.span, 14, modp))
         }
       }
       parser.Decl.BadDecl(_) => {}
       parser.Decl.TestDecl(_) => {}
     }
   }
+  out
 }
 
 // ---------------------------------------------------------------------------
@@ -1537,7 +1597,7 @@ fn (var s: Session) request(os: Os, method: Str, params: J, has_params: Bool) ->
     return Err((-32602, "unexpected end of JSON input"))
   }
   if method == "workspace/symbol" {
-    return Ok(s.workspace_symbol(params))
+    return Ok(s.workspace_symbol(os, params))
   }
   if method == "textDocument/codeAction" {
     return Ok(s.code_actions(os, params))

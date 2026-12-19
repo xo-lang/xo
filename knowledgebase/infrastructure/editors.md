@@ -144,8 +144,8 @@ module) and checks initialize's capabilities, completion after `p.`,
 ranking, signature help in an open call, and hover and definition into
 std. TestLSPWorkspaceSymbol (task #2315) checks workspace/symbol's
 capability and SymbolInformation results from the workspace roots'
-declarations, and TestLSPWorkspaceSymbolStdUnderRoot (task #2479) std's
-declarations with std under the root; TestLSPImplementation (task #2316) checks interface types
+declarations, and TestLSPWorkspaceSymbolStd (tasks #2479, #2489) std's
+declarations with std under the root and outside it; TestLSPImplementation (task #2316) checks interface types
 and interface methods' implementations across packages;
 TestLSPStdFilePositionQueries (task #2314) opens std/sse.xo from the
 repository root. Run one with `go test -run TestLSPCompletion ./cmd/xo`
@@ -154,15 +154,24 @@ repository root. Run one with `go test -run TestLSPCompletion ./cmd/xo`
 workspace/symbol answers SymbolInformation (name, kind, location,
 containerName) from a declarations-only check of the workspace roots
 (workspaceFolders, else rootUri, else the working directory): the
-workspace's own modules, not std's native implementation files. std's
-public modules (the ones `xo doc std` lists) are included only when the
-checker's std is at or under a workspace root, as in the xo checkout,
-where std is the workspace's own code; they come after the workspace's
-other matches. In any other workspace std is left out: listing it there
-cost about 130 ms and 130 MB more for the first request on a one-file
-module (measured 2026-12-18, task #2479). Its query is a case-insensitive
-substring of the symbol's name or module path; empty returns every
-symbol. Tasks #2315 and #2479. Last verified: 2026-12-18.
+workspace's own modules, not std's native implementation files. After
+them, in every workspace, come the declarations of std's public modules
+(the ones `xo doc std` lists, private declarations included, container
+`std/NAME`), from a symbols-only list the session builds at its first
+workspace/symbol request: each module's file parsed with bodies
+skipped, nothing checked, the list kept and the parse dropped. It is
+built once per session, so an edit to a std file shows in the list only
+after the server restarts. The cost on a one-file module, first request
+and resident size after it: 165 ms and 176 MB before, 260 ms and 216 MB
+with the list (measured 2026-12-19 on the Mac, task #2489); from the xo
+checkout's root 722 ms and 405 MB before, 757 ms and 433 MB. Until task
+#2489 std was listed only when the checker's std was at or under a
+workspace root, through the roots' check (task #2479: in every workspace
+that way it cost 130 ms and 130 MB). `xo mcp`'s name lookups send the
+query WS_WARM, which only brings the workspace's check up to date and
+builds no std list. Its query is a case-insensitive substring of the
+symbol's name or container; empty returns every symbol. Tasks #2315,
+#2479 and #2489. Last verified: 2026-12-19.
 
 Hand testing without an editor: send `initialize`, `textDocument/didOpen`,
 then a request, each framed as `Content-Length: N\r\n\r\n<json>` on the

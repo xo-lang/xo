@@ -102,6 +102,11 @@ func lspLoc(t *testing.T, dir string, loc map[string]any) mcpLoc {
 			rel = r2
 		}
 	}
+	// a file of the checker's std: xo mcp names it std/REL (workspace/symbol
+	// lists std's declarations, task #2489)
+	if r, err := filepath.Rel(xoStd(), p); err == nil && !strings.HasPrefix(r, "..") {
+		rel = "std/" + r
+	}
 	return mcpLoc{File: filepath.ToSlash(rel), Line: sl + 1, Col: byteCol(string(src), sl, sc), EndCol: byteCol(string(src), el, ec)}
 }
 

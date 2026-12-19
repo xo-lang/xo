@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Changed (xo lsp, task #2489): workspace/symbol lists the declarations of std's public modules in every workspace, after the workspace's own (before, only when std was under a workspace root): `LayoutErr` from any module now finds std/time.LayoutErr. The list is built at the first request and kept for the session (a one-file module's first request 165 to 260 ms, 176 to 216 MB resident).
 - Changed (xo mcp, task #2485, decision 0836 addendum): the `check` and `query` tools reuse their answer while the files the check read (the checked packages, the packages and std modules they import, embedded files, xo.mod, xo.lock and xo.work) are unchanged on disk: a repeated check of compiler/xo answers in under 0.01 s against about 4.3 s on the Mac, and the server stays near 8 MB. An edit to any of those files runs the command again, as before; `check` with `fix` and a walk (`DIR/...`) always run.
 - Changed (compiler, task #2502): an `if` on `target.os is TargetOs.A | TargetOs.B` (an `is` pattern of target variants) builds only the arm the target takes, as `==` and `!=` already did, so the other platforms' code in it is no longer compiled or linked (std's poll, sanitizer hook and process entry had such tests).
 

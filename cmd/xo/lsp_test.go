@@ -841,9 +841,17 @@ func TestLSPWorkspaceSymbol(t *testing.T) {
 			t.Errorf("%s: location.uri = %q, want a .xo file", name, u)
 		}
 	}
-	tri := query("TRI")
+	// the workspace's own matches first; std's (task #2489) after them
+	var tri []map[string]any
+	for _, s := range query("TRI") {
+		loc, _ := s["location"].(map[string]any)
+		if u, _ := loc["uri"].(string); strings.Contains(u, "/std/") {
+			break
+		}
+		tri = append(tri, s)
+	}
 	if len(tri) != 1 || tri[0]["name"] != "triple" {
-		t.Errorf("query TRI = %v, want only triple", tri)
+		t.Errorf("query TRI = %v, want only triple from the workspace", tri)
 	} else {
 		loc, _ := tri[0]["location"].(map[string]any)
 		u, _ := loc["uri"].(string)
@@ -884,12 +892,14 @@ func copyStd(t *testing.T, dir string) string {
 	return dst
 }
 
-// TestLSPWorkspaceSymbolStdUnderRoot: with the checker's std under a
-// workspace root (the xo checkout), workspace/symbol lists std's
-// declarations too, after the workspace's own; with std outside every
-// root it lists none (task #2479). Before, std/time.LayoutErr gave no
-// result from the xo checkout's root.
-func TestLSPWorkspaceSymbolStdUnderRoot(t *testing.T) {
+// TestLSPWorkspaceSymbolStd: workspace/symbol lists the declarations of
+// std's public modules after the workspace's own, with the checker's std
+// under a workspace root (the xo checkout, task #2479) and outside every
+// root (task #2489), from the module's file with the name's range; std's
+// test files, std/native and std/internal are no public modules and give
+// none. Before #2479, std/time.LayoutErr gave no result from the xo
+// checkout's root; before #2489, none from any other workspace.
+func TestLSPWorkspaceSymbolStd(t *testing.T) {
 	t.Parallel()
 	dir := writeFiles(t, map[string]string{
 		"app/xo.mod":  "module example.com/app\n",
@@ -899,26 +909,51 @@ func TestLSPWorkspaceSymbolStdUnderRoot(t *testing.T) {
 		dir = r
 	}
 	std := copyStd(t, dir)
-	names := func(root string) []string {
+	// the line of LayoutErr's name in std/time.xo, 0 based
+	src, err := os.ReadFile(filepath.Join(std, "time.xo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := -1
+	for i, l := range strings.Split(string(src), "\n") {
+		if strings.Contains(l, "struct LayoutErr") || strings.Contains(l, "enum LayoutErr") || strings.Contains(l, "type LayoutErr") {
+			line = i
+			break
+		}
+	}
+	if line < 0 {
+		t.Fatal("std/time.xo declares no LayoutErr")
+	}
+	names := func(root, query string) []string {
 		c := startLSPEnv(t, root, "XO_STD="+std)
 		c.request("initialize", map[string]any{"rootUri": fileURL(root), "capabilities": map[string]any{}})
 		c.notify("initialized", map[string]any{})
 		var out []string
-		for _, x := range c.request("workspace/symbol", map[string]any{"query": "Layout"}).([]any) {
+		for _, x := range c.request("workspace/symbol", map[string]any{"query": query}).([]any) {
 			m := x.(map[string]any)
-			u := m["location"].(map[string]any)["uri"].(string)
-			rel, _ := filepath.Rel(dir, uriPath(t, u))
-			out = append(out, m["name"].(string)+" "+filepath.ToSlash(rel))
+			loc := m["location"].(map[string]any)
+			rel, _ := filepath.Rel(dir, uriPath(t, loc["uri"].(string)))
+			s := m["name"].(string) + " " + filepath.ToSlash(rel)
+			if m["name"] == "LayoutErr" {
+				start := loc["range"].(map[string]any)["start"].(map[string]any)
+				s += fmt.Sprintf(":%v %v", start["line"], m["containerName"])
+			}
+			out = append(out, s)
 		}
 		return out
 	}
 	own := []string{"LayoutBox app/main.xo", "LayoutBox.w app/main.xo"}
-	got := names(dir)
-	if len(got) < 3 || !slices.Equal(got[:2], own) || !slices.Contains(got[2:], "LayoutErr std/time.xo") {
-		t.Errorf("workspace/symbol Layout with std under the root: %v, want %v first, then LayoutErr std/time.xo", got, own)
-	}
-	if got := names(filepath.Join(dir, "app")); !slices.Equal(got, own) {
-		t.Errorf("workspace/symbol Layout with std outside the root: %v, want %v alone", got, own)
+	errAt := fmt.Sprintf("LayoutErr std/time.xo:%d std/time", line)
+	for _, root := range []string{dir, filepath.Join(dir, "app")} {
+		got := names(root, "Layout")
+		if len(got) < 3 || !slices.Equal(got[:2], own) || !slices.Contains(got[2:], errAt) {
+			t.Errorf("workspace/symbol Layout from %s: %v, want %v first, then %s", root, got, own, errAt)
+		}
+		for _, g := range got[min(2, len(got)):] {
+			if !strings.HasPrefix(strings.SplitN(g, " ", 2)[1], "std/") || strings.Contains(g, "_test.xo") || strings.Contains(g, "std/native/") || strings.Contains(g, "std/internal") {
+				t.Errorf("workspace/symbol Layout from %s: %q is no public std module's", root, g)
+			}
+		}
 	}
 }
 

@@ -278,7 +278,9 @@ fn (var m: McpLsp) target_params(os: Os, target: Str) -> J ! Str uses (stdio, fs
       return Ok(p)
     }
   }
-  let _ = m.call(os, "workspace/symbol", jobj(["query"], [jstr("")]))?
+  // only the workspace's check: WS_WARM matches no name and skips std's
+  // symbols list (task #2489)
+  let _ = m.call(os, "workspace/symbol", jobj(["query"], [jstr(WS_WARM)]))?
   if let Some(v) = m.s.views.get(WORKSPACE) {
     m.s.use_view(v)
   }
