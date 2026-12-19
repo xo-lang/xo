@@ -2500,54 +2500,38 @@ test "a chunked body of many small chunks in one buffer is read without copying 
   // the client parsed each chunk's size line and CRLF out of a copy of
   // all the buffered input, so a buffer of k chunks was copied k times
   // (std/sse stress, 2026-11-17: 59% of its allocation); a long header
-  // grows the buffer, so each read fills up to 1 MB. The bound is a
-  // multiple of the same body behind a short header (a small buffer, the
-  // same work per chunk) in the same run, not a fixed time, so a slower
-  // build scales both (--race: a fixed 150 ms failed on host 3,
-  // 2026-11-20, task #456).
-  // serves the body behind a pad byte header, and times the client
-  // reading all of it: the size read and the time taken
-  let timed_read = fn(pad: Int, body: Str) -> (Int, Duration) {
-    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  // grows the buffer, so each read fills up to 1 MB. The bound is on the
+  // bytes the read allocates (task.with_budget's alloc, counted per task
+  // on the native backends), not on its time, so a loaded host cannot
+  // fail it: time bounds failed under --race on host 3 (2026-11-20, task
+  // #456) and on a loaded offload host (task #2484). On the Mac Studio
+  // (2026-12-19) the read allocates between 192 and 208 MiB (most of it
+  // each size line's copy of at most 4098 bytes), and between 4 and 16
+  // GiB copying the buffer per chunk.
+  let n = 50000
+  let body = "1\r\nx\r\n".repeat(n) + "0\r\n\r\n"
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let r = task.with_budget(os.clock, task.budget(alloc: 1 << 30), fn() -> Int ! Str {
     scope s {
       s.group().spawn(fn() {
         let c = l.accept().or_fault("accept")
         c.read(4096).ignore_err("the request bytes are not inspected")
-        c.write(("HTTP/1.1 200 OK\r\nX-Pad: ${"p".repeat(pad)}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" + body).bytes()).or_fault("write")
+        c.write(("HTTP/1.1 200 OK\r\nX-Pad: ${"p".repeat(800000)}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" + body).bytes()).or_fault("write")
         c.close()
       })
-      let t0 = os.clock.now()
       let st = http.client(os.net).open(http.new_request("GET", "http://${l.addr()}/many")).or_fault("open")
       var got = 0
       while let Some(b) = st.read().or_fault("read") {
         got += b.len()
       }
       st.close()
-      (got, os.clock.now() - t0)
+      Ok(got)
     }
+  })
+  match r {
+    Ok(got) => expect(got) == n
+    Err(e) => expect("${e}") == "the body read within 1 GiB of allocation"
   }
-  let n = 50000
-  let body = "1\r\nx\r\n".repeat(n) + "0\r\n\r\n"
-  // the best of 3 interleaved reads per size: one read slowed by a
-  // parallel gate's load (host 2 stdfast, 2026-12-04, task #1398) is not
-  // the per chunk copy this bounds
-  var took = 1000s
-  var small = 1000s
-  for _ in 0..3 {
-    let (got, t) = timed_read(800000, body)
-    expect(got) == n
-    let (small_got, ts) = timed_read(1, body)
-    expect(small_got) == n
-    if t < took {
-      took = t
-    }
-    if ts < small {
-      small = ts
-    }
-  }
-  // on the Mac Studio: 18.5 ms against 15.3 ms (--race: 136 against
-  // 134 ms); 505 ms against 22 ms copying the buffer per chunk
-  expect(took < small * 3 + 20ms) == true
 }
 
 test "a bad escape in the user stops at the colon before the password, as Go's url.Parse" {
