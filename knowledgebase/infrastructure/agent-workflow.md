@@ -7,7 +7,7 @@ tool answers which symptom. The repository-wide rules are in
 [agent-tools.md](agent-tools.md) indexes. Your queue, your scope, and the
 agents you work beside are in your resume note and xw, not here.
 
-Last verified: 2026-12-17.
+Last verified: 2026-12-19.
 
 ## Safety on the team's machines
 
@@ -39,11 +39,13 @@ Last verified: 2026-12-17.
    that. Never pipe a heavy.sh run (ccguard refuses it). To read a job's
    log, first `heavy.sh --show NAME [PATTERN]` (decision #949): one
    non-blocking read of the newest run, its exit, duration and log path
-   (or "running since"), then PATTERN's lines (`grep -E`) or a summary;
+   (or "running since", or "gone (PID N)" if the wrapper died), then
+   PATTERN's lines (`grep -E`) or a summary;
    `heavy.sh --show NAME PATTERN | head` is allowed. Open the log
    (`~/xo-lead/logs/YYYY-MM/NAME-cmd.log`) only past that. A long job: start it
-   with the harness's background run and act on the xw message its end
-   brings, or block on it with `heavy.sh --wait NAME`. Longer pass/fail
+   with the harness's background run or, to survive a harness restart,
+   `heavy.sh --detach NAME CMD...` (also while queued). Act on the xw
+   message its end brings, or use `heavy.sh --wait NAME`. Longer pass/fail
    runs go to an offload host; `HEAVY_CLASS=bulk HEAVY_DARWIN=1` only for
    darwin-only work.
 5. Prove a bug fix's test fails before the fix with a build of the old

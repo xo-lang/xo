@@ -24,7 +24,7 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
 | `~/xo-lead/agents/heavy.sh --wait NAME [--max-min N]` | the newest run of heavy.sh job NAME ends (its log's last `cwd` line starts the run; a log not there yet is waited for) | exit, duration and peak, then on failure up to 20 distinct error lines (`--- FAIL`, `panic:`, errors; else its last lines), on success its last 3 lines | `HEAVY_WAIT_MAX_MIN`, 180 |
 | `~/xo-lead/agents/pushq.sh --wait WORKTREE [--max-min N]` | the running push of WORKTREE ends (`$LEAD/pushq-run/BASENAME.run`); at once when none runs | `rc=N`, then that push's last 5 log lines (the pushed SHA, or the refusal) | `PUSHQ_WAIT_MAX_MIN`, 90 |
 | `~/xo-lead/agents/offload-gate.sh --wait WORKTREE [--max-min N]` | the running offload gate of WORKTREE ends (its git directory's `offload-gate-run`, kept across reroutes); at once when none runs | `rc=N host=... HEAD=...`, the `pass PUSHQ_RAN=...` line or NOT PASSED with its log, and up to 20 failing test or step lines; a note when the verdict is for another HEAD | `OFFGATE_WAIT_MAX_MIN`, 240 |
-| `~/xo-lead/agents/heavy.sh --show NAME [PATTERN]` | (no wait: one read of the newest run, the same rule as --wait; task #2376) | exit, duration, peak and log path, or `running since HH:MM:SS` and the path; then PATTERN's lines of that run (`grep -E`, at most 200), or with none --wait's summary (a running job's last 10 lines). Replaces the `heavyd logpath` then grep pair | exits with the job's status, 0 while it runs, 2 with no log |
+| `~/xo-lead/agents/heavy.sh --show NAME [PATTERN]` | (no wait: one read of the newest run, the same rule as --wait; task #2376) | exit, duration, peak and log path, or `running since HH:MM:SS` or `gone (PID N)` and the path; then PATTERN's lines of that run (`grep -E`, at most 200), or with none --wait's summary (a running job's last 10 lines). Replaces the `heavyd logpath` then grep pair | exits with the job's status, 0 while it runs, 1 if its wrapper died without an exit line, 2 with no log |
 | `~/xo-lead/agents/board.sh` | (no wait) | | |
 | `~/xo-lead/xw/bin/xw` | (no wait: answers in under 0.1 s) | | |
 
@@ -43,8 +43,12 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
   processes (up to the agent's claude process) every 10 s; when one is
   reparented, a waiting lease leaves the queue and a running one stops
   its job, exit 129, `ORPHAN lease NAME` in heavyd.log and the lead's
-  bottleneck.log. A run meant to outlive its caller uses nohup or
-  `HEAVYD_DETACHED=1`. Last verified: 2026-11-16
+  bottleneck.log. To survive a harness restart, run `heavy.sh --detach
+  NAME CMD...` at the top level. It starts the wrapper in its own session
+  with `HEAVYD_DETACHED=1` for its leases, prints the PID and returns
+  after preflight, not when the command ends. Check `heavy.sh --show NAME`
+  or the xw notice for the result. Normal limits and cancellation apply.
+  Last verified: 2026-12-19.
 
 ### Cancelling
 
