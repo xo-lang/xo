@@ -130,7 +130,9 @@ fn (var s: Session) incoming_calls(os: Os, params: J) -> J ! Str uses (stdio, fs
   // the same: a caller in a package that imports this one)
   if let Some((w0, wt)) = s.wide_session(os, tg) {
     var w = w0
-    return Ok(w.incoming_here(os, wt))
+    let out = w.incoming_here(os, wt)
+    s.keep_wide(w)
+    return Ok(out)
   }
   Ok(s.incoming_here(os, tg))
 }

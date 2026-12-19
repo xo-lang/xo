@@ -215,3 +215,55 @@ func TestLSPCompletionLazy(t *testing.T) {
 		t.Errorf("completion's check is not lazy: %v against XO_CHECK_EAGER=1's %v, want under half", bestLazy, bestEager)
 	}
 }
+
+// TestLSPRefsReuseWideCheck: references (and rename, implementation,
+// incoming calls) check the modules under the workspace that spell the
+// name (wide_session); with the text unchanged a repeated request reuses
+// that check and its identifier sites (task #2473). It checked again per
+// request: 300 ms each on a one-file module, 950 ms in compiler/, against
+// 48 ms and 120 ms. The best repeat must take under a tenth of the first
+// request, and an edit must not answer from the old check: a use added by
+// didChange is found.
+func TestLSPRefsReuseWideCheck(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts a language server")
+	}
+	text := "fn helper() -> Int {\n  1\n}\n\nfn main(os: Os) uses stdio {\n  os.stdio.println(\"${helper()}\")\n}\n"
+	dir := writeFiles(t, map[string]string{"xo.mod": "module example.com/lspwide\n", "main.xo": text})
+	uri := fileURL(filepath.Join(dir, "main.xo"))
+	c := startLSP(t, dir)
+	c.request("initialize", map[string]any{"processId": nil, "rootUri": fileURL(dir), "capabilities": map[string]any{}})
+	c.notify("initialized", map[string]any{})
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "xo", "version": 1, "text": text}})
+	waitPublish(t, c, uri, 1)
+	l, ch := lspAt(t, text, "fn helpe")
+	refs := func() (time.Duration, int) {
+		t0 := time.Now()
+		r, _ := c.request("textDocument/references", map[string]any{"textDocument": map[string]any{"uri": uri}, "position": map[string]any{"line": l, "character": ch - 1}, "context": map[string]any{"includeDeclaration": true}}).([]any)
+		return time.Since(t0), len(r)
+	}
+	first, n := refs()
+	if n != 2 {
+		t.Fatalf("references to helper = %d locations, want 2 (the declaration and its use)", n)
+	}
+	var best time.Duration
+	for i := 0; i < 5; i++ {
+		d, n := refs()
+		if n != 2 {
+			t.Fatalf("repeated references to helper = %d locations, want 2", n)
+		}
+		if i == 0 || d < best {
+			best = d
+		}
+	}
+	t.Logf("references: first %v, best repeat %v", first, best)
+	if best*10 >= first {
+		t.Errorf("a repeated references request took %v against the first's %v, want under a tenth: the wide check is not reused", best, first)
+	}
+	edited := strings.Replace(text, "${helper()}", "${helper()} ${helper()}", 1)
+	c.notify("textDocument/didChange", map[string]any{"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{map[string]any{"text": edited}}})
+	waitPublish(t, c, uri, 2)
+	if _, n := refs(); n != 3 {
+		t.Errorf("references to helper after an edit added a use = %d locations, want 3: answered from the old check", n)
+	}
+}

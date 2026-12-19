@@ -386,7 +386,9 @@ fn (var s: Session) implementation(os: Os, params: J) -> J ! Str uses (stdio, fs
   }
   if let Some((w0, wt)) = s.wide_session(os, tg) {
     var w = w0
-    return Ok(jarr(w.impl_locations(os, wt)))
+    let out = w.impl_locations(os, wt)
+    s.keep_wide(w)
+    return Ok(jarr(out))
   }
   Ok(jarr(s.impl_locations(os, tg)))
 }
@@ -535,37 +537,25 @@ fn (var s: Session) wide_session(os: Os, tg: LspTarget) -> (Session, LspTarget)?
     None => return None
   }
   let def_abs = abs_of(s.wd, tg.def_file)
-  let (v, _) = if s.res[0].c.mods[m].is_std {
-    // a std declaration: the std modules that spell its name load with
-    // the open files, as `xo refs` preloads them for a std name
-    // (preloads_wide); its own module's view holds only it and its
-    // imports, never the modules that import it (task #2469). Asked
-    // from a program (its view is no std module's check), the program's
-    // own check answers, as before
-    if s.std_dir.is_empty() || s.res[0].c.std_test.is_empty() {
-      return None
+  let std_decl = s.res[0].c.mods[m].is_std
+  // the text cannot change within a generation (didOpen, didChange and
+  // didClose move it), so one check per name serves every request of it
+  if s.wide_gen != s.gen {
+    s.wide = {}
+    s.wide_gen = s.gen
+  }
+  let wkey = "${if std_decl { s.res[0].c.std_test } else { "" }}\n${word}"
+  let v = if let Some(c) = s.wide.get(wkey) { c } else {
+    let x = s.wide_check(os, tg, m, word, def_abs, std_decl)
+    if x.err.is_empty() && x.stopped.is_empty() && !x.res.is_empty() {
+      s.wide[wkey] = x
     }
-    let sm = check.std_module_name(tg.def_file.trim_prefix("std/"))
-    if sm.is_empty() {
-      return None
-    }
-    var preload: List[Str] = []
-    for p in semantic.preloads_wide(os, s.std_dir, "${s.res[0].c.mods[m].path}.${word}") {
-      if !preload.contains(p) {
-        preload.push(p)
-      }
-    }
-    (check_std_view_with(os, s.std_dir, s.wd, s.std_overlay(), sm, preload), [])
-  } else {
-    if !def_abs.starts_with("${s.wd.trim_suffix("/")}/") || too_wide(os, s.wd).is_some() {
-      return None
-    }
-    check_root_view(os, s.std_dir, s.wd, s.overlay(), s.wd, s.preload, false, [word], false, s.native)
+    x
   }
   if !v.err.is_empty() || !v.stopped.is_empty() || v.res.is_empty() {
     return None
   }
-  var w = Session{version: s.version, std_dir: s.std_dir, wd: s.wd, lsp_std: s.lsp_std, native: s.native, quiet: true, preload: s.preload}
+  var w = Session{version: s.version, std_dir: s.std_dir, wd: s.wd, lsp_std: s.lsp_std, native: s.native, quiet: true, preload: s.preload, wide_key: wkey}
   w.use_view(v)
   let wf = w.keys.get(abs_of(s.wd, tg.def_file)) ?? w.file_named(tg.def_file)
   if wf < 0 {
@@ -581,6 +571,52 @@ fn (var s: Session) wide_session(os: Os, tg: LspTarget) -> (Session, LspTarget)?
     }
     None => None
   }
+}
+
+/// keep_wide: what a request on wide_session's w cached (identifier
+/// sites, resolutions) kept with its check for the next request, as
+/// answer keeps a view's.
+fn (var s: Session) keep_wide(w: Session) {
+  if let Some(v0) = s.wide.get(w.wide_key) {
+    var v = v0
+    v.res = w.res
+    v.sites = w.sites
+    s.wide[w.wide_key] = v
+  }
+}
+
+/// The check wide_session reads for tg (named word in module m); a View
+/// with err set when there is none to make.
+fn (var s: Session) wide_check(os: Os, tg: LspTarget, m: Int, word: Str, def_abs: Str, std_decl: Bool) -> View uses (fs, env) {
+  let none = View{err: "no wide check"}
+  let (v, _) = if std_decl {
+    // a std declaration: the std modules that spell its name load with
+    // the open files, as `xo refs` preloads them for a std name
+    // (preloads_wide); its own module's view holds only it and its
+    // imports, never the modules that import it (task #2469). Asked
+    // from a program (its view is no std module's check), the program's
+    // own check answers, as before
+    if s.std_dir.is_empty() || s.res[0].c.std_test.is_empty() {
+      return none
+    }
+    let sm = check.std_module_name(tg.def_file.trim_prefix("std/"))
+    if sm.is_empty() {
+      return none
+    }
+    var preload: List[Str] = []
+    for p in semantic.preloads_wide(os, s.std_dir, "${s.res[0].c.mods[m].path}.${word}") {
+      if !preload.contains(p) {
+        preload.push(p)
+      }
+    }
+    (check_std_view_with(os, s.std_dir, s.wd, s.std_overlay(), sm, preload), [])
+  } else {
+    if !def_abs.starts_with("${s.wd.trim_suffix("/")}/") || too_wide(os, s.wd).is_some() {
+      return none
+    }
+    check_root_view(os, s.std_dir, s.wd, s.overlay(), s.wd, s.preload, false, [word], false, s.native)
+  }
+  v
 }
 
 /// The identifier that declares tg, among a file's sites.
@@ -599,7 +635,9 @@ fn decl_site(sites: List[Site], tg: LspTarget) -> Site? {
 fn (var s: Session) ref_locations(os: Os, tg: LspTarget, with_std: Bool) -> List[(Str, Int, Int, J)] uses (stdio, fs, env) {
   if let Some((w0, wt)) = s.wide_session(os, tg) {
     var w = w0
-    return w.ref_locations_here(os, wt, with_std)
+    let out = w.ref_locations_here(os, wt, with_std)
+    s.keep_wide(w)
+    return out
   }
   s.ref_locations_here(os, tg, with_std)
 }

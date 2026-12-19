@@ -470,6 +470,13 @@ struct Session {
   /// open directory, or ALL for references and rename), and the
   /// generation of the last change each directory's check must include
   views: Map[Str, View] = {}
+  /// wide_session's checks (references, rename, implementation, incoming
+  /// calls across packages) of generation wide_gen, by the name they
+  /// filter bodies with: a repeated request reuses its check (task #2473)
+  wide: Map[Str, View] = {}
+  wide_gen: Int = -1
+  /// in a wide_session's session: its check's key in wide
+  wide_key: Str = ""
   need: Map[Str, Int] = {}
   /// the requests waiting for a check
   waiting: List[Waiting] = []
