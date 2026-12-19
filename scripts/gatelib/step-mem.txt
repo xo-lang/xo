@@ -23,22 +23,22 @@ wasm 5600
 stdobj 7800
 cross 2500
 targetbr 1900
-pubtree 1900
+pubtree 2000
 stdfast 5900
 clihelp 100
 after 6600
-sepcomp 4300
+sepcomp 4500
 riscv64 2700
 short 11800
 corpora-all 14500
-cmd 16300
+cmd 20500
 arm64 15600
-devllvm 19400
+devllvm 19500
 llvm 30300
 corpora 10700 since 20261214-1740 test 1300 base 1400
 staleref 6600 since 20261214-2025 test 2000 base 400
 goldenasm 1200
-evidence 500
+evidence 600
 tsanmaps 9200
 checkall 3800
 vetcost 3500
@@ -48,6 +48,9 @@ stdwasmnew 500
 darwin 100
 record 5200
 xounitoff 1100
-proptests 3200
+proptests 3400
 stdwasm 1900
 testheavy 300
+cmdtests 16600
+vettests 7500
+evalstages 2800
