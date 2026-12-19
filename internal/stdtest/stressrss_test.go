@@ -60,6 +60,19 @@ func TestStressRssMedians(t *testing.T) {
 		} else if !strings.Contains(s, stressMark0717) {
 			t.Errorf("%s: its mark is not decision 0717's (minute 15 of a 30 minute run)", p)
 		}
+		// a failed /proc/self/status read is no sample, and a run that
+		// should have sampled and took none fails (task #2482): before,
+		// `.ok() ?? ""` made every failed read 0, and a run whose reads
+		// all failed passed with "rss not sampled"
+		if !strings.Contains(s, "Err(NotFound(_)) => return 0\n") || !strings.Contains(s, "Err(_) => return -1\n") {
+			t.Errorf("%s: rss_kib does not tell a missing /proc (0) from a failed read (-1)", p)
+		}
+		if j := strings.Index(s, "let (at_mark, last) = rss_medians("); j >= 0 {
+			rest := s[j:]
+			if k := strings.Index(rest, "\n"); k < 0 || !strings.HasPrefix(strings.TrimLeft(rest[k+1:], " "), "rss_sampled(os, at_mark)?\n") {
+				t.Errorf("%s: no rss_sampled(os, at_mark)? after rss_medians", p)
+			}
+		}
 		h := s[i:]
 		if helper == "" {
 			helper = h

@@ -215,7 +215,13 @@ fn rss_kib(os: Os) -> Int {
   // stdproven sets XO_STRESS_CHECK=1 for the --check=all run, whose leak
   // report judges memory there: the resident set is not sampled
   if (os.env.get("XO_STRESS_CHECK") ?? "") == "1" { return 0 }
-  let text = os.fs.read_text("/proc/self/status").ok() ?? ""
+  let text = match os.fs.read_text("/proc/self/status") {
+    Ok(t) => t
+    // no /proc (macOS): the resident set is not sampled
+    Err(NotFound(_)) => return 0
+    // /proc is there and the read failed: not a sample (rss_sampled)
+    Err(_) => return -1
+  }
   for line in text.lines() {
     if line.starts_with("VmRSS:") {
       return Int.parse(line.trim_prefix("VmRSS:").trim().trim_suffix(" kB").trim()) ?? 0
@@ -325,6 +331,7 @@ fn main(os: Os) ! {
   }
   let (rss_after, peak) = samples.with_read(fn(x) { x })
   let (at_mark, last) = rss_medians(rss_after)
+  rss_sampled(os, at_mark)?
   let growth = if at_mark > 0 { Float(last - at_mark) * 100.0 / Float(at_mark) } else { 0.0 }
   let mem = if at_mark > 0 { "rss ${at_mark / 1024} MB at the mark (median of minutes ${mark_s / 60} to ${mark_s / 60 + 2}), ${last / 1024} MB at the end (median of the last 3 minutes; ${growth.round()}%), peak ${peak / 1024} MB" } else { "rss not sampled" }
   let mem_ok = at_mark == 0 || growth < 10.0 || last - at_mark < 4096
@@ -351,4 +358,20 @@ fn rss_medians(xs: List[Int]) -> (Int, Int) {
 fn rss_median(xs: List[Int]) -> Int {
   let s = xs.sort()
   s[s.len() / 2]
+}
+
+/// rss_sampled: an error when the run should have sampled the resident set
+/// and took no sample, so a run whose every /proc/self/status read failed
+/// does not pass with "rss not sampled" (task #2482). Not sampling is
+/// right where /proc is not there and under XO_STRESS_CHECK=1 (rss_kib).
+fn rss_sampled(os: Os, at_mark: Int) -> () ! Str uses (env, fs.read) {
+  if at_mark > 0 || (os.env.get("XO_STRESS_CHECK") ?? "") == "1" {
+    return Ok(())
+  }
+  let proc = match os.fs.exists("/proc/self/status") {
+    Ok(b) => b
+    // xo:allow XO0903 an error asking means /proc may be there: report it
+    Err(_) => true
+  }
+  if proc { Err("rss not sampled: /proc/self/status is there and no read of it succeeded") } else { Ok(()) }
 }
