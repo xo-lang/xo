@@ -13,6 +13,8 @@ the text of every entry is unchanged).
 
 - Fixed (xo lsp, task #2466): a program in the std tree that is no std module's file, such as `std/evidence/deque/stress/main.xo`, is checked as its directory's program: its diagnostics are published and hover, definition and the other position queries answer. Before, every file under the toolchain's std was taken as std, so the server published nothing for such a file and answered null at every position.
 
+- Changed (xo lsp, task #2472): completion after `x.` checks as the diagnostics check does (lazy runtime bodies, std's declarations from xo check's record): about 35 ms on a one-file module (was 850 ms) and 0.4 s in compiler/ (was 1.9 s); the items keep their declaration lines and docs.
+
 - Fixed (xo lsp, task #2468): hover on a prelude member declared in `std/prelude.xo` (`s.bytes()`, the type `List`) shows its signature and doc comment again, and signature help its doc; since the lazy check after a change (v0.65.0) they showed only the name (`Str.bytes`, `List`).
 
 - Fixed (xo lsp, task #2467): references, rename and incoming calls of a variant of a string-backed enum (`enum E: Str { A = "a" }`) or of another declaration a `derive` expansion names answer only source locations. Before, the expansion's spans came back as locations in `FILE.xo%23derive`, a file no editor can open, and a rename sent edits to it.

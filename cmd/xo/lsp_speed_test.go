@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -145,5 +146,72 @@ func TestLSPVetLatency(t *testing.T) {
 	t.Logf("change to diagnostics: vet %v, baseline %v (best of five each)", bestVet, bestBase)
 	if bestVet*5 > bestBase*6 {
 		t.Errorf("vet raises the time to diagnostics by over 20%%: %v against %v", bestVet, bestBase)
+	}
+}
+
+// TestLSPCompletionLazy: completion after `x.` checks the file with a
+// placeholder patched in (patched_check) as the diagnostics check does
+// (TestLSPCheckLazy): lazy runtime bodies and std's declarations from xo
+// check's record (task #2472). It checked std and the runtime eagerly:
+// about 850 ms a completion on a one-file module on the Mac, and 1.9 s in
+// compiler/, against 33 ms and 0.4 s. The items keep their declaration
+// lines (Stdio.println, from std/prelude.xo, which the record holds no
+// syntax of). Relative, as TestLSPCheckLazy: the best of five requests
+// to each of two servers, one with XO_CHECK_EAGER=1.
+func TestLSPCompletionLazy(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts two language servers")
+	}
+	// the record lives in the backend cache, which the gate turns off
+	// (TestLSPCheckLazy): a private one, on
+	setenv(t, "XO_BACKEND_CACHE", "on")
+	setenv(t, "XO_BACKEND_CACHE_DIR", t.TempDir())
+	text := "fn main(os: Os) uses stdio {\n  os.stdio.println(\"hi\")\n}\n"
+	dir := writeFiles(t, map[string]string{"xo.mod": "module example.com/lspcomplazy\n", "main.xo": text})
+	if out, err := command(t, xoBin(t), "check", dir).CombinedOutput(); err != nil {
+		t.Fatalf("xo check: %v\n%s", err, out)
+	}
+	uri := fileURL(filepath.Join(dir, "main.xo"))
+	start := func(env ...string) *lspClient {
+		c := startLSPEnv(t, dir, env...)
+		c.request("initialize", map[string]any{"processId": nil, "rootUri": fileURL(dir), "capabilities": map[string]any{}})
+		c.notify("initialized", map[string]any{})
+		c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "xo", "version": 1, "text": text}})
+		waitPublish(t, c, uri, 1)
+		return c
+	}
+	eager := start("XO_CHECK_EAGER=1")
+	lazy := start()
+	l, ch := lspAt(t, text, "os.stdio.p")
+	complete := func(c *lspClient) (time.Duration, string) {
+		t0 := time.Now()
+		r, _ := c.request("textDocument/completion", lspPos(uri, l, ch-1)).(map[string]any)
+		d := time.Since(t0)
+		items, _ := r["items"].([]any)
+		for _, it := range items {
+			m, _ := it.(map[string]any)
+			if m["label"] == "println" {
+				s, _ := m["detail"].(string)
+				return d, s
+			}
+		}
+		return d, ""
+	}
+	var bestEager, bestLazy time.Duration
+	for i := 0; i < 5; i++ {
+		if d, _ := complete(eager); i == 0 || d < bestEager {
+			bestEager = d
+		}
+		d, detail := complete(lazy)
+		if i == 0 || d < bestLazy {
+			bestLazy = d
+		}
+		if !strings.Contains(detail, "fn println(") {
+			t.Fatalf("completion item println: detail %q, want its declaration line (fn println(...))", detail)
+		}
+	}
+	t.Logf("completion: %v, eager %v (best of five each)", bestLazy, bestEager)
+	if bestLazy*2 >= bestEager {
+		t.Errorf("completion's check is not lazy: %v against XO_CHECK_EAGER=1's %v, want under half", bestLazy, bestEager)
 	}
 }

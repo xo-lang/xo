@@ -454,6 +454,9 @@ struct Session {
   /// std and runtime modules to load with the program (agent.xo: those
   /// the looked up name refers to, semantic.preloads_for)
   preload: List[Str] = []
+  /// the check cache (directory, toolchain id) of run_lsp, for the
+  /// completion check (patched_check)
+  chk: (Str, Str) = ("", "")
   /// agent.xo's def, doc and symbols by name: no body checked
   /// (Checker.decls_only)
   decls_only: Bool = false
@@ -622,6 +625,38 @@ fn check_view_cached(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], di
   check_view_walk(os, std_dir, wd, overlay, dirs, [], [], false, [], false, true, chk, true)
 }
 
+/// The check cache of a diagnostics or completion check (chk: the
+/// directory and the toolchain's id): the module cache, and for a
+/// check outside std, lazy runtime bodies and std's declarations from the
+/// record xo check writes.
+fn use_check_cache(os: Os, var c: check.Checker, std_dir: Str, dirs: List[Str], preload: List[Str], chk: (Str, Str)) uses (fs, env) {
+  let (chk_dir, chk_id) = chk
+  if chk_dir.is_empty() {
+    return
+  }
+  c.mod_cache_dir = chk_dir
+  c.mod_flags = "xo check\n${chk_id}\nstd=${std_dir}"
+  c.mod_skip_on = true
+  // a diagnostics check as `xo check` makes it (core/check.xo): the
+  // runtime's bodies only when a build needs them (decision 0247), and
+  // std's declarations from the record xo check writes (decision 0388),
+  // read only here. Without them every check after an edit parsed,
+  // declared and checked all of std and the runtime: about 1 s a
+  // change on a one-file module against xo check's 60 ms (task #2434).
+  // Not for a directory in std, whose own trees are the ones checked
+  let std_abs = clean_path(std_dir)
+  let in_std = dirs.any(fn(d) { let a = clean_path(d); a == std_abs || a.starts_with("${std_abs}/") })
+  c.lazy = !in_std && preload.is_empty() && (os.env.get("XO_CHECK_EAGER") ?? "") != "1"
+  if c.lazy && (os.env.get("XO_STD_EXPORT") ?? "") != "0" {
+    c.std_export_on = true
+    c.std_export_key = c.std_export_key_of(std_abs)
+    c.trees_lazy = true
+    c.decl_parse = (os.env.get("XO_STD_DECL_PARSE") ?? "") != "off"
+    let k = c.std_export_key
+    let _why = c.load_std_entry(os.fs, os.fs.read("${chk_dir}/stdx/${k[0..2]}/${k}").ok() ?? b"")
+  }
+}
+
 /// check_view_excluding, with walk_all false when walk is: dirs are
 /// package directories, checked as named (decision 0515 point 3).
 fn check_view_walk(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], dirs: List[Str], preload: List[Str], exclude: List[Str], testdata: Bool, words: List[Str], decls_only: Bool, walk: Bool, chk: (Str, Str), native: Bool) -> View uses (fs, env) {
@@ -644,30 +679,8 @@ fn check_view_walk(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], dirs
   // def, doc, symbols: no body
   c.decls_only = decls_only
   c.view_only = true
-  let (chk_dir, chk_id) = chk
-  if !chk_dir.is_empty() {
-    c.mod_cache_dir = chk_dir
-    c.mod_flags = "xo check\n${chk_id}\nstd=${std_dir}"
-    c.mod_skip_on = true
-    // a diagnostics check as `xo check` makes it (core/check.xo): the
-    // runtime's bodies only when a build needs them (decision 0247), and
-    // std's declarations from the record xo check writes (decision 0388),
-    // read only here. Without them every check after an edit parsed,
-    // declared and checked all of std and the runtime: about 1 s a
-    // change on a one-file module against xo check's 60 ms (task #2434).
-    // Not for a directory in std, whose own trees are the ones checked
-    let std_abs = clean_path(std_dir)
-    let in_std = dirs.any(fn(d) { let a = clean_path(d); a == std_abs || a.starts_with("${std_abs}/") })
-    c.lazy = !in_std && preload.is_empty() && (os.env.get("XO_CHECK_EAGER") ?? "") != "1"
-    if c.lazy && (os.env.get("XO_STD_EXPORT") ?? "") != "0" {
-      c.std_export_on = true
-      c.std_export_key = c.std_export_key_of(std_abs)
-      c.trees_lazy = true
-      c.decl_parse = (os.env.get("XO_STD_DECL_PARSE") ?? "") != "off"
-      let k = c.std_export_key
-      let _why = c.load_std_entry(os.fs, os.fs.read("${chk_dir}/stdx/${k[0..2]}/${k}").ok() ?? b"")
-    }
-  }
+  let (chk_dir, _) = chk
+  use_check_cache(os, c, std_dir, dirs, preload, chk)
   match c.check_dirs(dirs) {
     Ok(_) => {}
     Err(e) => {
@@ -1827,7 +1840,7 @@ pub fn run_lsp(os: Os, ex: Exec, version: Str, args: List[Str], chk: (Str, Str))
     }
   }
   let _ = ex
-  let s0 = Session{version: version, std_dir: std_dir(os), wd: os.fs.cwd_path().ok() ?? os.env.get("PWD") ?? "", lsp_std: lsp_std_dir(os), native: true}
+  let s0 = Session{version: version, std_dir: std_dir(os), wd: os.fs.cwd_path().ok() ?? os.env.get("PWD") ?? "", lsp_std: lsp_std_dir(os), native: true, chk: chk}
   let events: Chan[Ev] = Chan.new(16)
   let jobs: Chan[Job] = Chan.new(1)
   let fin: Chan[Int] = Chan.new(1)
@@ -1837,7 +1850,7 @@ pub fn run_lsp(os: Os, ex: Exec, version: Str, args: List[Str], chk: (Str, Str))
     sc.spawn_background(fn() {
       for j in jobs {
         if j.patched {
-          events.send(Ev.Patched(Pre{path: j.path, text: j.text, res: patched_check(os, std, wd, j.overlay, j.dirs, j.path)}))
+          events.send(Ev.Patched(Pre{path: j.path, text: j.text, res: patched_check(os, std, wd, j.overlay, j.dirs, j.path, chk)}))
         } else {
           var v = if j.key == ALL { check_view(os, std, wd, j.overlay, j.dirs, [], true) } else if j.key == WORKSPACE { workspace_view(os, std, wd, j.overlay, j.dirs) } else if j.key.starts_with(STD_VIEW) { check_std_view(os, std, wd, j.overlay, j.key.trim_prefix(STD_VIEW)) } else { check_view_cached(os, std, wd, j.overlay, j.dirs, chk) }
           v.vers = j.vers

@@ -755,6 +755,14 @@ fn (s: Session) file_named(p: Str) -> Int {
 /// parsed from its file under the std directory, found by its name and
 /// line (task #2468).
 fn (s: Session) describe_at(os: Os, tg: LspTarget) -> (Str, Str) uses fs.read {
+  var cache: Map[Str, (Bytes, List[parser.Decl])] = {}
+  s.describe_cached(os, tg, cache)
+}
+
+/// describe_at, keeping the std files it parsed in cache for the next
+/// target: a completion list describes dozens of one file's members
+/// (task #2472).
+fn (s: Session) describe_cached(os: Os, tg: LspTarget, var cache: Map[Str, (Bytes, List[parser.Decl])]) -> (Str, Str) uses fs.read {
   let (sig, doc) = s.describe(tg)
   if tg.oi < 0 || !(tg.what is "func" | "type" | "const") || s.std_dir.is_empty() {
     return (sig, doc)
@@ -769,12 +777,32 @@ fn (s: Session) describe_at(os: Os, tg: LspTarget) -> (Str, Str) uses fs.read {
   if held || !o.file.starts_with("std/") || o.line <= 0 {
     return (sig, doc)
   }
-  let src = match os.fs.read("${s.std_dir}/${o.file[4..]}") {
-    Ok(b) => b
-    Err(_) => return (sig, doc)
+  let (src, decls) = match cache.get(o.file) {
+    Some(x) => x
+    None => {
+      let b = match os.fs.read("${s.std_dir}/${o.file[4..]}") {
+        Ok(b) => b
+        Err(_) => return (sig, doc)
+      }
+      let x = (b, parser.parse_file(o.file.bytes(), b, false).file.decls)
+      cache[o.file] = x
+      x
+    }
   }
   let name = check.text(o.name)
-  for d in parser.parse_file(o.file.bytes(), src, false).file.decls {
+  let mp = if o.module >= 0 { c.mods[o.module].path } else { "" }
+  for d in decls {
+    // an interface's method (Stdio.print): its own declaration line
+    if let InterfaceDecl(d: x) = d {
+      for fd in x.methods {
+        if tg.what == "func" && fd.name.span.start.line == o.line && check.text(fd.name.name) == name {
+          return match semantic.decl_surface(mp, o.file, src, parser.Decl.FnDecl(d: fd), true) {
+            Some(def) => (def.signature, trim_doc(def.doc))
+            None => (sig, doc)
+          }
+        }
+      }
+    }
     let id = match d {
       FnDecl(d: x) => Some(x.name)
       StructDecl(d: x) => Some(x.name)
@@ -786,7 +814,6 @@ fn (s: Session) describe_at(os: Os, tg: LspTarget) -> (Str, Str) uses fs.read {
     }
     if let Some(n) = id {
       if n.span.start.line == o.line && check.text(n.name) == name {
-        let mp = if o.module >= 0 { c.mods[o.module].path } else { "" }
         return match semantic.decl_surface(mp, o.file, src, d, true) {
           Some(def) => (def.signature, trim_doc(def.doc))
           None => (sig, doc)

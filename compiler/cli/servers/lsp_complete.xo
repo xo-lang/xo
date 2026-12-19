@@ -23,6 +23,7 @@
 
 use github.com/xo-lang/xo/compiler/check
 use github.com/xo-lang/xo/compiler/lexer
+use github.com/xo-lang/xo/compiler/parser
 
 /// The name inserted at the cursor so the text parses (never offered).
 const PLACEHOLDER = "xo_complete_"
@@ -53,6 +54,9 @@ struct Item {
   rank: Int = 5
   /// The item's type, -1 when it has none (for the expected type).
   ty: Int = -1
+  /// What it names, for the detail of a std declaration the check holds
+  /// no syntax of (describe_cached)
+  tg: LspTarget = LspTarget{}
 }
 
 fn is_ident_byte(b: UInt8) -> Bool {
@@ -166,7 +170,7 @@ fn (s: Session) check_patched(os: Os, path: Str, src: Bytes) -> (Res, Int)? uses
   }
   var overlay = s.overlay()
   overlay[path] = src
-  match patched_check(os, s.std_dir, s.wd, overlay, [dir_of(path)], path).first() {
+  match patched_check(os, s.std_dir, s.wd, overlay, [dir_of(path)], path, s.chk).first() {
     Some(x) => Some(x)
     None => None
   }
@@ -174,8 +178,12 @@ fn (s: Session) check_patched(os: Os, path: Str, src: Bytes) -> (Res, Int)? uses
 
 /// patched_check: the resolution of dirs checked with overlay, and the
 /// file index of path in it; empty when it does not check.
-fn patched_check(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], dirs: List[Str], path: Str) -> List[(Res, Int)] uses (fs, env) {
+fn patched_check(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], dirs: List[Str], path: Str, chk: (Str, Str)) -> List[(Res, Int)] uses (fs, env) {
   var c = new_lsp_checker(os, std_dir, wd, overlay, true)
+  // as the diagnostics check: lazy runtime bodies and std's declarations
+  // from xo check's record; an eager check was about 850 ms a completion
+  // after `x.` on a one-file module (task #2472)
+  use_check_cache(os, c, std_dir, dirs, [], chk)
   if c.check_dirs(dirs).is_err() {
     return []
   }
@@ -268,6 +276,7 @@ fn (var s: Session) completion(os: Os, params: J) -> J uses (stdio, fs, env) {
   let want = v.expected_type(f, cur.start, site)
   var out: List[J] = []
   var seen: Map[Str, Bool] = {}
+  var std_decls: Map[Str, (Bytes, List[parser.Decl])] = {}
   for it in items {
     if it.label.is_empty() || it.label == PLACEHOLDER || seen.contains(it.label) {
       continue
@@ -276,19 +285,28 @@ fn (var s: Session) completion(os: Os, params: J) -> J uses (stdio, fs, env) {
       continue
     }
     seen[it.label] = true
+    var detail = it.detail
+    var doc = it.doc
+    if it.tg.oi >= 0 {
+      // a std member the lazy check read from xo check's record: its
+      // declaration from its std file, each file parsed once (task #2472)
+      let (d, dc) = v.describe_cached(os, it.tg, std_decls)
+      detail = d
+      doc = dc
+    }
     var rank = it.rank
     if want >= 0 && it.ty >= 0 && v.res[0].c.show(it.ty) == v.res[0].c.show(want) {
       rank = 0
     }
     var keys = ["label", "kind"]
     var vals = [jstr(it.label), jint(it.kind)]
-    if !it.detail.is_empty() {
+    if !detail.is_empty() {
       keys.push("detail")
-      vals.push(jstr(it.detail))
+      vals.push(jstr(detail))
     }
-    if !it.doc.is_empty() {
+    if !doc.is_empty() {
       keys.push("documentation")
-      vals.push(jobj(["kind", "value"], [jstr("markdown"), jstr(it.doc)]))
+      vals.push(jobj(["kind", "value"], [jstr("markdown"), jstr(doc)]))
     }
     keys.push("sortText")
     vals.push(jstr("${rank}${it.label}"))
@@ -301,7 +319,7 @@ fn (var s: Session) completion(os: Os, params: J) -> J uses (stdio, fs, env) {
 /// detail and the doc comment as its documentation.
 fn (s: Session) item(label: Str, kind: Int, tg: LspTarget, rank: Int, ty: Int) -> Item {
   let (sig, doc) = s.describe(tg)
-  Item{label: label, kind: kind, detail: sig, doc: doc, rank: rank, ty: ty}
+  Item{label: label, kind: kind, detail: sig, doc: doc, rank: rank, ty: ty, tg: tg}
 }
 
 /// The item of a top level object o (a function, type, or constant).
