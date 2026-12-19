@@ -1,0 +1,462 @@
+// `xo mcp`'s lookups on `xo lsp`'s engine (decision 0836): one resident
+// Session answers the refs, symbols, hover and vet tools through the lsp
+// methods' own functions, so the two servers cannot answer apart. MCP has
+// no didOpen or didChange: the files a tool asks about are opened from
+// disk, and a stamp of the files under the checked roots (serve.xo's)
+// moves the Session's generation when one changes.
+
+use github.com/xo-lang/xo/compiler/cli/core
+use github.com/xo-lang/xo/compiler/hostpath
+use std/jsonrpc
+
+/// The resident Session and the stamp of its last call.
+struct McpLsp {
+  s: Session
+  /// the directories the stamp covers (checked_dirs) and their stamps
+  stamp_dirs: List[Str] = []
+  stamps: Map[Str, Stamp] = {}
+  stamped: Bool = false
+  /// the position params each name resolved to, at generation named_gen:
+  /// a repeated refs NAME skips the name lookup (Session.targets)
+  named: Map[Str, J] = {}
+  named_gen: Int = -1
+}
+
+fn new_mcp_lsp(os: Os, version: Str, chk: (Str, Str)) -> McpLsp uses (fs, env, proc) {
+  let wd = os.fs.cwd_path().ok() ?? os.env.get("PWD") ?? ""
+  var s = Session{version: version, std_dir: std_dir(os), wd: wd, lsp_std: lsp_std_dir(os), native: true, chk: chk, quiet: true}
+  s.roots = [wd]
+  McpLsp{s: s}
+}
+
+fn same_stamps(a: Map[Str, Stamp], b: Map[Str, Stamp]) -> Bool {
+  if a.len() != b.len() {
+    return false
+  }
+  for (p, x) in a {
+    match b.get(p) {
+      Some(y) => {
+        if x.size != y.size || x.modified != y.modified {
+          return false
+        }
+      }
+      None => return false
+    }
+  }
+  true
+}
+
+/// The directories the Session's checks read files in, and the open
+/// documents' (std files by their place in the checker's std).
+fn (m: McpLsp) checked_dirs() -> List[Str] {
+  var seen: Set[Str] = #{}
+  for (p, _) in m.s.docs {
+    seen.add(dir_of(p))
+  }
+  for (_, v) in m.s.views {
+    for (p, _) in v.files {
+      seen.add(dir_of(m.path_of(p)))
+    }
+  }
+  var out: List[Str] = []
+  for d in seen {
+    out.push(d)
+  }
+  out.sort()
+}
+
+/// The stamps of the .xo files in each directory (not below it: each
+/// directory a check read is listed itself), so an edit, a new file and
+/// a removed one each change them, and of xo.mod, xo.lock and xo.work in
+/// the directories and every one above (serve.xo's Stamp).
+fn dir_stamps(os: Os, dirs: List[Str]) -> Map[Str, Stamp] uses fs.read {
+  var out: Map[Str, Stamp] = {}
+  var above: Set[Str] = #{}
+  for root in dirs {
+    match os.fs.read_dir(root) {
+      Ok(infos) => {
+        for fi in infos {
+          if !fi.is_dir && fi.name.ends_with(".xo") {
+            out[join(root, fi.name)] = Stamp{modified: fi.modified, size: fi.size}
+          }
+        }
+      }
+      // a directory gone: its files are not in the stamp
+      Err(_) => {}
+    }
+    var d = root
+    while d.len() > 1 && !above.contains(d) {
+      above.add(d)
+      for name in ["xo.mod", "xo.lock", "xo.work"] {
+        let p = join(d, name)
+        match os.fs.stat(p) {
+          Ok(Some(fi)) => out[p] = Stamp{modified: fi.modified, size: fi.size}
+          _ => {}
+        }
+      }
+      d = dir_of(d)
+    }
+  }
+  out
+}
+
+/// refresh, before a call: the stamps of the directories the last call's
+/// checks read, compared with the ones taken then. On a change the open
+/// documents are read again (a removed one is closed) and every check is
+/// dropped, as workspace/didChangeWatchedFiles drops them in `xo lsp`.
+fn (var m: McpLsp) refresh(os: Os) uses fs.read {
+  if !m.stamped {
+    return
+  }
+  let st = dir_stamps(os, m.stamp_dirs)
+  if same_stamps(st, m.stamps) {
+    return
+  }
+  m.stamps = st
+  var paths: List[Str] = []
+  for (p, _) in m.s.docs {
+    paths.push(p)
+  }
+  for p in paths {
+    match os.fs.read(p) {
+      Ok(b) => {
+        if b != (m.s.docs.get(p) ?? b"") {
+          m.s.docs[p] = b
+        }
+      }
+      Err(_) => m.s.close_doc(p)
+    }
+  }
+  let _ = m.s.notification(os, "workspace/didChangeWatchedFiles", jobj([], []))
+}
+
+/// restamp, after a call: when its checks read directories the stamp
+/// does not cover, the stamp of them all. A directory stamped before
+/// keeps the stamp taken before the call's check, so an edit during the
+/// check is seen by the next call; one first read in this call is
+/// stamped after its check.
+fn (var m: McpLsp) restamp(os: Os) uses fs.read {
+  let dirs = m.checked_dirs()
+  if m.stamped && dirs == m.stamp_dirs {
+    return
+  }
+  var fresh: List[Str] = []
+  for d in dirs {
+    if !m.stamped || !m.stamp_dirs.contains(d) {
+      fresh.push(d)
+    }
+  }
+  var st = dir_stamps(os, fresh)
+  for (p, x) in m.stamps {
+    st[p] = x
+  }
+  m.stamps = st
+  m.stamp_dirs = dirs
+  m.stamped = true
+}
+
+/// open: the file at path as an open document, read from disk.
+fn (var m: McpLsp) open(os: Os, path: Str) -> () ! Str uses fs.read {
+  if m.s.docs.contains(path) {
+    return Ok(())
+  }
+  let src = match os.fs.read(path) {
+    Ok(b) => b
+    Err(e) => return Err("${path}: ${e}")
+  }
+  let td = jobj(["uri", "languageId", "version", "text"], [jstr(path_to_uri(path)), jstr("xo"), jint(1), jstr(src.to_str() ?? "")])
+  let _ = m.s.notification(os, "textDocument/didOpen", jobj(["textDocument"], [td]))
+  Ok(())
+}
+
+/// call: the lsp method's answer, after the check it reads ran inline
+/// (the check `xo lsp`'s worker would run for it, run_job).
+fn (var m: McpLsp) call(os: Os, method: Str, params: J) -> J ! Str uses (stdio, fs, env) {
+  m.s.forget_vanished(os)
+  let key = m.s.check_key(method, params, true)
+  if key.is_empty() {
+    return m.s.request(os, method, params, true).map_err(fn(e) { e.1 })
+  }
+  let w = Waiting{id: jsonrpc.Id.Int(0), method: method, params: params, key: key, gen: m.s.need_of(key)}
+  var n = 0
+  while n < 4 {
+    let j = match m.s.job_for(w) {
+      Some(j) => j
+      None => break
+    }
+    match run_job(os, m.s.std_dir, m.s.wd, m.s.chk, j) {
+      Ev.Checked(k, g, v0) => {
+        var v = v0
+        v.gen = g
+        m.s.views[k] = v
+      }
+      Ev.Patched(p) => m.s.pre.push(p)
+      Ev.Msg(_) | Ev.Wake(_) | Ev.End(_) => {}
+    }
+    n += 1
+  }
+  m.s.answer_of(os, w).map_err(fn(e) { e.1 })
+}
+
+/// The source of path the Session reads: its open text, its last check's,
+/// else the file on disk.
+fn (m: McpLsp) source(os: Os, path: Str) -> Bytes uses fs.read {
+  m.s.docs.get(path) ?? m.s.files.get(path) ?? os.fs.read(path).ok() ?? b""
+}
+
+/// The file name a tool answers: a std file (or the lsp's copy of one) by
+/// its std path, a file under the working directory relative to it, else
+/// the absolute path.
+fn (m: McpLsp) shown(path: Str) -> Str {
+  let c = std_key(m.s.lsp_std, path)
+  if !c.is_empty() {
+    return c
+  }
+  let k = std_key(m.s.std_dir, path)
+  if !k.is_empty() {
+    return "std/" + k
+  }
+  let wd = m.s.wd.trim_suffix("/") + "/"
+  if path.starts_with(wd) { path.trim_prefix(wd) } else { path }
+}
+
+/// The absolute path of a file a tool names: relative to the working
+/// directory, or a std path (std/time.xo) in the checker's std.
+fn (m: McpLsp) path_of(file: Str) -> Str {
+  if file.starts_with("std/") && !m.s.std_dir.is_empty() {
+    let p = m.s.std_dir.trim_suffix("/") + "/" + file.trim_prefix("std/")
+    if !hostpath.is_abs(file) {
+      return clean_path(p)
+    }
+  }
+  abs_of(m.s.wd, file)
+}
+
+/// The one conversion (decision 0836 point 4): an LSP location (0 based
+/// line, UTF-16 character) as 1 based line and byte columns.
+fn (m: McpLsp) loc_fields(os: Os, uri: Str, rng: J) -> (List[Str], List[J]) uses fs.read {
+  let path = uri_to_path(uri)
+  let t = new_text(m.source(os, path))
+  let (sl, sc) = pos_of(get(rng, "start"))
+  let (el, ec) = pos_of(get(rng, "end"))
+  let a = t.offset(sl, sc)
+  let b = t.offset(el, ec)
+  let ls = if sl < t.lines.len() { t.lines[sl] } else { t.src.len() }
+  let le = if el < t.lines.len() { t.lines[el] } else { t.src.len() }
+  (["file", "line", "col", "end_line", "end_col"], [jstr(m.shown(path)), jint(sl + 1), jint(a - ls + 1), jint(el + 1), jint(b - le + 1)])
+}
+
+fn (m: McpLsp) loc_json(os: Os, loc: J) -> J uses fs.read {
+  let (k, v) = m.loc_fields(os, jstr_of(loc, "uri"), get(loc, "range") ?? J.Null)
+  jobj(k, v)
+}
+
+/// A FILE:LINE:COL (1 based line, byte column) as the LSP position params
+/// of its file, opened.
+fn (var m: McpLsp) position_params(os: Os, file: Str, line: Int, col: Int) -> J ! Str uses fs.read {
+  let path = m.path_of(file)
+  m.open(os, path)?
+  let t = new_text(m.source(os, path))
+  if line < 1 || line > t.lines.len() {
+    return Err("${file}:${line}: no such line")
+  }
+  let (l, ch) = t.position(line, col)
+  Ok(jobj(["textDocument", "position"], [jobj(["uri"], [jstr(path_to_uri(path))]), jobj(["line", "character"], [jint(l), jint(ch)])]))
+}
+
+/// A target of refs: FILE:LINE:COL, else a name resolved to its
+/// declaration as `xo refs` resolves it (Session.targets, decision 0289),
+/// over the check of the working directory's tree.
+fn (var m: McpLsp) target_params(os: Os, target: Str) -> J ! Str uses (stdio, fs, env) {
+  if let Some((file, line, col)) = position_of(target) {
+    return m.position_params(os, file, line, col)
+  }
+  if m.named_gen == m.s.gen {
+    if let Some(p) = m.named.get(target) {
+      return Ok(p)
+    }
+  }
+  let _ = m.call(os, "workspace/symbol", jobj(["query"], [jstr("")]))?
+  if let Some(v) = m.s.views.get(WORKSPACE) {
+    m.s.use_view(v)
+  }
+  if m.s.res.is_empty() {
+    return Err("no declaration named ${target}: ${if m.s.err.is_empty() { "nothing was checked" } else { m.s.err }}")
+  }
+  let founds = m.s.targets(os, target)?
+  if founds.len() > 1 {
+    var names: List[J] = []
+    for n in m.s.choice_names(founds) {
+      names.push(jstr(n))
+    }
+    return Err("${target} names ${founds.len()} declarations: give Type.member or a position (${encode(jarr(names), false)})")
+  }
+  let f = founds[0]
+  let c = m.s.res[0].c
+  let src = c.files[f.f].src
+  let (line, col) = line_col(src, f.site.id.span.start.offset)
+  let p = m.position_params(os, c.files[f.f].path, line, col)?
+  if m.named_gen != m.s.gen {
+    m.named = {}
+    m.named_gen = m.s.gen
+  }
+  m.named[target] = p
+  Ok(p)
+}
+
+/// The refs tool: the declaration and every reference of target, as the
+/// lsp's references (includeDeclaration) and definition answer them.
+fn (var m: McpLsp) tool_refs(os: Os, target: Str) -> J ! Str uses (stdio, fs, env) {
+  let at = m.target_params(os, target)?
+  var p = at
+  match p {
+    J.Obj(keys, vals, _) => p = jobj(keys + ["context"], vals + [jobj(["includeDeclaration"], [jbool(true)])])
+    J.Null | J.Bool(_) | J.Num(_) | J.Str(_) | J.Arr(_, _) | J.Raw(_) => {}
+  }
+  let def = m.call(os, "textDocument/definition", at)?
+  let defs = match def {
+    J.Arr(items, _) => items
+    J.Obj(_, _, _) => [def]
+    J.Null | J.Bool(_) | J.Num(_) | J.Str(_) | J.Raw(_) => []
+  }
+  let decl = if defs.is_empty() { J.Null } else { m.loc_json(os, defs[0]) }
+  let refs = m.call(os, "textDocument/references", p)?
+  var out: List[J] = []
+  match refs {
+    J.Arr(items, _) => {
+      for loc in items {
+        let (k, v) = m.loc_fields(os, jstr_of(loc, "uri"), get(loc, "range") ?? J.Null)
+        let here = jobj(k, v)
+        out.push(jobj(k + ["declaration"], v + [jbool(encode(here, false) == encode(decl, false))]))
+      }
+    }
+    J.Null | J.Bool(_) | J.Num(_) | J.Str(_) | J.Obj(_, _, _) | J.Raw(_) => {}
+  }
+  Ok(jobj(["target", "declaration", "references"], [jstr(target), decl, jarr(out)]))
+}
+
+/// The name of an LSP SymbolKind.
+fn symbol_kind_name(k: Int) -> Str {
+  match k {
+    5 => "class"
+    6 => "method"
+    7 => "field"
+    8 => "field"
+    10 => "enum"
+    11 => "interface"
+    12 => "function"
+    13 => "variable"
+    14 => "constant"
+    22 => "enum_member"
+    23 => "struct"
+    26 => "type_parameter"
+    _ => "symbol"
+  }
+}
+
+fn (m: McpLsp) symbol_json(os: Os, name: Str, kind: Int, uri: Str, rng: J, container: Str) -> J uses fs.read {
+  let (_, v) = m.loc_fields(os, uri, rng)
+  jobj(["name", "kind", "file", "line", "container"], [jstr(name), jstr(symbol_kind_name(kind)), v[0], v[1], jstr(container)])
+}
+
+fn (m: McpLsp) doc_symbols(os: Os, uri: Str, items: List[J], container: Str, var out: List[J]) uses fs.read {
+  for d in items {
+    let name = jstr_of(d, "name")
+    out.push(m.symbol_json(os, name, int_of(get(d, "kind")), uri, get(d, "selectionRange") ?? J.Null, container))
+    match get(d, "children") {
+      Some(J.Arr(ch, _)) => m.doc_symbols(os, uri, ch, name, out)
+      _ => {}
+    }
+  }
+}
+
+/// The symbols tool: workspace/symbol for query, documentSymbol for file.
+fn (var m: McpLsp) tool_symbols(os: Os, query: Str, file: Str) -> J ! Str uses (stdio, fs, env) {
+  var out: List[J] = []
+  if !file.is_empty() {
+    let path = m.path_of(file)
+    m.open(os, path)?
+    let uri = path_to_uri(path)
+    match m.call(os, "textDocument/documentSymbol", jobj(["textDocument"], [jobj(["uri"], [jstr(uri)])]))? {
+      J.Arr(items, _) => m.doc_symbols(os, uri, items, "", out)
+      J.Null | J.Bool(_) | J.Num(_) | J.Str(_) | J.Obj(_, _, _) | J.Raw(_) => {}
+    }
+  } else {
+    match m.call(os, "workspace/symbol", jobj(["query"], [jstr(query)]))? {
+      J.Arr(items, _) => {
+        for it in items {
+          let loc = get(it, "location") ?? J.Null
+          out.push(m.symbol_json(os, jstr_of(it, "name"), int_of(get(it, "kind")), jstr_of(loc, "uri"), get(loc, "range") ?? J.Null, jstr_of(it, "containerName")))
+        }
+      }
+      J.Null | J.Bool(_) | J.Num(_) | J.Str(_) | J.Obj(_, _, _) | J.Raw(_) => {}
+    }
+  }
+  Ok(jobj(["symbols"], [jarr(out)]))
+}
+
+/// The hover tool: the lsp hover's fields, split (hover_parts).
+fn (var m: McpLsp) tool_hover(os: Os, position: Str) -> J ! Str uses (stdio, fs, env) {
+  let (file, line, col) = match position_of(position) {
+    Some(x) => x
+    None => return Err("not FILE:LINE:COL: ${position}")
+  }
+  let at = m.position_params(os, file, line, col)?
+  // the hover's check, as `xo lsp` runs it; then its fields
+  let _ = m.call(os, "textDocument/hover", at)?
+  let h = m.s.hover_parts(os, at)?
+  var items: List[J] = []
+  for (tg, sig, doc, _) in h.items {
+    var keys = ["kind", "signature", "doc"]
+    var vals = [jstr(tg.what), jstr(sig), jstr(doc)]
+    let df = if tg.def_file.is_empty() { -1 } else { m.s.file_named(tg.def_file) }
+    if df >= 0 {
+      let (k, v) = m.s.loc_json(df, tg.def_start, tg.def_end)
+      keys = keys + ["declaration"]
+      vals = vals + [jobj(k, v)]
+    }
+    items.push(jobj(keys, vals))
+  }
+  var keys = ["position", "items"]
+  var vals = [jstr(position), jarr(items)]
+  if !h.typ.is_empty() {
+    keys.push("type")
+    vals.push(jstr(h.typ))
+  }
+  Ok(jobj(keys, vals))
+}
+
+/// The vet tool: the vet diagnostics `xo lsp` publishes for the files of
+/// each directory (each file opened, the directory's check).
+fn (var m: McpLsp) tool_vet(os: Os, dirs: List[Str]) -> J ! Str uses (stdio, fs, env) {
+  var out: List[J] = []
+  for d0 in dirs {
+    let d = m.path_of(d0).trim_suffix("/")
+    let infos = match os.fs.read_dir(d) {
+      Ok(x) => x
+      Err(e) => return Err("${d0}: ${e}")
+    }
+    var files: List[Str] = []
+    for fi in infos {
+      if !fi.is_dir && fi.name.ends_with(".xo") {
+        files.push(d + "/" + fi.name)
+      }
+    }
+    if files.is_empty() {
+      continue
+    }
+    for p in files {
+      m.open(os, p)?
+    }
+    files = files.sort()
+    let _ = m.call(os, "textDocument/diagnostic", jobj(["textDocument"], [jobj(["uri"], [jstr(path_to_uri(files[0]))])]))?
+    if let Some(v) = m.s.views.get(d) {
+      for p in files {
+        for x in v.vet.get(p) ?? [] {
+          out.push(J.Raw(core.diag_json(x)))
+        }
+      }
+    }
+  }
+  Ok(jobj(["diagnostics"], [jarr(out)]))
+}

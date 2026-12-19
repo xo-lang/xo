@@ -995,50 +995,74 @@ fn (s: Session) doc_link(tg: LspTarget) -> Str {
   "[${short}.${name}](https://xolang.dev/docs/stdlib/${short}/#${name}) on xolang.dev"
 }
 
-fn (var s: Session) hover(os: Os, params: J) -> J ! Str uses (stdio, fs, env) {
+/// What a hover shows, before it is joined as markdown (xo mcp's hover
+/// answers these fields, decision 0836): the identifier's range and its
+/// target's signature, doc and doc link, or the type of the expression
+/// where no identifier is under the position.
+struct HoverParts {
+  /// -1: no checked file
+  f: Int
+  t: Text
+  ranges: List[((Int, Int), (Int, Int))] = []
+  items: List[(LspTarget, Str, Str, Str)] = []
+  typ: Str = ""
+}
+
+fn (var s: Session) hover_parts(os: Os, params: J) -> HoverParts ! Str uses (stdio, fs, env) {
   let at = s.at(os, params)?
+  var h = HoverParts{f: at.f, t: at.t}
   if at.f < 0 {
-    return Ok(J.Null)
+    return Ok(h)
   }
-  var parts: List[Str] = []
-  var rng: List[J] = []
+  var shown = false
   for site in at.site {
     let sp = site.id.span
-    rng.push(range_json(at.t.offset_position(sp.start.offset), at.t.offset_position(sp.end.offset)))
+    h.ranges.push((at.t.offset_position(sp.start.offset), at.t.offset_position(sp.end.offset)))
     let tg = s.resolve(at.f, site)
     let (sig, doc) = s.describe_at(os, tg)
-    if !sig.is_empty() {
-      parts.push("```xo\n${sig}\n```")
-    }
-    if !doc.is_empty() {
-      parts.push(doc)
-    }
-    if s.doc_links {
-      let link = s.doc_link(tg)
-      if !link.is_empty() {
-        parts.push(link)
-      }
-    }
+    let link = if s.doc_links { s.doc_link(tg) } else { "" }
+    h.items.push((tg, sig, doc, link))
+    shown = shown || !sig.is_empty() || !doc.is_empty() || !link.is_empty()
   }
-  if parts.is_empty() {
+  if !shown {
     // the type of the expression under the cursor (query.Session.Type)
     let (pl, pc) = pos_of(get(params, "position"))
     let off = at.t.offset(pl, pc)
     let li = if pl < at.t.lines.len() { pl } else { at.t.lines.len() - 1 }
     let q = semantic.Session{c: s.res[0].c, wd: s.wd}
     match q.type_at(s.res[0].c.files[at.f].path, pl + 1, off - at.t.lines[li] + 1) {
-      Ok(r) => parts.push("```xo\n${r.typ}\n```")
+      Ok(r) => h.typ = r.typ
       Err(_) => {}
     }
+  }
+  Ok(h)
+}
+
+fn (var s: Session) hover(os: Os, params: J) -> J ! Str uses (stdio, fs, env) {
+  let h = s.hover_parts(os, params)?
+  var parts: List[Str] = []
+  for (_, sig, doc, link) in h.items {
+    if !sig.is_empty() {
+      parts.push("```xo\n${sig}\n```")
+    }
+    if !doc.is_empty() {
+      parts.push(doc)
+    }
+    if !link.is_empty() {
+      parts.push(link)
+    }
+  }
+  if parts.is_empty() && !h.typ.is_empty() {
+    parts.push("```xo\n${h.typ}\n```")
   }
   if parts.is_empty() {
     return Ok(J.Null)
   }
   var keys = ["contents"]
   var vals = [jobj(["kind", "value"], [jstr("markdown"), jstr(parts.join("\n\n"))])]
-  for r in rng {
+  for (a, b) in h.ranges {
     keys.push("range")
-    vals.push(r)
+    vals.push(range_json(a, b))
   }
   Ok(jobj(keys, vals))
 }

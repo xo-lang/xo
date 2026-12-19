@@ -157,7 +157,19 @@ func startServe(t *testing.T, sock string) *exec.Cmd {
 // its exit status and standard error.
 func startMCP(t *testing.T) (c *mcpClient, wait func() (int, string)) {
 	t.Helper()
+	return startMCPIn(t, "")
+}
+
+// startMCPIn is startMCP with the server's working directory dir ("" for
+// the test's).
+func startMCPIn(t *testing.T, dir string) (c *mcpClient, wait func() (int, string)) {
+	t.Helper()
 	cmd := command(t, xoBin(t), "mcp")
+	if dir != "" {
+		cmd.Dir = dir
+		// xo reads its working directory from $PWD (decision 0218)
+		cmd.Env = append(cmd.Env, "PWD="+dir)
+	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -296,7 +308,7 @@ func TestMCPSession(t *testing.T) {
 			t.Errorf("tool %v has no object input schema", m["name"])
 		}
 	}
-	for _, n := range []string{"check", "query", "edit", "explain", "fmt", "test", "build"} {
+	for _, n := range []string{"check", "query", "edit", "explain", "fmt", "test", "build", "refs", "symbols", "hover", "vet"} {
 		if !names[n] {
 			t.Errorf("tools/list lacks %s: %v", n, names)
 		}

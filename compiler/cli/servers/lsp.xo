@@ -539,6 +539,8 @@ struct View {
   /// with its overlay (Session.vers_of), so a check that ends after a
   /// newer change still names the text it read (task #2433)
   vers: Map[Str, Int] = {}
+  /// the vet checks' diagnostics among diags, by file (xo mcp's vet)
+  vet: Map[Str, List[check.Diag]] = {}
 }
 
 /// The versions of the documents of overlay that have one.
@@ -736,6 +738,7 @@ fn check_view_walk(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], dirs
       let p = abs_of(wd, d.file)
       if overlay.contains(p) {
         v.diags.update(p, [], fn(var l) { l.push(d) })
+        v.vet.update(p, [], fn(var l) { l.push(d) })
       }
     }
   }
@@ -1717,21 +1720,38 @@ fn (s: Session) job_for(w: Waiting) -> Job? {
   Some(Job{key: w.key, gen: s.gen, overlay: ov, dirs: dirs, vers: s.vers_of(ov)})
 }
 
-/// answer: replies to w from its check.
-fn (var s: Session) answer(os: Os, w: Waiting) uses (stdio, fs, env) {
+/// run_job: the worker's check of j, as the event that carries it.
+/// `xo lsp` runs it in its worker task, `xo mcp` inline (call_settled).
+fn run_job(os: Os, std: Str, wd: Str, chk: (Str, Str), j: Job) -> Ev uses (fs, env) {
+  if j.patched {
+    return Ev.Patched(Pre{path: j.path, text: j.text, res: patched_check(os, std, wd, j.overlay, j.dirs, j.path, chk)})
+  }
+  var v = if j.key == ALL { check_view(os, std, wd, j.overlay, j.dirs, [], true) } else if j.key == WORKSPACE { workspace_view(os, std, wd, j.overlay, j.dirs) } else if j.key.starts_with(STD_VIEW) { check_std_view(os, std, wd, j.overlay, j.key.trim_prefix(STD_VIEW)) } else { check_view_cached(os, std, wd, j.overlay, j.dirs, chk) }
+  v.vers = j.vers
+  Ev.Checked(key: j.key, gen: j.gen, v: v)
+}
+
+/// answer_of: the answer to w from its check, keeping what the request
+/// cached (identifier sites, resolutions) in the check's view.
+fn (var s: Session) answer_of(os: Os, w: Waiting) -> J ! (Int, Str) uses (stdio, fs, env) {
   if let Some(v) = s.views.get(w.key) {
     s.use_view(v)
   }
-  match s.request(os, w.method, w.params, true) {
-    Ok(res) => reply(os, w.id, res)
-    Err((c, msg)) => reply_error(os, w.id, c, msg)
-  }
-  // keep what the request cached (identifier sites, resolutions)
+  let got = s.request(os, w.method, w.params, true)
   if let Some(v0) = s.views.get(w.key) {
     var v = v0
     v.res = s.res
     v.sites = s.sites
     s.views[w.key] = v
+  }
+  got
+}
+
+/// answer: replies to w from its check.
+fn (var s: Session) answer(os: Os, w: Waiting) uses (stdio, fs, env) {
+  match s.answer_of(os, w) {
+    Ok(res) => reply(os, w.id, res)
+    Err((c, msg)) => reply_error(os, w.id, c, msg)
   }
   match s.patch_for(w) {
     Some((path, _)) => {
@@ -1865,13 +1885,7 @@ pub fn run_lsp(os: Os, ex: Exec, version: Str, args: List[Str], chk: (Str, Str))
   scope sc {
     sc.spawn_background(fn() {
       for j in jobs {
-        if j.patched {
-          events.send(Ev.Patched(Pre{path: j.path, text: j.text, res: patched_check(os, std, wd, j.overlay, j.dirs, j.path, chk)}))
-        } else {
-          var v = if j.key == ALL { check_view(os, std, wd, j.overlay, j.dirs, [], true) } else if j.key == WORKSPACE { workspace_view(os, std, wd, j.overlay, j.dirs) } else if j.key.starts_with(STD_VIEW) { check_std_view(os, std, wd, j.overlay, j.key.trim_prefix(STD_VIEW)) } else { check_view_cached(os, std, wd, j.overlay, j.dirs, chk) }
-          v.vers = j.vers
-          events.send(Ev.Checked(key: j.key, gen: j.gen, v: v))
-        }
+        events.send(run_job(os, std, wd, chk, j))
       }
     })
     sc.spawn_background(fn() {

@@ -11,7 +11,7 @@ use std/jsonrpc
 
 const MCP_PROTOCOL = "2025-06-18"
 
-const MCP_INSTRUCTIONS = "Xo toolchain. Run check after every edit; diagnostics carry stable XOnnnn codes and machine applicable fixes. Use query for types, definitions, callers, effects, holes, and module APIs; explain for a code's long form."
+const MCP_INSTRUCTIONS = "Xo toolchain. Run check after every edit; diagnostics carry stable XOnnnn codes and machine applicable fixes. Use refs, symbols and hover for references, declarations and what a name is (answered warm, as the editor's xo lsp answers them); query for types, definitions, callers, effects, holes, and module APIs; vet for advisory warnings; explain for a code's long form."
 
 /// How a tool runs an xo command line: the program and the arguments
 /// before the command's own (the program's path, resolved at start).
@@ -41,7 +41,8 @@ fn exec(os: Os, ex: Exec, args: List[Str]) -> ExecOut {
 }
 
 /// `xo mcp [flags]`: serves until standard input ends; the exit status.
-pub fn run_mcp(os: Os, ex: Exec, version: Str, args: List[Str]) -> Int uses (stdio, proc) {
+/// chk: the module check cache of the resident lsp Session (run_lsp's).
+pub fn run_mcp(os: Os, ex: Exec, version: Str, args: List[Str], chk: (Str, Str)) -> Int uses (stdio, proc, env, fs) {
   match parse_flags("mcp", [], args) {
     Ok(_) => {}
     Err(text) => {
@@ -49,6 +50,8 @@ pub fn run_mcp(os: Os, ex: Exec, version: Str, args: List[Str]) -> Int uses (std
       return 2
     }
   }
+  // the lookups' resident Session (decision 0836), one call at a time
+  let lsp = Mutex.new(new_mcp_lsp(os, version, chk))
   while {
     match os.stdio.read_line() {
       Ok(Some(line)) => {
@@ -56,7 +59,7 @@ pub fn run_mcp(os: Os, ex: Exec, version: Str, args: List[Str]) -> Int uses (std
         if l.is_empty() {
           continue
         }
-        match mcp_handle(os, ex, version, l) {
+        match mcp_handle(os, ex, version, l, lsp) {
           Some(resp) => {
             match os.stdio.write((resp + "\n").bytes()) {
               Ok(_) => {}
@@ -81,13 +84,13 @@ pub fn run_mcp(os: Os, ex: Exec, version: Str, args: List[Str]) -> Int uses (std
 
 /// The answer to one line (std/jsonrpc's `answer`: batches, notifications
 /// without a reply, the specification's error codes), None for none.
-pub fn mcp_handle(os: Os, ex: Exec, version: Str, line: Str) -> Str? uses proc {
-  jsonrpc.answer(line, fn(r: jsonrpc.Request) -> json.Value ! jsonrpc.RpcError uses proc {
+pub fn mcp_handle(os: Os, ex: Exec, version: Str, line: Str, lsp: Mutex[McpLsp]) -> Str? uses (proc, stdio, fs, env, sync) {
+  jsonrpc.answer(line, fn(r: jsonrpc.Request) -> json.Value ! jsonrpc.RpcError uses (proc, stdio, fs, env, sync) {
     let params = match r.params {
       Some(p) => p.encode()
       None => ""
     }
-    match dispatch(os, ex, version, r.method, params) {
+    match dispatch(os, ex, lsp, version, r.method, params) {
       Ok(Some(x)) => Ok(json.parse_value(encode(x, false)).ok() ?? json.Value.Null)
       Ok(None) => Ok(json.Value.Null)
       Err((code, msg)) => Err(jsonrpc.RpcError{code: code, message: msg})
@@ -120,7 +123,7 @@ fn go_map_shallow(v: J) -> J {
   }
 }
 
-fn dispatch(os: Os, ex: Exec, version: Str, method: Str, params: Str) -> J? ! (Int, Str) {
+fn dispatch(os: Os, ex: Exec, lsp: Mutex[McpLsp], version: Str, method: Str, params: Str) -> J? ! (Int, Str) uses (proc, stdio, fs, env, sync) {
   if method == "initialize" {
     let v = if version.is_empty() { "dev" } else { version }
     return Ok(Some(gmap(["protocolVersion", "capabilities", "serverInfo", "instructions"], [
@@ -182,7 +185,7 @@ fn dispatch(os: Os, ex: Exec, version: Str, method: Str, params: Str) -> J? ! (I
         J.Bool(_) | J.Num(_) | J.Str(_) | J.Arr(_, _) | J.Raw(_) => return Err((-32602, "arguments: " + value_type_err(a, "map[string]interface {}")))
       }
     }
-    return match run_tool(os, ex, name, args) {
+    return match run_tool(os, ex, lsp, name, args) {
       Ok(out) => Ok(Some(tool_result(out, false)))
       Err(msg) => Ok(Some(tool_result(gmap(["error"], [jstr(msg)]), true)))
     }
@@ -273,6 +276,10 @@ fn tools() -> List[Tool] {
     Tool{name: "explain", desc: "Long form explanation of a diagnostic code: title, summary, detail, example, fix.", props: [simple("code", "string", "diagnostic code such as XO0201 (or 0201)")], required: ["code"]},
     Tool{name: "fmt", desc: "Canonical formatting. By default reports which files are unformatted without changing them; write=true rewrites them. Returns {changed, unchanged, written, diagnostics}.", props: [prop("paths", ["type", "items", "description"], str_array("files or directories (default [\".\"])")), simple("write", "boolean", "rewrite unformatted files (default false)")], required: []},
     Tool{name: "test", desc: "Build and run the test blocks, property tests, and contract fuzzing. Returns {ok, passed, failed, skipped (written tests), contracts: {passed, failed, skipped} (generated contract checks, when any), failures: [{name, module, loc, message, seed}]}, plus build errors when the tests do not compile.", props: [dirs_prop(), simple("run", "string", "run only tests whose name contains this text"), simple("seed", "integer", "scheduler and generator seed"), simple("holes", "boolean", "allow holes (???), which fault when evaluated"), no_gc_prop()], required: []},
+    Tool{name: "refs", desc: "The declaration and every reference of target, across the packages under the server's directory, as the editor's xo lsp answers references (checks kept warm between calls; a file changed on disk is read again). target is FILE:LINE:COL (1 based line, byte column) or a name as xo refs takes it (name, Type.member, module.name). Returns {target, declaration: {file, line, col, end_line, end_col}, references: [{file, line, col, end_line, end_col, declaration}]}.", props: [simple("target", "string", "FILE:LINE:COL or a name")], required: ["target"]},
+    Tool{name: "symbols", desc: "Declarations: with query, those under the server's directory whose name contains it (the editor's workspace symbols); with file, the declarations of that file, fields and members with their container. Returns {symbols: [{name, kind, file, line, container}]}.", props: [simple("query", "string", "a part of the name (\"\" for all)"), simple("file", "string", "a file, relative to the server's directory")], required: []},
+    Tool{name: "hover", desc: "What the name at position is: for each declaration it names, kind, signature, doc and declaration {file, line, col, end_line, end_col}; where no name is there, the expression's type. Returns {position, items, type}.", props: [simple("position", "string", "FILE:LINE:COL (1 based line, byte column)")], required: ["position"]},
+    Tool{name: "vet", desc: "The advisory vet warnings (XO07xx, XO09xx and more) of the .xo files in each directory, as the editor shows them, with machine fixes. Returns {diagnostics}, each in check's diagnostic shape.", props: [dirs_prop()], required: []},
     Tool{name: "build", desc: "Compile to static binaries. Returns {ok, binaries: {os/arch: path}, diagnostics}.", props: [dirs_prop(), simple("targets", "string", "comma separated os/arch list, or all (default: the host)"), simple("out", "string", "output binary (one target) or directory (several)"), no_gc_prop()], required: []},
   ]
 }
@@ -375,7 +382,10 @@ fn strs(xs: List[Str]) -> J {
   jarr(out)
 }
 
-fn run_tool(os: Os, ex: Exec, name: Str, args: J) -> J ! Str {
+fn run_tool(os: Os, ex: Exec, lsp: Mutex[McpLsp], name: Str, args: J) -> J ! Str uses (proc, stdio, fs, env, sync) {
+  if name is "refs" | "symbols" | "hover" | "vet" {
+    return lookup_tool(os, lsp, name, args)
+  }
   match name {
     "check" => tool_check(os, ex, args)
     "query" => tool_query(os, ex, args)
@@ -384,6 +394,45 @@ fn run_tool(os: Os, ex: Exec, name: Str, args: J) -> J ! Str {
     "fmt" => tool_fmt(os, ex, args)
     "test" => tool_test(os, ex, args)
     _ => tool_build(os, ex, args)
+  }
+}
+
+/// A lookup on the resident lsp Session (decision 0836): the stamp first,
+/// then the tool. The tool's error is the result, so the Mutex keeps the
+/// Session's checks (an Err out of `with` would undo them).
+fn lookup_tool(os: Os, lsp: Mutex[McpLsp], name: Str, args: J) -> J ! Str uses (stdio, fs, env, sync) {
+  let target = if name == "refs" { str_arg(args, "target")? } else { "" }
+  let position = if name == "hover" { str_arg(args, "position")? } else { "" }
+  let query = if name == "symbols" { opt_str_arg(args, "query")? } else { "" }
+  let file = if name == "symbols" { opt_str_arg(args, "file")? } else { "" }
+  if name == "symbols" && query.is_empty() == file.is_empty() && !file.is_empty() {
+    return Err("symbols: give query or file, not both")
+  }
+  let dirs = if name == "vet" { strs_arg(args, "dirs", ["."])? } else { [] }
+  // the tool's error rides in the result, not as the closure's Err
+  let (v, e) = lsp.with(fn(var m: McpLsp) -> (J, Str) ! Str uses (stdio, fs, env) {
+    m.refresh(os)
+    let got = match name {
+      "refs" => m.tool_refs(os, target)
+      "hover" => m.tool_hover(os, position)
+      "symbols" => m.tool_symbols(os, query, file)
+      _ => m.tool_vet(os, dirs)
+    }
+    m.restamp(os)
+    Ok(match got {
+      Ok(x) => (x, "")
+      Err(msg) => (J.Null, msg)
+    })
+  })?
+  if e.is_empty() { Ok(v) } else { Err(e) }
+}
+
+/// An optional string argument: "" when missing.
+fn opt_str_arg(args: J, name: Str) -> Str ! Str {
+  match mget(args, name) {
+    None | Some(J.Null) => Ok("")
+    Some(J.Str(s)) => Ok(s)
+    Some(_) => Err("${name}: want a string")
   }
 }
 
