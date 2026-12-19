@@ -120,7 +120,12 @@ pub fn preloads_for(os: Os, std_dir: Str, name: Str) -> List[Str] uses fs.read {
   if let Some(i) = last_index(name, "/") {
     let tail = name[i..]
     let p = name[0..i + (tail.find(".") ?? tail.len())]
-    if p.starts_with("std/") || p.starts_with("native/") {
+    let m = p.trim_prefix("std/")
+    if p.starts_with("std/") && !m.contains("/") {
+      // std/time.LayoutErr loads what time.LayoutErr loads: the native
+      // backends' std/native/time.xo uses it too (task #2478)
+      cands = std_candidates(os, std_dir, m)
+    } else if p.starts_with("std/") || p.starts_with("native/") {
       cands.push(p)
     } else if !p.starts_with(".") && !p.starts_with("/") {
       // a dependency's module by its import path (task #1516: `xo doc
@@ -133,17 +138,7 @@ pub fn preloads_for(os: Os, std_dir: Str, name: Str) -> List[Str] uses fs.read {
     let first = name.split(".")[0]
     let b = first.bytes()
     if !first.is_empty() && b[0] >= 'a' && b[0] <= 'z' {
-      // std/X, the native backends' std/native/X (prelude.str_trim_end_chars
-      // is native/prelude's), and the runtime's native/llrt/X
-      cands = ["std/${first}"]
-      // not a native module with `use c` (a C library driver): its
-      // binding is written only by a build with a C compiler, and without
-      // it the check stopped (gotchas/std-store-build-use-c-module.md)
-      let nb = os.fs.read("${std_dir}/native/${first}.xo").ok()
-      if !(nb.map(fn(b) { check.uses_c(b) }) ?? false) {
-        cands.push("native/${first}")
-      }
-      cands.push("native/llrt/${first}")
+      cands = std_candidates(os, std_dir, first)
     }
   }
   var out: List[Str] = []
@@ -164,6 +159,22 @@ pub fn preloads_for(os: Os, std_dir: Str, name: Str) -> List[Str] uses fs.read {
     }
   }
   out
+}
+
+/// The modules a std module name m may be: std/m, the native backends'
+/// std/native/m (prelude.str_trim_end_chars is native/prelude's), and the
+/// runtime's native/llrt/m.
+fn std_candidates(os: Os, std_dir: Str, m: Str) -> List[Str] uses fs.read {
+  var cands = ["std/${m}"]
+  // not a native module with `use c` (a C library driver): its binding is
+  // written only by a build with a C compiler, and without it the check
+  // stopped (gotchas/std-store-build-use-c-module.md)
+  let nb = os.fs.read("${std_dir}/native/${m}.xo").ok()
+  if !(nb.map(fn(b) { check.uses_c(b) }) ?? false) {
+    cands.push("native/${m}")
+  }
+  cands.push("native/llrt/${m}")
+  cands
 }
 
 /// preloads_for, widened for references and callers: with a std module,

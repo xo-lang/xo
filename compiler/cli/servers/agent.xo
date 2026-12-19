@@ -880,8 +880,11 @@ fn agent_session_named(os: Os, dir: Str, std: Str, preload: List[Str], testdata:
     s.skipped = skipped
     s.testdata_skipped = v.testdata_skipped
     s.same_path = v.same_path
-    // v.files holds the std files the check loaded too
-    if v.err.is_empty() && !v.files.keys().any(fn(p) { p.starts_with("${d.trim_suffix("/")}/") }) {
+    // v.files holds the std files the check loaded too. With modules to
+    // preload (a std name's) the check answers from them, though no
+    // module under the root spells the name (task #2478: `xo refs
+    // std/time.LayoutErr` at the xo root)
+    if v.err.is_empty() && preload.is_empty() && !v.files.keys().any(fn(p) { p.starts_with("${d.trim_suffix("/")}/") }) {
       return Err("no .xo files in or under ${d}")
     }
     s.use_view(v)

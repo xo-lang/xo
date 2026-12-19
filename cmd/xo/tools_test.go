@@ -1585,6 +1585,41 @@ func TestAgentRefsOtherStd(t *testing.T) {
 	}
 }
 
+// TestAgentRefsStdNameAtRoot: refs of a std name from a root that holds
+// modules, none of which spells it, answers std's declaration and uses
+// (the std modules the name loads), not "no .xo files in or under ROOT":
+// at the xo checkout's root `xo refs std/time.LayoutErr` refused while
+// `time.LayoutErr` answered only because one module it loads,
+// std/native/time.xo, is under that root (task #2478).
+func TestAgentRefsStdNameAtRoot(t *testing.T) {
+	t.Parallel()
+	dir := writeFiles(t, map[string]string{
+		"app/xo.mod":  "module example.com/app\n",
+		"app/main.xo": "fn main(os: Os) uses stdio {\n  os.stdio.println(\"x\")\n}\n",
+	})
+	for _, name := range []string{"std/time.LayoutErr", "time.LayoutErr", "std/png.encode"} {
+		v := agentJSON(t, 0, "refs", "--dir="+dir, name)
+		d, _ := v["declaration"].(map[string]any)
+		file, _ := d["file"].(string)
+		want := "std/" + strings.Split(strings.TrimPrefix(name, "std/"), ".")[0] + ".xo"
+		if file != want {
+			t.Errorf("refs %s at a root: declaration %v, want in %s", name, d, want)
+		}
+		if refs, _ := v["references"].([]any); len(refs) < 1 {
+			t.Errorf("refs %s at a root: no references: %v", name, v)
+		}
+	}
+	// spelled with std/ or without, the same modules load: the native
+	// backends' std/native/time.xo uses time.LayoutErr too
+	n := func(name string) int {
+		refs, _ := agentJSON(t, 0, "refs", "--dir="+dir, name)["references"].([]any)
+		return len(refs)
+	}
+	if a, b := n("std/time.LayoutErr"), n("time.LayoutErr"); a != b {
+		t.Errorf("refs std/time.LayoutErr: %d references, time.LayoutErr: %d", a, b)
+	}
+}
+
 // TestAgentRefsAlias: def and refs of a function, a type and a method
 // spelled through a module alias (`use M as sh`, `sh.Box.area`), the
 // module's name, or bare, all answer the declaration and its uses.
