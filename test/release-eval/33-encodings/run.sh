@@ -29,6 +29,14 @@
 cd "$(dirname "$0")"
 export PATH="$PATH:$HOME/.local/xo/current/bin" # appended: the runner's xo comes first
 export LC_ALL=C
+# The Go oracle is Go 1.26.11 exactly, not "1.26 or newer": compare/go.mod's
+# toolchain line is only a minimum, so a newer installed Go builds the
+# oracle instead (the public runner's Go 1.26.12, 2026-12-18: its
+# mime/multipart reads Content-Disposition through internal/mediatype, with
+# different name and filename rules from 1.26.11, and MP/MPF/MPR differ on
+# 57 results; task #2481). GOTOOLCHAIN names the toolchain go itself fetches
+# and uses when it is not the local one.
+export GOTOOLCHAIN=go1.26.11
 N=${N:-1000}
 W=$(mktemp -d)
 trap '[ -n "$KEEP" ] && echo "kept $W" || rm -rf "$W"' EXIT
