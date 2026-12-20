@@ -7,7 +7,7 @@ tool answers which symptom. The repository-wide rules are in
 [agent-tools.md](agent-tools.md) indexes. Your queue, your scope, and the
 agents you work beside are in your resume note and xw, not here.
 
-Last verified: 2026-12-19.
+Last verified: 2026-12-20.
 
 ## Safety on the team's machines
 
@@ -142,20 +142,22 @@ prints the rows for a kind. Each row's next step:
   to its commit; that commit's author fixes forward within the hour. A
   failure on main that isn't yours: tell the lead the error and the good
   and bad commits.
-- `--ab` speed runs go on host 1 (darwin-specific: the Mac).
+- `--ab` speed runs go on an exclusive lease on `pass2`/`pass3`/`pass4`
+  (default `offload-arm64b.env`; darwin-specific: the Mac).
 
 ## Where things run
 
 - The Mac: gates under heavy.sh, darwin-only work.
-- Offload hosts ([offload.md](offload.md)): host 2 (`offload-arm64b.env`)
-  and host 3 (`offload-arm64c.env`) for linux/arm64 pass/fail; host 1
-  (`offload.env`) for timing first: fuzz, race, stress and gates go there
-  only when it is idle (an unpinned stdproven-offload run within 45
-  minutes, or heavyd's overflow of a lease waiting on host 2), and fuzz
-  shards are 40 minutes at most so they fit (owner decision #953,
-  2026-12-17); linux/amd64 (`amd64-run.sh`); Windows
-  (`offload-win.env`, `offload-winarm.env`). Any test may run there
-  without asking.
+- Offload hosts ([offload.md](offload.md)): physical hosts 1 (`offload.env` /
+  `arm64`) and 2 were decommissioned on 2026-12-20; `pass2`
+  (`offload-arm64b.env`, `xo-host5`, port 2235), `pass3`
+  (`offload-arm64c.env`, `xo-host3`, port 2233), and `pass4`
+  (`offload-arm64d.env`, `xo-host4`, port 2234) are 3 identical Visor
+  sandboxes on the Mac (8 vCPU / 28 GiB sparse RAM / 250 GiB sparse `/work`
+  each, saved Visor image `xo-host`, kept alive by `launchd` `KeepAlive` via
+  `visor-host-run.sh`, no Docker). Also linux/amd64 (`amd64-run.sh`,
+  `offload-amd64.env`) and Windows (`offload-win.env`, `offload-winarm.env`).
+  Any test may run there without asking.
 - Test on arm64. An x86 or Windows-only bug gets one targeted job on that
   arch, not a full tier.
 - Seeds are cut by the lead and live in the private bucket named by

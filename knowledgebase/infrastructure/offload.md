@@ -1,17 +1,34 @@
-# Offload host
+# Offload hosts
 
-A Linux arm64 machine on the owner's network that runs part of the lead's
-full tier, so the Mac's heavy slots serve gates and measurements (owner,
-2026-10-29: the offload container instead of routine CI). The repository
-names no address or password (decision 0249): they live in
-`~/xo-lead/offload.env` (mode 600) as `OFF_HOST`, `OFF_PORT`, `OFF_USER`,
-`OFF_PW` and `OFF_SEED`.
+Three identical local `linux/arm64` Visor sandboxes (`xo-host5`, `xo-host3`,
+`xo-host4`) plus the `linux/amd64` WSL host and Windows hosts run gates,
+tiers, fuzz/race/stress evidence, and `--ab` timings so the Mac's heavy
+slots stay free. Physical hosts 1 (`offload.env` / lane `arm64`) and 2 were
+decommissioned on 2026-12-20; `pass2`, `pass3`, and `pass4` now run on the
+three Visor sandboxes with no Docker dependency:
 
-Last verified: 2026-10-30
+| Lane | Env file | Visor sandbox | SSH port | Spec |
+| --- | --- | --- | --- | --- |
+| `pass2` | `offload-arm64b.env` | `xo-host5` | 2235 | 8 vCPU, 28 GiB sparse RAM, 250 GiB sparse `/work` |
+| `pass3` | `offload-arm64c.env` | `xo-host3` | 2233 | 8 vCPU, 28 GiB sparse RAM, 250 GiB sparse `/work` |
+| `pass4` | `offload-arm64d.env` | `xo-host4` | 2234 | 8 vCPU, 28 GiB sparse RAM, 250 GiB sparse `/work` |
 
-Any test, build or measurement may run on either host without asking
-(owner, 2026-10-29: they exist to take load off the Mac); each runs one
-job at a time. They replace the EC2 CI (decision 0423).
+Each sandbox is cloned from the saved Visor image `xo-host` and kept running
+with `sshd` under `launchd` `KeepAlive` via `scripts/lead/visor-host-run.sh`
+(`org.xolang.visor-host{3,4,5}.plist`, 2 slots per lane in
+`~/xo-lead/heavyd-lanes.conf`). Visor's VirtIO-Balloon free page reporting
+and `VIRTIO_BLK_F_DISCARD` (`fcntl(F_PUNCHHOLE)`) reclaim guest RAM and
+`/work` APFS blocks automatically when jobs finish.
+
+The repository names no address or password (decision 0249): they live in
+`~/xo-lead/offload-*.env` (mode 600) as `OFF_HOST`, `OFF_PORT`, `OFF_USER`,
+`OFF_PW`, `OFF_SEED`, `OFF_SLOTS`, and `OFF_PRUNE_TMP`.
+
+Last verified: 2026-12-20
+
+Any test, build or measurement may run on any offload host without asking
+(owner, 2026-10-29: they exist to take load off the Mac). They replace the
+EC2 CI (decision 0423).
 
 ## What runs there
 
