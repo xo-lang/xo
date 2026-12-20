@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+## v0.65.2 (2026-12-19)
+
 - Changed (xo check, task #2506): `xo check` prints at most the first 200 diagnostics, then a count of the rest; the JSON gains `errors`, `warnings` and, when cut, `truncated: {shown, total}`. The exit status and counts still cover every diagnostic. A script or tool that reads every diagnostic passes `--all` (the MCP `check` tool: `all: true`).
 - Fixed (xo mcp, task #2512): the lookup tools check through `xo check`'s module check cache as `xo lsp` does (decision 0526), reading std's declarations from its record instead of checking all of std and the runtime: the first refs on a two-file module holds 1,138 MB instead of 1,806 MB (Mac), and answers are unchanged.
 - Changed (xo lsp, task #2489): workspace/symbol lists the declarations of std's public modules in every workspace, after the workspace's own (before, only when std was under a workspace root): `LayoutErr` from any module now finds std/time.LayoutErr. The list is built at the first request and kept for the session (a one-file module's first request 165 to 260 ms, 176 to 216 MB resident).
