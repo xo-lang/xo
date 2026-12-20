@@ -72,7 +72,63 @@ struct AuditSummary {
   widened: Int = 0
   unlocked: Int = 0
   unattenuated: Int = 0
+  ffi_imports: Int = 0
+  ignored_errors: Int = 0
+  debug_contracts: Int = 0
+  native_imports: Int = 0
   errors: Int = 0
+}
+
+/// A C FFI boundary (`use c "..."` / `link "..."` or `as c "name"` export).
+struct AuditFfi {
+  module: Str
+  file: Str
+  line: Int
+  kind: Str
+  target: Str
+  links: List[Str] = []
+  alias: Str = ""
+}
+
+/// A `.ignore_err("reason")` call discarding a fallible Result.
+struct AuditIgnoreErr {
+  module: Str
+  file: Str
+  line: Int
+  reason: Str
+}
+
+/// A package entry point (`main` or `pub fn`) with its declared/inferred effects and capability parameters.
+struct AuditEntryPoint {
+  name: Str
+  file: Str
+  line: Int
+  effects: List[Str] = []
+  capabilities: List[Str] = []
+}
+
+/// Per-package declared/inferred effects and entry points.
+struct AuditPkgEffects {
+  pkg: Str
+  effects: List[Str] = []
+  entry_points: List[AuditEntryPoint] = []
+}
+
+/// A debug-only contract (`requires(debug)` / `ensures(debug)`) stripped in release builds.
+struct AuditDebugContract {
+  module: Str
+  file: Str
+  line: Int
+  func: Str
+  kind: Str
+}
+
+/// An unsafe/runtime boundary import (`std/native` or `native/...`).
+struct AuditNativeImport {
+  module: Str
+  file: Str
+  line: Int
+  path: Str
 }
 
 /// A call that installs code run later under another effect (the
@@ -93,13 +149,18 @@ struct AuditReport {
   installs: List[AuditInstall] = []
   caps: List[AuditCapability] = []
   unused: List[AuditVouch] = []
+  ffi_imports: List[AuditFfi] = []
+  ignored_errors: List[AuditIgnoreErr] = []
+  package_effects: List[AuditPkgEffects] = []
+  debug_contracts: List[AuditDebugContract] = []
+  native_imports: List[AuditNativeImport] = []
   summary: AuditSummary = AuditSummary{}
   diags: List[check.Diag] = []
 }
 
 /// The capability types a call may hand a dependency.
 fn is_capability(name: Str) -> Bool {
-  name is "Os" | "Net" | "Fs" | "Clock" | "Rand" | "Env" | "Proc" | "Stdio" | "TestOs" | "FakeNet" | "MemFs" | "FakeClock" | "FakeEnv" | "FakeStdio" | "FakeProc"
+  name is "Os" | "Net" | "Fs" | "Clock" | "Rand" | "Env" | "Proc" | "Stdio" | "Secrets" | "TestOs" | "FakeNet" | "MemFs" | "FakeClock" | "FakeEnv" | "FakeStdio" | "FakeProc" | "FakeSecrets"
 }
 
 /// The methods that narrow a capability.
@@ -108,7 +169,7 @@ fn is_attenuator(name: Str) -> Bool {
 }
 
 fn (var c: ModCtx) run_audit(args: List[Str]) -> Int uses (fs, net, proc, stdio, rand, env, clock) {
-  var fl = FlagSet{name: "audit", defs: [flag_str("dir", ".", "a directory of the main module"), flag_bool("json", "print the report as JSON"), flag_bool("no-gc", "check as a native build (needed for `use c` dependencies)")]}
+  var fl = FlagSet{name: "audit", defs: [flag_str("dir", ".", "a directory of the main module"), flag_bool("json", "print the report as JSON"), flag_bool("text", "print the report as deterministic text"), flag_bool("no-gc", "check as a native build (needed for `use c` dependencies)")]}
   if !c.parse_flags(fl, args) {
     return 2
   }
@@ -164,7 +225,9 @@ fn (var c: ModCtx) run_audit(args: List[Str]) -> Int uses (fs, net, proc, stdio,
   }
   let ds = sort_diags(chk.diags)
   let rep = c.audit(root, chk, ds)
-  if fl.on("json") || !c.os.stdio.stdout_is_tty() {
+  if fl.on("text") && !fl.on("json") {
+    c.print_audit(rep)
+  } else if fl.on("json") || !c.os.stdio.stdout_is_tty() {
     c.out(encode_json(audit_json(rep)))
   } else {
     c.print_audit(rep)
@@ -306,6 +369,7 @@ fn (var c: ModCtx) audit(root: Str, var chk: check.Checker, ds: List[check.Diag]
   }
   audit_calls(chk, rep)
   audit_logs(chk, rep)
+  audit_trust_boundary(chk, rep)
   for (file, line, call, set) in chk.installs {
     rep.installs.push(AuditInstall{file: file, line: line, call: call, effects: chk.eff_text(set)})
   }
@@ -314,6 +378,10 @@ fn (var c: ModCtx) audit(root: Str, var chk: check.Checker, ds: List[check.Diag]
       rep.summary.unattenuated += 1
     }
   }
+  rep.summary.ffi_imports = rep.ffi_imports.len()
+  rep.summary.ignored_errors = rep.ignored_errors.len()
+  rep.summary.debug_contracts = rep.debug_contracts.len()
+  rep.summary.native_imports = rep.native_imports.len()
   rep
 }
 
@@ -754,6 +822,277 @@ fn audit_logs(chk: check.Checker, var rep: AuditReport) {
   rep.deps = deps
 }
 
+fn split_effects_sorted(text: Str) -> List[Str] {
+  if text.is_empty() || text == "pure" || text == "none" {
+    return []
+  }
+  var out: List[Str] = []
+  for part in text.split(",") {
+    let s = part.trim()
+    if s.is_empty() || s == "pure" || s == "none" {
+      continue
+    }
+    var dup = false
+    for x in out {
+      if x == s {
+        dup = true
+        break
+      }
+    }
+    if !dup {
+      var i = out.len()
+      while i > 0 && s < out[i - 1] {
+        i -= 1
+      }
+      out.insert(i, s)
+    }
+  }
+  out
+}
+
+fn merge_sorted_strs(a: List[Str], b: List[Str]) -> List[Str] {
+  var out = a
+  for s in b {
+    var dup = false
+    for x in out {
+      if x == s {
+        dup = true
+        break
+      }
+    }
+    if !dup {
+      var i = out.len()
+      while i > 0 && s < out[i - 1] {
+        i -= 1
+      }
+      out.insert(i, s)
+    }
+  }
+  out
+}
+
+fn is_native_boundary(path: Str) -> Bool {
+  path == "std/native" || path.starts_with("std/native/") || path.starts_with("native/")
+}
+
+/// Collect the trust-boundary manifest across the main module and its
+/// dependencies: C FFI imports/exports, `.ignore_err` calls, per-package
+/// entry-point effects/capabilities, debug-only contracts, and `std/native`
+/// imports (task #2531).
+fn audit_trust_boundary(chk: check.Checker, var rep: AuditReport) {
+  var ffis: List[AuditFfi] = []
+  var ignores: List[AuditIgnoreErr] = []
+  var debug_cs: List[AuditDebugContract] = []
+  var natives: List[AuditNativeImport] = []
+
+  for (mi, m) in chk.mods.indexed() {
+    if m.is_std || m.native {
+      continue
+    }
+    let mod_label = if !m.dependency.is_empty() { m.dependency } else { m.path }
+    for f in m.files {
+      let sf = chk.files[f]
+      if sf.is_test {
+        continue
+      }
+      // 1 & 5. Imports: `use c "..."` / `link "..."` and `std/native`
+      for imp in sf.ast.imports {
+        let p = check.text(imp.path)
+        if imp.c {
+          var links: List[Str] = []
+          for lk in imp.links {
+            links.push(check.text(lk))
+          }
+          let al = match imp.alias {
+            Some(id) => check.text(id.name)
+            None => ""
+          }
+          ffis.push(AuditFfi{
+            module: mod_label,
+            file: sf.path,
+            line: imp.span.start.line,
+            kind: "use_c",
+            target: p,
+            links: links,
+            alias: al,
+          })
+        } else if is_native_boundary(p) {
+          natives.push(AuditNativeImport{
+            module: mod_label,
+            file: sf.path,
+            line: imp.span.start.line,
+            path: p,
+          })
+        }
+      }
+
+      // 1 (C exports) & 4 (debug-only contracts)
+      for d in sf.ast.decls {
+        if let parser.Decl.FnDecl(d: fd) = d {
+          let fname = check.text(fd.name.name)
+          for cl in fd.clauses {
+            match cl {
+              parser.Clause.RequiresClause(span: sp, debug: dbg, ..) => {
+                if dbg {
+                  debug_cs.push(AuditDebugContract{
+                    module: mod_label,
+                    file: sf.path,
+                    line: sp.start.line,
+                    func: fname,
+                    kind: "requires(debug)",
+                  })
+                }
+              }
+              parser.Clause.EnsuresClause(span: sp, debug: dbg, ..) => {
+                if dbg {
+                  debug_cs.push(AuditDebugContract{
+                    module: mod_label,
+                    file: sf.path,
+                    line: sp.start.line,
+                    func: fname,
+                    kind: "ensures(debug)",
+                  })
+                }
+              }
+              parser.Clause.CExportClause(span: sp, name: cname) => {
+                ffis.push(AuditFfi{
+                  module: mod_label,
+                  file: sf.path,
+                  line: sp.start.line,
+                  kind: "c_export",
+                  target: check.text(cname),
+                  alias: fname,
+                })
+              }
+              _ => {}
+            }
+          }
+        }
+      }
+
+      // 2. `.ignore_err("reason")` calls
+      var seen: List[Seen] = []
+      walk_file(sf.ast, seen)
+      for s in seen {
+        if let Seen.Call(fun: fun, args: args, span: sp, ..) = s {
+          if let parser.Expr.SelectorExpr(sel: sel, ..) = fun {
+            if check.text(sel.name) == "ignore_err" {
+              var reason = ""
+              if !args.is_empty() {
+                match const_strings(args[0].value) {
+                  Some(xs) => {
+                    if !xs.is_empty() {
+                      reason = xs[0]
+                    }
+                  }
+                  None => { reason = "<dynamic>" }
+                }
+              }
+              ignores.push(AuditIgnoreErr{
+                module: mod_label,
+                file: sf.path,
+                line: sp.start.line,
+                reason: reason,
+              })
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Declared capabilities / uses(...) effects per package & entry point
+    if !m.dependency.is_empty() {
+      continue
+    }
+    var eps: List[AuditEntryPoint] = []
+    var pkg_effs: List[Str] = []
+    for (oi, ob) in chk.objs.indexed() {
+      if ob.module != mi || ob.kind != check.ObjKind.Func || ob.fn_decl.is_empty() {
+        continue
+      }
+      if ob.decl_file >= 0 && chk.files[ob.decl_file].is_test {
+        continue
+      }
+      let fd = ob.fn_decl[0]
+      let name = check.text(ob.name)
+      let is_main = name == "main" && ob.recv < 0
+      if !is_main && !fd.is_pub {
+        continue
+      }
+      let eff_s = if ob.declared >= 0 {
+        chk.eff_text(ob.declared)
+      } else if ob.body_eff >= 0 {
+        chk.eff_text(ob.body_eff)
+      } else {
+        ""
+      }
+      let effs = split_effects_sorted(eff_s)
+      var caps: List[Str] = []
+      for p in ob.params {
+        let cn = cap_name(chk, p.ty)
+        if !cn.is_empty() {
+          caps = merge_sorted_strs(caps, [cn])
+        }
+      }
+      if !is_main && effs.is_empty() && caps.is_empty() {
+        continue
+      }
+      pkg_effs = merge_sorted_strs(pkg_effs, effs)
+      let disp = chk.display_name(oi)
+      var ep = AuditEntryPoint{
+        name: if disp.is_empty() { name } else { disp },
+        file: ob.file,
+        line: ob.line,
+        effects: effs,
+        capabilities: caps,
+      }
+      var pos = eps.len()
+      while pos > 0 && (ep.file < eps[pos - 1].file || ep.file == eps[pos - 1].file && ep.line < eps[pos - 1].line) {
+        pos -= 1
+      }
+      eps.insert(pos, ep)
+    }
+    if !eps.is_empty() {
+      let pe = AuditPkgEffects{pkg: m.path, effects: pkg_effs, entry_points: eps}
+      var pos = rep.package_effects.len()
+      while pos > 0 && pe.pkg < rep.package_effects[pos - 1].pkg {
+        pos -= 1
+      }
+      rep.package_effects.insert(pos, pe)
+    }
+  }
+
+  // Deterministic sorts
+  for x in ffis {
+    var i = rep.ffi_imports.len()
+    while i > 0 && (x.file < rep.ffi_imports[i - 1].file || x.file == rep.ffi_imports[i - 1].file && (x.line < rep.ffi_imports[i - 1].line || x.line == rep.ffi_imports[i - 1].line && x.target < rep.ffi_imports[i - 1].target)) {
+      i -= 1
+    }
+    rep.ffi_imports.insert(i, x)
+  }
+  for x in ignores {
+    var i = rep.ignored_errors.len()
+    while i > 0 && (x.file < rep.ignored_errors[i - 1].file || x.file == rep.ignored_errors[i - 1].file && x.line < rep.ignored_errors[i - 1].line) {
+      i -= 1
+    }
+    rep.ignored_errors.insert(i, x)
+  }
+  for x in debug_cs {
+    var i = rep.debug_contracts.len()
+    while i > 0 && (x.file < rep.debug_contracts[i - 1].file || x.file == rep.debug_contracts[i - 1].file && (x.line < rep.debug_contracts[i - 1].line || x.line == rep.debug_contracts[i - 1].line && x.kind < rep.debug_contracts[i - 1].kind)) {
+      i -= 1
+    }
+    rep.debug_contracts.insert(i, x)
+  }
+  for x in natives {
+    var i = rep.native_imports.len()
+    while i > 0 && (x.file < rep.native_imports[i - 1].file || x.file == rep.native_imports[i - 1].file && (x.line < rep.native_imports[i - 1].line || x.line == rep.native_imports[i - 1].line && x.path < rep.native_imports[i - 1].path)) {
+      i -= 1
+    }
+    rep.native_imports.insert(i, x)
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Output
 
@@ -826,9 +1165,34 @@ fn audit_json(rep: AuditReport) -> J {
     caps.push(J.O(fields: fs))
   }
   let unused = rep.unused.map(fn(v) { J.O(fields: [("file", J.S(s: v.file)), ("line", J.I(n: v.line)), ("text", J.S(s: v.text))]) })
+  let ffi_j = rep.ffi_imports.map(fn(x) {
+    var fs: List[(Str, J)] = [("module", J.S(s: x.module)), ("file", J.S(s: x.file)), ("line", J.I(n: x.line)), ("kind", J.S(s: x.kind)), ("target", J.S(s: x.target))]
+    if !x.links.is_empty() {
+      fs.push(("links", jstrs(x.links)))
+    }
+    if !x.alias.is_empty() {
+      fs.push(("alias", J.S(s: x.alias)))
+    }
+    J.O(fields: fs)
+  })
+  let ign_j = rep.ignored_errors.map(fn(x) {
+    J.O(fields: [("module", J.S(s: x.module)), ("file", J.S(s: x.file)), ("line", J.I(n: x.line)), ("reason", J.S(s: x.reason))])
+  })
+  let pkg_j = rep.package_effects.map(fn(p) {
+    let eps = p.entry_points.map(fn(ep) {
+      J.O(fields: [("name", J.S(s: ep.name)), ("file", J.S(s: ep.file)), ("line", J.I(n: ep.line)), ("effects", jstrs(ep.effects)), ("capabilities", jstrs(ep.capabilities))])
+    })
+    J.O(fields: [("package", J.S(s: p.pkg)), ("effects", jstrs(p.effects)), ("entry_points", J.A(xs: eps))])
+  })
+  let dbg_j = rep.debug_contracts.map(fn(x) {
+    J.O(fields: [("module", J.S(s: x.module)), ("file", J.S(s: x.file)), ("line", J.I(n: x.line)), ("func", J.S(s: x.func)), ("kind", J.S(s: x.kind))])
+  })
+  let nat_j = rep.native_imports.map(fn(x) {
+    J.O(fields: [("module", J.S(s: x.module)), ("file", J.S(s: x.file)), ("line", J.I(n: x.line)), ("path", J.S(s: x.path))])
+  })
   let s = rep.summary
-  let summary = J.O(fields: [("dependencies", J.I(n: s.dependencies)), ("unvouched_escape_hatches", J.I(n: s.unvouched)), ("widened", J.I(n: s.widened)), ("unlocked", J.I(n: s.unlocked)), ("unattenuated_capabilities_passed", J.I(n: s.unattenuated)), ("errors", J.I(n: s.errors))])
-  J.O(fields: [("module", J.S(s: rep.module)), ("dir", J.S(s: rep.dir)), ("dependencies", J.A(xs: deps)), ("attenuations", J.A(xs: atts)), ("capabilities_passed", J.A(xs: caps)), ("unused_vouches", J.A(xs: unused)), ("installs", J.A(xs: rep.installs.map(fn(i) { J.O(fields: [("file", J.S(s: i.file)), ("line", J.I(n: i.line)), ("call", J.S(s: i.call)), ("effects", J.S(s: i.effects))]) }))), ("summary", summary), ("diagnostics", J.A(xs: rep.diags.map(diag_json)))])
+  let summary = J.O(fields: [("dependencies", J.I(n: s.dependencies)), ("unvouched_escape_hatches", J.I(n: s.unvouched)), ("widened", J.I(n: s.widened)), ("unlocked", J.I(n: s.unlocked)), ("unattenuated_capabilities_passed", J.I(n: s.unattenuated)), ("ffi_imports", J.I(n: s.ffi_imports)), ("ignored_errors", J.I(n: s.ignored_errors)), ("debug_contracts", J.I(n: s.debug_contracts)), ("native_imports", J.I(n: s.native_imports)), ("errors", J.I(n: s.errors))])
+  J.O(fields: [("module", J.S(s: rep.module)), ("dir", J.S(s: rep.dir)), ("dependencies", J.A(xs: deps)), ("attenuations", J.A(xs: atts)), ("capabilities_passed", J.A(xs: caps)), ("unused_vouches", J.A(xs: unused)), ("installs", J.A(xs: rep.installs.map(fn(i) { J.O(fields: [("file", J.S(s: i.file)), ("line", J.I(n: i.line)), ("call", J.S(s: i.call)), ("effects", J.S(s: i.effects))]) }))), ("ffi_imports", J.A(xs: ffi_j)), ("ignored_errors", J.A(xs: ign_j)), ("package_effects", J.A(xs: pkg_j)), ("debug_contracts", J.A(xs: dbg_j)), ("native_imports", J.A(xs: nat_j)), ("summary", summary), ("diagnostics", J.A(xs: rep.diags.map(diag_json)))])
 }
 
 fn jspan(file: Str, line: Int, col: Int, end_line: Int, end_col: Int) -> J {
@@ -942,11 +1306,49 @@ fn (c: ModCtx) print_audit(rep: AuditReport) uses stdio {
       w.write("  ${cp.file}:${cp.line} ${cp.capability} -> ${cp.callee} (${cp.dependency}): ${st}\n")
     }
   }
+  if !rep.ffi_imports.is_empty() {
+    w.write("\nC FFI boundaries:\n")
+    for x in rep.ffi_imports {
+      let lks = if x.links.is_empty() { "" } else { " link ${x.links.join(", ")}" }
+      let lbl = if x.kind == "c_export" { "as c ${x.target.quote()} (${x.alias})" } else { "use c ${x.target.quote()}${lks}" }
+      w.write("  ${x.file}:${x.line} [${x.module}] ${lbl}\n")
+    }
+  }
+  if !rep.ignored_errors.is_empty() {
+    w.write("\nignored errors (.ignore_err):\n")
+    for x in rep.ignored_errors {
+      w.write("  ${x.file}:${x.line} [${x.module}] ${x.reason.quote()}\n")
+    }
+  }
+  if !rep.package_effects.is_empty() {
+    w.write("\npackage effects & entry points:\n")
+    for p in rep.package_effects {
+      let pfx = if p.effects.is_empty() { "pure" } else { "uses ${p.effects.join(", ")}" }
+      w.write("  ${p.pkg}: ${pfx}\n")
+      for ep in p.entry_points {
+        let efx = if ep.effects.is_empty() { "pure" } else { "uses ${ep.effects.join(", ")}" }
+        let cps = if ep.capabilities.is_empty() { "" } else { " caps=[${ep.capabilities.join(", ")}]" }
+        w.write("    ${ep.file}:${ep.line} ${ep.name}: ${efx}${cps}\n")
+      }
+    }
+  }
+  if !rep.debug_contracts.is_empty() {
+    w.write("\ndebug-only contracts (stripped in --release):\n")
+    for x in rep.debug_contracts {
+      w.write("  ${x.file}:${x.line} [${x.module}] ${x.func}: ${x.kind}\n")
+    }
+  }
+  if !rep.native_imports.is_empty() {
+    w.write("\nunsafe/runtime imports (std/native):\n")
+    for x in rep.native_imports {
+      w.write("  ${x.file}:${x.line} [${x.module}] use ${x.path}\n")
+    }
+  }
   for v in rep.unused {
     w.write("\nunused vouch ${v.file}:${v.line}: ${v.text}\n")
   }
   let s = rep.summary
-  w.write("\n${s.dependencies} dependencies, ${s.unvouched} unvouched escape hatches, ${s.widened} widened, ${s.unlocked} unlocked, ${s.unattenuated} unattenuated capabilities passed, ${s.errors} errors\n")
+  w.write("\n${s.dependencies} dependencies, ${s.unvouched} unvouched escape hatches, ${s.widened} widened, ${s.unlocked} unlocked, ${s.unattenuated} unattenuated capabilities passed, ${s.ffi_imports} FFI boundaries, ${s.ignored_errors} ignored errors, ${s.debug_contracts} debug-only contracts, ${s.native_imports} native imports, ${s.errors} errors\n")
   if s.errors > 0 {
     for d in rep.diags {
       w.write(diag_human(d) + "\n")

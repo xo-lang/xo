@@ -799,15 +799,18 @@ tag command to run; it never tags or pushes.
 
 fn audit_text() -> Str {
   """
-usage: xo audit [--dir=<dir>] [--json] [--no-gc] [<dir>]
+usage: xo audit [--dir=<dir>] [--json] [--text] [--no-gc] [<dir>]
 
-Supply chain report (decision 0156): per dependency its version, the
-effects its API may reach, its xo.lock effects line, its effect ceiling,
-and its escape hatches (use c) with the
-vouch that covers each; this module's attenuations and the capabilities
-it passes into dependencies; and the check's diagnostics. JSON when
---json or stdout is not a terminal. Exit 1 when the check has errors.
---no-gc checks as a native build (use c).
+Supply chain and trust-boundary manifest (decision 0156): per dependency
+its version, the effects its API may reach, its xo.lock effects line,
+its effect ceiling, and its escape hatches (use c) with the vouch that
+covers each; this module's attenuations and capabilities passed into
+dependencies; C FFI imports/exports, .ignore_err("reason") calls,
+declared effects and capabilities per package/entry point, debug-only
+contracts (requires(debug)/ensures(debug)), std/native imports, and the
+check's diagnostics. JSON when --json or stdout is not a terminal;
+--text forces the deterministic text report. Exit 1 when the check has
+errors. --no-gc checks as a native build (use c).
 """
 }
 

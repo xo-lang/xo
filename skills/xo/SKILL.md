@@ -70,12 +70,12 @@ Use contracts directly on function headers:
   pub fn withdraw(bal: Int, amt: Int) -> Int ! BankErr
     requires amt > 0 else BankErr.InvalidAmount(amt: amt)
     requires amt <= bal else BankErr.InsufficientFunds(bal: bal, amt: amt)
-    ensures |res| res >= 0
+    ensures result >= 0
   {
     Ok(bal - amt)
   }
   ```
-- **Invariant checks (fault on violation):** omit `else ...` when a violation is a programmer bug (`requires idx >= 0`, `ensures |r| r.len() == xs.len()`).
+- **Invariant checks (fault on violation):** omit `else ...` when a violation is a programmer bug (`requires idx >= 0`, `ensures result.len() == xs.len()`).
 - **Debug-only expensive checks:** use `requires(debug)` / `ensures(debug)` if a check should be elided under `xo build --release`. Plain `requires`/`ensures` stay active in both debug and release builds.
 - **Automatic fuzzing:** `xo test` fuzzes functions with contracts (`--cases=N`) and writes minimized counterexamples into `regressions_test.xo`.
 

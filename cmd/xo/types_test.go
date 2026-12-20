@@ -37,15 +37,66 @@ type cBindResult struct {
 
 // auditReport is the result of `xo audit --json` (decision 0156).
 type auditReport struct {
-	Module        string             `json:"module"`
-	Dir           string             `json:"dir"`
-	Dependencies  []auditDep         `json:"dependencies"`
-	Attenuations  []auditAttenuation `json:"attenuations"`
-	Capabilities  []auditCapability  `json:"capabilities_passed"`
-	UnusedVouches []auditVouch       `json:"unused_vouches"`
-	Installs      []auditInstall     `json:"installs"`
-	Summary       auditSummary       `json:"summary"`
-	Diagnostics   []diagnostic       `json:"diagnostics"`
+	Module         string               `json:"module"`
+	Dir            string               `json:"dir"`
+	Dependencies   []auditDep           `json:"dependencies"`
+	Attenuations   []auditAttenuation   `json:"attenuations"`
+	Capabilities   []auditCapability    `json:"capabilities_passed"`
+	UnusedVouches  []auditVouch         `json:"unused_vouches"`
+	Installs       []auditInstall       `json:"installs"`
+	FfiImports     []auditFfi           `json:"ffi_imports"`
+	IgnoredErrors  []auditIgnoreErr     `json:"ignored_errors"`
+	PackageEffects []auditPkgEffects    `json:"package_effects"`
+	DebugContracts []auditDebugContract `json:"debug_contracts"`
+	NativeImports  []auditNativeImport  `json:"native_imports"`
+	Summary        auditSummary         `json:"summary"`
+	Diagnostics    []diagnostic         `json:"diagnostics"`
+}
+
+type auditFfi struct {
+	Module string   `json:"module"`
+	File   string   `json:"file"`
+	Line   int      `json:"line"`
+	Kind   string   `json:"kind"`
+	Target string   `json:"target"`
+	Links  []string `json:"links,omitempty"`
+	Alias  string   `json:"alias,omitempty"`
+}
+
+type auditIgnoreErr struct {
+	Module string `json:"module"`
+	File   string `json:"file"`
+	Line   int    `json:"line"`
+	Reason string `json:"reason"`
+}
+
+type auditEntryPoint struct {
+	Name         string   `json:"name"`
+	File         string   `json:"file"`
+	Line         int      `json:"line"`
+	Effects      []string `json:"effects"`
+	Capabilities []string `json:"capabilities"`
+}
+
+type auditPkgEffects struct {
+	Package     string            `json:"package"`
+	Effects     []string          `json:"effects"`
+	EntryPoints []auditEntryPoint `json:"entry_points"`
+}
+
+type auditDebugContract struct {
+	Module string `json:"module"`
+	File   string `json:"file"`
+	Line   int    `json:"line"`
+	Func   string `json:"func"`
+	Kind   string `json:"kind"`
+}
+
+type auditNativeImport struct {
+	Module string `json:"module"`
+	File   string `json:"file"`
+	Line   int    `json:"line"`
+	Path   string `json:"path"`
 }
 
 type auditInstall struct {
@@ -118,5 +169,9 @@ type auditSummary struct {
 	Widened          int `json:"widened"`
 	Unlocked         int `json:"unlocked"`
 	UnattenuatedCaps int `json:"unattenuated_capabilities_passed"`
+	FfiImports       int `json:"ffi_imports"`
+	IgnoredErrors    int `json:"ignored_errors"`
+	DebugContracts   int `json:"debug_contracts"`
+	NativeImports    int `json:"native_imports"`
 	Errors           int `json:"errors"`
 }

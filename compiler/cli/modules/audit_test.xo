@@ -1,0 +1,26 @@
+// Unit tests for audit trust-boundary helpers (#2531).
+
+test "audit split_effects_sorted and merge_sorted_strs (#2531)" {
+  let e = split_effects_sorted("stdio, fs.read, net.dial, fs.read")
+  expect(e.len() == 3)
+  expect(e[0] == "fs.read")
+  expect(e[1] == "net.dial")
+  expect(e[2] == "stdio")
+  expect(split_effects_sorted("pure").is_empty())
+  expect(split_effects_sorted("").is_empty())
+
+  let m = merge_sorted_strs(["fs.read", "stdio"], ["clock", "fs.read", "ffi"])
+  expect(m.len() == 4)
+  expect(m[0] == "clock")
+  expect(m[1] == "ffi")
+  expect(m[2] == "fs.read")
+  expect(m[3] == "stdio")
+}
+
+test "audit is_native_boundary (#2531)" {
+  expect(is_native_boundary("std/native"))
+  expect(is_native_boundary("std/native/rt"))
+  expect(is_native_boundary("native/rt"))
+  expect(!is_native_boundary("std/http"))
+  expect(!is_native_boundary("example.com/native"))
+}
