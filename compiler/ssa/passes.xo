@@ -2284,6 +2284,7 @@ pub fn (var b: Builder) run_passes() {
   b.fold_known_calls()
   b.add_landings()
   b.cleanup_all()
+  let _r = b.eliminate_range_checks()
   b.specialize_args()
   b.devirt_once()
   b.insert_rc()

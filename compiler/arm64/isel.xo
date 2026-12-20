@@ -3091,9 +3091,9 @@ fn (var g: G) inc_emit(m: IncMatch, w: Int) {
   let av = g.word(m.a)
   let xv = g.f.values[m.v]
   let pl = g.loc_args(g.f.pos_of(xv))
-  // unchecked when a's bounds prove k + 1 fits, as the Add lowering
+  // unchecked when a's bounds (or SSA range_checks) prove k + 1 fits, as the Add lowering
   // (std/native num.dbox: the Add lowering emits no check there)
-  let d = if g.safe_add(m.a, 1, ssa.Op.Add) { g.def1(false, "add $d0, $u0, $u1", [av, w]) } else { g.checked(false, "adds $d0, $u0, $u1", [av, w], "add", "vs", "xo_fault_overflow", [rsrc(av), isrc(op_char(ssa.Op.Add)), isrc(1)] + pl) }
+  let d = if !ssa.has_pos(xv.lp) || g.safe_add(m.a, 1, ssa.Op.Add) { g.def1(false, "add $d0, $u0, $u1", [av, w]) } else { g.checked(false, "adds $d0, $u0, $u1", [av, w], "add", "vs", "xo_fault_overflow", [rsrc(av), isrc(op_char(ssa.Op.Add)), isrc(1)] + pl) }
   g.set(m.v, [d])
   g.spec[g.f.edges[m.es].to] = true
   var dsts: List[Int] = []
@@ -3230,8 +3230,9 @@ fn (g: G) inc_side(e: Int) -> (Int, Int, Int) {
   }
   let x = g.f.values[v]
   // a landing on the add does not matter: its overflow is a fault,
-  // which no landing catches (the Add lowering ignores it too)
-  if ssa.ty_of(x.tb) < 0 || g.kind(ssa.ty_of(x.tb)) != ssa.Kind.Int || !ssa.has_pos(x.lp) {
+  // which no landing catches (the Add lowering ignores it too).
+  // Allow both checked and already-proven-safe (!has_pos) Int adds.
+  if ssa.ty_of(x.tb) < 0 || g.kind(ssa.ty_of(x.tb)) != ssa.Kind.Int {
     return (-1, -1, -1)
   }
   let x0 = g.f.arg(x.args, 0)

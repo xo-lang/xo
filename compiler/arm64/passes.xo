@@ -20,6 +20,10 @@ pub fn passes() -> List[Str] {
     // hollow.xo: the functions of the assembly nothing reaches emptied
     // before it is assembled (compiler/xo, Mach-O)
     "hollow",
+    // compiler/ssa range.xo (task #2532): contract-driven SSA integer
+    // interval/range analysis eliminating provably redundant bounds and
+    // overflow checks across all backends
+    "range_checks",
     // compiler/ssa specialize.xo (decision 0368): a callee per call
     // site constant argument (a closure of nothing or a literal)
     "specialize_args",

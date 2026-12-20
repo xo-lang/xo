@@ -1,0 +1,237 @@
+// Soundness unit tests for contract-driven SSA integer range analysis (#2532).
+
+test "range interval arithmetic edge cases (MIN_INT / MAX_INT) (#2532)" {
+  let mn = RANGE_MIN_INT
+  let mx = RANGE_MAX_INT
+
+  // Addition overflow boundaries
+  expect(!range_add_safe(range_const(mx), range_const(1)))
+  expect(range_add_safe(range_const(mx - 1), range_const(1)))
+  expect(!range_add_safe(range_const(mn), range_const(-1)))
+  expect(range_add_safe(range_const(mn + 1), range_const(-1)))
+  expect(range_add_safe(IntRange{lo: 0, hi: 100}, IntRange{lo: 0, hi: 200}))
+  let s = range_add(IntRange{lo: 0, hi: 100}, IntRange{lo: 5, hi: 200})
+  expect(s.lo == 5 && s.hi == 300)
+
+  // Subtraction overflow boundaries (including 0 - MIN_INT vs -1 - MIN_INT)
+  expect(!range_sub_safe(range_const(0), range_const(mn)))
+  expect(range_sub_safe(range_const(-1), range_const(mn)))
+  expect(!range_sub_safe(range_const(mn), range_const(1)))
+  expect(range_sub_safe(range_const(mn + 1), range_const(1)))
+  expect(!range_sub_safe(range_const(mx), range_const(-1)))
+  expect(range_sub_safe(range_const(mx - 1), range_const(-1)))
+  let d = range_sub(IntRange{lo: 10, hi: 100}, IntRange{lo: 0, hi: 10})
+  expect(d.lo == 0 && d.hi == 100)
+
+  // Contradictory intersection stays conservative (never produces lo > hi)
+  let c = range_intersect(IntRange{lo: 10, hi: 20}, IntRange{lo: 30, hi: 40})
+  expect(c.lo <= c.hi)
+}
+
+fn range_test_module() -> (Module, Int, Int, Int) {
+  var m = Module{}
+  let int_t = m.intern(SType{kind: Kind.Int, name: "Int"})
+  let bool_t = m.intern(SType{kind: Kind.Bool, name: "Bool"})
+  let list_t = m.intern(SType{kind: Kind.List, name: "List[Int]"})
+  (m, int_t, bool_t, list_t)
+}
+
+test "range eliminates bidx_chk and add_chk under requires(n >= 0 && n <= xs.len()) (#2532)" {
+  let (m0, int_t, bool_t, list_t) = range_test_module()
+  var m = m0
+  let fi = m.new_func("sum_prefix", [list_t, int_t], [int_t])
+  var f = m.funcs[fi]
+  let xs = f.blocks[0].params[0]
+  let n = f.blocks[0].params[1]
+  let c0 = f.add(0, Op.Const, int_t, Aux.I(n: 0), [])
+  let c1 = f.add(0, Op.Const, int_t, Aux.I(n: 1), [])
+  let lx = f.add(0, Op.Call, int_t, Aux.S(s: "list.len"), [xs])
+
+  // Contract 1: requires(n >= 0)
+  let ok1 = f.new_block()
+  let fail1 = f.new_block()
+  let g1 = f.add(0, Op.Ge, bool_t, Aux.None, [n, c0])
+  let _b1 = f.branch(0, g1, ok1, fail1)
+  let _f1 = f.add(fail1, Op.Fault, -1, Aux.None, [])
+  let _u1 = f.add(fail1, Op.Unreachable, -1, Aux.None, [])
+
+  // Contract 2: requires(n <= xs.len())
+  let ok2 = f.new_block()
+  let fail2 = f.new_block()
+  let g2 = f.add(ok1, Op.Le, bool_t, Aux.None, [n, lx])
+  let _b2 = f.branch(ok1, g2, ok2, fail2)
+  let _f2 = f.add(fail2, Op.Fault, -1, Aux.None, [])
+  let _u2 = f.add(fail2, Op.Unreachable, -1, Aux.None, [])
+
+  // Loop: for i in 0..n { xs[i] }
+  let hdr = f.new_block()
+  let iv = f.add_param(hdr, int_t)
+  let body = f.new_block()
+  let exit = f.new_block()
+  let _j0 = f.jump(ok2, hdr, [c0])
+  let cmp = f.add(hdr, Op.Lt, bool_t, Aux.None, [iv, n])
+  let _bh = f.branch(hdr, cmp, body, exit)
+
+  let idx_v = f.add(body, Op.Call, int_t, Aux.S(s: "list.index"), [xs, iv])
+  f.values[idx_v].lp = pack_lp(1, 10)
+  let inc_v = f.add(body, Op.Add, int_t, Aux.None, [iv, c1])
+  f.values[inc_v].lp = pack_lp(1, 11)
+  let _j1 = f.jump(body, hdr, [inc_v])
+  let _ret = f.add(exit, Op.Return, -1, Aux.None, [c0])
+
+  let st = eliminate_range_checks_fn(f, m)
+  m.funcs[fi] = f
+  expect(st.bounds_elim == 1)
+  expect(st.arith_elim == 1)
+  expect(!has_pos(f.values[idx_v].lp))
+  expect(!has_pos(f.values[inc_v].lp))
+  // Debug line numbers are preserved!
+  expect(line_of(f.values[idx_v].lp) == 10)
+  expect(line_of(f.values[inc_v].lp) == 11)
+}
+
+test "range eliminates sub_chk and bidx_chk in decreasing loop under requires(n <= xs.len()) (#2532)" {
+  let (m0, int_t, bool_t, list_t) = range_test_module()
+  var m = m0
+  let fi = m.new_func("sum_rev", [list_t, int_t], [int_t])
+  var f = m.funcs[fi]
+  let xs = f.blocks[0].params[0]
+  let n = f.blocks[0].params[1]
+  let c0 = f.add(0, Op.Const, int_t, Aux.I(n: 0), [])
+  let c1 = f.add(0, Op.Const, int_t, Aux.I(n: 1), [])
+  let lx = f.add(0, Op.Call, int_t, Aux.S(s: "list.len"), [xs])
+
+  let ok1 = f.new_block()
+  let fail1 = f.new_block()
+  let g1 = f.add(0, Op.Le, bool_t, Aux.None, [n, lx])
+  let _b1 = f.branch(0, g1, ok1, fail1)
+  let _f1 = f.add(fail1, Op.Fault, -1, Aux.None, [])
+  let _u1 = f.add(fail1, Op.Unreachable, -1, Aux.None, [])
+
+  // var i = n; while i > 0 { i = i - 1; xs[i] }
+  let hdr = f.new_block()
+  let iv = f.add_param(hdr, int_t)
+  let body = f.new_block()
+  let exit = f.new_block()
+  let _j0 = f.jump(ok1, hdr, [n])
+  let cmp = f.add(hdr, Op.Gt, bool_t, Aux.None, [iv, c0])
+  let _bh = f.branch(hdr, cmp, body, exit)
+
+  let dec_v = f.add(body, Op.Sub, int_t, Aux.None, [iv, c1])
+  f.values[dec_v].lp = pack_lp(1, 20)
+  let idx_v = f.add(body, Op.Call, int_t, Aux.S(s: "list.index"), [xs, dec_v])
+  f.values[idx_v].lp = pack_lp(1, 21)
+  let _j1 = f.jump(body, hdr, [dec_v])
+  let _ret = f.add(exit, Op.Return, -1, Aux.None, [c0])
+
+  let st = eliminate_range_checks_fn(f, m)
+  m.funcs[fi] = f
+  expect(st.bounds_elim == 1)
+  expect(st.arith_elim == 1)
+  expect(!has_pos(f.values[dec_v].lp))
+  expect(!has_pos(f.values[idx_v].lp))
+}
+
+test "range soundness: preserves checks when negative, off-by-one, or overflow possible (#2532)" {
+  let (m0, int_t, bool_t, list_t) = range_test_module()
+  var m = m0
+  let fi = m.new_func("unsafe_cases", [list_t, int_t, int_t], [int_t])
+  var f = m.funcs[fi]
+  let xs = f.blocks[0].params[0]
+  let a = f.blocks[0].params[1]
+  let b = f.blocks[0].params[2]
+  let lx = f.add(0, Op.Call, int_t, Aux.S(s: "list.len"), [xs])
+  let c2 = f.add(0, Op.Const, int_t, Aux.I(n: 2), [])
+
+  // Only a <= xs.len() (could be negative OR equal to xs.len() -> off-by-one!)
+  let ok = f.new_block()
+  let fail = f.new_block()
+  let g = f.add(0, Op.Le, bool_t, Aux.None, [a, lx])
+  let _br = f.branch(0, g, ok, fail)
+  let _fl = f.add(fail, Op.Fault, -1, Aux.None, [])
+  let _un = f.add(fail, Op.Unreachable, -1, Aux.None, [])
+
+  // 1. xs[a]: a could be < 0 or == xs.len() -> MUST keep check!
+  let idx_v = f.add(ok, Op.Call, int_t, Aux.S(s: "list.index"), [xs, a])
+  f.values[idx_v].lp = pack_lp(1, 30)
+  // 2. a + b: b is unbounded -> MUST keep check!
+  let add_v = f.add(ok, Op.Add, int_t, Aux.None, [a, b])
+  f.values[add_v].lp = pack_lp(1, 31)
+  // 3. a + 2: a <= xs.len() <= MAX_INT -> could overflow -> MUST keep check!
+  let add2_v = f.add(ok, Op.Add, int_t, Aux.None, [a, c2])
+  f.values[add2_v].lp = pack_lp(1, 32)
+  // 4. Int.abs(b): b could be MIN_INT -> MUST keep check!
+  let abs_v = f.add(ok, Op.Call, int_t, Aux.S(s: "Int.abs"), [b])
+  f.values[abs_v].lp = pack_lp(1, 33)
+  let _ret = f.add(ok, Op.Return, -1, Aux.None, [add_v])
+
+  let st = eliminate_range_checks_fn(f, m)
+  m.funcs[fi] = f
+  expect(st.bounds_elim == 0)
+  expect(st.arith_elim == 0)
+  expect(has_pos(f.values[idx_v].lp))
+  expect(has_pos(f.values[add_v].lp))
+  expect(has_pos(f.values[add2_v].lp))
+  expect(has_pos(f.values[abs_v].lp))
+}
+
+test "range eliminates bidx_chk under lowered short-circuit requires(n >= 0 && n <= xs.len()) with Op.Not (#2532)" {
+  let (m0, it, bt, st_t) = range_test_module()
+  var m = m0
+  let fi = m.new_func("xor_bytes_rev_sc", [st_t, it], [it])
+  var f = m.funcs[fi]
+  let b0 = 0
+  let xs = f.blocks[0].params[0]
+  let n = f.blocks[0].params[1]
+  let b1 = f.new_block()
+  let cond_p = f.add_param(b1, bt)
+  let b2 = f.new_block()
+  let b3 = f.new_block()
+  let b4 = f.new_block()
+  let b5 = f.new_block()
+  let b6 = f.new_block()
+  let iv = f.add_param(b6, it)
+  let b7 = f.new_block()
+  let b8 = f.new_block()
+
+  // b0: br (n >= 0), b2, b3
+  let c0 = f.add(b0, Op.Const, it, Aux.I(n: 0), [])
+  let c_ge = f.add(b0, Op.Ge, bt, Aux.None, [n, c0])
+  let _br0 = f.branch(b0, c_ge, b2, b3)
+
+  // b2: v8 = Str.len(xs); v9 = (n <= v8); jump b1(v9)
+  let xlen = f.add(b2, Op.Call, it, Aux.S(s: "Str.len"), [xs])
+  let c_le = f.add(b2, Op.Le, bt, Aux.None, [n, xlen])
+  let _j2 = f.jump(b2, b1, [c_le])
+
+  // b3: jump b1(false)
+  let cf = f.add(b3, Op.Const, bt, Aux.B(b: false), [])
+  let _j3 = f.jump(b3, b1, [cf])
+
+  // b1(cond_p): br Not(cond_p), b4(fail), b5(good)
+  let not_c = f.add(b1, Op.Not, bt, Aux.None, [cond_p])
+  let _br1 = f.branch(b1, not_c, b4, b5)
+  let _u = f.add(b4, Op.Unreachable, -1, Aux.None, [])
+
+  // b5: jump b6(n)
+  let _j5 = f.jump(b5, b6, [n])
+
+  // b6(iv): br (iv > 0), b8, b7
+  let c0_loop = f.add(b6, Op.Const, it, Aux.I(n: 0), [])
+  let c_gt = f.add(b6, Op.Gt, bt, Aux.None, [iv, c0_loop])
+  let _br6 = f.branch(b6, c_gt, b8, b7)
+  let _ret7 = f.add(b7, Op.Return, -1, Aux.None, [c0_loop])
+
+  // b8: dec = iv - 1 (already unchecked, pos=0); bytes.index(xs, dec) (checked)
+  let c1 = f.add(b8, Op.Const, it, Aux.I(n: 1), [])
+  let dec_v = f.add(b8, Op.Sub, it, Aux.None, [iv, c1])
+  let idx_v = f.add(b8, Op.Call, it, Aux.S(s: "bytes.index"), [xs, dec_v])
+  f.values[idx_v].lp = pack_lp(1, 20)
+  let _j8 = f.jump(b8, b6, [dec_v])
+
+  let st = eliminate_range_checks_fn(f, m)
+  m.funcs[fi] = f
+  expect(st.bounds_elim == 1)
+  expect(!has_pos(f.values[idx_v].lp))
+  expect(line_of(f.values[idx_v].lp) == 20)
+}

@@ -3856,6 +3856,8 @@ fn lower(os: Os, o: Opts, var c: check.Checker, strip: Bool, root: Str, tests: B
     b.m.jobs = module_jobs(os, b.m.funcs.len())
     let tp = t
     b.keep_unwind_names = !(os.env.get("XO_STD_FACTS_DUMP") ?? "").is_empty() || !(os.env.get("XO_STD_FACTS_VERIFY") ?? "").is_empty() || !near_code_set(os).is_empty()
+    b.m.passes_off = passes_off(os)
+    b.m.passes_on = passes_on(os)
     b.prune_unwind()
     t = lap(os, o.phases, "prune_unwind.unwind", t)
     b.fold_known_calls()
@@ -3863,9 +3865,9 @@ fn lower(os: Os, o: Opts, var c: check.Checker, strip: Bool, root: Str, tests: B
     let _p = lap(os, o.phases, "prune_unwind", tp)
     landings_cleanup_cached(os, b, release, fe_settings(c, root, tests, release, tests && o.real, tgoos, tgoarch, wasm, !wasm && nolibc(os, o, c, tgoos), prof, trace_support_eff(o, release), soft_cpu, heap_guard), module_jobs(os, b.m.funcs.len()), o.phases)
     t = os.clock.now()
+    let _rc = b.eliminate_range_checks()
+    t = lap(os, o.phases, "range_checks", t)
     // the reference counting's optional pass (rc.xo chain_pads)
-    b.m.passes_off = passes_off(os)
-    b.m.passes_on = passes_on(os)
     b.m.rc_check = (os.env.get("XO_RC_CHECK") ?? "") == "1"
     // a callee per constant argument (decision 0368), before the reference
     // counting so its caches see the clones as functions
