@@ -52,7 +52,12 @@ done
 exit $bad
 R
 set +e
-nice -n 10 "$root/scripts/docker-linux.sh" "$arch" "$out" -- sh /work/run.sh > "$out/results.txt" 2>&1
-rc=$?
+if [ "$arch" = "arm64" ] && [ "${XO_LINUX_BACKEND:-}" != "docker" ] && { [ -x "${VISOR_BIN:-$HOME/xo-lead/visor/bin/visor}" ] || command -v visor >/dev/null 2>&1; }; then
+	nice -n 10 "$root/scripts/visor-linux.sh" "$out" -- sh /work/run.sh > "$out/results.txt" 2>&1
+	rc=$?
+else
+	nice -n 10 "$root/scripts/docker-linux.sh" "$arch" "$out" -- sh /work/run.sh > "$out/results.txt" 2>&1
+	rc=$?
+fi
 cat "$out/results.txt"
 exit $rc

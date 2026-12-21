@@ -20,11 +20,17 @@ set -uo pipefail
 xo=${1:?usage: docker-rss-guard.sh XO_CLI [BOUND_MB]}
 bound=${2:-150}
 [ -x "$xo" ] || { echo "docker-rss-guard: $xo is not an executable xo" >&2; exit 2; }
-if ! docker info >/dev/null 2>&1; then
-  echo "docker-rss-guard: skipped, Docker is not running"
+root=$(cd "$(dirname "$0")/.." && pwd)
+use_visor=0
+if [ "${XO_LINUX_BACKEND:-}" != "docker" ]; then
+  if [ -x "${VISOR_BIN:-$HOME/xo-lead/visor/bin/visor}" ] || command -v visor >/dev/null 2>&1; then
+    use_visor=1
+  fi
+fi
+if [ "$use_visor" -eq 0 ] && ! docker info >/dev/null 2>&1; then
+  echo "docker-rss-guard: skipped, neither Visor nor Docker is available"
   exit 0
 fi
-root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/xo-rss-guard.XXXXXX")
 trap 'rm -rf "${work:?}"' EXIT
 
@@ -51,7 +57,11 @@ echo "thp=$mode hwm_kb=$hwm $(tail -1 /work/lg.json | sed -E 's/.*"rps":([0-9.]+
 echo "$hwm" > /work/hwm
 IN
 chmod +x "$work/inside.sh"
-out=$(XO_DOCKER_ROOT=1 nice -n 10 "$root/scripts/docker-linux.sh" arm64 "$work" -- ./inside.sh 2>&1) || { echo "$out" >&2; echo "docker-rss-guard: the container failed" >&2; exit 2; }
+if [ "$use_visor" -eq 1 ]; then
+  out=$(nice -n 10 "$root/scripts/visor-linux.sh" "$work" -- ./inside.sh 2>&1) || { echo "$out" >&2; echo "docker-rss-guard: the sandbox failed" >&2; exit 2; }
+else
+  out=$(XO_DOCKER_ROOT=1 nice -n 10 "$root/scripts/docker-linux.sh" arm64 "$work" -- ./inside.sh 2>&1) || { echo "$out" >&2; echo "docker-rss-guard: the container failed" >&2; exit 2; }
+fi
 echo "$out"
 hwm=$(cat "$work/hwm" 2>/dev/null) || { echo "docker-rss-guard: no RSS read" >&2; exit 2; }
 mb=$((hwm / 1024))

@@ -19,11 +19,17 @@ set -uo pipefail
 
 xo=${1:?usage: docker-llvm-smoke.sh XO_CLI}
 [ -x "$xo" ] || { echo "docker-llvm-smoke: $xo is not an executable xo" >&2; exit 2; }
-if ! docker info >/dev/null 2>&1; then
-  echo "docker-llvm-smoke: skipped, Docker is not running"
+root=$(cd "$(dirname "$0")/.." && pwd)
+use_visor=0
+if [ "${XO_LINUX_BACKEND:-}" != "docker" ]; then
+  if [ -x "${VISOR_BIN:-$HOME/xo-lead/visor/bin/visor}" ] || command -v visor >/dev/null 2>&1; then
+    use_visor=1
+  fi
+fi
+if [ "$use_visor" -eq 0 ] && ! docker info >/dev/null 2>&1; then
+  echo "docker-llvm-smoke: skipped, neither Visor nor Docker is available"
   exit 0
 fi
-root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/xo-llvm-smoke.XXXXXX")
 trap 'rm -rf "${work:?}"' EXIT
 mkdir -p "$work/xo/bin" "$work/progs/hello"
@@ -51,6 +57,7 @@ for ld in bfd lld; do
     if ! (cd $d && XO_STD=/work/xo/std XO_BIN_CACHE=off XO_BACKEND_CACHE=off /work/xo/bin/xo build --backend=llvm -o /work/bin-$p . > /work/build.log 2>&1); then
       echo "FAIL $ld $p: build"; head -c 1500 /work/build.log; fail=1; continue
     fi
+    chmod +x /work/bin-$p
     envs=$( [ -f $d/env.txt ] && cat $d/env.txt || true )
     got=$(env $envs /work/bin-$p 2>/dev/null)
     want=$(sed -n '/^--- stdout$/,/^--- stderr$/p' $d/want.txt | sed '1d;$d')
@@ -62,7 +69,11 @@ exit $fail
 IN
 chmod +x "$work/inside.sh"
 st=0
-XO_DOCKER_ROOT=1 nice -n 10 "$root/scripts/docker-linux.sh" arm64 "$work" -- ./inside.sh || st=$?
+if [ "$use_visor" -eq 1 ]; then
+  nice -n 10 "$root/scripts/visor-linux.sh" "$work" -- ./inside.sh || st=$?
+else
+  XO_DOCKER_ROOT=1 nice -n 10 "$root/scripts/docker-linux.sh" arm64 "$work" -- ./inside.sh || st=$?
+fi
 case $st in
   0) echo "docker-llvm-smoke: ok" ;;
   1) echo "docker-llvm-smoke: FAILED" >&2 ;;
