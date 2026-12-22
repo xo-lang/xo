@@ -2735,6 +2735,7 @@ interface Proc {
 /// stage 3); TerminalStop is SIGTSTP (Ctrl-Z outside raw input): with a
 /// subscription the program gets it instead of stopping.
 enum Signal { Hangup, Interrupt, Quit, Terminate, User1, User2, WindowChange, Continue, TerminalStop }
+/// POSIX signal name (e.g. "SIGINT", "SIGTERM").
 fn (s: Signal) display() -> Str
 
 /// A command that has not run (std.md 3.8, decision 0161). A value: each

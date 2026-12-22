@@ -252,11 +252,12 @@ test "real eval_symlinks" uses (fs) {
 }
 
 // TestFsSubConfinementAndFileInfo (task #2568):
-// 1. Fs.sub rejects symlink escapes (relative, absolute, and intermediate dir
-//    symlinks) on open/read/write/stat/remove/rename/sub while allowing
-//    in-root symlinks and lazy sub on nonexistent dirs.
-// 2. FileInfo populates mode, inode, and device consistently between
-//    fs.stat() and File.stat() with distinct inodes for different files.
+//  1. Fs.sub rejects symlink escapes (relative, absolute, and intermediate dir
+//     symlinks) on open/read/write/stat/remove/rename/sub while allowing
+//     in-root symlinks and lazy sub on nonexistent dirs.
+//  2. FileInfo populates mode, inode, and device consistently between
+//     fs.stat() and File.stat() with distinct inodes for different files.
+//
 // Verified in MemFs (`xo test`), real OS (`xo test --real`), and LLVM.
 func TestFsSubConfinementAndFileInfo(t *testing.T) {
 	t.Parallel()

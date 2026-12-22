@@ -9004,7 +9004,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-747 declarations.
+749 declarations.
 
 ### Range
 
@@ -10073,6 +10073,12 @@ fn request_stop(self) uses proc
 fn detach(self) -> () ! ProcErr uses proc
 ```
 
+### Signal
+
+```
+fn (s: Signal) display() -> Str
+```
+
 ### Cmd
 
 ```
@@ -10105,6 +10111,7 @@ fn (c: Child) read_err(max: Int) -> Bytes? ! ProcErr uses proc
 fn (c: Child) read_line() -> Str? ! ProcErr uses proc
 fn (c: Child) set_read_deadline(clock: Clock, t: Time?) uses clock
 fn (c: Child) wait() -> Int ! ProcErr uses proc
+fn (c: Child) try_wait() -> Int? ! ProcErr uses proc
 fn (c: Child) wait_usage() -> (Int, ProcUsage) ! ProcErr uses proc
 fn (c: Child) kill()
 fn (c: Child) kill_group(signal: Str = "TERM") -> () ! ProcErr uses proc
