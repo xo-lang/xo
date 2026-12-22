@@ -1,0 +1,48 @@
+// Regression test for task #2564: a `defer` statement whose unwinding landing
+// pad is first built while lowering a cross-file default argument (which calls
+// `foreign_value` and temporarily switches `b.s.file` to the callee's file)
+// must lower in the `defer`'s own file and type-param substitution. Otherwise:
+//   1. Calls inside the `defer` body fail `call_in(b.s.file, x)` and emit a
+//      false XO1201 ("this call"), and
+//   2. Diagnostics inside the `defer` body blame the callee's file instead of
+//      the `defer`'s file.
+
+use github.com/xo-lang/xo/compiler/check
+
+test "defer unwound during cross-file default arg call lowers in defer's own file" {
+  os.fs.create_dir_all("std")?
+  os.fs.write("std/prelude.xo", b"struct Int {}\nstruct Str {}\nstruct Bool {}\nenum Never {}\nenum Option[T] {\n  None\n  Some(v: T)\n}\nenum Result[T, E] {\n  Ok(v: T)\n  Err(e: E)\n}\n")?
+  os.fs.create_dir_all("app")?
+  os.fs.write("app/def.xo", b"pub fn make_default() -> Int { 1 }\n\npub fn callee(x: Int = make_default()) -> Int { x }\n")?
+  os.fs.write("app/main.xo", b"fn cleanup() {}\n\nfn main() {\n  defer { cleanup() }\n  let _ = callee()\n}\n")?
+  var c = check.new_checker(os.fs, "std")
+  c.native = true
+  if let Err(e) = c.check_dirs(["app"]) {
+    expect(e) == ""
+  }
+  let b = build_program(c, ".", false)
+  var msgs: List[Str] = []
+  for d in nogc_diags(b) {
+    msgs.push("${d.file}:${d.line}:${d.col}: ${d.code} ${d.message}")
+  }
+  expect(msgs) == []
+}
+
+test "generic defer unwound during cross-file default arg call preserves file and type substitution" {
+  os.fs.create_dir_all("std")?
+  os.fs.write("std/prelude.xo", b"struct Int {}\nstruct Str {}\nstruct Bool {}\nenum Never {}\nenum Option[T] {\n  None\n  Some(v: T)\n}\nenum Result[T, E] {\n  Ok(v: T)\n  Err(e: E)\n}\n")?
+  os.fs.create_dir_all("app")?
+  os.fs.write("app/def.xo", b"pub fn make_default() -> Int { 1 }\n\npub fn callee(x: Int = make_default()) -> Int { x }\n")?
+  os.fs.write("app/main.xo", b"fn id[T](v: T) -> T { v }\n\nfn run[T](v: T) -> Int {\n  defer { let _ = id(v) }\n  callee()\n}\n\nfn main() {\n  let _ = run(42)\n}\n")?
+  var c = check.new_checker(os.fs, "std")
+  c.native = true
+  if let Err(e) = c.check_dirs(["app"]) {
+    expect(e) == ""
+  }
+  let b = build_program(c, ".", false)
+  var msgs: List[Str] = []
+  for d in nogc_diags(b) {
+    msgs.push("${d.file}:${d.line}:${d.col}: ${d.code} ${d.message}")
+  }
+  expect(msgs) == []
+}

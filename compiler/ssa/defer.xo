@@ -10,6 +10,11 @@
 struct DStmt {
   body: Stmt
   span: Span
+  /// The file and type-parameter substitution where the `defer` was written:
+  /// `unwind_block` can lower deferred code while `foreign_value` has
+  /// temporarily switched `b.s.file` / `b.s.sub` to another file's default arg.
+  file: Int = -1
+  sub: Map[Int, Int] = {}
 }
 
 /// An open block (build_defer.go deferFrame): the `defer` statements met
@@ -52,7 +57,7 @@ fn (var b: Builder) defer_stmt(body: Stmt, span: Span) {
   while i >= 0 {
     let fr = b.s.exits[i]
     if b.s.frames[fr].sc < 0 {
-      b.s.frames[fr].stmts.push(DStmt{body: body, span: span})
+      b.s.frames[fr].stmts.push(DStmt{body: body, span: span, file: b.s.file, sub: b.s.sub})
       return
     }
     i -= 1
@@ -124,6 +129,14 @@ fn (var b: Builder) run_defer(fr: Int, i: Int, top: Bool) {
   if b.conc {
     tok = b.rt("shield_begin", b.int_t(), [])
   }
+  let saved_file = b.s.file
+  let saved_sub = b.s.sub
+  let saved_foreign = b.foreign
+  if d.file >= 0 {
+    b.s.file = d.file
+    b.s.sub = d.sub
+  }
+  b.foreign = 0
   // deferred code is its own frame for control flow: the loops of the
   // code around it are not its own
   let loops = b.s.loops
@@ -141,6 +154,9 @@ fn (var b: Builder) run_defer(fr: Int, i: Int, top: Bool) {
   if tok >= 0 && !b.is_dead() {
     b.rt("shield_end", -1, [tok, b.const_str(b.pos(d.span))])
   }
+  b.s.file = saved_file
+  b.s.sub = saved_sub
+  b.foreign = saved_foreign
 }
 
 /// Whether an operation added now is in top level deferred code that
