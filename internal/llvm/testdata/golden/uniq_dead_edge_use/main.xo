@@ -1,0 +1,63 @@
+// The edge of a removed block counted as a use of a list, in block -1
+// (uniq_var_params; index -1 in succ_edges). Reduced from
+// progen.Aggregate seed 557.
+
+struct Box[T] {
+  pub n: Int
+  pub v: T
+  pub xs: List[T]
+  pub p0: Int
+  pub p1: Int
+}
+enum E0 {
+  Nil0
+  V0a(p0: List[Int], p1: List[Int], p2: Str)
+}
+enum E1 {
+  Nil1
+  V1a(p0: List[Int], p1: List[Int], p2: Str)
+}
+pub struct S0 {
+  pub f1: Float
+  pub a: Int
+  pub f0: Int
+}
+pub struct S1 {
+  pub f2: List[S0]
+  pub f1: E1
+  pub f0: Int
+  pub f3: E0
+  pub a: Int
+}
+pub struct S2 {
+  pub f1: Int?
+  pub f0: Str
+  pub a: Int
+  pub f2: List[S0]
+}
+pub fn (var s: S2) bump(n: Int) {
+  var acc = n
+  s.a = s.a.wrapping_add(acc)
+}
+fn u2(var q0: S2, q1: S1, var q2: List[Int]) -> Int {
+  var acc = 0
+  defer {
+    if q2.len() > 0 {
+    }
+  }
+  q0.bump(q1.a)
+  acc
+}
+fn e2(os: Os) {
+  var acc = 0
+  var w0 = S1{f2: [S0{f1: 7.5, a: 95, f0: (89).wrapping_mul(5)}], f1: E1.Nil1, f0: (42).wrapping_add(52), f3: E0.V0a(p0: [53, 12], p1: [], p2: "s83"), a: (99).wrapping_mul(28)}
+  var w1 = S1{f2: [S0{f1: 25.5, a: (69).wrapping_mul(43), f0: 56}, S0{f1: 2.5, a: 16, f0: 17}], f1: E1.V1a(p0: [(71).wrapping_mul(5)], p1: [], p2: "s0"), f0: 49, f3: E0.Nil0, a: 29}
+  var w2: Box[Int] = Box{n: (47).wrapping_mul(93), v: (24).wrapping_add(14), xs: [(51).wrapping_mul(71), (80).wrapping_mul(57)], p0: 63, p1: (8).wrapping_add(56)}
+  var w3 = S2{f1: None, f0: "s43", a: (99).wrapping_mul(2), f2: []}
+  w1 = w0 with {a: w1.a}
+  acc = acc.wrapping_mul(31).wrapping_add(u2(w3, w0, w2.xs))
+  os.stdio.println("${acc} ${w1.a} ${w2.xs} ${w3:?}")
+}
+fn main(os: Os) {
+  e2(os)
+}

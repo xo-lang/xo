@@ -101,6 +101,10 @@ fn uses_of(f: Func) -> List[List[UUse]] {
     }
   }
   for (e, ed) in f.edges.indexed() {
+    // the edge of a removed block (compact's -1) uses nothing
+    if ed.from < 0 {
+      continue
+    }
     for (k, a) in ed.args.indexed() {
       if a >= 0 && a < us.len() {
         us[a].push(UUse{v: -1, e: e, k: k})

@@ -48,10 +48,20 @@ struct TailSeq {
 fn (var g: G) tail_merge_cold() -> Bool {
   var groups: Map[Int, List[Int]] = {}
   var targets: List[Int] = []
+  // a block an earlier pass dropped is still in g.blocks: two of them with
+  // one tail made a shared block, laid out, that jumps to a block that is
+  // not (regalloc: index -1)
+  var laid: List[Bool] = List.with_capacity(g.blocks.len())
+  for _ in 0..g.blocks.len() {
+    laid.push(false)
+  }
+  for b in g.cold {
+    laid[b] = true
+  }
   for b in 0..g.blocks.len() {
     let bl = g.blocks[b]
     let n = bl.insts.len()
-    if !bl.cold || n < TAIL_MERGE_MIN + 1 {
+    if !bl.cold || !laid[b] || n < TAIL_MERGE_MIN + 1 {
       continue
     }
     let t = bl.insts[n - 1]

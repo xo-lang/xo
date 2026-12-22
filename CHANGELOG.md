@@ -15,6 +15,8 @@ the text of every entry is unchanged).
 - Fixed: the compiler faulted with `integer overflow` in ssa/range.xo on a loop whose bound is a very large constant away from a list's length.
 - Fixed (native backends): three wrong results with large structs, which the native backends pass to functions by address. `two(b, a.f)`, with `var` parameters for a whole value and for a field of another value of the same type, wrote `b` and `a` into one memory, so `b` came back as `a`. `f(a.x, a)`, with `a.x` a `var` parameter and `a` a plain one, let the callee see its own changes in the plain one. A value used after a loop could be written over one the loop still read (or, on a fault path, before the call that faults). Each could also corrupt memory.
 - Fixed (native backends): a build could reuse another program's cached code for a closure. When one program spawned a closure as a task and a later one stored the same closure at the same place in the file, the later program could crash, hang or read freed memory, on every run, until the cache was cleared. Rebuild affected programs with this version; no cache needs to be deleted.
+- Fixed (wasm backend): the compiler failed on some valid programs with `index -1 out of range` in wasm/home.xo (a value used on the edge of a removed block).
+- Fixed (arm64 backend): three compiler failures on valid programs: `index -1 out of range` in arm64/regalloc.xo (two dropped cold blocks with a common tail) and, on every native backend, in ssa/uniqvar.xo (a list used on the edge of a removed block); and a build that never ended (arm64/byref.xo compute_held, large structs passed to `var` parameters in and around loops).
 
 ## v0.65.2 (2026-12-19)
 

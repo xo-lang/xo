@@ -1,0 +1,63 @@
+// The wasm backend's live_in read the edge of a removed block (from is -1)
+// and failed with an index out of range. Reduced from progen.Aggregate
+// seed 9.
+
+interface Agg {
+  fn bump(var self, n: Int)
+  fn total(self) -> Int
+}
+fn drive[T: Agg](var t: T, n: Int) -> Int {
+  defer { t.bump(5) }
+  t.total()
+}
+fn fold(xs: List[Int]) -> Int {
+  var h = 0
+  h
+}
+enum E0 {
+  Nil0
+  V0a(p0: List[Int], p1: Int)
+  V0b(p0: List[Int], p1: List[Int], p2: Int)
+  V0c(p0: List[Int], p1: Str, p2: Str)
+}
+fn weigh_e0(e: E0) -> Int {
+  match e {
+    Nil0 => 0
+    V0a(p0, p1) => ((1).wrapping_mul(31).wrapping_add(fold(p0))).wrapping_mul(31).wrapping_add(p1)
+    V0b(p0, p1, p2) => (((2).wrapping_mul(31).wrapping_add(fold(p0))).wrapping_mul(31).wrapping_add(fold(p1))).wrapping_mul(31).wrapping_add(p2)
+    V0c(p0, p1, p2) => (((3).wrapping_mul(31).wrapping_add(fold(p0))).wrapping_mul(31).wrapping_add(p1.len())).wrapping_mul(31).wrapping_add(p2.len())
+  }
+}
+pub struct S2 {
+  pub f0: E0
+  pub f3: Int
+  pub f4: E0
+  pub f1: List[Int]
+  pub a: Int
+  pub f2: List[Int]
+}
+pub fn (s: S2) total() -> Int {
+  ((((((0).wrapping_mul(31).wrapping_add(weigh_e0(s.f0))).wrapping_mul(31).wrapping_add(s.f3)).wrapping_mul(31).wrapping_add(weigh_e0(s.f4))).wrapping_mul(31).wrapping_add(fold(s.f1))).wrapping_mul(31).wrapping_add(s.a)).wrapping_mul(31).wrapping_add(fold(s.f2))
+}
+pub fn (var s: S2) bump(n: Int) {
+  var acc = n
+  s.a = s.a.wrapping_add(acc)
+}
+fn u0(var q0: S2, q1: S2) -> Int {
+  var acc = 0
+  acc
+}
+fn e0(os: Os) {
+  var acc = 0
+  var w0 = S2{f0: E0.V0a(p0: [], p1: (57).wrapping_mul(15)), f3: (30).wrapping_sub(43), f4: E0.V0b(p0: [], p1: [32], p2: (93).wrapping_sub(96)), f1: [(67).wrapping_add(48), (46).wrapping_mul(7)], a: (85).wrapping_add(48), f2: []}
+  var w1 = S2{f0: E0.V0a(p0: [], p1: (68).wrapping_sub(67)), f3: 12, f4: E0.V0c(p0: [54, (57).wrapping_sub(88)], p1: "s33", p2: "s52"), f1: [(82).wrapping_mul(25)], a: (19).wrapping_sub(24), f2: [73]}
+  var w2 = S2{f0: E0.V0b(p0: [(49).wrapping_sub(9), (17).wrapping_add(98)], p1: [], p2: 65), f3: 25, f4: E0.V0c(p0: [71], p1: "s67", p2: "s84"), f1: [31], a: 68, f2: [(59).wrapping_add(23)]}
+  var w3 = S2{f0: E0.V0a(p0: [], p1: 35), f3: (88).wrapping_add(44), f4: E0.V0a(p0: [49], p1: 80), f1: [], a: (53).wrapping_mul(14), f2: []}
+      acc = acc.wrapping_mul(31).wrapping_add(drive(w1, w2.f2[0]))
+    acc = acc.wrapping_mul(31).wrapping_add(u0(w3, w1))
+    w0.bump(96)
+  os.stdio.println("${acc}\nw0 ${w0:?}\nw1 ${w1:?}\nw2 ${w2:?}\nw3 ${w3:?}")
+}
+fn main(os: Os) {
+  e0(os)
+}

@@ -289,7 +289,8 @@ fn (g: Gen) live_in_except(a: Int, skip: List[Int]) -> List[Bool] {
     }
   }
   for ed in f.edges {
-    if ed.args.contains(a) && ed.from != d && !li[ed.from] {
+    // from is -1: the edge of a removed block (ssa compact) uses nothing
+    if ed.from >= 0 && ed.args.contains(a) && ed.from != d && !li[ed.from] {
       li[ed.from] = true
       work.push(ed.from)
     }
@@ -329,7 +330,8 @@ fn (var g: Gen) live_in(a: Int) -> List[Bool] {
     }
   }
   for (ei, ed) in f.edges.indexed() {
-    if ed.args.contains(a) && ed.from != d && !li[ed.from] {
+    // from is -1: the edge of a removed block (ssa compact) uses nothing
+    if ed.from >= 0 && ed.args.contains(a) && ed.from != d && !li[ed.from] {
       li[ed.from] = true
       work.push(ed.from)
     }

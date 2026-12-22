@@ -187,7 +187,7 @@ pub fn reuse_const_reads(var f: Func) -> Bool {
   let live = reachable(f)
   for e in 0..f.edges.len() {
     var args: List[Int] = []
-    if live[f.edges[e].from] {
+    if f.edges[e].from >= 0 && live[f.edges[e].from] {
       for a in f.edges[e].args {
         args.push(repl.get(a) ?? a)
       }

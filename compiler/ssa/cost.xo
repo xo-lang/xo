@@ -125,7 +125,7 @@ fn copy_feeds_loop(f: Func, inloop: List[Bool]) -> List[CostNote] {
   }
   for ed in f.edges {
     for a in ed.args {
-      if a >= 0 && a < users.len() {
+      if a >= 0 && a < users.len() && ed.to >= 0 {
         users[a].push(ed.to)
       }
     }
@@ -182,7 +182,7 @@ fn reaches_loop(f: Func, v: Int, users: List[List[Int]], inloop: List[Bool]) -> 
     }
     for ed in f.edges {
       for (k, a) in ed.args.indexed() {
-        if a == x && k < f.blocks[ed.to].params.len() {
+        if a == x && ed.to >= 0 && k < f.blocks[ed.to].params.len() {
           work.push(f.blocks[ed.to].params[k])
         }
       }
@@ -1038,7 +1038,7 @@ fn view_stored(m: Module, f: Func, x0: Int, users: List[List[Int]]) -> Bool {
     }
     for ed in f.edges {
       for (k, a) in ed.args.indexed() {
-        if a == x && k < f.blocks[ed.to].params.len() {
+        if a == x && ed.to >= 0 && k < f.blocks[ed.to].params.len() {
           work.push((f.blocks[ed.to].params[k], agg))
         }
       }

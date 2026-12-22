@@ -1,0 +1,83 @@
+// Two cold blocks that an earlier pass dropped shared a tail: the block made
+// for it was laid out and jumped to a dropped one (tail_merge_cold; index -1
+// in regalloc). Reduced from progen.Aggregate seed 202.
+
+interface Agg {
+  fn total(self) -> Int
+}
+fn drive[T: Agg](var t: T, n: Int) -> Int {
+  t.total()
+}
+fn fold(xs: List[Int]) -> Int {
+  var h = 0
+  h
+}
+fn keep[T](_: T) {}
+enum E0 {
+  Nil0
+  V0a(p0: List[Int])
+  V0b(p0: List[Int])
+}
+pub struct S0 {
+  pub f4: Str
+  pub f2: Int
+  pub f3: Int
+  pub f1: Int?
+  pub a: Int
+  pub f0: Int?
+}
+pub fn (s: S0) total() -> Int {
+  ((((((0).wrapping_mul(31).wrapping_add(s.f4.len())).wrapping_mul(31).wrapping_add(s.f2)).wrapping_mul(31).wrapping_add(s.f3)).wrapping_mul(31).wrapping_add((s.f1 ?? 7))).wrapping_mul(31).wrapping_add(s.a)).wrapping_mul(31).wrapping_add((s.f0 ?? 7))
+}
+pub struct S1 {
+  pub f0: List[Int]
+  pub f2: List[Int]
+  pub f1: List[Int]
+  pub f3: S0
+  pub a: Int
+}
+pub fn (s: S1) total() -> Int {
+  (((((0).wrapping_mul(31).wrapping_add(fold(s.f0))).wrapping_mul(31).wrapping_add(fold(s.f2))).wrapping_mul(31).wrapping_add(fold(s.f1))).wrapping_mul(31).wrapping_add(s.f3.total())).wrapping_mul(31).wrapping_add(s.a)
+}
+pub struct S2 {
+  pub f1: List[S0]
+  pub f3: List[Int]
+  pub f2: E0
+  pub f0: Int?
+  pub a: Int
+}
+fn e2(os: Os) {
+  var acc = 0
+  var w0 = S1{f0: [], f2: [(7).wrapping_mul(81)], f1: [86, (96).wrapping_add(60)], f3: S0{f4: "s55", f2: (79).wrapping_add(89), f3: (46).wrapping_add(54), f1: None, a: 38, f0: None}, a: (39).wrapping_add(6)}
+  var w1 = S1{f0: [], f2: [(39).wrapping_sub(53), (24).wrapping_add(62)], f1: [], f3: S0{f4: "s70", f2: 61, f3: 24, f1: Some(39), a: (47).wrapping_add(72), f0: Some(4)}, a: 16}
+  var w2 = S2{f1: [], f3: [(83).wrapping_mul(12), 54], f2: E0.V0b(p0: [(39).wrapping_mul(62)]), f0: Some((99).wrapping_mul(67)), a: (78).wrapping_mul(90)}
+  var w3 = S1{f0: [1], f2: [81, (41).wrapping_mul(47)], f1: [], f3: S0{f4: "s25", f2: (38).wrapping_add(86), f3: 65, f1: Some((45).wrapping_mul(99)), a: 81, f0: Some(6)}, a: 78}
+  var w4 = S1{f0: [(62).wrapping_mul(43)], f2: [], f1: [], f3: S0{f4: "s29", f2: (16).wrapping_mul(77), f3: (0).wrapping_sub(45), f1: Some((68).wrapping_add(96)), a: (12).wrapping_add(10), f0: None}, a: 85}
+  if true {
+    var v33 = w4
+    for _ in 0..3 {
+      v33 = w0
+      acc = acc.wrapping_mul(31).wrapping_add(drive(w3, v33.f1[1]))
+    }
+    acc = acc.wrapping_mul(31).wrapping_add(drive(w1, w0.f1[1]))
+    match w2.f2 {
+      Nil0 => {}
+      V0a(m38) => {
+        w1.f2.push(fold(w0.f1))
+        v33.f1[0] = w3.f2[1]
+        acc = acc.wrapping_mul(31).wrapping_add(fold(m38))
+      }
+      V0b(m47) => {
+        acc = acc.wrapping_mul(31).wrapping_add(fold(m47))
+      }
+    }
+    acc = acc.wrapping_mul(31).wrapping_add(v33.total())
+  }
+  os.stdio.println("e2.w0 ${w0:?}")
+  keep(w1)
+  keep(w2)
+  os.stdio.println("e2.w3 ${w3:?}")
+}
+fn main(os: Os) {
+  e2(os)
+}
