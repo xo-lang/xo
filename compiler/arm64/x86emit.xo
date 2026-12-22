@@ -246,34 +246,7 @@ fn (var g: G) x86_emit_once() {
   }
   // the blocks reached once branches skip the blocks that only jump
   // (emit.xo's walk)
-  var live: List[Bool] = []
-  for _ in 0..g.blocks.len() {
-    live.push(false)
-  }
-  var work = [g.order[0]]
-  while !work.is_empty() {
-    let mb = work.pop() ?? 0
-    if live[mb] {
-      continue
-    }
-    live[mb] = true
-    for t in g.blocks[mb].succs {
-      let ft = g.fwd(t)
-      work.push(ft)
-      let ti = g.blocks[ft].insts
-      if ti.len() == 1 && ti[0].kind == K_CONDBR {
-        for t2 in ti[0].targets {
-          work.push(g.fwd(t2))
-        }
-      }
-    }
-  }
-  var emitted: List[Int] = []
-  for mb in g.order {
-    if live[mb] {
-      emitted.push(mb)
-    }
-  }
+  let emitted = g.reached_order()
   // the variables' location ranges (decision 0252, as emit.xo): a label
   // at the first emitted instruction at or past each boundary
   let dvp = g.dv_plan()
@@ -455,7 +428,10 @@ fn (var g: G) x86_emit_once() {
   // unwinder enters them with r11 and the slots as the callee left them
   let named = if pads || !sites.is_empty() { g.lsdas[g.lsdas.len() - 1] } else { "" }
   // ladders.xo (decision 0634): repeated release ladders outlined
-  g.push_fn_text(g.outline_ladders_x86(x86_rmw(x86_not_reuse(x86_r11_reuse_named(x86_imul3(x86_copy_runs(x86_reload_peep(b.join("")), g.x86_rsp_phase())), named)))))
+  let xtext = g.outline_ladders_x86(x86_rmw(x86_not_reuse(x86_r11_reuse_named(x86_imul3(x86_copy_runs(x86_reload_peep(b.join("")), g.x86_rsp_phase())), named))))
+  let xls = xtext.split("\n")
+  g.check_block_labels(xls, label_counts(xls, named))
+  g.push_fn_text(xtext)
 }
 
 /// The frame: rbp and the callee saved registers pushed, the rest of

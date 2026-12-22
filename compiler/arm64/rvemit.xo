@@ -258,12 +258,17 @@ fn (var g: G) rv_emit() {
   b.push("\t.cfi_endproc\n")
   // the call site table (GCC's, decision 0085), as arm64's
   let sites = g.sites + g.stub_sites
+  var ext = ""
   if pads || !sites.is_empty() {
     g.lsda(sites, g.func_begin())
+    ext = g.lsdas[g.lsdas.len() - 1]
   }
   let fnm = g.fname(g.f.name)
   b.push("\t.size ${fnm}, .-${fnm}\n\n")
-  g.push_fn_text(b.join(""))
+  let rvtext = b.join("")
+  let rvls = rvtext.split("\n")
+  g.check_block_labels(rvls, label_counts(rvls, ext))
+  g.push_fn_text(rvtext)
 }
 
 /// The frame: sp lowered by its size, ra and s0 stored at its top and

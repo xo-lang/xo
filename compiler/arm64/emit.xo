@@ -517,6 +517,7 @@ fn (var g: G) emit() {
     }
   }
   let nrefs = label_counts(ls, ext)
+  g.check_block_labels(ls, nrefs)
   if g.m.op_verify && !g.x86 {
     // decision 0274 step 3: the lines reload_reuse_l reads, as Ops (a
     // function from the backend cache is not emitted again: verify with
@@ -2422,6 +2423,22 @@ fn (g: G) reached_order() -> List[Int] {
         }
       }
     }
+    // landing pads reached only by unwinding (e.g. a check block whose
+    // normal predecessor was removed when an inlined callee never returns,
+    // task #2367 / #2565): lsda and pad_entry reference g.fwd(g.pad_of(pad)),
+    // so those blocks and what they reach must stay in emitted too.
+    for inst in g.blocks[mb].insts {
+      if inst.pad >= 0 {
+        let p = g.fwd(g.pad_of(inst.pad))
+        work.push(p)
+        let pi = g.blocks[p].insts
+        if pi.len() == 1 && pi[0].kind == K_CONDBR {
+          for t2 in pi[0].targets {
+            work.push(g.fwd(t2))
+          }
+        }
+      }
+    }
   }
   var emitted: List[Int] = []
   for mb in g.order {
@@ -2430,6 +2447,53 @@ fn (g: G) reached_order() -> List[Int] {
     }
   }
   emitted
+}
+
+fn is_block_label(s: Str, bpref: Str) -> Bool {
+  if !s.starts_with(bpref) || s.len() <= bpref.len() {
+    return false
+  }
+  let c = s.bytes()[bpref.len()]
+  c >= '0' && c <= '9'
+}
+
+/// Returns the first referenced local block label (starting with bpref,
+/// e.g. "Lf19_b" followed by digits) in nrefs that has no definition in
+/// lines, or "".
+pub fn missing_block_label(lines: List[Str], nrefs: Map[Str, Int], bpref: Str) -> Str {
+  var has_ref = false
+  for (r, _) in nrefs {
+    if is_block_label(r, bpref) {
+      has_ref = true
+      break
+    }
+  }
+  if !has_ref {
+    return ""
+  }
+  var defs: Set[Str] = #{}
+  for l in lines {
+    let d = label_def(l)
+    if !d.is_empty() && is_block_label(d, bpref) {
+      defs.add(d)
+    }
+  }
+  for (r, _) in nrefs {
+    if is_block_label(r, bpref) && !defs.contains(r) {
+      return r
+    }
+  }
+  ""
+}
+
+/// Pre-assembler guard (task #2565): fails loudly with the Xo function
+/// name if any referenced local block label in the function text or its
+/// LSDA is missing from the emitted labels.
+fn (var g: G) check_block_labels(lines: List[Str], nrefs: Map[Str, Int]) {
+  let miss = missing_block_label(lines, nrefs, "L${g.lbl_prefix()}_b")
+  if !miss.is_empty() {
+    g.fail("internal: ${g.f.name}: referenced local block label ${miss} is not defined")
+  }
 }
 
 /// Follows blocks that do nothing but jump (their parallel moves are all

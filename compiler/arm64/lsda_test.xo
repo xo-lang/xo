@@ -21,3 +21,52 @@ test "the darwin call site table label is linker private, ELF's assembler local"
   var e = G{m: ssa.Module{}, os: "linux"}
   expect(e.lsda_label()[0..2]) == ".L"
 }
+
+test "reached_order keeps landing pad blocks reached only by unwinding (task #2565)" {
+  // Block 0 calls a function with landing pad block 1; block 1 has no
+  // normal CFG predecessor (e.g. an inlined never-returning callee removed
+  // the normal edge, task #2367) and jumps to cleanup block 2.
+  // Before the fix, reached_order() dropped blocks 1 and 2, leaving the
+  // LSDA referencing an undefined local block label.
+  var g = G{
+    m: ssa.Module{},
+    os: "darwin",
+    blocks: [
+      MBlock{id: 0, insts: [Inst{kind: K_CALL, pad: 1}, Inst{kind: K_RET}], succs: []},
+      MBlock{id: 1, insts: [Inst{kind: K_CALL}, Inst{kind: K_JUMP, targets: [2]}], succs: [2]},
+      MBlock{id: 2, insts: [Inst{kind: K_RET}], succs: []},
+    ],
+    order: [0, 1, 2],
+  }
+  let emitted = g.reached_order()
+  expect(emitted) == [0, 1, 2]
+}
+
+test "thread keeps cold landing pad blocks reached only by unwinding (task #2565)" {
+  // Same shape in opt.xo thread(): block 0 in hot calls with pad=1, where
+  // block 1 and its successor block 2 live in cold with no normal CFG edge
+  // from hot. Before the fix, thread() dropped blocks 1 and 2 from g.cold.
+  var g = G{
+    m: ssa.Module{},
+    os: "darwin",
+    blocks: [
+      MBlock{id: 0, insts: [Inst{kind: K_CALL, pad: 1}, Inst{kind: K_RET}], succs: []},
+      MBlock{id: 1, cold: true, insts: [Inst{kind: K_CALL}, Inst{kind: K_JUMP, targets: [2]}], succs: [2]},
+      MBlock{id: 2, cold: true, insts: [Inst{kind: K_RET}], succs: []},
+    ],
+    hot: [0],
+    cold: [1, 2],
+  }
+  g.thread()
+  expect(g.hot) == [0]
+  expect(g.cold) == [1, 2]
+}
+
+test "missing_block_label catches undefined local block labels in text and LSDA (task #2565)" {
+  let ls = ["LpdPNtZz_f19_b0:", "\tret"]
+  let ext = "\t.uleb128 LpdPNtZz_f19_b605-LpdPNtZz_f19_begin\n"
+  let nrefs = label_counts(ls, ext)
+  expect(missing_block_label(ls, nrefs, "LpdPNtZz_f19_b")) == "LpdPNtZz_f19_b605"
+  let ls_ok = ["LpdPNtZz_f19_b0:", "\tret", "LpdPNtZz_f19_b605:", "\tret"]
+  expect(missing_block_label(ls_ok, nrefs, "LpdPNtZz_f19_b")) == ""
+}

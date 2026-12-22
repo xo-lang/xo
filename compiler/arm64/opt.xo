@@ -116,6 +116,18 @@ fn (var g: G) thread() {
         stack.push(x)
       }
     }
+    // landing pads reached only by unwinding (e.g. a check block whose
+    // normal predecessor was removed when an inlined callee never returns,
+    // task #2367 / #2565)
+    for inst in g.blocks[b].insts {
+      if inst.pad >= 0 {
+        let p = g.pad_of(inst.pad)
+        if !seen[p] {
+          seen[p] = true
+          stack.push(p)
+        }
+      }
+    }
   }
   var hot: List[Int] = []
   for b in g.hot {
