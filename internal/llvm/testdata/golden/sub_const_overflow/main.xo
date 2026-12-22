@@ -1,0 +1,51 @@
+// `x - c` with c a constant faults when it overflows: the range pass took
+// the subtraction's own no overflow as the proof that it needs no check
+// (ssa/range.xo), so it wrapped on every backend.
+
+use std/task
+
+fn dec(x: Int) -> Int {
+  x - 1
+}
+
+fn dec_big(x: Int) -> Int {
+  x - 1000000007
+}
+
+fn loop_down(start: Int, n: Int) -> Int {
+  var x = start
+  for _ in 0..n {
+    x = x - 3
+  }
+  x
+}
+
+fn guarded(x: Int) -> Int {
+  if x >= 0 { x - 1 } else { x - 2 }
+}
+
+fn used_first(x: Int) -> Int {
+  let v = x - 5
+  if v >= 0 { x - 5 } else { v }
+}
+
+fn try_it(os: Os, name: Str, f: fn() -> Int) {
+  match task.isolate(f) {
+    Ok(v) => os.stdio.println("${name}: ${v}")
+    Err(e) => os.stdio.println("${name}: ${e}")
+  }
+}
+
+fn main(os: Os) {
+  let min = Int.parse("-9223372036854775808") ?? 0
+  try_it(os, "dec", fn() { dec(min) })
+  try_it(os, "dec ok", fn() { dec(min + 1) })
+  try_it(os, "dec_big", fn() { dec_big(min + 1000000006) })
+  try_it(os, "dec_big ok", fn() { dec_big(min + 1000000007) })
+  try_it(os, "loop", fn() { loop_down(min + 10, 4) })
+  try_it(os, "loop ok", fn() { loop_down(min + 12, 4) })
+  try_it(os, "guarded", fn() { guarded(min + 1) })
+  try_it(os, "guarded ok", fn() { guarded(0) })
+  try_it(os, "used", fn() { used_first(min + 4) })
+  try_it(os, "used ok", fn() { used_first(7) })
+}

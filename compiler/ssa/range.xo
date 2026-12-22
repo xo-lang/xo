@@ -89,6 +89,9 @@ struct RelBound {
   lhs: Int
   rhs: Int
   delta: Int
+  /// lhs is the checked subtraction `rhs + delta`: the bound holds because
+  /// that check passed, so it says something of rhs only once lhs has run.
+  checked: Bool = false
 }
 
 /// Summary of checks eliminated by `eliminate_range_checks_fn`.
@@ -390,10 +393,18 @@ fn query_range(
     }
     if rb.rhs == v && rb.lhs >= 0 && rb.lhs < base.len() {
       var lr = base[rb.lhs]
+      var ran = false
       for (fv, fr) in num_facts {
         if fv == rb.lhs {
           lr = range_intersect(lr, fr)
+          ran = true
         }
+      }
+      // a checked subtraction bounds its operand only where it has run, which
+      // a fact about its result shows. Without this `x - 1` proved itself:
+      // its own check gives x >= MIN + 1, which removed that check
+      if rb.checked && !ran {
+        continue
       }
       // lhs <= v + delta => v >= lhs - delta (safe when delta <= 0)
       if rb.delta <= 0 && (lr.lo <= RANGE_MAX_INT + rb.delta) {
@@ -427,7 +438,9 @@ fn proves_rel_le(lhs: Int, rhs: Int, want_delta: Int, rel_facts: List[RelBound])
         continue
       }
       if let Some(d0) = best.get(r.lhs) {
-        let nd = d0 + r.delta
+        // both are at most 0; a sum below the Int range is kept as its
+        // smallest, a weaker bound that still holds
+        let nd = d0.checked_add(r.delta) ?? RANGE_MIN_INT
         if r.rhs == rhs && nd <= want_delta {
           return true
         }
@@ -601,8 +614,9 @@ fn eliminate_range_checks_types(var f: Func, types: List[SType]) -> RangeStats {
             let (bc, b_ok) = range_const_int(f, types, b)
             if b_ok && bc > 0 {
               // Plain `Op.Sub` on Int never wraps (wrapping uses `Int.wrapping_sub`),
-              // so `v == a - bc <= a - bc` holds whether checked or already proven safe.
-              global_rels.push(RelBound{lhs: v, rhs: a, delta: -bc})
+              // so `v == a - bc <= a - bc` holds whether checked or already proven safe,
+              // wherever v exists (query_range asks before it bounds a by it).
+              global_rels.push(RelBound{lhs: v, rhs: a, delta: -bc, checked: true})
             }
           }
         }

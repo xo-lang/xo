@@ -235,3 +235,28 @@ test "range eliminates bidx_chk under lowered short-circuit requires(n >= 0 && n
   expect(!has_pos(f.values[idx_v].lp))
   expect(line_of(f.values[idx_v].lp) == 20)
 }
+
+test "range keeps the check of x - c for an unknown x: its own bound does not prove it" {
+  let (m0, int_t, bool_t, _) = range_test_module()
+  var m = m0
+  let fi = m.new_func("dec", [int_t], [int_t])
+  var f = m.funcs[fi]
+  let x = f.blocks[0].params[0]
+  let c0 = f.add(0, Op.Const, int_t, Aux.I(n: 0), [])
+  let c1 = f.add(0, Op.Const, int_t, Aux.I(n: 1), [])
+  let v = f.add(0, Op.Sub, int_t, Aux.None, [x, c1])
+  f.values[v].lp = pack_lp(100, 1)
+  // where v >= 0 is known, v has run and x >= 1: x - 1 there needs no check
+  let yes = f.new_block()
+  let no = f.new_block()
+  let g = f.add(0, Op.Ge, bool_t, Aux.None, [v, c0])
+  let _b = f.branch(0, g, yes, no)
+  let w = f.add(yes, Op.Sub, int_t, Aux.None, [x, c1])
+  f.values[w].lp = pack_lp(101, 2)
+  let _r1 = f.add(yes, Op.Return, -1, Aux.None, [w])
+  let _r2 = f.add(no, Op.Return, -1, Aux.None, [v])
+  let _s = eliminate_range_checks_fn(f, m)
+  m.funcs[fi] = f
+  expect(has_pos(f.values[v].lp))
+  expect(!has_pos(f.values[w].lp))
+}

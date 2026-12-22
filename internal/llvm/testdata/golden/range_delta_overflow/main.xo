@@ -1,0 +1,29 @@
+// A loop bound a large constant below a length, and an index a little
+// below the counter: the range pass added the two distances and
+// overflowed, so the compiler faulted (ssa/range.xo proves_rel_le).
+
+use std/task
+
+fn try_it(os: Os, name: Str, f: fn() -> Int) {
+  match task.isolate(f) {
+    Ok(v) => os.stdio.println("${name}: ${v}")
+    Err(Faulted(i)) => os.stdio.println("${name}: fault: ${i.msg}")
+    Err(e) => os.stdio.println("${name}: ${e}")
+  }
+}
+
+fn num(s: Str) -> Int {
+  Int.parse(s) ?? 0
+}
+
+fn far(xs: List[Int]) -> Int {
+  var h = 0
+  for i in 6..(xs.len() - 9223372036854775806) {
+    h = h.wrapping_add(xs[i - 2])
+  }
+  h
+}
+
+fn main(os: Os) {
+  try_it(os, "far", fn() { far([num("1"), 2, 3]) })
+}

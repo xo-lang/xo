@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (every backend): `x - c` with a constant `c` faults again when it overflows Int. Since the range analysis of #2532 the check was always left out, so `Int` min minus 1 was 9223372036854775807.
+- Fixed: the compiler faulted with `integer overflow` in ssa/range.xo on a loop whose bound is a very large constant away from a list's length.
 - Fixed (native backends): a build could reuse another program's cached code for a closure. When one program spawned a closure as a task and a later one stored the same closure at the same place in the file, the later program could crash, hang or read freed memory, on every run, until the cache was cleared. Rebuild affected programs with this version; no cache needs to be deleted.
 
 ## v0.65.2 (2026-12-19)

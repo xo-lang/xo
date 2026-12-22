@@ -1,0 +1,13 @@
+exit 0
+--- stdout
+dec: Faulted(info: Fault{msg: "integer overflow: -9223372036854775808 - 1 does not fit Int", location: "main.xo:8:3", frames: []})
+dec ok: -9223372036854775808
+dec_big: Faulted(info: Fault{msg: "integer overflow: -9223372035854775802 - 1000000007 does not fit Int", location: "main.xo:12:3", frames: []})
+dec_big ok: -9223372036854775808
+loop: Faulted(info: Fault{msg: "integer overflow: -9223372036854775807 - 3 does not fit Int", location: "main.xo:18:9", frames: []})
+loop ok: -9223372036854775808
+guarded: Faulted(info: Fault{msg: "integer overflow: -9223372036854775807 - 2 does not fit Int", location: "main.xo:24:30", frames: []})
+guarded ok: -1
+used: Faulted(info: Fault{msg: "integer overflow: -9223372036854775804 - 5 does not fit Int", location: "main.xo:28:11", frames: []})
+used ok: 2
+--- stderr

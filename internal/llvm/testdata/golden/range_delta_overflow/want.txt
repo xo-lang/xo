@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+far: 0
+--- stderr
