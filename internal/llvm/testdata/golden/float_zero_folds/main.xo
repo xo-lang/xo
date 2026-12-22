@@ -1,0 +1,54 @@
+// clang gives the wrong sign of zero for a negated fma, and for a min or a
+// max with a zero constant when it folds the compare and the select into one
+// instruction (gotcha clang-signed-zero-folds.md).
+
+fn arg(s: Str) -> Float { Float.parse(s) ?? 99.5 }
+
+fn neg_fma(x: Float) -> Float { -(x).fma(x, x) }
+fn neg_fma_plus(x: Float, y: Float) -> Float { -((y).fma(x, x) + -0.0) }
+fn mul_fma(x: Float, y: Float) -> Float { (y).fma(x, x) * -1.0 }
+fn mul_left_fma(x: Float, y: Float) -> Float { -1.0 * (y).fma(x, x) }
+fn div_fma(x: Float, y: Float) -> Float { (y).fma(x, x) / -1.0 }
+fn zero_sub_fma(x: Float, y: Float) -> Float { -0.0 - (y).fma(x, x) }
+fn mul_fma32(x: Float, y: Float) -> Float32 { Float32((y).fma(x, x)) * Float32(-1.0) }
+fn negate(x: Float) -> Float { -x }
+fn neg_call_fma(x: Float, y: Float) -> Float { negate((y).fma(x, x)) }
+fn neg_if_fma(x: Float, y: Float) -> Float { -(if y < 9.0 { (y).fma(x, x) } else { y }) }
+
+fn neg_all(xs: List[Float], y: Float) -> List[Float] {
+  var d = xs
+  for i in 0..xs.len() {
+    d[i] = -((y).fma(xs[i], xs[i]) + -0.0)
+  }
+  d
+}
+
+fn neg_mul_add(x: Float, y: Float) -> Float { -(x * x + y) }
+fn neg_sub(x: Float, y: Float) -> Float { -(x - y) }
+fn sq_max(x: Float32) -> Float32 { (x * x) * x.max(Float32(0.0)) }
+fn max0(x: Float32) -> Float32 { x.max(Float32(0.0)) }
+fn max0d(x: Float) -> Float { x.max(0.0) }
+fn min0d(x: Float) -> Float { x.min(-0.0) }
+fn below(x: Float) -> Float { if x < 0.0 { x } else { 0.0 } }
+fn above(x: Float) -> Float { if 0.0 >= x { -0.0 } else { x } }
+
+fn relu_all(xs: List[Float32]) -> List[Float32] {
+  var d = xs
+  for i in 0..xs.len() {
+    d[i] = (xs[i] * xs[i]) * xs[i].max(Float32(0.0))
+  }
+  d
+}
+
+fn main(os: Os) {
+  let m = arg("-1")
+  let nz = arg("-0")
+  let z = arg("0")
+  let y = arg("-7")
+  os.stdio.println("${neg_fma_plus(nz, y)} ${mul_fma(nz, y)} ${mul_left_fma(nz, y)} ${div_fma(nz, y)} ${zero_sub_fma(nz, y)} ${mul_fma32(nz, y)} ${neg_call_fma(nz, y)} ${neg_if_fma(nz, y)}")
+  os.stdio.println("${neg_all([nz, z, m, nz, nz], y)}")
+  os.stdio.println("${neg_fma(m)} ${neg_mul_add(m, m)} ${neg_sub(m, m)}")
+  os.stdio.println("${sq_max(Float32(nz))} ${sq_max(Float32(z))} ${max0(Float32(nz))} ${max0(Float32(z))} ${max0d(nz)} ${max0d(z)} ${min0d(nz)} ${min0d(z)}")
+  os.stdio.println("${below(nz)} ${below(z)} ${below(m)} ${above(nz)} ${above(z)} ${above(-m)} ${below(Float.from_bits(-9223372036854775807))} ${above(Float.from_bits(1))}")
+  os.stdio.println("${relu_all([Float32(nz), Float32(z), Float32(m), Float32(nz), Float32(nz), Float32(nz), Float32(nz), Float32(nz), Float32(nz)])}")
+}

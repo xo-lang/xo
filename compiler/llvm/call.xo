@@ -503,17 +503,13 @@ fn (var g: Gen) call(v: Int) {
       // the total order, the receiver on a tie (std.md 1, decisions/0053):
       // min is `b < a ? b : a`, max `a < b ? b : a`
       if name.ends_with(".min") {
-        let a1 = g.op(args[1])
-        let a0 = g.op(args[0])
-        let o = g.float_order(ssa.Op.Lt, a1, a0)
+        let o = g.float_order(ssa.Op.Lt, args[1], args[0])
         let c = g.def(o)
         let b1 = g.op(args[1])
         let b0 = g.op(args[0])
         g.set(v, "select i1 ${c}, double ${b1}, double ${b0}")
       } else {
-        let a0 = g.op(args[0])
-        let a1 = g.op(args[1])
-        let o = g.float_order(ssa.Op.Lt, a0, a1)
+        let o = g.float_order(ssa.Op.Lt, args[0], args[1])
         let c = g.def(o)
         let b1 = g.op(args[1])
         let b0 = g.op(args[0])
