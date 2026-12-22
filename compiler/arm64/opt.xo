@@ -1151,7 +1151,19 @@ fn (var g: G) narrow(x: Int, o: ssa.Op, ylo: Int, yhi: Int) {
     let (c0, ok) = g.const_int(g.arg(x, 1))
     if ok && c0 != MIN_INT {
       let c = if g.op(x) == ssa.Op.Sub { -c0 } else { c0 }
-      g.narrow(g.arg(x, 0), o, sat_add(ylo, -c), sat_add(yhi, -c))
+      // where y - c leaves the Int range its bound is clipped to the
+      // range's end, which a itself can be: `a + 9 > MIN` says nothing of
+      // a, not a > MIN (progen.Checked seed 1485: a -b whose check went)
+      let clo = ylo.checked_sub(c) == None
+      let chi = yhi.checked_sub(c) == None
+      let ao = match o {
+        Lt => if chi { ssa.Op.Le } else { o }
+        Gt => if clo { ssa.Op.Ge } else { o }
+        _ => o
+      }
+      if o != ssa.Op.Ne || !(clo || chi) {
+        g.narrow(g.arg(x, 0), ao, sat_add(ylo, -c), sat_add(yhi, -c))
+      }
     }
   }
   // x = a >> k: a in [lo << k, (hi << k) + 2^k - 1] (2026-10-23: a

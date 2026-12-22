@@ -1,0 +1,15 @@
+exit 0
+--- stdout
+left -1: fault: shift amount -1 out of range for UInt8
+right -1: fault: shift amount -1 out of range for UInt32
+assign -1: fault: shift amount -1 out of range for UInt16
+left -9223372036854775808: fault: shift amount -9223372036854775808 out of range for UInt8
+right -9223372036854775808: fault: shift amount -9223372036854775808 out of range for UInt32
+assign -9223372036854775808: fault: shift amount -9223372036854775808 out of range for UInt16
+left 0: 6
+right 0: 6
+assign 0: 4
+left 2: 24
+right 2: 1
+assign 2: 4
+--- stderr

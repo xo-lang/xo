@@ -1,0 +1,9 @@
+exit 0
+--- stdout
+neg: fault: integer overflow: -(-9223372036854775808) does not fit Int
+neg ok: -9
+index: fault: integer overflow: -9223372036854775808 - 1 does not fit Int
+above: fault: integer overflow: -9223372036854775808 - 1 does not fit Int
+below: fault: integer overflow: 9223372036854775807 + 1 does not fit Int
+differs: fault: integer overflow: -9223372036854775808 - 1 does not fit Int
+--- stderr

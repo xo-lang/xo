@@ -499,6 +499,11 @@ fn (var g: G) offset_facts(v: Int, a: Int, n0: Int) {
     }
     n = -n
   }
+  // a wrapping operation (Aux "wrap") that can leave the Int range is not
+  // a + n there: a UInt64's `x + 5` with x >= 0 can be a negative word
+  if g.f.name_is(g.f.values[v], "wrap") && !g.safe_add(a, n, ssa.Op.Add) {
+    return
+  }
   if !g.has_val[a] || !g.has_val[v] || g.vals[a].len() != 1 || g.vals[v].len() != 1 {
     return
   }

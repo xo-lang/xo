@@ -1,0 +1,41 @@
+// A UInt64's `x + 5` is a word that can wrap to a negative one. The
+// native backends recorded x >= 0, so x + 5 >= 5, and dropped the range
+// check of `Int(...)` on it (arm64/lsr.xo offset_facts).
+
+use std/task
+
+fn try_it(os: Os, name: Str, f: fn() -> Int) {
+  match task.isolate(f) {
+    Ok(v) => os.stdio.println("${name}: ${v}")
+    Err(Faulted(i)) => os.stdio.println("${name}: fault: ${i.msg}")
+    Err(e) => os.stdio.println("${name}: ${e}")
+  }
+}
+
+fn num(s: Str) -> Int {
+  Int.parse(s) ?? 0
+}
+
+fn unused(a: Int) -> Int {
+  let _ = Int(UInt64(a) + 5)
+  7
+}
+
+fn used(a: Int) -> Int {
+  let v = UInt64(a) + 5
+  Int(v)
+}
+
+fn branch(a: Int) -> Int {
+  let v = UInt64(a) + 5
+  if v > 9 { Int(v) } else { 0 }
+}
+
+fn main(os: Os) {
+  let max = num("9223372036854775807")
+  for a in [max, max - 4, max - 5, 0] {
+    try_it(os, "unused", fn() { unused(a) })
+    try_it(os, "used", fn() { used(a) })
+    try_it(os, "branch", fn() { branch(a) })
+  }
+}

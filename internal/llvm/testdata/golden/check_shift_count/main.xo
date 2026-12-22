@@ -1,0 +1,43 @@
+// The count of a sized shift was typed as the shifted value before its
+// check, so a UInt8's count was "not negative", and under `c <= 3` the
+// check of a negative one went on the native backends (ssa/expr.xo
+// shift_count).
+
+use std/task
+
+fn try_it(os: Os, name: Str, f: fn() -> Int) {
+  match task.isolate(f) {
+    Ok(v) => os.stdio.println("${name}: ${v}")
+    Err(Faulted(i)) => os.stdio.println("${name}: fault: ${i.msg}")
+    Err(e) => os.stdio.println("${name}: ${e}")
+  }
+}
+
+fn num(s: Str) -> Int {
+  Int.parse(s) ?? 0
+}
+
+fn left(v: UInt8, c: Int) -> Int {
+  if c <= 3 { Int(v << c) } else { -1 }
+}
+
+fn right(v: UInt32, c: Int) -> Int {
+  if c < 32 { Int(v >> c) } else { -1 }
+}
+
+fn assign(v: UInt16, c: Int) -> Int {
+  var w = v
+  if c <= 3 {
+    w = (w << c) + (w + w)
+  }
+  let _ = w
+  4
+}
+
+fn main(os: Os) {
+  for c in [num("-1"), num("-9223372036854775808"), 0, 2] {
+    try_it(os, "left ${c}", fn() { left(6, c) })
+    try_it(os, "right ${c}", fn() { right(6, c) })
+    try_it(os, "assign ${c}", fn() { assign(6, c) })
+  }
+}

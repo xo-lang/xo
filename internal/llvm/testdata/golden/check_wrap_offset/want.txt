@@ -1,0 +1,15 @@
+exit 0
+--- stdout
+unused: fault: 9223372036854775812 is out of range for Int
+used: fault: 9223372036854775812 is out of range for Int
+branch: fault: 9223372036854775812 is out of range for Int
+unused: fault: 9223372036854775808 is out of range for Int
+used: fault: 9223372036854775808 is out of range for Int
+branch: fault: 9223372036854775808 is out of range for Int
+unused: 7
+used: 9223372036854775807
+branch: 9223372036854775807
+unused: 7
+used: 5
+branch: 0
+--- stderr

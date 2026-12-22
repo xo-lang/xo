@@ -1,0 +1,60 @@
+// `b + 9 > i` gives `b > i - 9`; where i - 9 is below the Int range the
+// bound was clipped to the smallest Int and still read as strict, so b
+// was "not the smallest" and `-b` and `b - 1` lost their checks on the
+// native backends (arm64/opt.xo narrow).
+
+use std/task
+
+fn try_it(os: Os, name: Str, f: fn() -> Int) {
+  match task.isolate(f) {
+    Ok(v) => os.stdio.println("${name}: ${v}")
+    Err(Faulted(i)) => os.stdio.println("${name}: fault: ${i.msg}")
+    Err(e) => os.stdio.println("${name}: ${e}")
+  }
+}
+
+fn num(s: Str) -> Int {
+  Int.parse(s) ?? 0
+}
+
+fn neg_in_loop(b: Int) -> Int {
+  var h = 0
+  for _ in b..(b + 9) {
+    h = h.wrapping_add(b.wrapping_mul(-b))
+  }
+  h
+}
+
+fn index_before(b: Int, xs: List[Int]) -> Int {
+  var ys = xs
+  for i in b..=(b + 9) {
+    for j in i..(i + 12) {
+      ys[i - 1] = j
+    }
+  }
+  ys.len()
+}
+
+fn above(b: Int, i: Int) -> Int {
+  if b + 9 > i { b - 1 } else { 0 }
+}
+
+fn below(b: Int, i: Int) -> Int {
+  if b - 9 < i { b + 1 } else { 0 }
+}
+
+fn differs(b: Int) -> Int {
+  if b + 9 != -9223372036854775806 { b - 1 } else { 0 }
+}
+
+fn main(os: Os) {
+  let min = num("-9223372036854775808")
+  let max = num("9223372036854775807")
+  let xs = [1, 2, 3]
+  try_it(os, "neg", fn() { neg_in_loop(min) })
+  try_it(os, "neg ok", fn() { neg_in_loop(min + 1) })
+  try_it(os, "index", fn() { index_before(min, xs) })
+  try_it(os, "above", fn() { above(min, min) })
+  try_it(os, "below", fn() { below(max, max) })
+  try_it(os, "differs", fn() { differs(min) })
+}

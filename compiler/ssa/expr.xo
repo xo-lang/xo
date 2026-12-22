@@ -2276,6 +2276,13 @@ fn (var b: Builder) shift_count(e: Expr, t: Int) -> Int {
   let r = b.expr(e)
   let rt = b.vty(r)
   if rt != t && b.tkind(rt) == Kind.Int && b.tkind(t) == Kind.Int {
+    if b.m.is_sized(t) && b.sized_inline() {
+      // the count as it is: sized_op reads its word. As a t it would claim
+      // t's range before its check, and the backend, told that a UInt8 is
+      // not negative, dropped the check of a negative count under a branch
+      // on `c <= 3` (progen.Checked seed 2815)
+      return r
+    }
     return b.add(Op.IntConv, t, Aux.None, [r])
   }
   b.coerce_at(r, t, Some(e))
