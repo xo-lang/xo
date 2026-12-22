@@ -1,0 +1,130 @@
+package progen_test
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/xo-lang/xo/internal/progen"
+	"github.com/xo-lang/xo/internal/xotool"
+)
+
+// TestCheckedProperty does the same with progen.Checked's programs of
+// checked integer arithmetic (XO_CHK_SEEDS, XO_CHK_FIRST, XO_CHK_BACKENDS;
+// by default half the seeds from 1 and half from progen.CheckedLoops).
+func TestCheckedProperty(t *testing.T) {
+	t.Parallel()
+	modelProperty(t, "checked", "XO_CHK_", progen.Checked, func(i int64) int64 { return 1 + i/2 + i%2*progen.CheckedLoops })
+}
+
+// TestTextProperty does the same with progen.Text's programs over Str and
+// List[Str] (XO_TXT_SEEDS, XO_TXT_FIRST, XO_TXT_BACKENDS; seeds from 1).
+func TestTextProperty(t *testing.T) {
+	t.Parallel()
+	modelProperty(t, "text", "XO_TXT_", progen.Text, func(i int64) int64 { return 1 + i })
+}
+
+// TestAggregateProperty builds and runs progen.Aggregate's programs and
+// compares each output with the generator's model of value semantics.
+//
+//	XO_AGG_SEEDS=N      the number of seeds (default 24, 6 in -short)
+//	XO_AGG_FIRST=S      the first seed; by default half the seeds are from 1
+//	                    and half from progen.AggregateWide
+//	XO_AGG_BACKENDS=... comma separated (default the host's native one)
+//
+// A failing seed's program is kept and triaged (triage_test.go).
+func TestAggregateProperty(t *testing.T) {
+	t.Parallel()
+	modelProperty(t, "aggregate", "XO_AGG_", progen.Aggregate, func(i int64) int64 { return 1 + i/2 + i%2*progen.AggregateWide })
+}
+
+// modelProperty runs seeds of a generator that returns a program's files
+// and its wanted output; seedAt gives the default run's i-th seed.
+func modelProperty(t *testing.T, kind, env string, gen func(int64) (map[string]string, string), seedAt func(int64) int64) {
+	num := func(name string, def int64) int64 {
+		v := os.Getenv(name)
+		if v == "" {
+			return def
+		}
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			t.Fatalf("%s=%q: %v", name, v, err)
+		}
+		return n
+	}
+	def := int64(24)
+	if testing.Short() {
+		def = 6
+	}
+	backends := []string{xotool.NativeBackend()}
+	if v := os.Getenv(env + "BACKENDS"); v != "" {
+		backends = strings.Split(v, ",")
+	}
+	first, n := num(env+"FIRST", 0), num(env+"SEEDS", def)
+	for i := range n {
+		seed := first + i
+		if first == 0 {
+			seed = seedAt(i)
+		}
+		for _, be := range backends {
+			t.Run(fmt.Sprintf("%s/%d", be, seed), func(t *testing.T) {
+				t.Parallel()
+				modelSeed(t, kind, gen, seed, be)
+			})
+		}
+	}
+}
+
+func modelSeed(t *testing.T, kind string, gen func(int64) (map[string]string, string), seed int64, be string) {
+	files, want := gen(seed)
+	dir := t.TempDir()
+	for name, text := range files {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := xotool.Build([]string{dir}, xotool.Options{NoGC: true, Backend: be, Out: filepath.Join(dir, "prog")})
+	if err != nil || res.Failed {
+		t.Fatalf("seed %d: the %s build failed: %v\n%s\n%s", seed, be, err, buildText(res),
+			triage(kind, seed, files, be, true))
+	}
+	got := runProp(t, res.Binaries[xotool.Host()], dir)
+	if want := "exit 0\n" + want + "--- stderr\n"; got != want {
+		g, w := strings.Split(got, "\n"), strings.Split(want, "\n")
+		i := 0
+		for i < len(g) && i < len(w) && g[i] == w[i] {
+			i++
+		}
+		line := func(xs []string) string {
+			if i < len(xs) {
+				return xs[i]
+			}
+			return "(no more output)"
+		}
+		t.Errorf("seed %d: %s differs from the model at line %d\n--- got\n%s\n--- want\n%s\n%s", seed, be, i+1, line(g), line(w),
+			triage(kind, seed, files, be, false))
+	}
+}
+
+// TestFloatProperty does the same with progen.Float's programs over Float
+// and Float32 (XO_FLT_SEEDS, XO_FLT_FIRST, XO_FLT_BACKENDS; by default half
+// the seeds from 1 and half from progen.FloatZeros).
+func TestFloatProperty(t *testing.T) {
+	t.Parallel()
+	modelProperty(t, "float", "XO_FLT_", progen.Float, func(i int64) int64 { return 1 + i/2 + i%2*progen.FloatZeros })
+}
+
+// TestFlowProperty does the same with progen.Flow's programs over
+// interface values, contracts, closures, tasks and channels (XO_FLW_SEEDS,
+// XO_FLW_FIRST, XO_FLW_BACKENDS; seeds from 1).
+func TestFlowProperty(t *testing.T) {
+	t.Parallel()
+	modelProperty(t, "flow", "XO_FLW_", progen.Flow, func(i int64) int64 { return 1 + i })
+}

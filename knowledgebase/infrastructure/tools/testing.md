@@ -574,6 +574,47 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
 ## Guards, fuzzers and other scripts
 
 - `scripts/progen-batches.sh`, the amd64 progen runner, TestArithOracle.
+- `internal/progen` TestCheckedProperty (progen.Checked): programs of
+  checked arithmetic on Int and the sized integers, with conversions,
+  list reads and slices under branches and loops, called with values at
+  the ends of the types; the generator's own model gives the wanted
+  output, fault messages included. Seeds from 1000000 (CheckedLoops)
+  add reductions and element stores over lists of up to 70 elements,
+  which the native backends unroll and vectorize. XO_CHK_SEEDS,
+  XO_CHK_FIRST and XO_CHK_BACKENDS as for TestAggregateProperty below. Found three missing
+  checks and a compiler fault in its first 3,000 seeds. Last verified:
+  2026-12-22
+- `internal/progen` TestFlowProperty (progen.Flow): interface values with
+  `var self` methods that are copied, nested, stored, passed as `var`,
+  captured by closures and tasks and sent on channels, with contracts,
+  errors and defers in the methods. XO_FLW_SEEDS, XO_FLW_FIRST and
+  XO_FLW_BACKENDS. Last verified: 2026-12-22
+- `internal/progen` TestFloatProperty (progen.Float): expressions,
+  comparisons and loops over Float and Float32 with infinities, NaN and
+  negative zero, compared bit by bit (NaN aside) with Go's float64.
+  Seeds from 1000000 (FloatZeros) take most values from the zeros and
+  ones; on LLVM with Apple clang 21 some still differ (gotcha
+  clang-signed-zero-folds.md).
+  XO_FLT_SEEDS, XO_FLT_FIRST and XO_FLT_BACKENDS. Last verified:
+  2026-12-22
+- `internal/progen` TestTextProperty (progen.Text): programs over Str and
+  List[Str] that keep slices, split pieces and trimmed text (views of
+  their source) in variables, lists, struct fields and `var` parameters
+  while the source changes, with Go's strings package as the model.
+  XO_TXT_SEEDS, XO_TXT_FIRST and XO_TXT_BACKENDS. Last verified:
+  2026-12-22
+- `internal/progen` TestAggregateProperty (progen.Aggregate): programs
+  over random nested structs, enums, lists and generics, each compared
+  with the output the generator's own model of value semantics gives, so
+  one backend is enough and a bug that all backends share shows.
+  `XO_AGG_SEEDS=N XO_AGG_FIRST=S XO_AGG_BACKENDS=arm64,llvm go test -run
+  TestAggregateProperty ./internal/progen`; about 20 programs a second
+  on the Mac. On the xo before 7acef24211 its first 1,200 seeds hit
+  xo-lang/xo#14 twice (seeds 189 and 681). Seeds from 1,000,000
+  (AggregateWide) also use maps, closures, tuples, if expressions and
+  `?`; the test takes half its seeds from there. After a change to the
+  generator, or to how the native backends pass structs, run some
+  thousand seeds of each kind. Last verified: 2026-12-22.
 - `scripts/lead/objverify.sh XO OUT [NAME...]` (object and debug info
   guard): goldens built with --dsym (darwin, whole program and
   XO_SEPCOMP=1) or --debug-info=split (linux), then `dwarfdump --verify`
