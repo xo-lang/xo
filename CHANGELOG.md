@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+## v0.65.3 (2026-12-22)
+
 - Fixed (native backends, task #2565): keep unwind-only landing pad blocks in `thread()` and `reached_order()` across arm64, amd64, and riscv64 so native builds no longer emit references to undefined local block labels, and verify every referenced block label is defined before invoking the assembler.
 - Fixed (compiler, check, task #2566): keep `defer` bodies in discarded mode while exempting the trailing expression from `XO0209`, so `None => {}` in a `match` or `else {}` in an `if`/`else` ending a `defer` block types as `()` instead of `Map[_, _]`.
 - Fixed (compiler, ssa, task #2564): save and restore each `defer`'s own file index and type-parameter substitution in `run_defer()`, fixing false `XO1201` errors naming the wrong file when unwinding during cross-file default argument evaluation.
