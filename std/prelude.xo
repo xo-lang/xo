@@ -2729,6 +2729,7 @@ interface Proc {
 /// stage 3); TerminalStop is SIGTSTP (Ctrl-Z outside raw input): with a
 /// subscription the program gets it instead of stopping.
 enum Signal { Hangup, Interrupt, Quit, Terminate, User1, User2, WindowChange, Continue, TerminalStop }
+fn (s: Signal) display() -> Str
 
 /// A command that has not run (std.md 3.8, decision 0161). A value: each
 /// builder method returns a changed copy.
@@ -2806,6 +2807,9 @@ fn (c: Child) read_line() -> Str? ! ProcErr uses proc
 fn (c: Child) set_read_deadline(clock: Clock, t: Time?) uses clock
 /// Closes the child's input, waits for it, and returns its status.
 fn (c: Child) wait() -> Int ! ProcErr uses proc
+/// Non-blocking wait: returns `Some(status)` if the child has exited, or
+/// `None` if it is still running. Does not close the child's input.
+fn (c: Child) try_wait() -> Int? ! ProcErr uses proc
 /// wait, with the child's own CPU time and peak memory (decision 0426's
 /// addendum; Go's ProcessState.UserTime, SystemTime and SysUsage).
 fn (c: Child) wait_usage() -> (Int, ProcUsage) ! ProcErr uses proc

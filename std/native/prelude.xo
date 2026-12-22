@@ -8689,6 +8689,7 @@ fn child_fx(op: Str, a: Str, c: Child, which: Int, data: Bytes, err: Bool, max: 
     1 => proc.child_write(c.h, data)
     2 => proc.child_read(c.h, err, max)
     3 => proc.child_read_line(c.h)
+    5 => proc.child_try_wait(c.h)
     _ => proc.child_wait(c.h)
   }
   if fxrec.keeping() {
@@ -8748,6 +8749,18 @@ fn child_wait(c: Child) -> Int ! ProcErr uses proc {
     return Err(proc_err(st, r.get(1) ?? ""))
   }
   text.parse_int(r.get(1) ?? "0") ?? 0
+}
+
+fn child_try_wait(c: Child) -> Int? ! ProcErr uses proc {
+  let r = child_fx("child.try_wait", "", c, 5, b"", false, 0)
+  let st = r.get(0) ?? "2"
+  if st == "n" {
+    return None
+  }
+  if st != "0" {
+    return Err(proc_err(st, r.get(1) ?? ""))
+  }
+  Some(text.parse_int(r.get(1) ?? "0") ?? 0)
 }
 
 fn child_wait_usage(c: Child) -> (Int, ProcUsage) ! ProcErr uses proc {
@@ -10658,6 +10671,20 @@ fn procerr_display(e: ProcErr) -> Str {
     Canceled => "canceled"
     Denied(cmd) => "denied by Proc.only: ${cmd}"
     Timeout => "i/o timeout"
+  }
+}
+
+fn signal_display(s: Signal) -> Str {
+  match s {
+    Hangup => "SIGHUP"
+    Interrupt => "SIGINT"
+    Quit => "SIGQUIT"
+    Terminate => "SIGTERM"
+    User1 => "SIGUSR1"
+    User2 => "SIGUSR2"
+    WindowChange => "SIGWINCH"
+    Continue => "SIGCONT"
+    TerminalStop => "SIGTSTP"
   }
 }
 

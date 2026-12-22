@@ -2216,6 +2216,64 @@ pub fn child_wait(h: rt.ProcChild) -> List[Str] {
   ["0", "${ld(ch, CH_CODE)}", "${ld(ch, CH_USER)}", "${ld(ch, CH_SYS)}", "${ld(ch, CH_RSS)}"]
 }
 
+/// c.try_wait(): non-blocking wait (`wait4` with `WNOHANG` on Unix,
+/// `WaitForSingleObject(..., 0)` on Windows). Returns `["n", ""]` while
+/// still running, `["0", code, user, sys, rss]` once exited, or `["2", msg]`
+/// on error. Does not close the child's standard input.
+pub fn child_try_wait(h: rt.ProcChild) -> List[Str] {
+  let ch = rt.obj_addr(h)
+  if ld(ch, CH_FAKE) == 0 && ld(ch, CH_REAPED) == 0 {
+    let l = sysio.layer()
+    if l == 0 {
+      return ["2", "no processes in this build"]
+    }
+    let pid = ld(ch, CH_PID)
+    if l == 3 {
+      let (done, code, u) = windows.reap_usage(pid, false)
+      if !done {
+        return ["n", ""]
+      }
+      st(ch, CH_REAPED, 1)
+      st(ch, CH_CODE, code)
+      st(ch, CH_USER, u[0])
+      st(ch, CH_SYS, u[1])
+      st(ch, CH_RSS, u[2])
+      return ["0", "${code}", "${u[0]}", "${u[1]}", "${u[2]}"]
+    }
+    let st_buf = rt.heap_large(8)
+    rt.mem_store(st_buf, 0, 0, 8)
+    let ru = rt.heap_large(144)
+    rt.mem_set(ru, 0, 144)
+    var r = -EINTR
+    while r == -EINTR {
+      r = if l == 2 { darwin.wait4_ru(pid, st_buf, 1, ru) } else { linux.wait4_ru(pid, st_buf, 1, ru) }
+    }
+    if r == 0 {
+      heapblk.release(st_buf)
+      heapblk.release(ru)
+      return ["n", ""]
+    }
+    if r < 0 {
+      heapblk.release(st_buf)
+      heapblk.release(ru)
+      return ["2", sysio.err_msg(l, -r)]
+    }
+    let code = exit_code(rt.mem_load(st_buf, 0, 4))
+    let rss = rt.mem_load(ru, 32, 8)
+    let u0 = rt.mem_load(ru, 0, 8) * 1000000000 + rt.mem_load(ru, 8, 8) * 1000
+    let u1 = rt.mem_load(ru, 16, 8) * 1000000000 + rt.mem_load(ru, 24, 8) * 1000
+    let u2 = if l == 2 { rss } else { rss * 1024 }
+    heapblk.release(st_buf)
+    heapblk.release(ru)
+    st(ch, CH_REAPED, 1)
+    st(ch, CH_CODE, code)
+    st(ch, CH_USER, u0)
+    st(ch, CH_SYS, u1)
+    st(ch, CH_RSS, u2)
+  }
+  ["0", "${ld(ch, CH_CODE)}", "${ld(ch, CH_USER)}", "${ld(ch, CH_SYS)}", "${ld(ch, CH_RSS)}"]
+}
+
 /// c.kill().
 pub fn child_kill(h: rt.ProcChild) {
   let ch = rt.obj_addr(h)

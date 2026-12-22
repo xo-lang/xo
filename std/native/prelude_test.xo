@@ -5243,3 +5243,36 @@ test "MutBytes.alloc: host page aligned, zero when reused" {
   let s = mutbytes_alloc(100)
   expect(mutbytes_is_zero(s) && s.n == 100) == true
 }
+
+test "Signal.display formats every Signal variant via string interpolation (task #2567)" {
+  let pairs: List[(Signal, Str)] = [
+    (Signal.Hangup, "SIGHUP"),
+    (Signal.Interrupt, "SIGINT"),
+    (Signal.Quit, "SIGQUIT"),
+    (Signal.Terminate, "SIGTERM"),
+    (Signal.User1, "SIGUSR1"),
+    (Signal.User2, "SIGUSR2"),
+    (Signal.WindowChange, "SIGWINCH"),
+    (Signal.Continue, "SIGCONT"),
+    (Signal.TerminalStop, "SIGTSTP"),
+  ]
+  for (sig, want) in pairs {
+    expect("${sig}") == want
+    expect(sig.display()) == want
+  }
+}
+
+test "Child.try_wait returns None while running and Some(code) once exited (task #2567)" uses (clock, proc) {
+  let c = os.proc.cmd("/bin/sh", ["-c", "sleep 0.25; exit 7"]).spawn()?
+  expect(c.try_wait()?) == None
+  var got: Int? = None
+  for _ in 0..80 {
+    got = c.try_wait()?
+    if got.is_some() {
+      break
+    }
+    os.clock.sleep(25ms)
+  }
+  expect(got) == Some(7)
+  expect(c.try_wait()?) == Some(7)
+}
