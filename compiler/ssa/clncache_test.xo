@@ -57,6 +57,18 @@ test "a cln key changes with a callee's may_fault bit, the flags and the identit
   expect(cln_key(m, m.func_index("f"), m.may_fault(), type_keys(m), "xo-id2", "fl", ClnFacts{}) == k) == false
 }
 
+test "a cln key changes with the captures a closure borrows" {
+  let m = calls_module(false)
+  let fi = m.func_index("f")
+  let facts = ClnFacts{fe: {fi: b"fe entry"}}
+  var bm = m
+  bm.funcs[fi].cap_borrowed = [true]
+  expect(key_of(bm, "f", "fl") == key_of(m, "f", "fl")) == false
+  // the same for a body its front end entry stands for
+  let tk = type_keys(m)
+  expect(cln_key(bm, fi, m.may_fault(), tk, "id", "fl", facts) == cln_key(m, fi, m.may_fault(), tk, "id", "fl", facts)) == false
+}
+
 test "a replayed body's cln key is its front end entry's and what the replay set, with its callees' prune_unwind and fold bits" {
   let m = calls_module(false)
   let fi = m.func_index("f")

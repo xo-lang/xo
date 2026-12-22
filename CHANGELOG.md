@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (native backends): a build could reuse another program's cached code for a closure. When one program spawned a closure as a task and a later one stored the same closure at the same place in the file, the later program could crash, hang or read freed memory, on every run, until the cache was cleared. Rebuild affected programs with this version; no cache needs to be deleted.
+
 ## v0.65.2 (2026-12-19)
 
 - Changed (xo check, task #2506): `xo check` prints at most the first 200 diagnostics, then a count of the rest; the JSON gains `errors`, `warnings` and, when cut, `truncated: {shown, total}`. The exit status and counts still cover every diagnostic. A script or tool that reads every diagnostic passes `--all` (the MCP `check` tool: `all: true`).

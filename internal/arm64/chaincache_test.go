@@ -154,3 +154,167 @@ func TestChainKeysRebuildReuses(t *testing.T) {
 		}
 	}
 }
+
+// closureBorrows and closureOwns have the same closure f.fn1 on the same
+// lines: a task's closure borrows the captured v, a stored one owns it
+// (ssa Func.cap_borrowed). It changes its copy, which the retain an owned
+// capture needs keeps apart; both use tasks, a flag of every key.
+const closureBorrows = `interface Shape {
+  fn add(var self, k: Int) -> Int
+  fn total(self) -> Int
+}
+
+struct A {
+  log: List[Int]
+}
+
+fn (var self: A) add(k: Int) -> Int {
+  self.log.push(k)
+  self.log.len()
+}
+
+fn (self: A) total() -> Int {
+  var t = 0
+  for x in self.log {
+    t += x
+  }
+  t
+}
+
+fn f(k: Int) -> Int {
+  let v: Shape = A{log: [k, 2, 3]}
+  var h = 0
+  scope s {
+    let g = s.spawn(fn() -> Int {
+      var m: Shape = v
+      m.add(5) + m.total()
+    })
+    h += g.await
+  }
+  h * 10 + v.total()
+}
+
+fn main(os: Os) {
+  var n = 0
+  scope s {
+    let t = s.spawn(fn() -> Int { f(0) })
+    n += t.await
+  }
+  for i in 1..1000 {
+    n += f(i)
+  }
+  os.stdio.println("${n}")
+}
+`
+
+const closureOwns = `interface Shape {
+  fn add(var self, k: Int) -> Int
+  fn total(self) -> Int
+}
+
+struct A {
+  log: List[Int]
+}
+
+fn (var self: A) add(k: Int) -> Int {
+  self.log.push(k)
+  self.log.len()
+}
+
+fn (self: A) total() -> Int {
+  var t = 0
+  for x in self.log {
+    t += x
+  }
+  t
+}
+
+fn f(k: Int) -> Int {
+  let v: Shape = A{log: [k, 2, 3]}
+  var h = 0
+  if k >= 0 {
+    let g = fn() -> Int {
+      var m: Shape = v
+      m.add(5) + m.total()
+    }
+    h += g() + g()
+  }
+  h * 10 + v.total()
+}
+
+fn main(os: Os) {
+  var n = 0
+  scope s {
+    let t = s.spawn(fn() -> Int { f(0) })
+    n += t.await
+  }
+  for i in 1..1000 {
+    n += f(i)
+  }
+  os.stdio.println("${n}")
+}
+`
+
+// TestClosureCaptureSharedCache: a program whose closure owns its capture,
+// built into a cache that holds the same closure borrowing it, is byte for
+// byte the build without the cleanup cache (XO_CHAIN_KEYS=0). The key left
+// out which captures a closure borrows, so the second program took the
+// first one's entry, which lacks a retain, and read freed memory
+// (progen.Flow seed 12993 after seed 10906, 2026-12-22).
+func TestClosureCaptureSharedCache(t *testing.T) {
+	t.Parallel()
+	if !native() {
+		t.Skip("the host is not arm64")
+	}
+	if testing.Short() {
+		t.Skip("builds programs")
+	}
+	xo, err := xotool.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := testtmp.Dir("xo-capcache-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(work)
+	src := filepath.Join(work, "src")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// std's variants first, not by the detached child of the first build:
+	// the keys differ with and without them
+	base := append(os.Environ(), "XO_SEPCOMP_BG=0", "XO_BIN_CACHE=off", "XO_BACKEND_CACHE_DIR="+filepath.Join(work, "cache"))
+	for _, c := range []string{"--conc=0", "--conc=1"} {
+		cmd := testtmp.Guard(exec.Command(xo, "dev", "stdcache", c))
+		cmd.Env = base
+		if log, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("xo dev stdcache %s: %v\n%s", c, err, log)
+		}
+	}
+	build := func(prog string, env ...string) []byte {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(src, "main.xo"), []byte(prog), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(work, "bin")
+		os.Remove(out)
+		cmd := testtmp.Guard(exec.Command(xo, "build", "--backend=arm64", "-o", out, "."))
+		cmd.Dir = src
+		cmd.Env = append(base, env...)
+		if log, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("xo build %v: %v\n%s", env, err, log)
+		}
+		b, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	build(closureBorrows)
+	got := build(closureOwns)
+	if want := build(closureOwns, "XO_CHAIN_KEYS=0"); !bytes.Equal(got, want) {
+		t.Error("the build through a cache that holds the borrowing closure differs from the build without the cleanup cache")
+	}
+	build(closureOwns, "XO_BACKEND_CACHE=verify")
+}

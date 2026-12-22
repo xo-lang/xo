@@ -116,6 +116,7 @@
 22 TestFeCacheStdEditDuringBuild
 22 TestFrontCachePredecode
 22 TestFrontCacheSpecSameNameInstances
+21 TestClosureCaptureSharedCache
 20 TestHeapGuardMainInlinePark
 20 TestNoPreemptPolls
 20 TestWarmHelperOrder

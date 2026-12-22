@@ -12,7 +12,7 @@ use std/crypto
 
 /// The version of the keys (the entries are the reference counting
 /// cache's encoding, RC_CACHE_VERSION).
-const CLN_CACHE_VERSION = "xo cln cache v3"
+const CLN_CACHE_VERSION = "xo cln cache v4"
 
 /// What a key hashes besides a function's own SSA (decision 0382 stage
 /// 3): the front end entry each function's body replayed or was recorded

@@ -367,7 +367,7 @@ fn key_head(var b: BytesBuilder, f: Func, tk: List[Str], var seen: Map[Int, Int]
   write_int(b, f.name.len())
   b.write_str(":${f.name} indirect=${f.indirect} entry=${f.entry} export=${f.export.len()}:${f.export} catches=${f.catches} lazy=${f.lazy_lands} wasm_c=${f.wasm_c} unwind=${f.unwind_exit} skip=${f.skip.len()}:${f.skip} file=${f.file.len()}:${f.file} var=[")
   write_ints(b, f.var_params)
-  b.write_str("] borrowed=${bools_text(f.borrowed)} rv=${f.ret_view}\n")
+  b.write_str("] borrowed=${bools_text(f.borrowed)} capb=${bools_text(f.cap_borrowed)} rv=${f.ret_view}\n")
   b.write_str("results")
   for t in f.results {
     b.write_byte(' ')
