@@ -1,0 +1,39 @@
+// A call with two `var` arguments, a whole value and a field of another
+// value of the same large type: both were passed in the one frame home of
+// that type, so each overwrote the other (compute_held). Reduced from
+// progen.Aggregate seed 1695.
+
+struct In {
+  a: Int
+  b: Int?
+  c: Int
+  d: Float
+  e: Int
+  xs: List[Int]
+  s: Str
+  f: Int
+}
+
+struct Wide {
+  a: Int
+  f: In
+  xs: List[Int]
+  b: Int
+  c: Int
+  ys: List[Int]
+}
+
+fn two(var w: Wide, var q: In) -> Int {
+  w.ys.push(w.ys[0])
+  w.a += 1
+  q.c += 10
+  q.xs.push(w.c)
+  w.ys.len() * 10 + q.xs.len()
+}
+
+fn main(os: Os) {
+  var a = Wide{a: 33, f: In{a: 98, b: None, c: 89, d: 6.5, e: 19, xs: [36, 90], s: "s33", f: 18}, xs: [850], b: 5329, c: 38, ys: [1971]}
+  var b = Wide{a: 37, f: In{a: 60, b: Some(50), c: 97, d: 3.5, e: 28, xs: [95, 61], s: "s38", f: -5}, xs: [], b: 43, c: 59, ys: [7]}
+  let r = two(b, a.f)
+  os.stdio.println("${r}\na ${a:?}\nb ${b:?}")
+}

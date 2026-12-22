@@ -955,14 +955,15 @@ fn (var g: G) pad_label(w: Int) -> Int {
       return -1
     }
   }
-  let (dsts, srcs) = g.edge_moves(e)
-  if dsts.is_empty() {
+  let (dsts, srcs, stores) = g.edge_moves(e)
+  if dsts.is_empty() && stores.is_empty() {
     g.pad_mv[e] = to
     return to
   }
   let save = g.cur
   let b = g.new_block(true)
   g.cur = b
+  g.edge_stores(stores)
   g.pmove(dsts, srcs)
   let _j = g.add(Inst{kind: K_JUMP, targets: [to]})
   g.cur = save

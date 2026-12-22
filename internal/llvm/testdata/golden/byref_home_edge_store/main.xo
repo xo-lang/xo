@@ -1,0 +1,110 @@
+// A loop's exit edge stored a value in the frame home of its type before
+// the branch, so every iteration wrote it over the value the loop's body
+// still read there (isel.xo edge). Reduced from progen.Aggregate seed 2331.
+
+interface Agg {
+  fn bump(var self, n: Int)
+  fn total(self) -> Int
+}
+fn drive[T: Agg](var t: T, n: Int) -> Int {
+  t.bump(n)
+  t.total()
+}
+fn fold(xs: List[Int]) -> Int {
+  var h = 0
+  h
+}
+fn keep[T](_: T) {}
+enum E1 {
+  Nil1
+  V1a(p0: Str, p1: List[Int])
+  V1b(p0: Str, p1: List[Int])
+}
+fn weigh_e1(e: E1) -> Int {
+  match e {
+    Nil1 => 0
+    V1a(p0, p1) => ((1).wrapping_mul(31).wrapping_add(p0.len())).wrapping_mul(31).wrapping_add(fold(p1))
+    V1b(p0, p1) => ((2).wrapping_mul(31).wrapping_add(p0.len())).wrapping_mul(31).wrapping_add(fold(p1))
+  }
+}
+pub struct S0 {
+  pub f0: List[Int]
+  pub f2: E1
+  pub a: Int
+  pub f1: Str
+}
+pub fn (s: S0) total() -> Int {
+  ((((0).wrapping_mul(31).wrapping_add(fold(s.f0))).wrapping_mul(31).wrapping_add(weigh_e1(s.f2))).wrapping_mul(31).wrapping_add(s.a)).wrapping_mul(31).wrapping_add(s.f1.len())
+}
+pub struct S1 {
+  pub f1: List[Int]
+  pub a: Int
+  pub f2: Int
+  pub f0: Int
+}
+fn fold_s1(xs: List[S1]) -> Int {
+  var h = 0
+  h
+}
+pub struct S2 {
+  pub f2: S0
+  pub f3: Int
+  pub a: Int
+  pub f1: List[S1]
+  pub f0: List[Int]
+}
+pub fn (s: S2) total() -> Int {
+  (((((0).wrapping_mul(31).wrapping_add(s.f2.total())).wrapping_mul(31).wrapping_add(s.f3)).wrapping_mul(31).wrapping_add(s.a)).wrapping_mul(31).wrapping_add(fold_s1(s.f1))).wrapping_mul(31).wrapping_add(fold(s.f0))
+}
+pub fn (var s: S2) bump(n: Int) {
+  var acc = n
+    s.f1.push(s.f1[0] with {f1: s.f2.f0})
+  s.a = s.a.wrapping_add(acc)
+}
+fn u0(var q0: S0) -> Int {
+  var acc = 0
+  let v5 = q0
+  acc = acc.wrapping_mul(31).wrapping_add(v5.total())
+  acc
+}
+fn u2(var q0: S0, q1: S0, q2: List[Int], q3: S0) -> Int {
+  var acc = 0
+  acc
+}
+fn e1(os: Os) {
+  var acc = 0
+  var w0 = S2{f2: S0{f0: [40], f2: E1.V1b(p0: "s18", p1: [95, 90]), a: (60).wrapping_mul(2), f1: "s73"}, f3: 77, a: 94, f1: [], f0: [(43).wrapping_sub(75)]}
+  var w1 = S2{f2: S0{f0: [], f2: E1.V1b(p0: "s83", p1: [13]), a: 92, f1: "s32"}, f3: 21, a: (10).wrapping_add(7), f1: [S1{f1: [33, 39], a: (74).wrapping_add(5), f2: 80, f0: 57}], f0: []}
+  var w2 = S2{f2: S0{f0: [(98).wrapping_add(95), 51], f2: E1.Nil1, a: 23, f1: "s45"}, f3: (52).wrapping_sub(87), a: 92, f1: [], f0: [44, (0).wrapping_sub(26)]}
+  var w3 = S0{f0: [], f2: E1.Nil1, a: 42, f1: "s51"}
+    if w1.f1.len() > 1 {
+      w2.bump((w1.f1[1].f0).wrapping_add(w0.a))
+    }
+    for _ in 0..2 {
+        match w1.f2.f2 {
+          Nil1 => {
+          }
+          V1a(m35, m36) => {
+            w3.f0 = [w3.a, m35.len()]
+            acc = acc.wrapping_mul(31).wrapping_add(fold(m36))
+          }
+          V1b(m37, m38) => {
+            if w3.f0.len() > 0 && m38.len() > 1 {
+              acc = acc.wrapping_mul(31).wrapping_add(u2(w2.f2, w3, [w3.f0[0], m38[1]], w3))
+            }
+            acc = acc.wrapping_mul(31).wrapping_add(m37.len())
+          }
+        }
+      if w0.f1.len() > 0 && w0.f1[0].f1.len() > 0 {
+            acc = acc.wrapping_mul(31).wrapping_add(drive(w0, w1.f1[0].a))
+            break
+      }
+    }
+    acc = acc.wrapping_mul(31).wrapping_add(u0(w1.f2))
+  os.stdio.println("e1.w0 ${w0:?}")
+  os.stdio.println("e1.w2 ${w2:?}")
+  os.stdio.println("e1.w3 ${w3:?}")
+}
+fn main(os: Os) {
+  e1(os)
+}

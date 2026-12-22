@@ -1413,20 +1413,27 @@ fn (var g: G) isel() {
 /// block with the parallel move of e's arguments.
 fn (var g: G) edge(e: Int) -> Int {
   let to = g.bmap[g.f.edges[e].to]
-  let (dsts, srcs) = g.edge_moves(e)
-  if dsts.is_empty() {
+  let (dsts, srcs, stores) = g.edge_moves(e)
+  if dsts.is_empty() && stores.is_empty() {
     return to
   }
   let save = g.cur
   let b = g.new_block(false)
   g.cur = b
+  g.edge_stores(stores)
   g.pmove(dsts, srcs)
   let _j = g.add(Inst{kind: K_JUMP, targets: [to]})
   g.cur = save
   b
 }
 
-fn (var g: G) edge_moves(e: Int) -> (List[Int], List[Src]) {
+/// The moves of edge e's arguments, and the memories the edge stores
+/// (address, value, words), which the caller puts where only the edge runs
+/// (edge_stores): a branch's edge stored before the branch wrote the home
+/// on the other edge's path too, whose block still counted on what it held
+/// (progen.Aggregate seed 2331: a loop's exit edge stored in every
+/// iteration).
+fn (var g: G) edge_moves(e: Int) -> (List[Int], List[Src], List[(Int, Int, List[Int])]) {
   var dsts: List[Int] = []
   var srcs: List[Src] = []
   let to = g.f.edges[e].to
@@ -1495,10 +1502,15 @@ fn (var g: G) edge_moves(e: Int) -> (List[Int], List[Src]) {
     g.f32_param_move(p, g.f.edges[e].args[i], dsts, srcs)
     g.len_moves(p, pw, aw, dsts, srcs)
   }
+  let (ds, ss) = g.lsr_moves(e, dsts, srcs)
+  (ds, ss, stores)
+}
+
+/// Stores what an edge's memories take (edge_moves) in the current block.
+fn (var g: G) edge_stores(stores: List[(Int, Int, List[Int])]) {
   for (ptr, a, ws) in stores {
     g.edge_store_words(ptr, a, ws)
   }
-  g.lsr_moves(e, dsts, srcs)
 }
 
 fn (var g: G) pmove(dsts: List[Int], srcs: List[Src]) {
@@ -2283,7 +2295,8 @@ fn (var g: G) instr1(v: Int) {
     }
     Jump => {
       g.end_memo[ssa.block_of(x.tb)] = g.m_()
-      let (dsts, srcs) = g.edge_moves(ssa.succ(x, 0))
+      let (dsts, srcs, stores) = g.edge_moves(ssa.succ(x, 0))
+      g.edge_stores(stores)
       g.pmove(dsts, srcs)
       let _j = g.add(Inst{kind: K_JUMP, targets: [g.bmap[g.f.edges[ssa.succ(x, 0)].to]]})
     }
@@ -2825,7 +2838,8 @@ fn (var g: G) branch_op(v: Int) {
   }
   if let Some(k) = known {
     let e = if k { ssa.succ(x, 0) } else { ssa.succ(x, 1) }
-    let (dsts, srcs) = g.edge_moves(e)
+    let (dsts, srcs, stores) = g.edge_moves(e)
+    g.edge_stores(stores)
     g.pmove(dsts, srcs)
     var ts = [g.bmap[g.f.edges[e].to]]
     if !ssa.pads_reached(g.f, v, e) {

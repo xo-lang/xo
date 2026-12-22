@@ -1,0 +1,64 @@
+// A call that passes a field of a value as `var` and the value itself (or
+// that field) by value: the callee read its own writes through the by value
+// argument, which was passed at the home the `var` one is written in
+// (by_ref_call, read_in_place).
+
+struct In {
+  a: Int
+  b: Int
+  xs: List[Int]
+  c: Int
+  d: Int
+  e: Int
+  g: Int
+  h: Int
+  i: Int
+}
+
+struct Wide {
+  a: Int
+  f: In
+  ys: List[Int]
+}
+
+fn over(var q: In, w: Wide, n: Int) -> Int {
+  var s = 0
+  for i in 0..n {
+    q.a += 10
+    q.xs.push(i)
+    s += w.f.a + w.f.xs.len()
+  }
+  s
+}
+
+fn over_same(var q: In, w: In, n: Int) -> Int {
+  var s = 0
+  for i in 0..n {
+    q.a += 10
+    q.xs.push(i)
+    s += w.a + w.xs.len()
+  }
+  s
+}
+
+fn bump(var w: Wide, n: Int) {
+  for i in 0..n {
+    w.a += i
+    w.ys.push(i)
+  }
+}
+
+fn main(os: Os) {
+  var a = Wide{a: 1, f: In{a: 2, b: 3, xs: [4], c: 5, d: 6, e: 7, g: 8, h: 9, i: 10}, ys: [11]}
+  let n = a.ys.len() + 1
+  bump(a, n)
+  let r = over(a.f, a, n)
+  os.stdio.println("${r} ${a:?}")
+  for _ in 0..n {
+    bump(a, n)
+    let t = over(a.f, a, n)
+    os.stdio.println("${t}")
+  }
+  let u = over_same(a.f, a.f, n)
+  os.stdio.println("${u} ${a:?}")
+}

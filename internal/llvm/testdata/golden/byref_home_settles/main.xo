@@ -1,0 +1,105 @@
+// The compiler never finished this program: two blocks' states for the
+// frame homes undid each other for ever (compute_held). Reduced from
+// progen.Aggregate seed 1054.
+
+interface Agg {
+  fn total(self) -> Int
+}
+fn drive[T: Agg](var t: T, n: Int) -> Int {
+  t.total()
+}
+fn swap[T](var a: T, var b: T) {
+  let t = a
+  a = b
+  b = t
+}
+fn fold(xs: List[Int]) -> Int {
+  var h = 0
+  h
+}
+fn keep[T](_: T) {}
+enum E1 {
+  Nil1
+  V1a(p0: List[Int], p1: Int, p2: Str)
+}
+fn weigh_e1(e: E1) -> Int {
+  match e {
+    Nil1 => 0
+    V1a(p0, p1, p2) => (((1).wrapping_mul(31).wrapping_add(fold(p0))).wrapping_mul(31).wrapping_add(p1)).wrapping_mul(31).wrapping_add(p2.len())
+  }
+}
+pub struct S0 {
+  pub f1: Str
+  pub a: Int
+  pub f2: Float
+  pub f0: Int
+  pub f3: Int
+  pub f4: Int
+}
+pub fn (s: S0) total() -> Int {
+  ((((((0).wrapping_mul(31).wrapping_add(s.f1.len())).wrapping_mul(31).wrapping_add(s.a)).wrapping_mul(31).wrapping_add(Int(s.f2.trunc()))).wrapping_mul(31).wrapping_add(s.f0)).wrapping_mul(31).wrapping_add(s.f3)).wrapping_mul(31).wrapping_add(s.f4)
+}
+fn fold_s0(xs: List[S0]) -> Int {
+  var h = 0
+  h
+}
+pub fn (var s: S0) bump(n: Int) {
+}
+pub struct S1 {
+  pub a: Int
+  pub f1: List[S0]
+  pub f2: E1
+  pub f0: S0
+}
+pub fn (s: S1) total() -> Int {
+  ((((0).wrapping_mul(31).wrapping_add(s.a)).wrapping_mul(31).wrapping_add(fold_s0(s.f1))).wrapping_mul(31).wrapping_add(weigh_e1(s.f2))).wrapping_mul(31).wrapping_add(s.f0.total())
+}
+pub fn (var s: S1) bump(n: Int) {
+  var acc = n
+  s = s
+  match s.f2 {
+    Nil1 => {
+      acc = acc.wrapping_add(1)
+    }
+    V1a(m1, m2, m3) => {
+      let v4 = m1
+      acc = acc.wrapping_mul(31).wrapping_add(fold(v4))
+      acc = acc.wrapping_mul(31).wrapping_add(fold(m1))
+      acc = acc.wrapping_mul(31).wrapping_add(m2)
+      acc = acc.wrapping_mul(31).wrapping_add(m3.len())
+    }
+  }
+}
+fn e0(os: Os) {
+}
+fn e1(os: Os) {
+  var acc = 0
+  var w0 = S1{a: 54, f1: [S0{f1: "s74", a: (35).wrapping_mul(42), f2: 4.5, f0: (97).wrapping_mul(33), f3: (12).wrapping_add(60), f4: 72}, S0{f1: "s43", a: 76, f2: 19.5, f0: 10, f3: (13).wrapping_add(3), f4: 23}], f2: E1.Nil1, f0: S0{f1: "s35", a: 91, f2: 26.5, f0: (34).wrapping_add(30), f3: 5, f4: (15).wrapping_mul(0)}}
+  var w1 = S1{a: (95).wrapping_sub(65), f1: [S0{f1: "s81", a: (62).wrapping_sub(86), f2: 4.5, f0: 31, f3: (35).wrapping_sub(16), f4: 31}], f2: E1.Nil1, f0: S0{f1: "s55", a: (48).wrapping_sub(75), f2: 13.5, f0: 62, f3: 94, f4: 6}}
+  var w2 = S1{a: 1, f1: [S0{f1: "s13", a: (85).wrapping_add(52), f2: 38.5, f0: 29, f3: 45, f4: 19}, S0{f1: "s87", a: 64, f2: 13.5, f0: 13, f3: 26, f4: 49}], f2: E1.Nil1, f0: S0{f1: "s15", a: 12, f2: 4.5, f0: 6, f3: 93, f4: (90).wrapping_sub(81)}}
+  var w3 = S0{f1: "s59", a: (54).wrapping_add(8), f2: 25.5, f0: 76, f3: (5).wrapping_sub(84), f4: (74).wrapping_sub(3)}
+      os.stdio.println("p9 ${w1.a:?}")
+      if w2 == w1 {
+        w3.f4 = w3.a
+      } else {
+        w0.bump(w1.a)
+        for x13 in w2.f1 {
+          for x14 in w0.f1 {
+            acc = acc.wrapping_mul(31).wrapping_add(drive(w3, x14.total()))
+            swap(w1, w0)
+            acc = acc.wrapping_mul(31).wrapping_add(x14.total())
+          }
+          acc = acc.wrapping_mul(31).wrapping_add(x13.total())
+        }
+      }
+    if ((w2.total()) & 3) > 2 {
+      w1.bump(w2.f0.f0)
+    } else {
+      w2.f1.push(w0.f0 with {f1: w2.f0.f1})
+    }
+  os.stdio.println("${acc}\nw0 ${w0:?}\nw1 ${w1:?}\nw2 ${w2:?}\nw3 ${w3:?}")
+}
+fn main(os: Os) {
+  e0(os)
+  e1(os)
+}

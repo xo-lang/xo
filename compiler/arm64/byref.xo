@@ -1139,6 +1139,10 @@ fn same_keys(a: List[HKey], b: List[HKey]) -> Bool {
   true
 }
 
+/// The changes of one home at one block's entry after which compute_held
+/// gives the home up there.
+const HELD_FLIPS = 16
+
 /// Runs the dataflow (computeHeld; has_held stays false when the
 /// function has no home).
 fn (var g: G) compute_held(mems: List[HMem]) {
@@ -1151,12 +1155,34 @@ fn (var g: G) compute_held(mems: List[HMem]) {
   // the pad state of each landing
   var landed: Map[Int, List[HKey]] = {}
   let order = rpo_of(g.f)
+  // how often each block's entry state changed, per memory
+  var flips: List[Int] = List.with_capacity(g.f.blocks.len() * n)
+  for _ in 0..g.f.blocks.len() * n {
+    flips.push(0)
+  }
   var changed = true
   while changed {
     changed = false
     for b in order {
       var st = g.held_in(b, n)
       let old = g.held.inb.get(b)
+      // held_in is not monotone (one edge in place is enough for a block
+      // parameter to take the home), so two blocks' states could undo
+      // each other for ever. A home that keeps changing holds nothing
+      // from then on, which is always right: its values are stored and
+      // loaded where they are used
+      if let Some(o) = old {
+        for i in 0..n {
+          if o[i] != st[i] {
+            flips[b * n + i] += 1
+          }
+        }
+      }
+      for i in 0..n {
+        if flips[b * n + i] > HELD_FLIPS {
+          st[i] = h_bot()
+        }
+      }
       if old == None || !same_keys(old ?? [], st) {
         g.held.inb[b] = st
         changed = true
@@ -1180,12 +1206,18 @@ fn (var g: G) compute_held(mems: List[HMem]) {
               var fs: List[Int] = []
               let cb = g.by_ref_of(ci)
               for (i, a) in g.f.args_indexed(x.args) {
+                // an earlier round's answer is redone, as SetField's below
+                g.held.fslot.remove((v, i))
+                g.held.fbase.remove((v, i))
+                g.held.fstore.remove((v, i))
                 if sm[i] >= 0 || cb.is_empty() || !cb[i] || !g.is_var_param(ci, i) || g.op(a) != ssa.Op.Field {
                   continue
                 }
                 let c = g.f.arg(g.f.values[a].args, 0)
                 let m = g.held_mem_of(g.vty(c))
-                if m < 0 || fs.contains(m) {
+                // sm: the call passes a whole value of c's type in that
+                // memory (`two(b, a.f)`, a and b of one type)
+                if m < 0 || fs.contains(m) || sm.contains(m) {
                   continue
                 }
                 if st[m] != g.key_of(c) {
@@ -1198,8 +1230,6 @@ fn (var g: G) compute_held(mems: List[HMem]) {
                     continue
                   }
                   g.held.fstore[(v, i)] = true
-                } else if g.held.fstore.contains((v, i)) {
-                  g.held.fstore.remove((v, i))
                 }
                 let (off, _n) = g.field_words(g.vty(c), ssa.auxw_int(g.f.values[a].aux))
                 g.held.fslot[(v, i)] = (m, off)
@@ -1733,6 +1763,24 @@ fn (g: G) other_field(v: Int, a: Int, m: Int) -> Bool {
   ssa.auxw_int(g.f.values[fa].aux) != ssa.auxw_int(g.f.values[v].aux)
 }
 
+/// Whether call v, whose arguments take the memories sm (slot_mems),
+/// writes memory m: a `var` argument is passed in it, whole or as a field
+/// of the value it holds (`f(a.x, a)`: the by value a is a copy, not that
+/// memory).
+fn (g: G) call_writes(v: Int, sm: List[Int], m: Int) -> Bool {
+  if sm.contains(m) {
+    return true
+  }
+  for i in 0..sm.len() {
+    if let Some((fm, _)) = g.held.fslot.get((v, i)) {
+      if fm == m {
+        return true
+      }
+    }
+  }
+  false
+}
+
 /// Whether value v (a large part of the value memory m holds, key k)
 /// may be read in place: memory m holds k at every use of v and of the
 /// large fields and payloads read from it, none passed along an edge.
@@ -1761,6 +1809,12 @@ fn (var g: G) read_in_place(v: Int, m: Int, k: HKey) -> Bool {
       }
       if st[m] != k {
         return false
+      }
+      if x.op == ssa.Op.Call {
+        let ci = g.by_name.get(g.f.name_of(x)) ?? -1
+        if ci >= 0 && g.call_writes(u, g.slot_mems(u, ci), m) {
+          return false
+        }
       }
       if (x.op is ssa.Op.Field | ssa.Op.Payload) && g.f.arg(x.args, 0) == w && g.big_by_ref(ssa.ty_of(x.tb)) {
         work.push(u)
@@ -1945,14 +1999,8 @@ fn (var g: G) by_ref_call(v: Int, ci: Int) {
       continue
     }
     let m = g.held_at(v, a)
-    if m >= 0 {
-      var free = true
-      for m2 in sm {
-        free = free && m2 != m
-      }
-      if free {
-        in_place[i] = g.held.mems[m].ptr
-      }
+    if m >= 0 && !g.call_writes(v, sm, m) {
+      in_place[i] = g.held.mems[m].ptr
     }
   }
   // read every operand before anything is stored

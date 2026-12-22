@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+23
+a Wide{a: 33, f: In{a: 98, b: None, c: 99, d: 6.5, e: 19, xs: [36, 90, 59], s: "s33", f: 18}, xs: [850], b: 5329, c: 38, ys: [1971]}
+b Wide{a: 38, f: In{a: 60, b: Some(50), c: 97, d: 3.5, e: 28, xs: [95, 61], s: "s38", f: -5}, xs: [], b: 43, c: 59, ys: [7, 7]}
+--- stderr
