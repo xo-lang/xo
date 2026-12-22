@@ -12,6 +12,10 @@ struct Want {
   kind: Int
   t: Int = -1
   e: Int = -1
+  /// Set for a `defer` body (decision 0258): still discarded (`kind == 3`) so
+  /// `{}` in a trailing `match` arm or `if`/`else` branch is `()`, not `Map`,
+  /// while a trailing call stays exempt from XO0209 (task #2566).
+  no_xo0209: Bool = false
 }
 
 /// The span of a statement.
@@ -50,6 +54,10 @@ fn ret_want(t: Int, e: Int) -> Want {
 
 fn discard() -> Want {
   Want{kind: 3}
+}
+
+fn defer_discard() -> Want {
+  Want{kind: 3, no_xo0209: true}
 }
 
 /// The value type a want asks for: T of `T ! E`.
@@ -1235,8 +1243,9 @@ fn (var c: Checker) match_expr(span: Span, subject: Expr, arms: List[parser.Matc
 /// (`()`, or Never for return, break, continue).
 fn (var c: Checker) arm_body(s: Stmt, w: Want) -> Int {
   if let ExprStmt(x: x, ..) = s {
-    // a discarded match's arm is a statement: XO0209 for a call (#2406)
-    if w.kind == 3 {
+    // a discarded match's arm is a statement: XO0209 for a call (#2406),
+    // unless inside a defer (decision 0258, task #2566)
+    if w.kind == 3 && !w.no_xo0209 {
       c.expr_stmt(x)
       return c.type_of(x)
     }

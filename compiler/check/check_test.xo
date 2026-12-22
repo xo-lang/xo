@@ -723,6 +723,40 @@ test "XO0209 at the end of a discarded block or match arm, not of a deferred blo
   expect(ls.filter(fn(l) { l.contains("`boom(...)`") }).len()) == 1
 }
 
+test "empty {} in match arm or if/else branch ending a defer block is () not Map (task #2566)" {
+  let out = check_files(os, "d", [("d/main.xo", """
+    fn find(n: Int) -> Int? {
+      if n > 0 { Some(n) } else { None }
+    }
+
+    fn side(x: Int) -> Int {
+      x + 1
+    }
+
+    fn f(cond: Bool) {
+      defer {
+        match find(1) {
+          Some(v) => { let _ = side(v) }
+          None => {}
+        }
+      }
+      defer {
+        if cond {
+          let _ = side(1)
+        } else {}
+      }
+      defer {
+        match find(0) {
+          Some(v) => side(v)
+          None => {}
+        }
+      }
+    }
+    """)])?
+  let errs = lines(out).filter(fn(l) { l.contains("\"XO") })
+  expect(errs) == []
+}
+
 test "only functions that are not pub, not std's and with no uses have inferred effects (XO_CHK_CACHE=auto rests on it)" {
   os.fs.create_dir_all("std")?
   os.fs.write("std/prelude.xo", PRELUDE.bytes())?

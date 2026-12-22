@@ -1262,8 +1262,9 @@ fn (var c: Checker) block(b: Block, w: Want) -> Int {
     if i == n - 1 {
       if let ExprStmt(x: x, ..) = s {
         // a discarded block's last expression is a statement too: XO0209
-        // for a call there (an if's or a loop's body, task #2406)
-        if w.kind == 3 {
+        // for a call there (an if's or a loop's body, task #2406), unless
+        // this is a deferred block (decision 0258, task #2566)
+        if w.kind == 3 && !w.no_xo0209 {
           c.expr_stmt(x)
           let t = c.type_of(x)
           c.pop_scope()
@@ -1683,15 +1684,10 @@ fn (var c: Checker) stmt(s: Stmt) {
     AssignStmt(span: span, op: op, target: target, value: value) => c.assign(span, op, target, value)
     DeferStmt(body: body, ..) => {
       // a deferred call runs for what it does at exit, or to fault there
-      // (decision 0258: not XO0209)
+      // (decision 0258: not XO0209); still discarded (kind 3) so `{}` in a
+      // trailing match arm or if/else branch is `()`, not `Map` (task #2566)
       if let ExprStmt(x: x, ..) = body {
-        // a deferred block's last call too (#2406): infer, not discard,
-        // so block() does not take it for a statement
-        if let Block(..) = x {
-          let _ = c.infer(x, -1)
-        } else {
-          c.check(x, discard())
-        }
+        c.check(x, defer_discard())
       } else {
         c.stmt(body)
       }
