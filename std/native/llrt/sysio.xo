@@ -37,6 +37,9 @@ pub struct Info {
   pub is_link: Bool = false
   pub size: Int = 0
   pub modified: Int = 0
+  pub mode: Int = 0
+  pub inode: Int = 0
+  pub device: Int = 0
 }
 
 /// The OS layer the build calls from Xo: 1 Linux system calls (a Linux
@@ -626,18 +629,18 @@ fn file_size(l: Int, fd: Int) -> Int {
 fn stat(l: Int, op: Str, follow: Bool) -> (Info, Int) {
   if target.os == TargetOs.Windows {
     let (s, e) = windows.stat(op, follow)
-    return (Info{st: 0, is_dir: s.is_dir, is_link: windows.is_link(s), size: s.size, modified: s.mtime}, e)
+    return (Info{st: 0, is_dir: s.is_dir, is_link: windows.is_link(s), size: s.size, modified: s.mtime, mode: s.mode & 511, inode: s.ino, device: s.dev}, e)
   }
   if target.os == TargetOs.Darwin {
     let (s, e) = darwin.stat(op, follow)
-    return (Info{st: 0, is_dir: darwin.is_dir(s), is_link: darwin.is_link(s), size: s.size, modified: s.mtime}, e)
+    return (Info{st: 0, is_dir: darwin.is_dir(s), is_link: darwin.is_link(s), size: s.size, modified: s.mtime, mode: s.mode & 511, inode: s.ino, device: s.dev}, e)
   }
   if target.os == TargetOs.FreeBSD {
     let (s, e) = freebsd.stat(op, follow)
-    return (Info{st: 0, is_dir: freebsd.is_dir(s), is_link: freebsd.is_link(s), size: s.size, modified: s.mtime}, e)
+    return (Info{st: 0, is_dir: freebsd.is_dir(s), is_link: freebsd.is_link(s), size: s.size, modified: s.mtime, mode: s.mode & 511, inode: s.ino, device: s.dev}, e)
   }
   let (s, e) = linux.stat(op, follow)
-  (Info{st: 0, is_dir: linux.is_dir(s), is_link: linux.is_link(s), size: s.size, modified: s.mtime}, e)
+  (Info{st: 0, is_dir: linux.is_dir(s), is_link: linux.is_link(s), size: s.size, modified: s.mtime, mode: s.mode & 511, inode: s.ino, device: s.dev}, e)
 }
 
 /// Fs.disk_usage of OS path op (decision 0426): [total, free, available,

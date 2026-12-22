@@ -195,6 +195,8 @@ pub struct Stat {
   pub mode: Int
   pub size: Int
   pub mtime: Int
+  pub dev: Int = 0
+  pub ino: Int = 0
 }
 
 /// Whether st is a directory (S_IFDIR).
@@ -310,10 +312,12 @@ fn stat_of(buf: Int, r: Int) -> (Stat, Int) {
   if r < 0 {
     return (Stat{mode: 0, size: 0, mtime: 0}, -r)
   }
+  let dev = rt.mem_load(buf, 0, 8)
+  let ino = rt.mem_load(buf, 8, 8)
   let mode = rt.mem_load(buf, ST_MODE, 2)
   let sec = rt.mem_load(buf, ST_MTIM, 8)
   let nsec = rt.mem_load(buf, ST_MTIM + 8, 8)
-  (Stat{mode: mode, size: rt.mem_load(buf, ST_SIZE, 8), mtime: sec * 1000000000 + nsec}, 0)
+  (Stat{mode: mode, size: rt.mem_load(buf, ST_SIZE, 8), mtime: sec * 1000000000 + nsec, dev: dev, ino: ino}, 0)
 }
 
 // ---------------------------------------------------------------------------

@@ -344,6 +344,8 @@ struct MemNode {
   name: Str
   /// The permission bits set_mode or copy gave; -1 for the default
   mode: Int = -1
+  /// Unique inode number within MemState (allocated by memfs_put)
+  ino: Int = 0
   /// A symbolic link, its target in data (absolute targets relative to
   /// the file system's root). A flag, not a Str field: every operation
   /// boxes the state, and each reference counted field more in a node
@@ -391,6 +393,7 @@ struct MemState {
   case_sensitive: Bool
   fails: List[MemFail]
   temp_seq: Int
+  next_ino: Int = 1
   /// The handles: one field, so an operation's load and store of the
   /// state copies one more word, not four (the memfs workload of
   /// bench/perf/testworld, 2026-10-16)
@@ -502,8 +505,80 @@ fn memfs_err(tag: Int, p: Str) -> FsErr {
   }
 }
 
+// memfs_confine_in verifies that resolving full beneath a rooted MemFs
+// (mode & 1 != 0) never escapes its root through any symbolic link (task #2568).
+fn memfs_confine_in(st: MemState, f: Fs, full: Str, p: Str, follow_last: Bool) -> () ! FsErr {
+  if (rt.fs_mode(f) & 1) == 0 {
+    return
+  }
+  let root = memfs_trim(rt.fs_root(f))
+  if root.is_empty() || full == root {
+    return
+  }
+  let rel = if full.starts_with(root + "/") {
+    full[root.len() + 1..]
+  } else {
+    return Err(memfs_err(6, p))
+  }
+  let follow = follow_last || (p.len() > 1 && p.ends_with("/"))
+  var parts = rel.split("/")
+  var cur = root
+  var i = 0
+  var hops = 0
+  while i < parts.len() {
+    let part = parts[i]
+    i += 1
+    if part.is_empty() || part == "." {
+      continue
+    }
+    if part == ".." {
+      if cur == root {
+        return Err(memfs_err(6, p))
+      }
+      cur = memfs_trim(path.dir("/" + cur))
+      continue
+    }
+    let is_last = i >= parts.len()
+    let next = if cur.is_empty() { part } else { "${cur}/${part}" }
+    if !is_last || follow {
+      if let Some(n) = memfs_get(st, next) {
+        let t = memfs_link_of(n)
+        if !t.is_empty() {
+          hops += 1
+          if hops > 40 {
+            return Err(memfs_loop_err(p))
+          }
+          if t.starts_with("/") {
+            let ct = memfs_trim(path.clean(t))
+            if ct == root {
+              cur = root
+              continue
+            }
+            if !ct.starts_with(root + "/") {
+              return Err(memfs_err(6, p))
+            }
+            let sub_rel = ct[root.len() + 1..]
+            cur = root
+            parts = sub_rel.split("/") + parts[i..]
+            i = 0
+            continue
+          }
+          parts = t.split("/") + parts[i..]
+          i = 0
+          continue
+        }
+      }
+    }
+    cur = next
+  }
+}
+
 // memfs_begin checks cancellation and access and resolves p.
 fn memfs_begin(f: Fs, p: Str, write: Bool) -> Str ! FsErr {
+  memfs_begin_link(f, p, write, true)
+}
+
+fn memfs_begin_link(f: Fs, p: Str, write: Bool, follow_last: Bool) -> Str ! FsErr {
   if rt.fs_canceled() {
     return Err(FsErr.Canceled)
   }
@@ -511,10 +586,17 @@ fn memfs_begin(f: Fs, p: Str, write: Bool) -> Str ! FsErr {
   if (write && (mode & 2) != 0) || (!write && (mode & 4) != 0) {
     return Err(memfs_err(6, p))
   }
-  match memfs_resolve(f, p) {
+  let full = match memfs_resolve(f, p) {
     Some(full) => full
-    None => Err(memfs_err(6, p))
+    None => return Err(memfs_err(6, p))
   }
+  if (mode & 1) != 0 {
+    let st = memfs_load()
+    let r = memfs_confine_in(st, f, full, p, follow_last)
+    memfs_store(st)
+    r?
+  }
+  full
 }
 
 // memfs_failed consumes a matching fail_next: the error to give.
@@ -538,7 +620,19 @@ fn memfs_failed(var st: MemState, op: Int, paths: List[Str]) -> FsErr? {
 fn memfs_get(st: MemState, full: Str) -> MemNode? { st.nodes.get(memfs_key(st, full)) }
 
 fn memfs_put(var st: MemState, full: Str, n: MemNode) {
-  st.nodes.put(memfs_key(st, full), n with {name: full})
+  let k = memfs_key(st, full)
+  var ino = n.ino
+  if ino == 0 {
+    match st.nodes.get(k) {
+      Some(old) => { ino = old.ino }
+      None => {}
+    }
+    if ino == 0 {
+      ino = st.next_ino
+      st.next_ino += 1
+    }
+  }
+  st.nodes.put(k, n with {name: full, ino: ino})
 }
 
 fn memfs_dir_node(now: Time) -> MemNode { MemNode{dir: true, data: b"", modified: now, name: ""} }
@@ -632,7 +726,7 @@ fn memfs_link_escapes(link: Str, target: Str) -> Bool {
 }
 
 fn memfs_info(f: Fs, n: MemNode) -> FileInfo {
-  FileInfo{name: path.base(n.name), path: memfs_rel(f, n.name), is_dir: n.dir, size: if n.is_link { 0 } else { n.data.len() }, modified: n.modified, is_symlink: n.is_link}
+  FileInfo{name: path.base(n.name), path: memfs_rel(f, n.name), is_dir: n.dir, size: if n.is_link { 0 } else { n.data.len() }, modified: n.modified, is_symlink: n.is_link, mode: memfs_perm(n), inode: n.ino, device: 0}
 }
 
 fn memfs_op_tag(op: testing.FsOp) -> Int {
@@ -652,7 +746,17 @@ fn memfs_sub(f: Fs, dir: Str) -> Fs {
     return u.sub(dir)
   }
   match memfs_resolve(f, dir) {
-    Some(full) => rt.fs_new(full, 1 | (rt.fs_mode(f) & 6))
+    Some(full) => {
+      if (rt.fs_mode(f) & 1) != 0 {
+        let st = memfs_load()
+        let r = memfs_confine_in(st, f, full, dir, true)
+        memfs_store(st)
+        if r.is_err() {
+          return rt.fs_new("\u{0}denied", 7)
+        }
+      }
+      rt.fs_new(full, 1 | (rt.fs_mode(f) & 6))
+    }
     None => rt.fs_new("\u{0}denied", 7)
   }
 }
@@ -918,7 +1022,7 @@ fn memfs_symlink(f: Fs, target: Str, link: Str) -> () ! FsErr {
   if let Some(u) = userfs.user(f) {
     return u.symlink(target, link)
   }
-  let full = memfs_begin(f, link, true)?
+  let full = memfs_begin_link(f, link, true, false)?
   var st = memfs_load()
   let r = memfs_symlink_in(st, f, full, target, link)
   memfs_store(st)
@@ -930,7 +1034,7 @@ fn memfs_read_link(f: Fs, p: Str) -> Str? ! FsErr {
   if let Some(u) = userfs.user(f) {
     return u.read_link(p)
   }
-  let full = memfs_begin(f, p, false)?
+  let full = memfs_begin_link(f, p, false, false)?
   let st = memfs_load()
   let n = memfs_get(st, full)
   memfs_store(st)
@@ -1192,7 +1296,7 @@ fn memfile_stat_in(var st: MemState, f: File) -> FileInfo ! FsErr {
   }
   // a file removed since it was opened is still its handle's: the data it was opened with
   let n = memfs_get(st, mf.full) ?? MemNode{dir: false, data: mf.data, modified: memfs_now(), name: mf.full}
-  Ok(FileInfo{name: path.base(mf.full), path: rt.mem_file_path(f), is_dir: n.dir, size: n.data.len(), modified: n.modified, is_symlink: false})
+  Ok(FileInfo{name: path.base(mf.full), path: rt.mem_file_path(f), is_dir: n.dir, size: n.data.len(), modified: n.modified, is_symlink: false, mode: memfs_perm(n), inode: n.ino, device: 0})
 }
 
 /// open_direct on a test's fs (decision 0771, task #980): open. A MemFs
@@ -1741,11 +1845,8 @@ fn memfs_rename(f: Fs, from: Str, to: Str) -> () ! FsErr {
   if let Some(u) = userfs.user(f) {
     return u.rename(from, to)
   }
-  let src = memfs_begin(f, from, true)?
-  let dst = match memfs_resolve(f, to) {
-    Some(d) => d
-    None => return Err(memfs_err(6, to))
-  }
+  let src = memfs_begin_link(f, from, true, false)?
+  let dst = memfs_begin_link(f, to, true, false)?
   var st = memfs_load()
   let r = memfs_rename_in(st, src, dst, from, to)
   memfs_store(st)
@@ -1774,7 +1875,7 @@ fn memfs_remove(f: Fs, p: Str) -> () ! FsErr {
   if let Some(u) = userfs.user(f) {
     return u.remove(p)
   }
-  let full = memfs_begin(f, p, true)?
+  let full = memfs_begin_link(f, p, true, false)?
   var st = memfs_load()
   let r = memfs_remove_in(st, full, p)
   memfs_store(st)
@@ -1805,7 +1906,7 @@ fn memfs_remove_all(f: Fs, p: Str) -> () ! FsErr {
   if let Some(u) = userfs.user(f) {
     return u.remove_all(p)
   }
-  let full = memfs_begin(f, p, true)?
+  let full = memfs_begin_link(f, p, true, false)?
   var st = memfs_load()
   let r = memfs_remove_all_in(st, full)
   memfs_store(st)

@@ -1205,30 +1205,40 @@ pub fn file_stat(f: rt.FsFile, x: Str) -> List[Int] {
   var mode = 0
   var size = 0
   var mtime = 0
+  var dev = 0
+  var ino = 0
   var e = 0
   if l == 3 {
     let (s, se) = windows.fstat(fd)
     mode = s.mode
     size = s.size
     mtime = s.mtime
+    dev = s.dev
+    ino = s.ino
     e = se
   } else if l == 2 {
     let (s, se) = darwin.fstat(fd)
     mode = s.mode
     size = s.size
     mtime = s.mtime
+    dev = s.dev
+    ino = s.ino
     e = se
   } else if l == 4 {
     let (s, se) = freebsd.fstat(fd)
     mode = s.mode
     size = s.size
     mtime = s.mtime
+    dev = s.dev
+    ino = s.ino
     e = se
   } else {
     let (s, se) = linux.fstat(fd)
     mode = s.mode
     size = s.size
     mtime = s.mtime
+    dev = s.dev
+    ino = s.ino
     e = se
   }
   if e != 0 {
@@ -1236,7 +1246,7 @@ pub fn file_stat(f: rt.FsFile, x: Str) -> List[Int] {
     return []
   }
   ok()
-  [mode, size, mtime]
+  [mode, size, mtime, dev, ino]
 }
 
 /// The index of the first \n in the bytes at the address a from lo to hi,

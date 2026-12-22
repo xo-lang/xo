@@ -250,3 +250,130 @@ test "real eval_symlinks" uses (fs) {
 		t.Fatalf("xo test --real did not reuse std test variant:\n%s\n%s", r.out, r.err)
 	}
 }
+
+// TestFsSubConfinementAndFileInfo (task #2568):
+// 1. Fs.sub rejects symlink escapes (relative, absolute, and intermediate dir
+//    symlinks) on open/read/write/stat/remove/rename/sub while allowing
+//    in-root symlinks and lazy sub on nonexistent dirs.
+// 2. FileInfo populates mode, inode, and device consistently between
+//    fs.stat() and File.stat() with distinct inodes for different files.
+// Verified in MemFs (`xo test`), real OS (`xo test --real`), and LLVM.
+func TestFsSubConfinementAndFileInfo(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds and runs test binaries")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX symlinks and permissions")
+	}
+	setenv(t, "XO_NO_SERVE", "1")
+	setenv(t, "XO_TEST_CACHE", "off")
+
+	base := t.TempDir()
+	realRoot := filepath.Join(base, "real_case")
+	_ = os.RemoveAll(realRoot)
+	t.Cleanup(func() { _ = os.RemoveAll(realRoot) })
+
+	dir := filepath.Join(base, "pkg")
+	modtest.WriteFiles(t, dir, map[string]string{
+		"xo.mod": "module example.com/fssubinfo\nedition preview\n",
+		"fssub_test.xo": fmt.Sprintf(`fn is_denied[T](r: Result[T, FsErr]) -> Bool {
+  match r {
+    Err(FsErr.Denied(..)) => true
+    _ => false
+  }
+}
+
+fn check_fileinfo(fs: Fs, d: Str, check_dev: Bool) -> () ! Error {
+  fs.create_dir_all(d)?
+  let pa = "${d}/a.txt"
+  let pb = "${d}/b.txt"
+  fs.write(pa, b"hello")?
+  fs.set_mode(pa, 0o600)?
+  fs.write(pb, b"world")?
+  let sa = fs.stat(pa)? ?? fault("missing a")
+  let sb = fs.stat(pb)? ?? fault("missing b")
+  let f = fs.open(pa)?
+  defer { f.close().ignore_err("close") }
+  let fa = f.stat()?
+  if sa.mode != 0o600 || fa.mode != 0o600 { fault("mode mismatch: sa=${sa.mode} fa=${fa.mode}") }
+  if sa.inode <= 0 || fa.inode != sa.inode { fault("inode mismatch: sa=${sa.inode} fa=${fa.inode}") }
+  if sa.device != fa.device { fault("device mismatch: sa=${sa.device} fa=${fa.device}") }
+  if check_dev && sa.device == 0 { fault("expected non-zero device on real OS") }
+  if sb.inode <= 0 || sb.inode == sa.inode { fault("distinct files share inode: ${sa.inode} vs ${sb.inode}") }
+  Ok(())
+}
+
+fn check_sub_confinement(fs: Fs, d: Str) -> () ! Error {
+  let outside = "${d}/outside"
+  let sandbox = "${d}/sandbox"
+  fs.create_dir_all(outside)?
+  fs.create_dir_all("${sandbox}/a")?
+  fs.write("${outside}/secret.txt", b"topsecret")?
+  fs.write("${sandbox}/ok.txt", b"inside")?
+  fs.symlink("../outside/secret.txt", "${sandbox}/esc_rel")?
+  fs.symlink("${outside}/secret.txt", "${sandbox}/esc_abs")?
+  fs.symlink("../outside", "${sandbox}/esc_dir")?
+  fs.symlink("../ok.txt", "${sandbox}/a/in_link")?
+
+  let sub = fs.sub(sandbox)
+  // Relative & absolute symlink escapes denied on open, read, write, stat.
+  if !is_denied(sub.open("esc_rel")) { fault("open esc_rel not denied") }
+  if !is_denied(sub.read("esc_rel")) { fault("read esc_rel not denied") }
+  if !is_denied(sub.write("esc_rel", b"x")) { fault("write esc_rel not denied") }
+  if !is_denied(sub.stat("esc_rel")) { fault("stat esc_rel not denied") }
+  if !is_denied(sub.open("esc_abs")) { fault("open esc_abs not denied") }
+  if !is_denied(sub.read("esc_abs")) { fault("read esc_abs not denied") }
+  if !is_denied(sub.write("esc_abs", b"x")) { fault("write esc_abs not denied") }
+  if !is_denied(sub.stat("esc_abs")) { fault("stat esc_abs not denied") }
+  // Intermediate directory symlink escape denied on read, write, stat, remove, rename, sub.
+  if !is_denied(sub.read("esc_dir/secret.txt")) { fault("read esc_dir not denied") }
+  if !is_denied(sub.write("esc_dir/new.txt", b"x")) { fault("write esc_dir not denied") }
+  if !is_denied(sub.stat("esc_dir/secret.txt")) { fault("stat esc_dir not denied") }
+  if !is_denied(sub.remove("esc_dir/secret.txt")) { fault("remove esc_dir not denied") }
+  if !is_denied(sub.rename("esc_dir/secret.txt", "stolen.txt")) { fault("rename from esc_dir not denied") }
+  if !is_denied(sub.rename("ok.txt", "esc_dir/moved.txt")) { fault("rename to esc_dir not denied") }
+  if !is_denied(sub.sub("esc_dir").read("secret.txt")) { fault("sub(esc_dir) not denied") }
+  // Outside secret must be untouched.
+  if fs.read("${outside}/secret.txt")? != b"topsecret" { fault("outside secret modified") }
+  // Normal in-root symlink still works.
+  if sub.read("a/in_link")? != b"inside" { fault("in-root symlink read failed") }
+  if sub.stat("a/in_link")?.is_none() { fault("in-root symlink stat failed") }
+  // Lazy infallible sub on nonexistent directory still works.
+  let lazy = sub.sub("not_yet")
+  lazy.create_dir_all(".")?
+  lazy.write("f.txt", b"ok")?
+  if lazy.read("f.txt")? != b"ok" { fault("lazy sub failed") }
+  Ok(())
+}
+
+test "memfs fileinfo and sub confinement" {
+  check_fileinfo(os.fs, "/mem_fi", false)?
+  check_sub_confinement(os.fs, "/mem_sub")?
+}
+
+test "real fileinfo and sub confinement" uses (fs) {
+  let d = %q
+  defer { let _ = os.fs.remove_all(d).ignore_err("cleanup") }
+  check_fileinfo(os.fs, "${d}/fi", true)?
+  check_sub_confinement(os.fs, "${d}/sub")?
+}
+`, realRoot),
+	})
+
+	// 1. MemFs mode
+	r := xo(t, "test", "--count=1", dir).want(0)
+	if !strings.Contains(r.out+r.err, "1 passed") {
+		t.Fatalf("plain xo test failed:\n%s\n%s", r.out, r.err)
+	}
+	// 2. Real OS mode (native backend)
+	r = xo(t, "test", "--count=1", "--real", dir).want(0)
+	if !strings.Contains(r.out+r.err, "2 passed") {
+		t.Fatalf("xo test --real (native) failed:\n%s\n%s", r.out, r.err)
+	}
+	// 3. Real OS mode (LLVM backend)
+	r = xo(t, "test", "--count=1", "--real", "--backend=llvm", dir).want(0)
+	if !strings.Contains(r.out+r.err, "2 passed") {
+		t.Fatalf("xo test --real (llvm) failed:\n%s\n%s", r.out, r.err)
+	}
+}

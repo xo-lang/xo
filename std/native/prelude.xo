@@ -4091,7 +4091,105 @@ fn fs_rel(f: Fs, op: Str, given: Str) -> Str {
   given
 }
 
+fn fs_is_abs_path(p: Str) -> Bool {
+  if p.starts_with("/") {
+    return true
+  }
+  fs_windows() && p.len() >= 2 && p.bytes()[1] == 58
+}
+
+// fs_confine verifies that resolving op beneath a sub-root Fs (mode & 1 != 0)
+// never escapes the root directory through any symbolic link (task #2568).
+// When follow_last is false (remove, rename, read_link, symlink, lstat), all
+// intermediate directory components are still confined while a final symlink
+// itself is not followed unless op ends with "/".
+fn fs_confine(f: Fs, op: Str, given: Str, follow_last: Bool) -> Str ! FsErr {
+  if (rt.fs_mode(f) & 1) == 0 || fxrec.replaying() {
+    return op
+  }
+  let root = fs_clean(rt.fs_root(f))
+  if root.is_empty() || root == "/" || root == "." {
+    return op
+  }
+  let clean_op = fs_clean(op)
+  if clean_op == root {
+    return op
+  }
+  let rel = if root.ends_with("/") && clean_op.starts_with(root) {
+    clean_op[root.len()..]
+  } else if clean_op.starts_with(root + "/") {
+    clean_op[root.len() + 1..]
+  } else {
+    return Err(FsErr.Denied(path: given))
+  }
+  let real_root = fs_clean(fs_real_path(root))
+  let follow = follow_last || (op.len() > 1 && op.ends_with("/"))
+  var parts = rel.split("/")
+  var cur = real_root
+  var i = 0
+  var hops = 0
+  while i < parts.len() {
+    let part = parts[i]
+    i += 1
+    if part.is_empty() || part == "." {
+      continue
+    }
+    if part == ".." {
+      if cur == real_root {
+        return Err(FsErr.Denied(path: given))
+      }
+      cur = fs_dir(cur)
+      continue
+    }
+    let is_last = i >= parts.len()
+    let next = if cur.ends_with("/") { "${cur}${part}" } else { "${cur}/${part}" }
+    if !is_last || follow {
+      match fsops.read_link(next, given).get(0) {
+        Some(t0) => {
+          hops += 1
+          if hops > 40 {
+            return Err(FsErr.Io(path: given, msg: "too many levels of symbolic links"))
+          }
+          let t = fs_slash(t0)
+          if fs_is_abs_path(t) {
+            let ct = fs_clean(t)
+            var sub_rel = ""
+            if ct == real_root || ct == root {
+              cur = real_root
+              continue
+            } else if !real_root.ends_with("/") && ct.starts_with(real_root + "/") {
+              sub_rel = ct[real_root.len() + 1..]
+            } else if real_root.ends_with("/") && ct.starts_with(real_root) {
+              sub_rel = ct[real_root.len()..]
+            } else if !root.ends_with("/") && ct.starts_with(root + "/") {
+              sub_rel = ct[root.len() + 1..]
+            } else if root.ends_with("/") && ct.starts_with(root) {
+              sub_rel = ct[root.len()..]
+            } else {
+              return Err(FsErr.Denied(path: given))
+            }
+            cur = real_root
+            parts = sub_rel.split("/") + parts[i..]
+            i = 0
+            continue
+          }
+          parts = t.split("/") + parts[i..]
+          i = 0
+          continue
+        }
+        None => {}
+      }
+    }
+    cur = next
+  }
+  op
+}
+
 fn fs_check(f: Fs, p: Str, write: Bool) -> Str ! FsErr {
+  fs_check_link(f, p, write, true)
+}
+
+fn fs_check_link(f: Fs, p: Str, write: Bool, follow_last: Bool) -> Str ! FsErr {
   // a preemption the monitor asked for and SIGURG could not take (the
   // task was in runtime code, async_pc_ok): served here, before the file
   // operation's syscalls (task #1876, decision 0318). A task that loops on
@@ -4114,7 +4212,7 @@ fn fs_check(f: Fs, p: Str, write: Bool) -> Str ! FsErr {
     None => return Err(FsErr.Denied(path: p))
   }
   fs_no_nul(op, p)?
-  op
+  fs_confine(f, op, p, follow_last)
 }
 
 // fs_no_nul refuses an OS path holding a NUL byte, as Go's syscall layer
@@ -4130,7 +4228,7 @@ fn fs_no_nul(op: Str, given: Str) -> () ! FsErr {
 
 // fs_info_of is the FileInfo of the facts i of OS path op (sysio.fs_stat).
 fn fs_info_of(f: Fs, op: Str, given: Str, i: sysio.Info) -> FileInfo {
-  FileInfo{name: fs_base(op), path: fs_rel(f, op, given), is_dir: i.is_dir, size: i.size, modified: Time.UNIX_EPOCH + Duration.from_nanos(i.modified), is_symlink: i.is_link}
+  FileInfo{name: fs_base(op), path: fs_rel(f, op, given), is_dir: i.is_dir, size: i.size, modified: Time.UNIX_EPOCH + Duration.from_nanos(i.modified), is_symlink: i.is_link, mode: i.mode, inode: i.inode, device: i.device}
 }
 
 fn fs_sub(f: Fs, dir: Str) -> Fs {
@@ -4139,7 +4237,15 @@ fn fs_sub(f: Fs, dir: Str) -> Fs {
     return u.sub(dir)
   }
   match fs_resolve(f, dir) {
-    Some(op) => rt.fs_new(fs_abs(op), 1 | (rt.fs_mode(f) & 6))
+    Some(op) => {
+      if (rt.fs_mode(f) & 1) != 0 {
+        match fs_confine(f, op, dir, true) {
+          Ok(_) => {}
+          Err(_) => return rt.fs_new(fs_join(rt.fs_root(f), "denied"), 7)
+        }
+      }
+      rt.fs_new(fs_abs(op), 1 | (rt.fs_mode(f) & 6))
+    }
     None => rt.fs_new(fs_join(rt.fs_root(f), "denied"), 7)
   }
 }
@@ -4253,11 +4359,14 @@ fn fs_case_sensitive(f: Fs) -> Bool {
 fn fs_stat_fx(p: Str, follow: Bool, x: Str) -> sysio.Info {
   if fxrec.replaying() {
     let v = fxrec.r_ints(fxrec.next("fs.stat", "[${fxrec.j_str(x)},${follow}]", ""))
-    return sysio.Info{st: v[0], is_dir: v[1] != 0, is_link: v[2] != 0, size: v[3], modified: v[4]}
+    let mode = if v.len() > 5 { v[5] } else { 0 }
+    let ino = if v.len() > 6 { v[6] } else { 0 }
+    let dev = if v.len() > 7 { v[7] } else { 0 }
+    return sysio.Info{st: v[0], is_dir: v[1] != 0, is_link: v[2] != 0, size: v[3], modified: v[4], mode: mode, inode: ino, device: dev}
   }
   let i = sysio.fs_stat(p, follow, x)
   if fxrec.keeping() {
-    fxrec.add("fs.stat", "[${fxrec.j_str(x)},${follow}]", "[${i.st},${if i.is_dir { 1 } else { 0 }},${if i.is_link { 1 } else { 0 }},${i.size},${i.modified}]", "")
+    fxrec.add("fs.stat", "[${fxrec.j_str(x)},${follow}]", "[${i.st},${if i.is_dir { 1 } else { 0 }},${if i.is_link { 1 } else { 0 }},${i.size},${i.modified},${i.mode},${i.inode},${i.device}]", "")
   }
   i
 }
@@ -4461,7 +4570,7 @@ fn direntry_info(e: DirEntry, fs: Fs) -> FileInfo ! FsErr uses fs.read {
       None => return Err(FsErr.NotFound(path: e.path))
     }
   }
-  let op = fs_check(fs, e.path, false)?
+  let op = fs_check_link(fs, e.path, false, false)?
   let i = fs_stat_fx(op, false, e.path)
   if i.st != 0 {
     return Err(fs_err(i.st, e.path))
@@ -6284,8 +6393,8 @@ fn fs_rename(f: Fs, from: Str, to: Str) -> () ! FsErr {
   if let Some(u) = userfs.user(f) {
     return u.rename(from, to)
   }
-  let a = fs_check(f, from, true)?
-  let b = fs_check(f, to, true)?
+  let a = fs_check_link(f, from, true, false)?
+  let b = fs_check_link(f, to, true, false)?
   if fxrec.replaying() {
     let st = fxrec.next_st("fs.rename", "[${fxrec.j_str(from)},${fxrec.j_str(to)}]")
     if st != 0 {
@@ -6307,7 +6416,7 @@ fn fs_remove(f: Fs, p: Str) -> () ! FsErr {
   if let Some(u) = userfs.user(f) {
     return u.remove(p)
   }
-  let op = fs_check(f, p, true)?
+  let op = fs_check_link(f, p, true, false)?
   if fxrec.replaying() {
     let st = fxrec.next_st("fs.remove", "[${fxrec.j_str(p)}]")
     if st != 0 {
@@ -6329,7 +6438,7 @@ fn fs_remove_all(f: Fs, p: Str) -> () ! FsErr {
   if let Some(u) = userfs.user(f) {
     return u.remove_all(p)
   }
-  let op = fs_check(f, p, true)?
+  let op = fs_check_link(f, p, true, false)?
   if fxrec.replaying() {
     let st = fxrec.next_st("fs.remove_all", "[${fxrec.j_str(p)}]")
     if st != 0 {
@@ -6819,7 +6928,7 @@ fn file_stat(f: File) -> FileInfo ! FsErr {
   if st != 0 {
     return Err(fs_err(st, f.path))
   }
-  Ok(FileInfo{name: fs_base(f.path), path: f.path, is_dir: (l[0] & 61440) == 16384, size: l[1], modified: Time.UNIX_EPOCH + Duration.from_nanos(l[2]), is_symlink: false})
+  Ok(FileInfo{name: fs_base(f.path), path: f.path, is_dir: (l[0] & 61440) == 16384, size: l[1], modified: Time.UNIX_EPOCH + Duration.from_nanos(l[2]), is_symlink: false, mode: l[0] & 511, inode: if l.len() > 4 { l[4] } else { 0 }, device: if l.len() > 3 { l[3] } else { 0 }})
 }
 
 fn file_sync(f: File) -> () ! FsErr {
@@ -7041,7 +7150,7 @@ fn fs_symlink(f: Fs, target: Str, link: Str) -> () ! FsErr {
   if let Some(u) = userfs.user(f) {
     return u.symlink(target, link)
   }
-  let op = fs_check(f, link, true)?
+  let op = fs_check_link(f, link, true, false)?
   // the target is stored as given: `..\0` would be the link `..`
   fs_no_nul(target, link)?
   if (rt.fs_mode(f) & 1) != 0 && link_escapes(link, target) {
@@ -7068,7 +7177,7 @@ fn fs_read_link(f: Fs, p: Str) -> Str? ! FsErr {
   if let Some(u) = userfs.user(f) {
     return u.read_link(p)
   }
-  let op = fs_check(f, p, false)?
+  let op = fs_check_link(f, p, false, false)?
   var l: List[Str] = []
   var st = 0
   if fxrec.replaying() {

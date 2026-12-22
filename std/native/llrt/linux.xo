@@ -152,6 +152,8 @@ pub struct Stat {
   pub mode: Int
   pub size: Int
   pub mtime: Int
+  pub dev: Int = 0
+  pub ino: Int = 0
 }
 
 /// Whether st is a directory (S_IFDIR).
@@ -166,7 +168,7 @@ pub fn stat(path: Str, follow: Bool) -> (Stat, Int) {
   if target.os == TargetOs.FreeBSD {
     // statx's number is another call there (sched_get_priority_max)
     let (st, e) = freebsd.stat(path, follow)
-    return (Stat{mode: st.mode, size: st.size, mtime: st.mtime}, e)
+    return (Stat{mode: st.mode, size: st.size, mtime: st.mtime, dev: st.dev, ino: st.ino}, e)
   }
   let z = cpath(path)
   let flags = if follow { 0 } else { AT_SYMLINK_NOFOLLOW }
@@ -220,7 +222,7 @@ pub fn statfs(path: Str) -> (List[Int], Int) {
 pub fn fstat(fd: Int) -> (Stat, Int) {
   if target.os == TargetOs.FreeBSD {
     let (st, e) = freebsd.fstat(fd)
-    return (Stat{mode: st.mode, size: st.size, mtime: st.mtime}, e)
+    return (Stat{mode: st.mode, size: st.size, mtime: st.mtime, dev: st.dev, ino: st.ino}, e)
   }
   let empty = b"\0"
   let r = statx(fd, raw.bytes_addr(empty), AT_EMPTY_PATH)
@@ -238,9 +240,13 @@ fn statx(dirfd: Int, path_addr: Int, flags: Int) -> (Stat, Int) {
   }
   let mode = (rt.mem_load(buf, 24, 8) >> 32) & 65535
   let size = rt.mem_load(buf, 40, 8)
+  let ino = rt.mem_load(buf, 64, 8)
   let sec = rt.mem_load(buf, 112, 8)
   let nsec = rt.mem_load(buf, 120, 8) & 4294967295
-  (Stat{mode: mode, size: size, mtime: sec * 1000000000 + nsec}, 0)
+  let dev_maj = rt.mem_load(buf, 140, 4) & 4294967295
+  let dev_min = rt.mem_load(buf, 144, 4) & 4294967295
+  let dev = (dev_maj << 32) | dev_min
+  (Stat{mode: mode, size: size, mtime: sec * 1000000000 + nsec, dev: dev, ino: ino}, 0)
 }
 
 /// clock_gettime(2) of clock id: nanoseconds (Unix time for

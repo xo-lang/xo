@@ -328,6 +328,8 @@ pub struct Stat {
   pub mtime: Int
   /// st_mode as xo_w_fill_stat gives it
   pub mode: Int
+  pub dev: Int = 0
+  pub ino: Int = 0
 }
 
 /// Whether st is a symbolic link (a reparse point stat did not follow).
@@ -407,17 +409,20 @@ fn info(h: Int, link: Bool) -> (Stat, Int) {
     return (Stat{is_dir: false, size: 0, mtime: 0, mode: 0}, shim_errno(Int(sys_windows.GetLastError())))
   }
   // BY_HANDLE_FILE_INFORMATION: dwFileAttributes at 0, ftLastWriteTime
-  // at 20, nFileSizeHigh at 32 and nFileSizeLow at 36
+  // at 20, dwVolumeSerialNumber at 28, nFileSizeHigh at 32, nFileSizeLow
+  // at 36, nFileIndexHigh at 44 and nFileIndexLow at 48
   let attrs = rt.mem_load(buf, 0, 8) & 4294967295
   let ft = rt.mem_load(buf, 20, 8)
+  let dev = rt.mem_load(buf, 28, 4) & 4294967295
   let size = ((rt.mem_load(buf, 32, 8) & 4294967295) << 32) | (rt.mem_load(buf, 36, 8) & 4294967295)
+  let ino = ((rt.mem_load(buf, 44, 4) & 4294967295) << 32) | (rt.mem_load(buf, 48, 4) & 4294967295)
   var dir = (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0
   var mode = if dir { S_IFDIR_ALL } else if (attrs & FILE_ATTRIBUTE_READONLY) != 0 { S_IFREG | 292 } else { S_IFREG | 438 }
   if link && (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
     dir = false
     mode = S_IFLNK_ALL
   }
-  (Stat{is_dir: dir, size: size, mtime: (ft - 116444736000000000) * 100, mode: mode}, 0)
+  (Stat{is_dir: dir, size: size, mtime: (ft - 116444736000000000) * 100, mode: mode, dev: dev, ino: ino}, 0)
 }
 
 /// GetSystemTimePreciseAsFileTime: Unix nanoseconds (as xo_win.c's

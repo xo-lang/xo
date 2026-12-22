@@ -1621,6 +1621,12 @@ struct FileInfo {
   /// walk report a link (Go's os.Lstat, DirEntry.Type), stat follows
   /// it and reports the target, so is false there.
   is_symlink: Bool = false
+  /// Permission bits (0o777, matching Fs.mode; 0 when unavailable).
+  mode: Int = 0
+  /// File serial number (st_ino on POSIX, file index on Windows; 0 when unavailable).
+  inode: Int = 0
+  /// Device identifier (st_dev on POSIX, volume serial number on Windows; 0 when unavailable).
+  device: Int = 0
 }
 
 /// The space of the file system holding a path (Fs.disk_usage, decision
