@@ -214,10 +214,15 @@ fn stdobj_cmd(os: Os, args: List[Str]) -> Int {
   // (decision 0569): std's object and facts are the arm64 backend's
   let tg0: List[Str] = if llvmb { (if target.is_empty() { [] } else { [target] }) + ["--backend=llvm"] } else if target.is_empty() { [] } else if target == "--target=windows/arm64" { [target, "--backend=arm64"] } else { [target] }
   let cmd = if tmode { "test" } else { "build" }
+  // the test variant (decision 0436) is built with --real so std's Fs,
+  // File, FileLock and prelude free-function helpers (write_atomic,
+  // path.eval_symlinks, walk_dir, ...) dispatch through xo.testfs[*] at
+  // run time (MemFs under plain `xo test`, real Fs under `xo test --real`
+  // when a test declares fs effects; task #2563).
   // the C library's variant links with Xo's ELF linker, dynamic against
   // the C library (as a c_own_ld program does): a cc link took std's
   // assembly to cc's assembler, which rejects it (task #1634)
-  let tg = if libc { tg0 + ["--ld=macho"] } else { tg0 }
+  let tg = (if tmode { ["--real"] } else { [] }) + (if libc { tg0 + ["--ld=macho"] } else { tg0 })
   let obj_cache: List[Str] = if cache.is_empty() { [] } else { ["XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR=${cache}/obj"] }
   let obj_args = base + obj_cache + ["XO_STD_OBJ=${out}", "XO_PASSES=-hollow", xo, cmd] + tg + ["-o", "${prog}/x", prog]
   // a kept cache's facts build replays the front end cache too: a

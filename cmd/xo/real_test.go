@@ -149,3 +149,104 @@ func TestRealChildIgnoresXoTest(t *testing.T) {
 		t.Fatalf("xo test --real: exit %d\n%s\n%s", r.code, r.out, r.err)
 	}
 }
+
+// TestTestRealStdFsHelpers (task #2563): std helpers that call Fs methods
+// (write_atomic, path.eval_symlinks, Fs.glob, walk_dir) must route to the
+// real OS filesystem under `xo test --real` even when linked from std's
+// precompiled `--test` variant (separate compilation), while still routing
+// to MemFs under plain `xo test` and for tests without `uses (fs)`.
+func TestTestRealStdFsHelpers(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds std test variant and test binary")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX symlinks")
+	}
+	sepcompDefault(t)
+	setenv(t, "XO_NO_SERVE", "1")
+	setenv(t, "XO_TEST_CACHE", "off")
+
+	// Ensure the precompiled std test variants exist so sepcomp links them
+	// rather than falling back to a whole-program build.
+	xo(t, "dev", "stdcache", "--test", "--conc=0").want(0)
+	xo(t, "dev", "stdcache", "--test", "--conc=1").want(0)
+
+	base := t.TempDir()
+	waDir := filepath.Join(base, "wa_probe")
+	lnDir := filepath.Join(base, "ln_probe")
+	// Delete probe dirs before running so a pre-existing directory cannot mask the bug.
+	_ = os.RemoveAll(waDir)
+	_ = os.RemoveAll(lnDir)
+	t.Cleanup(func() {
+		_ = os.RemoveAll(waDir)
+		_ = os.RemoveAll(lnDir)
+	})
+
+	dir := filepath.Join(base, "pkg")
+	modtest.WriteFiles(t, dir, map[string]string{
+		"xo.mod": "module example.com/realfshelpers\nedition preview\n",
+		"realfs_test.xo": fmt.Sprintf(`use std/path
+use std/testing
+
+test "memfs std fs helpers" {
+  let d = %q
+  os.fs.create_dir_all(d)?
+  write_atomic(os.fs, "${d}/a", b"mem")?
+  expect(os.fs.read("${d}/a")?) == b"mem"
+  os.fs.write("${d}/real", b"1")?
+  os.fs.symlink("${d}/real", "${d}/ln")?
+  let resolved = path.eval_symlinks(os.fs, "${d}/ln")?
+  expect(resolved.ends_with("real")) == true
+}
+
+test "real write_atomic" uses (fs) {
+  let rc = testing.run_main(fn(o: Os) -> () ! Error {
+    let d = %q
+    o.fs.create_dir_all(d)?
+    defer { let _ = o.fs.remove_all(d).ignore_err("cleanup") }
+    write_atomic(o.fs, "${d}/a", b"real")?
+    if o.fs.read("${d}/a")? != b"real" { fault("mismatch") }
+    let matches = o.fs.glob("${d}/*")?
+    if matches.len() != 1 { fault("glob len ${matches.len()}") }
+    Ok(())
+  }, os)
+  expect(rc) == 0
+}
+
+test "real eval_symlinks" uses (fs) {
+  let rc = testing.run_main(fn(o: Os) -> () ! Error {
+    let d = %q
+    o.fs.create_dir_all(d)?
+    defer { let _ = o.fs.remove_all(d).ignore_err("cleanup") }
+    o.fs.write("${d}/real", b"1")?
+    o.fs.symlink("${d}/real", "${d}/ln")?
+    let resolved = path.eval_symlinks(o.fs, "${d}/ln")?
+    if !resolved.ends_with("real") { fault("eval ${resolved}") }
+    Ok(())
+  }, os)
+  expect(rc) == 0
+}
+`, waDir, waDir, lnDir),
+	})
+
+	// 1. Plain `xo test`: MemFs test passes, real tests skipped, real disk untouched.
+	r := xo(t, "test", "--count=1", dir).want(0)
+	if !strings.Contains(r.out+r.err, "1 passed") {
+		t.Fatalf("plain xo test did not pass memfs test:\n%s\n%s", r.out, r.err)
+	}
+	if _, err := os.Stat(waDir); !os.IsNotExist(err) {
+		t.Fatalf("plain xo test touched real disk at %s", waDir)
+	}
+
+	// 2. `xo test --real`: sepcomp reuses std test variant and all 3 tests pass.
+	_ = os.RemoveAll(waDir)
+	_ = os.RemoveAll(lnDir)
+	r = xo(t, "test", "--count=1", "--real", "--phase-times", dir).want(0)
+	if !strings.Contains(r.out+r.err, "3 passed") {
+		t.Fatalf("xo test --real did not pass all 3 tests:\n%s\n%s", r.out, r.err)
+	}
+	if !strings.Contains(r.out+r.err, "test=1 reused") {
+		t.Fatalf("xo test --real did not reuse std test variant:\n%s\n%s", r.out, r.err)
+	}
+}

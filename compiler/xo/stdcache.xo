@@ -22,8 +22,10 @@ use std/crypto
 /// defines every function weak, as the test variant (task #299: a build
 /// after a std edit links its from-source copies over it). 4: a variant
 /// keeps its inline record (KEY.inl, decision 0780: per source file, the
-/// files whose functions its code may inline).
-const STD_CACHE_VERSION = 4
+/// files whose functions its code may inline). 5: the --test variant is
+/// built with --real so std helpers dispatch Fs calls through xo.testfs[*]
+/// for both MemFs and `xo test --real` (task #2563).
+const STD_CACHE_VERSION = 5
 
 /// The key of std's entries for target, conc and test (decision 0436:
 /// std built in test mode for `xo test`): the code generation
