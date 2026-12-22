@@ -226,14 +226,18 @@ fn c_objects(os: Os, cc: Str, cflags: List[Str], srcs: List[Str], dir: Str, trim
     let obj = c_object_name(cdir, s, ccid ?? "", kargs, data)
     // xo:allow XO0903 an object that is not there is compiled
     if !(os.fs.exists(obj).ok() ?? false) {
-      let tmp = "${obj}.tmp"
+      // a name of its own: another build may compile the same source now
+      let tmp = "${obj}.tmp-${os.rand.bytes(6).to_hex()}"
       let (o, err) = combined(os, cc, no_repro(cc, args) + ["-o", tmp])
       if !err.is_empty() {
         return ([], "${o}${cc} -c ${s}: ${err}\n${adapter_note(s, data, o)}")
       }
       match os.fs.rename(tmp, obj) {
         Ok(_) => {}
-        Err(e) => return ([], "${e}\n")
+        Err(e) => {
+          os.fs.remove(tmp).ignore_err("the rename's error is the one to report")
+          return ([], "${e}\n")
+        }
       }
     }
     out.push(obj)

@@ -75,6 +75,23 @@ test "a cached C object is keyed by the compiler that built it (task #855)" {
   expect(os.proc.runs().filter(fn(r) { r.contains(" -c /w/a.c") }).len()) == 1
 }
 
+test "two compiles of one C source write different temporary files" {
+  // two builds at once compiled into one OBJ.tmp: the first renamed it, and
+  // the other failed with "OBJ.tmp: no such file or directory" (selfhost
+  // TestWasmSqliteGoldens, 2026-12-22)
+  os.fs.create_dir_all("/w/b/cffi")?
+  os.fs.write("/w/a.c", b"int a;\n")?
+  os.proc.on_run("cc", ProcOutput{code: 0, stdout: b"cc version 1\n", stderr: b""})
+  testing.run_main(fn(o: Os) -> () ! Error {
+    for _ in 0..2 {
+      let _ = c_objects(o, "cc", ["-O2"], ["/w/a.c"], "/w/b", false)
+    }
+  }, os)
+  let outs = os.proc.runs().filter(fn(r) { r.contains(" -c /w/a.c") }).map(fn(r) { r[(r.find(" -o ") ?? 0)..r.len()] })
+  expect(outs.len()) == 2
+  expect(outs[0] == outs[1]) == false
+}
+
 test "windows/amd64 compiles only the adapters the program calls (task #736)" {
   // lld-link failed a Win32 program on AbortDoc, AcceptEx and every
   // other function windows.h declares from a DLL the link lacks: the
