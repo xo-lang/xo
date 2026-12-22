@@ -5256,6 +5256,14 @@ fn (var b: Builder) ret_at(v0: Int, at: Expr?) {
   }
   b.at = pa
   b.at_file = pf
+  // the deferred code runs before the `var` parameters are read: it may
+  // change them (read first, a `return` lost the change)
+  b.exit_to(0)
+  if b.is_dead() {
+    b.add(Op.Unreachable, -1, Aux.None, [])
+    b.dead()
+    return
+  }
   var args = [v]
   for vo in b.s.var_params {
     args.push(b.read(vo))
@@ -5266,7 +5274,6 @@ fn (var b: Builder) ret_at(v0: Int, at: Expr?) {
     }
     args = [b.add(Op.Tuple, b.s.f.results[0], Aux.None, args)]
   }
-  b.exit_to(0)
   b.add(Op.Return, -1, Aux.None, args)
   b.dead()
 }

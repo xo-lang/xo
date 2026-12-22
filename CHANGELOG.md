@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (every backend): deferred code that changes a `var` parameter (or a `var` receiver) keeps its change when the function leaves by `return`, `?` or `?? return`. The caller got the value from before the deferred code ran; only a function that ran to the end of its body handed the change back. `fn f(var q: A) -> Int { defer { q.a += 5 }; return 3 }` left the caller's `a` as it was. A program that worked around it by making the change before the `return` as well now makes it twice.
 - Fixed (every backend): `x - c` with a constant `c` faults again when it overflows Int. Since the range analysis of #2532 the check was always left out, so `Int` min minus 1 was 9223372036854775807.
 - Fixed (native backends): three checks that were left out although they could fail. After a branch such as `b + 9 > i`, `-b` and `b - 1` did not fault at the smallest Int, nor `b + 1` after `b - 9 < i` at the largest. `Int(u)` of a `UInt64` that is `x + 5` gave a negative Int above 9223372036854775807 instead of the range fault. A negative shift count of a sized integer did not fault under a branch such as `c <= 3`.
 - Fixed: the compiler faulted with `integer overflow` in ssa/range.xo on a loop whose bound is a very large constant away from a list's length.

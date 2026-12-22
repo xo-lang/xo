@@ -1,0 +1,27 @@
+exit 0
+--- stdout
+early 0: A{a: 15, xs: [15]} [A{a: 15, xs: [15]}] A{a: 1, xs: []} A{a: 1, xs: []}
+unit 0: A{a: 111, xs: []} 2
+question 0: A{a: 115, xs: []} Ok(0)
+or_return 0: A{a: 16, xs: []} 4
+nested 0: A{a: 60, xs: []} 1
+method 0: A{a: 15, xs: []} 11
+generic 0: ["x", "y"] -1
+contract 0: A{a: 15, xs: []} 2
+scope 0: A{a: 15, xs: []} Ok(2)
+update 0: {"a": 6} 2
+mutex 0: 6 2
+closure 0: 6 2
+early 1: A{a: 15, xs: [15]} [A{a: 15, xs: [15]}] A{a: 0, xs: []} A{a: 0, xs: []}
+unit 1: A{a: 11, xs: []} 2
+question 1: A{a: 15, xs: []} Err(Bad(n: 1))
+or_return 1: A{a: 15, xs: []} 3
+nested 1: A{a: 80, xs: []} 9
+method 1: A{a: 15, xs: []} 10
+generic 1: ["x", "y"] 1
+contract 1: A{a: 15, xs: []} 1
+scope 1: A{a: 15, xs: []} Ok(1)
+update 1: {"a": 6} 1
+mutex 1: 6 1
+closure 1: 6 1
+--- stderr

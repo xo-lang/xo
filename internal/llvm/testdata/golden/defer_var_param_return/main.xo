@@ -1,0 +1,167 @@
+// Deferred code that changes a `var` parameter, on every way out of the
+// function: the caller sees the change (core 3.3, 3.5). A `return` read
+// the parameters before the deferred code ran and handed the caller the
+// values from before it; the end of the body did not.
+struct A {
+  a: Int
+  xs: List[Int]
+}
+
+enum Fail {
+  Bad(n: Int)
+}
+
+fn may(n: Int) -> Int ! Fail {
+  if n > 0 {
+    return Err(Bad(n: n))
+  }
+  n
+}
+
+fn early(var q: A, k: Int) -> A {
+  defer {
+    q.a += 5
+    q.xs.push(q.a)
+  }
+  if k > 0 {
+    return q with {a: 0}
+  }
+  q with {a: 1}
+}
+
+fn unit(var q: A, var n: Int, k: Int) {
+  defer { n += 1 }
+  defer { q.a += n }
+  if k > 0 {
+    return
+  }
+  q.a += 100
+}
+
+fn question(var q: A, k: Int) -> Int ! Fail {
+  defer { q.a += 5 }
+  let x = may(k)?
+  q.a += 100
+  x
+}
+
+fn or_return(var q: A, o: Int?) -> Int {
+  defer { q.a += 5 }
+  let x = o ?? return 3
+  q.a += x
+  4
+}
+
+fn nested(var q: A, k: Int) -> Int {
+  defer { q.a *= 2 }
+  for i in 0..3 {
+    defer { q.a += 10 }
+    if i == k {
+      return i
+    }
+  }
+  9
+}
+
+fn (var q: A) method(k: Int) -> Int {
+  defer { q.a += 5 }
+  if k > 0 {
+    return q.a
+  }
+  q.a + 1
+}
+
+fn generic[T](var q: List[T], v: T, k: Int) -> Int {
+  defer { q.push(v) }
+  if k > 0 {
+    return q.len()
+  }
+  -1
+}
+
+fn contract(var q: A, k: Int) -> Int
+  ensures q.a > 14
+{
+  defer { q.a += 5 }
+  if k > 0 {
+    return 1
+  }
+  2
+}
+
+fn in_scope(var q: A, k: Int) -> Int ! Fail {
+  defer { q.a += 5 }
+  scope s {
+    let t = s.spawn(fn() { may(0) })
+    let x = t.await?
+    if k > 0 {
+      return x + 1
+    }
+  }
+  2
+}
+
+fn fresh() -> A { A{a: 10, xs: []} }
+
+fn main(os: Os) {
+  for k in 0..2 {
+    var v = fresh()
+    var ws = [fresh()]
+    let r = early(v, k)
+    let s = early(ws[0], k)
+    os.stdio.println("early ${k}: ${v:?} ${ws:?} ${r:?} ${s:?}")
+    var n = 1
+    v = fresh()
+    unit(v, n, k)
+    os.stdio.println("unit ${k}: ${v:?} ${n}")
+    v = fresh()
+    let q = question(v, k)
+    os.stdio.println("question ${k}: ${v:?} ${q:?}")
+    v = fresh()
+    let o = or_return(v, if k > 0 { None } else { Some(1) })
+    os.stdio.println("or_return ${k}: ${v:?} ${o}")
+    v = fresh()
+    let d = nested(v, k * 2 + 1)
+    os.stdio.println("nested ${k}: ${v:?} ${d}")
+    v = fresh()
+    let m = v.method(k)
+    os.stdio.println("method ${k}: ${v:?} ${m}")
+    var g = ["x"]
+    let l = generic(g, "y", k)
+    os.stdio.println("generic ${k}: ${g} ${l}")
+    v = fresh()
+    let c = contract(v, k)
+    os.stdio.println("contract ${k}: ${v:?} ${c}")
+    v = fresh()
+    let t = in_scope(v, k)
+    os.stdio.println("scope ${k}: ${v:?} ${t:?}")
+    var mp: Map[Str, Int] = {"a": 1}
+    let u = mp.update("a", 0, fn(var x) {
+      defer { x += 5 }
+      if k > 0 {
+        return 1
+      }
+      2
+    })
+    os.stdio.println("update ${k}: ${mp} ${u}")
+    let mu = Mutex.new(1)
+    let w = mu.with(fn(var x) {
+      defer { x += 5 }
+      if k > 0 {
+        return 1
+      }
+      2
+    })
+    os.stdio.println("mutex ${k}: ${mu.with(fn(x) { x })} ${w}")
+    let f = fn(var x: Int) -> Int {
+      defer { x += 5 }
+      if k > 0 {
+        return 1
+      }
+      2
+    }
+    var y = 1
+    let z = f(y)
+    os.stdio.println("closure ${k}: ${y} ${z}")
+  }
+}
