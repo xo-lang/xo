@@ -1,0 +1,35 @@
+// Constant ranges wider than Int: the unroller's trip count overflowed and
+// the compiler stopped with a fault (progen.Checked seeds 4870, 4875).
+fn first(n: Int) -> Int {
+  var t = n
+  for i in (-9223372036854775806)..9 {
+    if i > -9223372036854775800 {
+      break
+    }
+    t = t.wrapping_add(i)
+  }
+  t
+}
+
+fn straight(n: Int) -> Int {
+  var t = n
+  for i in (-9223372036854775806)..9 {
+    t = t.wrapping_mul(3).wrapping_add(i)
+  }
+  t
+}
+
+fn none(n: Int) -> Int {
+  var t = n
+  for i in 9223372036854775807..(-9223372036854775807) {
+    t = t.wrapping_add(i)
+  }
+  t
+}
+
+fn main(os: Os) {
+  os.stdio.println("${first(1)} ${none(7)}")
+  if os.env.args().len() > 5 {
+    os.stdio.println("${straight(1)}")
+  }
+}

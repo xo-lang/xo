@@ -18,6 +18,8 @@ the text of every entry is unchanged).
 - Fixed (native backends): a program that copies a generic enum and then calls a `var self` method that changes its payload could be built without inlining, with a warning; its output was right, but it ran slower.
 - Breaking (checker, decision 0837): a constructor whose type has a constrained parameter that nothing determines (`let c = Ei.L(x: a)` for `enum Ei[X: Cell, Y: Cell]`) is XO0402 at the constructor. It compiled as long as no method of the constraint was called on that parameter, and was a misleading XO1201 inside the method otherwise. Write the type: `let c: Ei[A, B] = Ei.L(x: a)`. Parameters without a constraint (`None`, `Ok(1)`) are unchanged.
 - Fixed (arm64 backend, since v0.62.0): `clear()` or `truncate(n)` of an empty list whose elements hold no heap memory (`List[Int]`, `List[Float]`, `List[UInt8]`) stopped the program with a bus error.
+- Fixed (native backends): a loop over a constant range wider than `Int` (`for i in (-9223372036854775806)..9`) stopped the compiler with an integer overflow fault.
+- Fixed (native backends): a program whose inner loop pushes to a list that the outer loop shares again later could be built without inlining, with a warning; its output was right, but it ran slower.
 
 ## v0.65.3 (2026-12-22)
 

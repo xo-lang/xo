@@ -45,6 +45,17 @@ fn copy_marks(var f: Func, v: Int, nv: Int) {
   }
 }
 
+/// How many times a loop from c0 to k by 1 runs; -1 when k is below c0 or
+/// the count does not fit Int. The program picks both, so k - c0 can
+/// overflow (`for i in -9223372036854775806..9`).
+fn trips(c0: Int, k: Int) -> Int {
+  if k < c0 {
+    return -1
+  }
+  let n = k.wrapping_sub(c0)
+  if n < 0 { -1 } else { n }
+}
+
 /// Unrolls the loop headed by block h when it is a small counted loop.
 fn unroll_at(var f: Func, h: Int) -> Bool {
   let hb = f.blocks[h]
@@ -103,7 +114,7 @@ fn unroll_at(var f: Func, h: Int) -> Bool {
   if step.op != Op.Add || block_of(step.tb) != body || step.args.len() != 2 || f.arg(step.args, 0) != hb.params[pi] || const_word(f, f.arg(step.args, 1)) != Some(1) {
     return false
   }
-  let n = k - c0
+  let n = trips(c0, k)
   if n < 0 || n > UNROLL_MAX {
     return false
   }
@@ -426,7 +437,7 @@ fn unroll_region(var f: Func, h: Int) -> Bool {
   if step.op != Op.Add || block_of(step.tb) < 0 || !inb[block_of(step.tb)] || step.args.len() != 2 || through(f, inb, f.arg(step.args, 0), 8) != hb.params[pi] || const_word(f, f.arg(step.args, 1)) != Some(1) {
     return false
   }
-  let n = k - c0
+  let n = trips(c0, k)
   if n < 1 || n > UNROLL_MAX {
     return false
   }

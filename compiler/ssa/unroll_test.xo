@@ -105,3 +105,16 @@ test "unroll_region leaves a loop whose body value is used past it" {
   }
   expect(unroll_small_loops(f)) == false
 }
+
+test "trips of a range wider than Int does not overflow" {
+  let min = Int.min
+  let max = Int.max
+  expect(trips(0, 8)) == 8
+  expect(trips(3, 3)) == 0
+  expect(trips(max - 2, max)) == 2
+  expect(trips(min, min + 1)) == 1
+  expect(trips(9, 0)) == -1
+  expect(trips(min + 2, 9)) == -1
+  expect(trips(min, max)) == -1
+  expect(trips(max, min)) == -1
+}
