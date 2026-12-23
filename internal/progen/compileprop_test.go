@@ -130,12 +130,19 @@ const (
 // standard error after normStderr.
 func runProp(t *testing.T, bin, dir string) string {
 	t.Helper()
+	return runPropEnv(t, bin, dir)
+}
+
+// runPropEnv is runProp with more environment variables (NAME=VALUE).
+func runPropEnv(t *testing.T, bin, dir string, env ...string) string {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := testtmp.Guard(exec.CommandContext(ctx, bin))
 	cmd.Dir = dir
 	// crash bundles go to a directory the test removes, not $TMPDIR
 	cmd.Env = append(os.Environ(), "XO_CRASH_DIR="+t.TempDir())
+	cmd.Env = append(cmd.Env, env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	code := 0

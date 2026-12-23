@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -95,8 +96,21 @@ func modelSeed(t *testing.T, kind string, gen func(int64) (map[string]string, st
 		t.Fatalf("seed %d: the %s build failed: %v\n%s\n%s", seed, be, err, buildText(res),
 			triage(kind, seed, files, be, true))
 	}
-	got := runProp(t, res.Binaries[xotool.Host()], dir)
-	if want := "exit 0\n" + want + "--- stderr\n"; got != want {
+	bin := res.Binaries[xotool.Host()]
+	want = "exit 0\n" + want + "--- stderr\n"
+	got, under := runProp(t, bin, dir), ""
+	if kind == "tasks" {
+		runs, _ := strconv.Atoi(os.Getenv("XO_TSK_RUNS"))
+		for i := 0; i < max(runs, 1)*len(tasksEnvs) && got == want; i++ {
+			env := tasksEnvs[i%len(tasksEnvs)]
+			out := runPropEnv(t, bin, dir, env...)
+			got, under = leakLine.ReplaceAllString(out, ""), " with "+strings.Join(env, " ")
+			if got == out {
+				got += "(no clean leak check)\n"
+			}
+		}
+	}
+	if got != want {
 		g, w := strings.Split(got, "\n"), strings.Split(want, "\n")
 		i := 0
 		for i < len(g) && i < len(w) && g[i] == w[i] {
@@ -108,7 +122,7 @@ func modelSeed(t *testing.T, kind string, gen func(int64) (map[string]string, st
 			}
 			return "(no more output)"
 		}
-		t.Errorf("seed %d: %s differs from the model at line %d\n--- got\n%s\n--- want\n%s\n%s", seed, be, i+1, line(g), line(w),
+		t.Errorf("seed %d: %s%s differs from the model at line %d\n--- got\n%s\n--- want\n%s\n%s", seed, be, under, i+1, line(g), line(w),
 			triage(kind, seed, files, be, false))
 	}
 }
@@ -128,3 +142,23 @@ func TestFlowProperty(t *testing.T) {
 	t.Parallel()
 	modelProperty(t, "flow", "XO_FLW_", progen.Flow, func(i int64) int64 { return 1 + i })
 }
+
+// TestTasksProperty does the same with progen.Tasks's programs of tasks,
+// scopes, channels and mutexes, whose output does not depend on how the
+// tasks interleave (XO_TSK_SEEDS, XO_TSK_FIRST, XO_TSK_BACKENDS; seeds
+// from 1). Each program runs again under every entry of tasksEnvs, and
+// XO_TSK_RUNS times under each (default 1).
+func TestTasksProperty(t *testing.T) {
+	t.Parallel()
+	modelProperty(t, "tasks", "XO_TSK_", progen.Tasks, func(i int64) int64 { return 1 + i })
+}
+
+// tasksEnvs are the settings a Tasks program runs under besides the
+// default: few and many worker threads, and no block live at the end.
+var tasksEnvs = [][]string{
+	{"XO_THREADS=1", "XO_LEAKCHECK=1"},
+	{"XO_THREADS=2", "XO_LEAKCHECK=1"},
+	{"XO_THREADS=32", "XO_LEAKCHECK=1"},
+}
+
+var leakLine = regexp.MustCompile(`(?m)^xo leakcheck: 0 live of [0-9]+ allocations\n`)
