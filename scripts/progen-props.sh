@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# progen-props.sh FIRST COUNT [KIND...]: internal/progen's generators with
+# progen-props.sh [--release] FIRST COUNT [KIND...]: internal/progen's generators with
 # their own model of the output (aggregate, checked, text, float, flow, tasks,
 # generics, collections, bytes, mixed), COUNT seeds from
 # FIRST of each kind, and COUNT from 1000000+FIRST for the kinds
@@ -11,10 +11,11 @@
 # failed. Failing seeds are not reduced here (XO_PROP_TRIAGE=off).
 #
 # XO_PROPS_BACKEND names the backend; the default is Xo's own for the machine.
-# XO_PROP_RELEASE=1 builds the programs with --release.
+# --release (XO_PROP_RELEASE=1) builds the programs with --release.
 # The tests' own default (xotool.NativeBackend) is llvm on amd64, so without
 # it a run there tested no amd64 code (2026-12-23).
 set -u
+[ "${1:-}" = --release ] && { export XO_PROP_RELEASE=1; shift; }
 first=${1:?usage: progen-props.sh FIRST COUNT [KIND...]}
 count=${2:?usage: progen-props.sh FIRST COUNT [KIND...]}
 shift 2
