@@ -305,7 +305,7 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
   wait for it. Otherwise a waiting reader could hold the only slot or
   memory the writer needs (#2498). Last verified: 2026-12-19.
 - `scripts/lead/stepmemsched.sh` raises the table daily (`stepmem 1d
-  agents/stepmemsched.sh`; pushed with `pushq.sh --docs`) via `xw gates
+  agents/stepmemsched.sh`; pushed with `pushq.sh --docs`) via `xw old gates
   --since 7d | bash scripts/gatelib/step-mem-update.sh` (7 day max plus
   10%, never lowered).
 - Go test parallelism: a step-mem.txt line with a per-test cost (`STEP
