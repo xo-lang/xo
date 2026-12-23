@@ -1,0 +1,103 @@
+// Never satisfies every interface (core 2.4), so it can be the argument
+// of a bounded type parameter: the arms that would hold one compile and
+// are never reached. Found by progen.Generics: XO1201 "the method `sum`
+// of `Never` through an interface".
+enum Bad {
+  Low(n: Int)
+}
+
+interface Cell {
+  fn sum(self) -> Int
+  fn add(var self, k: Int) -> Int
+  fn name(self, sep: Str) -> Str
+  fn check(self) -> Int ! Bad
+}
+
+struct A {
+  n: Int
+  s: Str
+}
+
+fn (x: A) sum() -> Int { x.n }
+
+fn (var x: A) add(k: Int) -> Int {
+  x.n += k
+  x.n
+}
+
+fn (x: A) name(sep: Str) -> Str { "${x.s}${sep}${x.n}" }
+
+fn (x: A) check() -> Int ! Bad {
+  if x.n < 3 {
+    return Err(Bad.Low(n: x.n))
+  }
+  Ok(x.n)
+}
+
+enum Ei[X: Cell, Y: Cell] {
+  L(x: X)
+  R(y: Y)
+}
+
+fn (e: Ei[X, Y]) sum() -> Int {
+  match e {
+    L(x) => x.sum()
+    R(y) => y.sum() + 1
+  }
+}
+
+fn (var e: Ei[X, Y]) add(k: Int) -> Int {
+  match e {
+    L(x) => {
+      var z = x
+      let r = z.add(k)
+      e = Ei.L(x: z)
+      r
+    }
+    R(y) => {
+      var z = y
+      let r = z.add(k)
+      e = Ei.R(y: z)
+      r
+    }
+  }
+}
+
+fn (e: Ei[X, Y]) name(sep: Str) -> Str {
+  match e {
+    L(x) => "l" + x.name(sep)
+    R(y) => "r" + y.name(sep)
+  }
+}
+
+fn (e: Ei[X, Y]) check() -> Int ! Bad {
+  match e {
+    L(x) => x.check()
+    R(y) => Ok(y.check()? + 1)
+  }
+}
+
+fn use_it[T: Cell](var t: T) -> Int {
+  let r = match t.check() {
+    Ok(n) => n
+    Err(Low(n)) => -n
+  }
+  t.add(5) * 100 + r
+}
+
+fn total[T: Cell](xs: List[T]) -> Int {
+  xs.fold(0, fn(h, x) { h + x.sum() })
+}
+
+fn main(os: Os) {
+  var c: Ei[A, Never] = Ei.L(x: A{n: 1, s: "a"})
+  let r = use_it(c)
+  os.stdio.println("${r} ${c.sum()} ${c.name("-")}")
+  var d: Ei[Never, A] = Ei.R(y: A{n: 4, s: "b"})
+  let q = use_it(d)
+  os.stdio.println("${q} ${d.sum()} ${d.name("+")}")
+  var boxed: Cell = c
+  os.stdio.println("${boxed.add(10)} ${boxed.sum()} ${c.sum()} ${boxed.name("/")}")
+  let none: List[Never] = []
+  os.stdio.println("${total(none)} ${total([c, c])}")
+}

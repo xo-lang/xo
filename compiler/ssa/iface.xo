@@ -498,6 +498,13 @@ fn (var b: Builder) iface_show_call(acc: Int, v: Int, debug: Bool) -> Int {
 /// is to_err (methodOn).
 fn (var b: Builder) method_on(name: Str, ct0: Int, recv: Int, args: List[Int], want: Int, to_err: Int, at: Expr?, mtargs: List[Int] = []) -> Int {
   let ct = b.c.resolve(ct0)
+  if b.c.is_never(ct) {
+    // Never satisfies every interface (core 2.4) and has no value, so an
+    // instance's call on one is never reached
+    b.add(Op.Unreachable, -1, Aux.None, [])
+    b.dead()
+    return b.undef(want)
+  }
   let rt = b.vty(recv)
   if b.is_iface(rt) {
     let j = b.m.field_index(rt, name)

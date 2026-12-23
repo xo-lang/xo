@@ -14,6 +14,7 @@ the text of every entry is unchanged).
 - Fixed (amd64 backend): the message of an overflow could name the wrong left operand.
 - Fixed (native backends): a program with a small constant loop that sets a field and then a field holding a list or an enum was built without any inlining, with a warning, so it ran slower than it should.
 - Fixed (LLVM backend, linux/amd64): a program that rounds a `Float32` with `floor`, `ceil`, `trunc` or `round` did not link (`undefined reference to floorf`).
+- Fixed (all backends): `Never` as the argument of a bounded type parameter (`Ei[A, Never]` with `Y: Cell`) was refused with XO1201 when a method of the bound was called on it; it satisfies every interface (core 2.4), and the call is never reached.
 
 ## v0.65.3 (2026-12-22)
 

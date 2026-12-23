@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+599 6 la-6
+905 10 rb+9
+16 16 6 la/16
+0 12
+--- stderr
