@@ -353,6 +353,13 @@ func devGoldensSkip(t *testing.T, skip func(xo, root, dir string) string, args .
 		if filtered && !chosen[filepath.Base(o.Dir)] && o.Name != "(discovery)" {
 			continue
 		}
+		if o.Status == "fail" && timingGoldens[filepath.Base(o.Dir)] {
+			first := o.Why
+			o = rerunTiming(o, func() (outcome, error) { return runOne(xo, root, full, o.Dir) })
+			if o.Status != "fail" {
+				t.Logf("%s: the first run failed, the second passed (a timing golden under load): %s", o.Dir, first)
+			}
+		}
 		skipped := ""
 		if o.Status == "fail" && skip != nil {
 			skipped = skip(xo, root, o.Dir)
@@ -377,6 +384,73 @@ func devGoldensSkip(t *testing.T, skip func(xo, root, dir string) string, args .
 	t.Logf("%d programs: %d pass (%d cached), %d fail, %d ms", sum.Programs, sum.Pass, sum.Cached, sum.Fail, sum.WallMS)
 	if len(fails) > 0 {
 		t.Logf("%d failing:\n%s", len(fails), strings.Join(fails, "\n"))
+	}
+}
+
+// timingGoldens print whether a time bound held, so a difference counts
+// only when it repeats (public CI run 51427539636: fair_pairs' "median
+// wake under 300 ms late: false" on a 4 vCPU runner beside other builds;
+// the rule of internal/llvm matchesOnRerun and internal/arm64
+// timingGoldens). Every other golden must match on its first run: a rerun
+// would hide a race.
+var timingGoldens = map[string]bool{"fair_pairs": true}
+
+// rerunTiming is the outcome of a failed timing golden: the second run's
+// when it ran, else the first's.
+func rerunTiming(o outcome, rerun func() (outcome, error)) outcome {
+	if !strings.HasPrefix(o.Why, "differs: ") {
+		return o // a build that failed, a crash or a timeout is no late line
+	}
+	if again, err := rerun(); err == nil {
+		return again
+	}
+	return o
+}
+
+// runOne is the outcome of the one program dir, run by xo with the
+// arguments of the whole run.
+func runOne(xo, root string, full []string, dir string) (outcome, error) {
+	// a flag after the first directory is read as a directory; full
+	// starts with "dev goldens"
+	args := []string{full[0], full[1], "--only=/" + filepath.Base(dir)}
+	for _, a := range full[2:] {
+		if !strings.HasPrefix(a, "--only=") && !strings.HasPrefix(a, "--sample=") {
+			args = append(args, a)
+		}
+	}
+	cmd := testtmp.Guard(exec.Command(xo, args...))
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "XO_STD="+filepath.Join(root, "std"), "PWD="+root)
+	out, _ := cmd.Output() // a failing program exits 1; its line says why
+	for _, line := range bytes.Split(out, []byte("\n")) {
+		var o outcome
+		if json.Unmarshal(line, &o) == nil && o.Dir == dir {
+			return o, nil
+		}
+	}
+	return outcome{}, fmt.Errorf("no outcome of %s", dir)
+}
+
+// TestTimingGoldenRerun: a timing golden's different output counts only
+// when it repeats, and any other failure counts at once.
+func TestTimingGoldenRerun(t *testing.T) {
+	late := outcome{Name: "fair_pairs", Status: "fail", Why: "differs: line 4"}
+	killed := outcome{Name: "fair_pairs", Status: "fail", Why: "build: killed"}
+	pass := outcome{Name: "fair_pairs", Status: "pass"}
+	for _, c := range []struct {
+		name        string
+		first, next outcome
+		err         error
+		want        string
+	}{
+		{"the second run matches", late, pass, nil, "pass"},
+		{"the second run differs too", late, late, nil, "fail"},
+		{"no second run", late, outcome{}, fmt.Errorf("none"), "fail"},
+		{"not a difference", killed, pass, nil, "fail"},
+	} {
+		if got := rerunTiming(c.first, func() (outcome, error) { return c.next, c.err }); got.Status != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got.Status, c.want)
+		}
 	}
 }
 

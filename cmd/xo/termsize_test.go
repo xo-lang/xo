@@ -31,7 +31,7 @@ func TestStdioTermSize(t *testing.T) {
 		"size/xo.mod":    "module example.com/size\n",
 		"size/main.xo":   "fn main(os: Os) {\n  match os.stdio.size() {\n    Some(s) => os.stdio.println(\"size ${s.rows} ${s.cols}\")\n    None => os.stdio.println(\"size none\")\n  }\n}\n",
 		"resize/xo.mod":  "module example.com/resize\n",
-		"resize/main.xo": "fn main(os: Os) {\n  let c = os.proc.notify([Signal.WindowChange])\n  os.stdio.println(\"ready\")\n  match c.recv() {\n    Some(Signal.WindowChange) => {\n      let s = os.stdio.size() ?? TermSize{rows: 0, cols: 0}\n      os.stdio.println(\"resized ${s.rows} ${s.cols}\")\n    }\n    _ => os.stdio.println(\"no signal\")\n  }\n}\n",
+		"resize/main.xo": "fn main(os: Os) {\n  let c = os.proc.notify([Signal.WindowChange])\n  os.stdio.println(\"ready\")\n  while {\n    match c.recv() {\n      Some(Signal.WindowChange) => {\n        let s = os.stdio.size() ?? TermSize{rows: 0, cols: 0}\n        os.stdio.println(\"resized ${s.rows} ${s.cols}\")\n        if s.cols == 120 { return }\n      }\n      _ => {\n        os.stdio.println(\"no signal\")\n        return\n      }\n    }\n  }\n}\n",
 	})
 	size := filepath.Join(dir, "size-bin")
 	resize := filepath.Join(dir, "resize-bin")
@@ -50,7 +50,10 @@ func TestStdioTermSize(t *testing.T) {
 	// the program waits on its channel; the shell resizes the terminal
 	// once it is subscribed (it printed ready), which sends SIGWINCH to
 	// the terminal's foreground process group, the shell's and the
-	// program's
+	// program's. stty sets the rows and the columns with one ioctl each,
+	// so there are two signals, and the program may read 40 by 100 after
+	// the first (public CI run 51427539636): it reads until the columns
+	// are set
 	out := underPty(t, "stty rows 30 cols 100; "+resize+" & sleep 2; stty rows 40 cols 120; wait")
 	if !strings.Contains(out, "ready") || !strings.Contains(out, "resized 40 120") {
 		t.Errorf("a resize under a terminal: %q", out)
