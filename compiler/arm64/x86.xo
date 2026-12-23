@@ -2707,6 +2707,12 @@ fn (var g: G) x86_const_imm() {
             while u >= 0 && !(inst.us[u] == a.v && x86_tok_count(inst.text, "u${u}") == 0) {
               u -= 1
             }
+            // no such use: the operand tied to the result, which
+            // x86_untie_recovered takes out. Its copy takes the immediate
+            // (below), so its register is free before this instruction and
+            // the stub read what came to it (`3 + MAX` was reported as
+            // MAX + MAX, progen.Checked seeds 60 and 110)
+            inst.fx[0].fargs[j] = Src{kind: S_IMM, imm: n}
             if u < 0 {
               continue
             }
@@ -2724,7 +2730,6 @@ fn (var g: G) x86_const_imm() {
             inst.us = us
             inst.reg_hints = x86_drop_use(inst.reg_hints, u)
             inst.reg_bars = x86_drop_use(inst.reg_bars, u)
-            inst.fx[0].fargs[j] = Src{kind: S_IMM, imm: n}
           }
         }
         var again = true

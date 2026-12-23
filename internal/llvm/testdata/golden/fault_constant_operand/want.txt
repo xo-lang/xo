@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+add fault integer overflow: 3 + 9223372036854775807 does not fit Int
+sub fault index -9223372036854775807 out of range for List of length 2
+value -138259
+--- stderr

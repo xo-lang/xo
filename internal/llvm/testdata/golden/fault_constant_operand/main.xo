@@ -1,0 +1,67 @@
+// The message of an overflow names both operands when they are constants.
+// The amd64 backend read the left one from a register that had been given
+// to the right one: `3 + 9223372036854775807` was reported as
+// `9223372036854775807 + 9223372036854775807` (progen.Checked seeds 60 and
+// 110, 2026-12-23).
+
+use std/task
+
+fn arg(s: Str) -> Int { Int.parse(s) ?? 0 }
+
+fn f11(a: Int, b: Int, c: UInt16, xs: List[Int]) -> Int {
+  var h = 0
+  h = h.wrapping_add(a ^ b ^ Int(c & 1)).wrapping_add(xs.len())
+  h = 0
+  var ys = xs
+  if !((b < a)) {
+    ys[(if (b == ys.len()) { b } else { a })] = (a).wrapping_add(0)
+    h = h.wrapping_mul(31).wrapping_add((a - (-9223372036854775806)))
+  } else {
+    if a >= 1 && a < xs.len() - 1 {
+      h = h.wrapping_mul(31).wrapping_add(xs[a + 1])
+      h = h.wrapping_mul(31).wrapping_add(xs[a - 2])
+      let v12: Int = (ys[(b).wrapping_add(a)]).abs()
+      h = h.wrapping_mul(31).wrapping_add(v12)
+    }
+    for i13 in 8..3 {
+      h = h.wrapping_mul(31).wrapping_add(i13)
+      for i14 in 7..(ys.len() - 2) {
+        h = h.wrapping_mul(31).wrapping_add(i14)
+        ys[(i13).wrapping_sub(a)] = (b).wrapping_add(0)
+      }
+      h = h.wrapping_mul(31).wrapping_add(((i13 - (-9223372036854775807)) + (if (a <= 0) { b } else { a })))
+    }
+  }
+  h = h.wrapping_mul(31).wrapping_add(((-b) - a))
+  ys.push((a).wrapping_add(0))
+  if b >= 1 && b < ys.len() - 0 {
+    h = h.wrapping_mul(31).wrapping_add(ys[b])
+    h = h.wrapping_mul(31).wrapping_add(ys[b - 2])
+    h = h.wrapping_mul(31).wrapping_add((3 + 9223372036854775807))
+  }
+  if (a <= 0) {
+    let v15: Int = (6 - 8)
+    h = h.wrapping_mul(31).wrapping_add(v15)
+    return (-a)
+  }
+  let v16: UInt32 = (UInt32(6) + 5)
+  h = h.wrapping_mul(31).wrapping_add(Int(v16))
+  ys.push(h)
+  h = h.wrapping_mul(31).wrapping_add(ys.len())
+  h.wrapping_mul(31).wrapping_add((b + 1))
+}
+
+fn show(os: Os, name: Str, f: fn() -> Int) {
+  match task.isolate(f) {
+    Ok(v) => os.stdio.println("${name} ${v}")
+    Err(Faulted(i)) => os.stdio.println("${name} fault ${i.msg}")
+    Err(e) => os.stdio.println("${name} other ${e}")
+  }
+}
+
+fn main(os: Os) {
+  let xs2: List[Int] = [arg("9223372036854775807"), arg("9223372036854775806")]
+  show(os, "add", fn() { f11(arg("9223372036854775806"), arg("2"), UInt16(arg("3")), xs2) })
+  show(os, "sub", fn() { f11(arg("-9223372036854775807"), arg("3"), UInt16(arg("3")), xs2) })
+  show(os, "value", fn() { f11(arg("5"), arg("0"), UInt16(arg("3")), xs2) })
+}
