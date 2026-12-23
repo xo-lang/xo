@@ -91,7 +91,11 @@ func modelSeed(t *testing.T, kind string, gen func(int64) (map[string]string, st
 			t.Fatal(err)
 		}
 	}
-	res, err := xotool.Build([]string{dir}, xotool.Options{NoGC: true, Backend: be, Out: filepath.Join(dir, "prog")})
+	o := xotool.Options{NoGC: true, Backend: be, Out: filepath.Join(dir, "prog")}
+	if be == xotool.BackendWasm { // a wasip1 module under wasmtime
+		o.Backend, o.Targets, o.Out = "", "wasip1/wasm", o.Out+".wasm"
+	}
+	res, err := xotool.Build([]string{dir}, o)
 	if err != nil || res.Failed {
 		t.Fatalf("seed %d: the %s build failed: %v\n%s\n%s", seed, be, err, buildText(res),
 			triage(kind, seed, files, be, true))
@@ -99,7 +103,7 @@ func modelSeed(t *testing.T, kind string, gen func(int64) (map[string]string, st
 	bin := res.Binaries[xotool.Host()]
 	want = "exit 0\n" + want + "--- stderr\n"
 	got, under := runProp(t, bin, dir), ""
-	if kind == "tasks" {
+	if kind == "tasks" && be != xotool.BackendWasm { // which has one thread
 		runs, _ := strconv.Atoi(os.Getenv("XO_TSK_RUNS"))
 		for i := 0; i < max(runs, 1)*len(tasksEnvs) && got == want; i++ {
 			env := tasksEnvs[i%len(tasksEnvs)]

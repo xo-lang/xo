@@ -139,6 +139,12 @@ func runPropEnv(t *testing.T, bin, dir string, env ...string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := testtmp.Guard(exec.CommandContext(ctx, bin))
+	if strings.HasSuffix(bin, ".wasm") {
+		if _, err := exec.LookPath("wasmtime"); err != nil {
+			t.Fatal(err)
+		}
+		cmd = testtmp.Guard(exec.CommandContext(ctx, "wasmtime", "run", bin))
+	}
 	cmd.Dir = dir
 	// crash bundles go to a directory the test removes, not $TMPDIR
 	cmd.Env = append(os.Environ(), "XO_CRASH_DIR="+t.TempDir())
