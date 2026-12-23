@@ -190,3 +190,11 @@ func TestBytesProperty(t *testing.T) {
 	t.Parallel()
 	modelProperty(t, "bytes", "XO_BYT_", progen.Bytes, func(i int64) int64 { return 1 + i })
 }
+
+// TestMixedProperty does the same with progen.Mixed's programs, generic
+// functions over collections in fields, elements and tasks (XO_MIX_SEEDS,
+// XO_MIX_FIRST, XO_MIX_BACKENDS).
+func TestMixedProperty(t *testing.T) {
+	t.Parallel()
+	modelProperty(t, "mixed", "XO_MIX_", progen.Mixed, func(i int64) int64 { return 1 + i })
+}

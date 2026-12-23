@@ -36,16 +36,54 @@ const (
 	colList
 	colMap
 	colSet
+	colAbs // a function's type parameter
 )
 
 // colT is a type of the program: a's and b's meaning depends on the kind.
 type colT struct {
 	k    colKind
 	a, b *colT
+	name string // of a type parameter
+}
+
+// has reports whether a type parameter is in t.
+func (t *colT) has() bool { return t != nil && (t.k == colAbs || t.a.has() || t.b.has()) }
+
+// subst is t with its type parameters replaced.
+func (t *colT) subst(b map[string]*colT) *colT {
+	if !t.has() {
+		return t
+	}
+	if t.k == colAbs {
+		return b[t.name]
+	}
+	o := &colT{k: t.k, a: t.a.subst(b)}
+	if t.b != nil {
+		o.b = t.b.subst(b)
+	}
+	return o
+}
+
+// unify binds t's type parameters so that t is v; one is bound to a type
+// with an order, its bound.
+func (t *colT) unify(v *colT, b map[string]*colT) bool {
+	if t == nil || v == nil {
+		return t == v
+	}
+	if t.k == colAbs {
+		if o := b[t.name]; o != nil {
+			return o.String() == v.String()
+		}
+		b[t.name] = v
+		return v.ord()
+	}
+	return t.k == v.k && t.a.unify(v.a, b) && t.b.unify(v.b, b)
 }
 
 func (t *colT) String() string {
 	switch t.k {
+	case colAbs:
+		return t.name
 	case colInt:
 		return "Int"
 	case colStr:
@@ -308,7 +346,11 @@ type colFrame struct {
 	n     map[string]int64
 	out   *[]string
 	steps *int
+	b     map[string]*colT // this call's type arguments
 }
+
+// of is mkN(n) of t in this call.
+func (f *colFrame) of(t *colT, n int64) *colV { return colOf(t.subst(f.b), n) }
 
 func (f *colFrame) set(name string, v *colV) {
 	*f.steps += v.size()
@@ -336,6 +378,7 @@ type colVar struct {
 }
 
 type colFn struct {
+	abs  []*colT // its type parameters
 	t, u *colT
 	body []colStmt
 }
@@ -348,12 +391,38 @@ type colg struct {
 	fns     []*colFn
 	calls   int
 	words   []string // the Int names in scope
+
+	mix  bool // Mixed: the rest is used
+	abs  []*colT
+	loc  map[string]int // the function's own helpers, as ids
+	lets []colLet
+	nloc int
+}
+
+// colLet is a helper closure of a generic function.
+type colLet struct{ name, text string }
+
+// Mixed returns Collections' programs with generic functions, whose
+// parameters' and locals' types hold the type parameters and which call
+// each other, collections in fields of a generic struct and in elements
+// of a list, and tasks that share one. The model does not change: none of
+// this may be visible in what is printed.
+func Mixed(seed int64) (files map[string]string, want string) {
+	for try := int64(0); ; try++ {
+		g := &colg{r: rand.New(rand.NewSource(seed*7369 + try)), ids: map[string]int{}, mix: true, nloc: 1000}
+		if src, out, ok := g.program(seed); ok {
+			return map[string]string{"xo.mod": "module example.com/mixed\n", "main.xo": src}, out
+		}
+	}
 }
 
 func (g *colg) name(p string) string { g.n++; return fmt.Sprintf("%s%d", p, g.n) }
 
 // typ is a random type; d bounds its depth.
 func (g *colg) typ(d int) *colT {
+	if len(g.abs) > 0 && g.r.Intn(2) == 0 {
+		return g.abs[g.r.Intn(len(g.abs))]
+	}
 	k := colKind(g.r.Intn(9))
 	if d == 0 || g.r.Intn(3) == 0 {
 		k = colKind(g.r.Intn(4))
@@ -399,7 +468,11 @@ func (g *colg) coll() *colT {
 // a value of a word, few enough that equal ones meet.
 func (g *colg) id(t *colT) int {
 	s := t.String()
-	if i, ok := g.ids[s]; ok {
+	ids, own := g.ids, t.has()
+	if own {
+		ids = g.loc
+	}
+	if i, ok := ids[s]; ok {
 		return i
 	}
 	var a, b int
@@ -410,7 +483,11 @@ func (g *colg) id(t *colT) int {
 		b = g.id(t.b)
 	}
 	i := len(g.ids)
-	g.ids[s] = i
+	if own {
+		g.nloc++
+		i = g.nloc
+	}
+	ids[s] = i
 	var k, mk string
 	switch t.k {
 	case colInt:
@@ -437,6 +514,14 @@ func (g *colg) id(t *colT) int {
 	case colMap:
 		k = fmt.Sprintf("x.entries().fold(x.len(), fn(h, e) { h.wrapping_mul(31).wrapping_add(k%d(e.0) ^ k%d(e.1)) })", a, b)
 		mk = fmt.Sprintf("{\n  var m: %s = {}\n  for i in 0..(n & 3) {\n    m.put(mk%d(n + i), mk%d(n - i))\n  }\n  m\n}", s, a, b)
+	}
+	if own {
+		if t.k != colMap {
+			mk = "{\n  " + mk + "\n}"
+		}
+		g.lets = append(g.lets, colLet{fmt.Sprintf("k%d", i), fmt.Sprintf("let k%d = fn(x: %s) -> Int {\n  %s\n}", i, s, k)},
+			colLet{fmt.Sprintf("mk%d", i), fmt.Sprintf("let mk%d = fn(n: Int) -> %s %s", i, s, mk)})
+		return i
 	}
 	fmt.Fprintf(&g.helpers, "fn k%d(x: %s) -> Int {\n  %s\n}\n\n", i, s, k)
 	if t.k == colMap {
@@ -535,7 +620,7 @@ func (g *colg) word() (string, func(*colFrame) int64) {
 // elem is an expression of type t.
 func (g *colg) elem(t *colT) (string, func(*colFrame) *colV) {
 	s, w := g.word()
-	return fmt.Sprintf("mk%d(%s)", g.id(t), s), func(f *colFrame) *colV { return colOf(t, w(f)) }
+	return fmt.Sprintf("mk%d(%s)", g.id(t), s), func(f *colFrame) *colV { return f.of(t, w(f)) }
 }
 
 // colE is an expression, its type and its value.

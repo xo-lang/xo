@@ -2,6 +2,7 @@ package progen
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -80,7 +81,7 @@ func (g *colg) expr(v, o colVar) colE {
 		return of(fmt.Sprintf("%s.map(fn(e) { mk%d(k%d(e) + %d) })", x, mu, k, c), &colT{k: colSet, a: u}, func(f *colFrame) *colV {
 			var vs []*colV
 			for _, e := range at(f).sub {
-				vs = append(vs, colOf(u, colK(e)+c))
+				vs = append(vs, f.of(u, colK(e)+c))
 			}
 			return colMk(colSet, vs)
 		})
@@ -125,7 +126,7 @@ func (g *colg) expr(v, o colVar) colE {
 			return of(fmt.Sprintf("%s.map(fn(q, e) { mk%d(k%d(q) ^ k%d(e)) })", x, mu, k, kb), &colT{k: colMap, a: t.a, b: u}, func(f *colFrame) *colV {
 				o := &colV{k: colMap, sub: at(f).sub}
 				for i, e := range at(f).sub {
-					o.val = append(o.val, colOf(u, colK(e)^colK(at(f).val[i])))
+					o.val = append(o.val, f.of(u, colK(e)^colK(at(f).val[i])))
 				}
 				return o
 			})
@@ -208,7 +209,7 @@ func (g *colg) expr(v, o colVar) colE {
 		return of(fmt.Sprintf("%s.map(fn(e) { mk%d(k%d(e) + %d) })", x, mu, k, c), list(u), func(f *colFrame) *colV {
 			o := colL()
 			for _, e := range at(f).sub {
-				o.sub = append(o.sub, colOf(u, colK(e)+c))
+				o.sub = append(o.sub, f.of(u, colK(e)+c))
 			}
 			return o
 		})
@@ -218,7 +219,7 @@ func (g *colg) expr(v, o colVar) colE {
 				o := colL()
 				for _, e := range at(f).sub {
 					if colK(e)&1 != c&1 {
-						o.sub = append(o.sub, colTu(e, colOf(u, colK(e))))
+						o.sub = append(o.sub, colTu(e, f.of(u, colK(e))))
 					}
 				}
 				return o
@@ -232,14 +233,14 @@ func (g *colg) expr(v, o colVar) colE {
 			return o
 		})
 	case 16, 17: // by a word, or by a whole value made of it
-		key, kt, kv := fmt.Sprintf("k%d(e) & 3", k), word, func(e *colV) *colV { return colI(mod(e)) }
+		key, kt, kv := fmt.Sprintf("k%d(e) & 3", k), word, func(_ *colFrame, e *colV) *colV { return colI(mod(e)) }
 		if n == 17 && u.ord() {
-			key, kt, kv = fmt.Sprintf("mk%d(k%d(e) & 3)", mu, k), u, func(e *colV) *colV { return colOf(u, mod(e)) }
+			key, kt, kv = fmt.Sprintf("mk%d(k%d(e) & 3)", mu, k), u, func(f *colFrame, e *colV) *colV { return f.of(u, mod(e)) }
 		}
 		return of(x+".group_by(fn(e) { "+key+" })", list(&colT{k: colTup, a: kt, b: t}), func(f *colFrame) *colV {
 			m := &colV{k: colMap}
 			for _, e := range at(f).sub {
-				q := kv(e)
+				q := kv(f, e)
 				if i := m.find(q); i >= 0 {
 					m.val[i] = colL(append(slices.Clone(m.val[i].sub), e)...)
 				} else {
@@ -391,7 +392,7 @@ func (g *colg) change(v, o colVar) colStmt {
 			if i := at(f).find(q); i >= 0 {
 				was = at(f).val[i]
 			}
-			f.set(x, at(f).put(q, colOf(t.b, colK(was)+5)))
+			f.set(x, at(f).put(q, f.of(t.b, colK(was)+5)))
 			return was
 		})
 	}
@@ -417,7 +418,7 @@ func (g *colg) change(v, o colVar) colStmt {
 			s := append(slices.Clone(at(f).sub), ev(f))
 			slices.SortStableFunc(s, (*colV).cmp)
 			f.set(x, colL(s...))
-		}, "var "+h+" = "+x, h+".heapify()", h+".heap_push("+es+")", x+".clear()",
+		}, "var "+h+" = "+colCopy(x), h+".heapify()", h+".heap_push("+es+")", x+".clear()",
 			"while let Some("+e+") = "+h+".heap_pop() {", "  "+x+".push("+e+")", "}")
 	case 3, 4, 5:
 		return do(func(f *colFrame) { f.set(x, colL(append(slices.Clone(at(f).sub), ev(f))...)) }, x+".push("+es+")")
@@ -442,7 +443,7 @@ func (g *colg) change(v, o colVar) colStmt {
 		return do(func(f *colFrame) {
 			if n := len(at(f).sub); n > 0 {
 				s := slices.Clone(at(f).sub)
-				s[c%n] = colOf(t.a, colK(s[c%n])+int64(c))
+				s[c%n] = f.of(t.a, colK(s[c%n])+int64(c))
 				f.set(x, colL(s...))
 			}
 		}, "if !"+x+".is_empty() {", fmt.Sprintf("  let %s = %d %% %s.len()", i, c, x), fmt.Sprintf("  %s[%s] = mk%d(k%d(%s[%s]) + %d)", x, i, k, k, x, i, c), "}")
@@ -452,7 +453,18 @@ func (g *colg) change(v, o colVar) colStmt {
 	return do(sorted(func(p, q *colV) int { return byK(q, p) }), fmt.Sprintf("%s.sort_in_place_with(fn(p, q) { k%d(q).cmp(k%d(p)) })", x, k, k))
 }
 
+// colCopy is x as the start of a variable that changes: an element read
+// by index goes through a call, or XO0520 (core 5.2) wants it stored back.
+func colCopy(x string) string {
+	if strings.HasSuffix(x, "]") {
+		return "same(" + x + ")"
+	}
+	return x
+}
+
 func colPrint(x string) string { return "out.push(show(\"${" + x + ":?}\"))" }
+
+func (s colStmt) prints() bool { return strings.Contains(strings.Join(s.text, " "), "out.push") }
 
 func colRun(ss []colStmt, f *colFrame) {
 	for _, s := range ss {
@@ -488,7 +500,11 @@ func (g *colg) block(vs []colVar, n, d, fn int) []colStmt {
 				o = w
 			}
 		}
-		switch g.r.Intn(12) {
+		cases := 12
+		if g.mix {
+			cases = 16
+		}
+		switch g.r.Intn(cases) {
 		case 0, 1, 2, 3:
 			e := g.expr(v, o)
 			w := colVar{g.name("v"), e.t}
@@ -509,7 +525,7 @@ func (g *colg) block(vs []colVar, n, d, fn int) []colStmt {
 			out = append(out, g.change(v, o))
 		case 7: // a copy, then both change
 			w := colVar{g.name("c"), v.t}
-			add(func(f *colFrame) { f.set(w.name, f.v[x]) }, "var "+w.name+" = "+x)
+			add(func(f *colFrame) { f.set(w.name, f.v[x]) }, "var "+w.name+" = "+colCopy(x))
 			vs = append(vs, w)
 			out = append(out, g.change(v, w), g.change(w, v))
 			show(x)
@@ -558,7 +574,7 @@ func (g *colg) block(vs []colVar, n, d, fn int) []colStmt {
 			// would be a store, after which XO0520 forbids x's own changes)
 			m, i := g.name("m"), g.name("i")
 			ch := g.change(colVar{i, v.t}, colVar{i, v.t})
-			for strings.Contains(strings.Join(ch.text, " "), "out.push") { // a closure captures out by value
+			for ch.prints() { // a closure captures out by value
 				ch = g.change(colVar{i, v.t}, colVar{i, v.t})
 			}
 			text := append([]string{"var " + m + " = {1: " + x + ", 2: " + x + "}", m + fmt.Sprintf(".update(1, mk%d(1), fn(var %s) {", g.id(v.t), i)}, colLines([]colStmt{ch})...)
@@ -568,11 +584,50 @@ func (g *colg) block(vs []colVar, n, d, fn int) []colStmt {
 				f.set(m, &colV{k: colMap, sub: []*colV{colI(1), colI(2)}, val: []*colV{f.v[i], f.v[x]}})
 				f.print(f.v[m])
 			}, append(text, "})", colPrint(m))...)
+		case 12, 13: // the collection in a struct's field, or in two elements
+			h, c := g.name("h"), g.name("h")
+			text, a, b := fmt.Sprintf("var %s = Hold{v: %s, n: %d}\nvar %s = %s", h, x, n, c, h), h+".v", c+".v"
+			if g.r.Intn(2) == 0 {
+				text, a, b = fmt.Sprintf("var %s = [%s, %s]", h, x, x), h+"[0]", h+"[1]"
+			}
+			p, q := colVar{a, v.t}, colVar{b, v.t}
+			add(func(f *colFrame) { f.set(a, f.v[x]); f.set(b, f.v[x]) }, text)
+			vs = append(vs, p, q)
+			out = append(out, g.change(p, q), g.change(v, p))
+			show(b)
+		case 14: // tasks that share it while this one changes its own
+			p, s, a, b := g.name("p"), g.name("s"), g.name("a"), g.name("b")
+			quiet := func(name string) colStmt {
+				for {
+					if ch := g.change(colVar{name, v.t}, colVar{name, v.t}); !ch.prints() {
+						return ch
+					}
+				}
+			}
+			c1, c2, own := quiet(a), quiet(b), g.change(v, o)
+			task := func(name string, ch colStmt) []string {
+				return append(append([]string{fmt.Sprintf("  let %st = %s.spawn(fn() -> %s {", name, s, v.t), "    var " + name + " = " + p}, colLines([]colStmt{{strings.Split("  "+strings.Join(ch.text, "\n  "), "\n"), nil}})...),
+					"    "+name, "  })")
+			}
+			text := append([]string{"let " + p + " = " + x, "scope " + s + " {"}, task(a, c1)...)
+			text = append(append(text, task(b, c2)...), colLines([]colStmt{own})...)
+			for _, n := range []string{a, b} {
+				text = append(text, "  let "+n+"r = "+n+"t.await", "  "+colPrint(n+"r"))
+			}
+			add(func(f *colFrame) {
+				f.set(a, f.v[x])
+				f.set(b, f.v[x])
+				c1.run(f)
+				c2.run(f)
+				own.run(f)
+				f.print(f.v[a])
+				f.print(f.v[b])
+			}, append(text, "}")...)
 		default:
-			ks := []int{}
+			ks, bs := []int{}, []map[string]*colT{}
 			for i, c := range g.fns[:fn] {
-				if c.t.String() == v.t.String() {
-					ks = append(ks, i)
+				if b := map[string]*colT{}; c.t.unify(v.t, b) {
+					ks, bs = append(ks, i), append(bs, b)
 				}
 			}
 			if len(ks) == 0 || g.calls == 0 {
@@ -582,17 +637,22 @@ func (g *colg) block(vs []colVar, n, d, fn int) []colStmt {
 				continue
 			}
 			g.calls--
-			k := ks[g.r.Intn(len(ks))]
+			i := g.r.Intn(len(ks))
+			k, b := ks[i], bs[i]
 			c := g.fns[k]
-			us, uv := g.elem(c.u)
+			fnArgs := g.typeArgs(c, b)
+			us, uv := g.elem(c.u.subst(b))
 			word, wv := g.word()
-			w := colVar{g.name("u"), c.u}
+			w := colVar{g.name("u"), c.u.subst(b)}
 			add(func(f *colFrame) {
-				in := &colFrame{v: map[string]*colV{"t": f.v[x], "u": uv(f)}, n: map[string]int64{"k": wv(f)}, out: f.out, steps: f.steps}
+				in := &colFrame{v: map[string]*colV{"t": f.v[x], "u": uv(f)}, n: map[string]int64{"k": wv(f)}, out: f.out, steps: f.steps, b: map[string]*colT{}}
+				for n, t := range b {
+					in.b[n] = t.subst(f.b)
+				}
 				colRun(c.body, in)
 				f.set(x, in.v["t"])
 				f.set(w.name, in.v["u"])
-			}, fmt.Sprintf("var %s = f%d(%s, %s, %s, out)", w.name, k, x, us, word))
+			}, fmt.Sprintf("var %s = f%d(%s, %s, %s, out%s)", w.name, k, x, us, word, fnArgs))
 			vs = append(vs, w)
 		}
 	}
@@ -600,6 +660,51 @@ func (g *colg) block(vs []colVar, n, d, fn int) []colStmt {
 		show(v.name)
 	}
 	return out
+}
+
+// typeArgs binds what is left of c's type parameters in b and returns the
+// helpers a call passes for them.
+func (g *colg) typeArgs(c *colFn, b map[string]*colT) string {
+	args := ""
+	for _, t := range c.abs {
+		if b[t.name] == nil {
+			b[t.name] = g.key(1)
+		}
+		i := g.id(b[t.name])
+		args += fmt.Sprintf(", k%d, mk%d", i, i)
+	}
+	return args
+}
+
+// generic starts a function: in Mixed most have type parameters, whose
+// helpers are its last parameters.
+func (g *colg) generic(fn *colFn) (tps, params string) {
+	g.abs, g.lets, g.loc = nil, nil, map[string]int{}
+	if !g.mix || g.r.Intn(5) == 0 {
+		return "", ""
+	}
+	for _, n := range []string{"T", "U"}[:1+g.r.Intn(2)] {
+		g.nloc++
+		g.loc[n] = g.nloc
+		g.abs = append(g.abs, &colT{k: colAbs, name: n})
+		tps += ", " + n + ": Ord"
+		params += fmt.Sprintf(", k%d: fn(%s) -> Int, mk%d: fn(Int) -> %s", g.nloc, n, g.nloc, n)
+	}
+	fn.abs = g.abs
+	return "[" + tps[2:] + "]", params
+}
+
+// locals is the helper closures body uses, in order.
+func (g *colg) locals(body string) string {
+	var keep []string
+	for _, l := range slices.Backward(g.lets) {
+		if regexp.MustCompile(`\b` + l.name + `\b`).MatchString(body) {
+			keep = append(keep, l.text)
+			body += l.text
+		}
+	}
+	slices.Reverse(keep)
+	return strings.Join(colLines([]colStmt{{keep, nil}}), "\n")
 }
 
 func (g *colg) program(seed int64) (src, want string, ok bool) {
@@ -618,29 +723,42 @@ func (g *colg) program(seed int64) (src, want string, ok bool) {
 	n := 2 + g.r.Intn(4)
 	shared := g.coll()
 	for i := range n {
-		fn := &colFn{t: g.coll(), u: g.coll()}
+		fn := &colFn{}
+		tps, params := g.generic(fn)
+		fn.t, fn.u = g.coll(), g.coll()
 		if g.r.Intn(2) == 0 {
 			fn.t = shared
 		}
 		g.calls, g.words = 2, []string{"k"}
 		fn.body = g.block([]colVar{{"t", fn.t}, {"u", fn.u}}, 5+g.r.Intn(7), 2, i)
 		g.fns = append(g.fns, fn)
-		fmt.Fprintf(&b, "fn f%d(var t: %s, u0: %s, k: Int, var out: List[Str]) -> %s {\n  var u = u0\n%s\n  u\n}\n\n",
-			i, fn.t, fn.u, fn.u, strings.Join(colLines(fn.body), "\n"))
+		body := strings.Join(colLines(fn.body), "\n")
+		if l := g.locals(body); l != "" {
+			body = l + "\n" + body
+		}
+		fmt.Fprintf(&b, "fn f%d%s(var t: %s, u0: %s, k: Int, var out: List[Str]%s) -> %s {\n  var u = u0\n%s\n  u\n}\n\n",
+			i, tps, fn.t, fn.u, params, fn.u, body)
 	}
+	g.abs, g.lets, g.loc = nil, nil, nil
 	for i, fn := range g.fns {
 		for range 2 {
 			p, q, k := int64(g.r.Intn(64)), int64(g.r.Intn(64)), int64(g.r.Intn(64))
 			x, y := g.name("a"), g.name("b")
-			f := &colFrame{v: map[string]*colV{"t": colOf(fn.t, p), "u": colOf(fn.u, q)}, n: map[string]int64{"k": k}, out: &out, steps: &steps}
+			ts := map[string]*colT{}
+			args := g.typeArgs(fn, ts)
+			t, u := fn.t.subst(ts), fn.u.subst(ts)
+			f := &colFrame{v: map[string]*colV{"t": colOf(t, p), "u": colOf(u, q)}, n: map[string]int64{"k": k}, out: &out, steps: &steps, b: ts}
 			colRun(fn.body, f)
 			f.print(f.v["t"])
 			f.print(f.v["u"])
-			fmt.Fprintf(&main, "  var %s = mk%d(%d)\n  let %s = f%d(%s, mk%d(%d), %d, out)\n  %s\n  %s\n",
-				x, g.id(fn.t), p, y, i, x, g.id(fn.u), q, k, colPrint(x), colPrint(y))
+			fmt.Fprintf(&main, "  var %s = mk%d(%d)\n  let %s = f%d(%s, mk%d(%d), %d, out%s)\n  %s\n  %s\n",
+				x, g.id(t), p, y, i, x, g.id(u), q, k, args, colPrint(x), colPrint(y))
 		}
 	}
 	main.WriteString("  for l in out {\n    os.stdio.println(l)\n  }\n}\n")
 	head := fmt.Sprintf("// generated by progen.Collections, seed %d\n\n", seed)
+	if g.mix {
+		head = fmt.Sprintf("// generated by progen.Mixed, seed %d\n\nfn same[V](x: V) -> V { x }\n\nstruct Hold[V] {\n  v: V\n  n: Int\n}\n\n", seed)
+	}
 	return head + colTypes + g.helpers.String() + b.String() + main.String(), strings.Join(out, "\n") + "\n", true
 }

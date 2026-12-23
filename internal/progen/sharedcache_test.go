@@ -32,6 +32,7 @@ var sharedCacheKinds = []struct {
 	{"generics", progen.Generics},
 	{"collections", progen.Collections},
 	{"bytes", progen.Bytes},
+	{"mixed", progen.Mixed},
 }
 
 // TestSharedCacheProperty builds many programs into one back-end cache.
