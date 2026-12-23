@@ -247,6 +247,7 @@ fn (var g: G) x86_emit_once() {
   // the blocks reached once branches skip the blocks that only jump
   // (emit.xo's walk)
   let emitted = g.reached_order()
+  g.pro = g.first_framed(emitted)
   // the variables' location ranges (decision 0252, as emit.xo): a label
   // at the first emitted instruction at or past each boundary
   let dvp = g.dv_plan()
@@ -371,6 +372,10 @@ fn (var g: G) x86_emit_once() {
       b.push("${g.local("${g.lbl_prefix()}_du${g.du_n}")}:\n")
       g.du_n += 1
     }
+  }
+  if g.shrink && g.pro < 0 && !g.stubs.is_empty() {
+    // no block with the frame was written: the stubs make it (shrink.xo)
+    g.x86_cfi_frame(b)
   }
   if g.fr.leaf && !g.stubs.is_empty() && g.os != "windows" {
     // a leaf function's fault stubs make a frame record before their call

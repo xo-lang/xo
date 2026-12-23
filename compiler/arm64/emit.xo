@@ -307,6 +307,7 @@ fn (var g: G) emit() {
     g.cfi_frame(b)
   }
   let emitted = g.reached_order()
+  g.pro = g.first_framed(emitted)
   // the variables' location ranges (decision 0252): a label at the first
   // emitted instruction at or past each boundary
   let dvp = g.dv_plan()
@@ -396,6 +397,10 @@ fn (var g: G) emit() {
       b.push("${g.local("${g.lbl_prefix()}_du${g.du_n}")}:\n")
       g.du_n += 1
     }
+  }
+  if g.shrink && g.pro < 0 && !g.stubs.is_empty() {
+    // no block with the frame was written: the stubs make it (shrink.xo)
+    g.cfi_frame(b)
   }
   if g.fr.leaf && !g.stubs.is_empty() {
     // a leaf function's fault stubs make a frame record before their call
@@ -2391,6 +2396,23 @@ fn (g: G) jump_targets(b: Int) -> List[Int] {
     }
   }
   out
+}
+
+/// The first of the emitted blocks that runs with the frame, where a
+/// shrink wrapped function's unwind rules start (shrink_plan lays the
+/// blocks without it out first), or -1. Not the region's first block:
+/// that one may only jump, so it is not written, and the rules went with
+/// it (progen.Checked seed 6 on amd64: a fault's frame had none, so the
+/// fault passed task.isolate and ended the program, 2026-12-23).
+fn (g: G) first_framed(emitted: List[Int]) -> Int {
+  if g.shrink {
+    for mb in emitted {
+      if !g.fl[mb] {
+        return mb
+      }
+    }
+  }
+  -1
 }
 
 /// The blocks in layout order that are reached once branches skip the

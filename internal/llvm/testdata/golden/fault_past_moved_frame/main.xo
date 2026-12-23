@@ -1,0 +1,51 @@
+// A fault in a function whose frame is made only on its cold paths is
+// caught by task.isolate. The amd64 backend wrote the frame's unwind rules
+// at the framed blocks' first one, which was not laid out when it only
+// jumped: the fault then passed every catch and ended the program with
+// exit 70 (progen.Checked seed 6, 2026-12-23).
+
+use std/task
+
+fn arg(s: Str) -> Int { Int.parse(s) ?? 0 }
+
+fn f13(a: Int, b: Int, c: Int, xs: List[Int]) -> Int {
+  var h = 0
+  h = h.wrapping_add(a ^ b ^ Int(c & 1)).wrapping_add(xs.len())
+  h = 0
+  h = h.wrapping_mul(31).wrapping_add((8 + 4))
+  if c >= 1 && c < xs.len() - 1 {
+    h = h.wrapping_mul(31).wrapping_add(xs[c + 2])
+    h = h.wrapping_mul(31).wrapping_add(xs[c])
+    let v14: Int = (if (c == xs[(-b)]) { (b - 0) } else { (b + c) })
+    h = h.wrapping_mul(31).wrapping_add(v14)
+  }
+  if ((b <= 2) || (a <= (-1))) {
+    h = h.wrapping_mul(31).wrapping_add((a - 2))
+    for i15 in c..(c + 1) {
+      h = h.wrapping_mul(31).wrapping_add(i15)
+      h = h.wrapping_mul(31).wrapping_add(Int((Int8(c) + Int8(6))))
+    }
+  } else {
+    for i16 in 8..(xs.len() - 1) {
+      h = h.wrapping_mul(31).wrapping_add(i16)
+      h = h.wrapping_mul(31).wrapping_add((c - 1))
+    }
+  }
+  h.wrapping_mul(31).wrapping_add((a + 7))
+}
+
+fn show(os: Os, name: Str, f: fn() -> Int) {
+  match task.isolate(f) {
+    Ok(v) => os.stdio.println("${name} ${v}")
+    Err(Faulted(i)) => os.stdio.println("${name} fault ${i.msg}")
+    Err(e) => os.stdio.println("${name} other ${e}")
+  }
+}
+
+fn main(os: Os) {
+  let xs = [4, 5, 6]
+  show(os, "value", fn() { f13(arg("9"), arg("3"), arg("0"), xs) })
+  show(os, "index", fn() { f13(arg("-3"), arg("-3"), arg("1"), xs) })
+  show(os, "overflow", fn() { f13(arg("9223372036854775807"), arg("5"), arg("0"), xs) })
+  show(os, "after", fn() { f13(arg("9"), arg("3"), arg("0"), xs) })
+}
