@@ -31,6 +31,20 @@ pub fn unroll_small_loops(var f: Func) -> Bool {
   changed
 }
 
+/// Gives nv, a copy of v, what the rc pass recorded of v by its number
+/// (Func.moved, Func.holes). Without them verify refused a loop that sets a
+/// field and then another whose old value it released before both, and the
+/// whole program was built without inlining (progen.Aggregate seeds 257
+/// and 1000310, 2026-12-23).
+fn copy_marks(var f: Func, v: Int, nv: Int) {
+  if f.moved.contains(v) {
+    f.moved[nv] = true
+  }
+  if let Some(ks) = f.holes.get(v) {
+    f.holes[nv] = ks
+  }
+}
+
 /// Unrolls the loop headed by block h when it is a small counted loop.
 fn unroll_at(var f: Func, h: Int) -> Bool {
   let hb = f.blocks[h]
@@ -127,6 +141,7 @@ fn unroll_at(var f: Func, h: Int) -> Bool {
       x.tb = with_block(x.tb, pre)
       let c = f.values.len()
       f.values.push(x)
+      copy_marks(f, v, c)
       copies.push(c)
       m[v] = c
     }
@@ -500,6 +515,7 @@ fn unroll_region(var f: Func, h: Int) -> Bool {
         }
         let nv = f.values.len()
         f.values.push(x)
+        copy_marks(f, v, nv)
         f.blocks[c].instrs.push(nv)
         m[v] = nv
         made.push(nv)

@@ -1,0 +1,33 @@
+// A small loop that sets a field and then an enum field from the struct's
+// own list: unrolled, its copies lost the record that the enum's old value
+// was released first, the inlined module did not verify, and the program was
+// built without inlining (an error under XO_INLINE_STRICT=1, which the
+// golden tests set).
+
+enum E {
+  Nil0
+  V(p: List[Int])
+}
+
+struct S {
+  e: E
+  xs: List[Int]
+  a: Int
+}
+
+fn bump(var s: S, n: Int) {
+  for _ in 0..3 {
+    s.a = n
+    s.e = E.V(p: s.xs)
+  }
+}
+
+fn main(os: Os) {
+  var s = S{e: Nil0, xs: [1, 2], a: 0}
+  bump(s, 7)
+  let n = match s.e {
+    Nil0 => -1
+    V(p) => p.len()
+  }
+  os.stdio.println("${s.a} ${n} ${s.xs}")
+}
