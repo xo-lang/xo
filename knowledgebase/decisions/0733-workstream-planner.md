@@ -1,6 +1,7 @@
 # 0733: Workstream's planning scheduler: machines, needs, admission by fit, and batch plans
 
-Status: Accepted (owner, xw decision #246, 2026-11-21; written by xw-1,
+Status: Batch plans superseded by [0838](0838-xw-is-its-own-program.md).
+Accepted (owner, xw decision #246, 2026-11-21; written by xw-1,
 task #598). Part of
 [0732](0732-one-scheduler.md), and step 2 and step 4 of its migration.
 Scope: xw decisions #242 (the scheduler plans as well as admits) and

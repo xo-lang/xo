@@ -28,6 +28,14 @@ Read by machines, so keep the shape:
   to MAINWATCH_LOAD_WAIT for load; task #210). A beat past due is
   `loop-stale` and the late schedule alerts again.
 
+Since 2026-12-23 xw is a new program (ADR 0838) and the first one is
+stopped. The `workstream:` paths below name the code that enforced a rule
+until then, in an archived repository; a row with only such paths may be
+enforced by nothing now. xw no longer reads this file: `rule-gap` and
+`schedule-missed` are gone, a failed job is `job-failed`, and the jobs are
+in `xw schedule list`, not in xw-schedule.conf. What still raises alerts:
+[tools/xw.md](tools/xw.md).
+
 Last verified: 2026-11-20.
 
 ## Rules

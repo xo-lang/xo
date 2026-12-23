@@ -1493,7 +1493,7 @@ tier-plan_test.sh tests it. `TIER_XW_PLAN=1` (off by default; task
 `xw plan tier --hosts FIRST,SECOND --steps ... --serial --list` instead
 (each step's p50 seconds and peak per host from step.end events, one
 step at a time per host as the tier runs them, within the machine rows'
-gb); a step it leaves unplaced, or every step when
+gb; `xw plan` is gone since 2026-12-23, so leave it off); a step it leaves unplaced, or every step when
 xw does not answer in 20 s, keeps the `TIER_HOST2_STEPS` rule, and the
 tier log says "split from xw plan tier". linux llvm never runs on host 2: its 24 GB
 OOM-kills clang (tier 920's peaked at 21,752 of 23,993 MB), so with host 2
@@ -1504,7 +1504,7 @@ step alone for 12,510 s. `TIER_SPLIT_LLVM=0` still turns the split off;
 run with `OFF_STEP=NAME`: offload.sh wraps any job so it prints
 offload-tier.sh's step result line ("NAME: ok in S s, host memory peak P
 of T MB"; none for exit 77, skipped), which xw_steps records as a
-step.end event, so `xw plan tier` learns their times too
+step.end event, so `xw gates` shows their times too
 (offstep_test.sh; `offload.sh --step-check NAME FILE` prints the
 wrapped body).
 Last verified: 2026-11-21 (tests only; the first measured tier is pending).

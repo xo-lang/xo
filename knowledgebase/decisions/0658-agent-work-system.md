@@ -1,6 +1,7 @@
 # 0658: an agent work system (xw): Postgres, an Xo CLI and a server-rendered Xo web view
 
-Status: Accepted (owner, 2026-11-15: "the whole system is fine",
+Status: Superseded by [0838](0838-xw-is-its-own-program.md).
+Accepted (owner, 2026-11-15: "the whole system is fine",
 including the Postgres container; drafted by the lead). The owner chose
 the server-rendered Xo web view over Grafana, Metabase and a terminal
 UI. Built after Lang 2's artifact-keyed selective reruns land.

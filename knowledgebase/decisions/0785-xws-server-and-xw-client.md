@@ -1,6 +1,7 @@
 # 0785: Workstream splits into a hosted server (xws) and a client daemon (xw)
 
-Status: Accepted (owner, 2026-12-04, xw decision #643; proposed by the
+Status: Superseded by [0838](0838-xw-is-its-own-program.md).
+Accepted (owner, 2026-12-04, xw decision #643; proposed by the
 lead the same day from the owner's directions of 2026-12-03 and
 2026-12-04). Builds on [0658](0658-agent-work-system.md) (xw),
 [0734](0734-workstream-sqlite.md) (SQLite) and
