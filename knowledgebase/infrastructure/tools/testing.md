@@ -574,7 +574,7 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
 ## Guards, fuzzers and other scripts
 
 - `scripts/progen-batches.sh`, the amd64 progen runner, TestArithOracle.
-- `scripts/progen-props.sh FIRST COUNT [KIND...]`: the eight generators
+- `scripts/progen-props.sh FIRST COUNT [KIND...]`: the nine generators
   below on one machine, both seed ranges, for an offload host
   (`amd64-run.sh REV NAME script scripts/progen-props.sh 1 300`; the amd64
   lane takes at most 45 minutes: OFF_MAX_MIN=40). Last verified: 2026-12-23

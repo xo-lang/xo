@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # progen-props.sh FIRST COUNT [KIND...]: internal/progen's generators with
 # their own model of the output (aggregate, checked, text, float, flow, tasks,
-# generics, collections), COUNT seeds from
+# generics, collections, bytes), COUNT seeds from
 # FIRST of each kind, and COUNT from 1000000+FIRST for the kinds
 # that have a second program shape there. For an offload host's script mode:
 #
@@ -29,7 +29,7 @@ be=${XO_PROPS_BACKEND:-$be}
 [ -n "$be" ] || { echo "progen-props: no backend for $(uname -m): set XO_PROPS_BACKEND"; exit 2; }
 logs=$(mktemp -d) || exit 2
 rc=0
-[ $# = 0 ] && set -- aggregate checked text float flow tasks generics collections
+[ $# = 0 ] && set -- aggregate checked text float flow tasks generics collections bytes
 echo "progen-props: $(uname -s) $(uname -m), $("$XO_CLI" version)"
 go test -c -o "$logs/progen.test" ./internal/progen || exit 2
 # run KIND TEST ENV FIRST
@@ -54,6 +54,7 @@ for kind in "$@"; do
 	tasks) run tasks TestTasksProperty XO_TSK_ "$first" ;;
 	generics) run generics TestGenericsProperty XO_GNR_ "$first" ;;
 	collections) run collections TestCollectionsProperty XO_COL_ "$first" ;;
+	bytes) run bytes TestBytesProperty XO_BYT_ "$first" ;;
 	*) echo "progen-props: no kind $kind"; exit 2 ;;
 	esac
 done

@@ -183,3 +183,10 @@ func TestCollectionsProperty(t *testing.T) {
 	t.Parallel()
 	modelProperty(t, "collections", "XO_COL_", progen.Collections, func(i int64) int64 { return 1 + i })
 }
+
+// TestBytesProperty does the same with progen.Bytes's programs of Str,
+// Bytes and Rune methods (XO_BYT_SEEDS, XO_BYT_FIRST, XO_BYT_BACKENDS).
+func TestBytesProperty(t *testing.T) {
+	t.Parallel()
+	modelProperty(t, "bytes", "XO_BYT_", progen.Bytes, func(i int64) int64 { return 1 + i })
+}
