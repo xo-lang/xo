@@ -1,0 +1,15 @@
+// Rounding a Float32 through Float, and `%` of Float32s: LLVM narrows each
+// to the C library's Float32 function (floorf, ceilf, truncf, roundf,
+// fmodf), which a linux/amd64 program with no C library did not have
+// (progen.Float seed 291, 2026-12-23).
+
+fn arg(s: Str) -> Float32 { Float32(Float.parse(s) ?? 0.0) }
+
+fn main(os: Os) {
+  for s in ["2.5", "-2.5", "0.49999997", "-0", "16777215", "-1.5", "1e30", "inf", "nan"] {
+    let x = arg(s)
+    let r = (Float32(Float(x).floor()), Float32(Float(x).ceil()), Float32(Float(x).trunc()), Float32(Float(x).round()))
+    os.stdio.println("${x}: ${r.0} ${r.1} ${r.2} ${r.3}")
+    os.stdio.println("  % 0.75: ${x % arg("0.75")} ${Float32(Float(x) % Float(arg("0.3")))}")
+  }
+}

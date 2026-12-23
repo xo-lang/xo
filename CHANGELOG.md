@@ -11,8 +11,9 @@ the text of every entry is unchanged).
 
 - Fixed (runtime, all backends): report the first uncaught fault of a process first and print any subsequent faults after it as `follow-on fault:`; stop a completed `Mutex.with` inside a `defer` during unwinding from poisoning the mutex; and include the poisoning fault's message/code and location in `XO-F010`.
 - Fixed (amd64 backend): a fault in some functions passed `task.isolate` and every other catch and ended the program with exit 70. It happened when the function makes its stack frame only on its cold paths and the unwind rules for it were left out.
-- Fixed (amd64 backend): the message of an overflow could name the wrong left operand when it is a constant.
+- Fixed (amd64 backend): the message of an overflow could name the wrong left operand.
 - Fixed (native backends): a program with a small constant loop that sets a field and then a field holding a list or an enum was built without any inlining, with a warning, so it ran slower than it should.
+- Fixed (LLVM backend, linux/amd64): a program that rounds a `Float32` with `floor`, `ceil`, `trunc` or `round` did not link (`undefined reference to floorf`).
 
 ## v0.65.3 (2026-12-22)
 
