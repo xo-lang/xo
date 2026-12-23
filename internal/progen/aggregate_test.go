@@ -91,7 +91,7 @@ func modelSeed(t *testing.T, kind string, gen func(int64) (map[string]string, st
 			t.Fatal(err)
 		}
 	}
-	o := xotool.Options{NoGC: true, Backend: be, Out: filepath.Join(dir, "prog")}
+	o := xotool.Options{NoGC: true, Backend: be, Out: filepath.Join(dir, "prog"), Release: os.Getenv("XO_PROP_RELEASE") == "1"}
 	if be == xotool.BackendWasm { // a wasip1 module under wasmtime
 		o.Backend, o.Targets, o.Out = "", "wasip1/wasm", o.Out+".wasm"
 	}
@@ -103,10 +103,14 @@ func modelSeed(t *testing.T, kind string, gen func(int64) (map[string]string, st
 	bin := res.Binaries[xotool.Host()]
 	want = "exit 0\n" + want + "--- stderr\n"
 	got, under := runProp(t, bin, dir), ""
-	if kind == "tasks" && be != xotool.BackendWasm { // which has one thread
+	if be != xotool.BackendWasm { // which has one thread and no leak check
+		envs := [][]string{{"XO_LEAKCHECK=1"}}
+		if kind == "tasks" || kind == "mixed" {
+			envs = tasksEnvs
+		}
 		runs, _ := strconv.Atoi(os.Getenv("XO_TSK_RUNS"))
-		for i := 0; i < max(runs, 1)*len(tasksEnvs) && got == want; i++ {
-			env := tasksEnvs[i%len(tasksEnvs)]
+		for i := 0; i < max(runs, 1)*len(envs) && got == want; i++ {
+			env := envs[i%len(envs)]
 			out := runPropEnv(t, bin, dir, env...)
 			got, under = leakLine.ReplaceAllString(out, ""), " with "+strings.Join(env, " ")
 			if got == out {
@@ -157,8 +161,8 @@ func TestTasksProperty(t *testing.T) {
 	modelProperty(t, "tasks", "XO_TSK_", progen.Tasks, func(i int64) int64 { return 1 + i })
 }
 
-// tasksEnvs are the settings a Tasks program runs under besides the
-// default: few and many worker threads, and no block live at the end.
+// tasksEnvs are the settings a Tasks or Mixed program runs under besides
+// the default: few and many worker threads, and no block live at the end.
 var tasksEnvs = [][]string{
 	{"XO_THREADS=1", "XO_LEAKCHECK=1"},
 	{"XO_THREADS=2", "XO_LEAKCHECK=1"},

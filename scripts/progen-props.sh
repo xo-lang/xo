@@ -11,6 +11,7 @@
 # failed. Failing seeds are not reduced here (XO_PROP_TRIAGE=off).
 #
 # XO_PROPS_BACKEND names the backend; the default is Xo's own for the machine.
+# XO_PROP_RELEASE=1 builds the programs with --release.
 # The tests' own default (xotool.NativeBackend) is llvm on amd64, so without
 # it a run there tested no amd64 code (2026-12-23).
 set -u
