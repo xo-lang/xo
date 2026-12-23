@@ -1,0 +1,60 @@
+// Decision 0837: a constructor of a type with a bounded parameter that
+// nothing determines is XO0402 at the constructor (it was XO1201, "not
+// available yet", inside a method of the type). An unbounded one stays
+// free.
+interface Cell {
+  fn sum(self) -> Int
+}
+
+struct A {
+  n: Int
+}
+
+fn (a: A) sum() -> Int { a.n }
+
+enum Ei[X: Cell, Y: Cell] {
+  L(x: X)
+  R(y: Y)
+}
+
+fn (e: Ei[X, Y]) sum() -> Int {
+  match e {
+    L(x) => x.sum()
+    R(y) => y.sum()
+  }
+}
+
+struct Two[X: Cell, Y: Cell] {
+  a: X
+  b: Y?
+}
+
+enum Free[X, Y] {
+  FL(x: X)
+  FR(y: Y)
+}
+
+fn total[T: Cell](t: T) -> Int { t.sum() }
+
+fn give() -> Ei[A, A] { Ei.L(x: A{n: 1}) }
+
+fn main(os: Os) {
+  let bad = Ei.L(x: A{n: 1}) // ERROR XO0402
+  let bad2 = Two{a: A{n: 1}, b: None} // ERROR XO0402
+  let bad3 = total(Ei.L(x: A{n: 1})) // ERROR XO0402
+  var bad4 = Ei.L(x: A{n: 1}) // ERROR XO0402
+  bad4 = Ei.L(x: A{n: 2}) // the same value: one error
+  let ok: Ei[A, A] = Ei.L(x: A{n: 1})
+  let ok2 = Ei[A, A].L(x: A{n: 1})
+  let ok3: Two[A, A] = Two{a: A{n: 1}, b: None}
+  var ok4 = Ei.L(x: A{n: 1})
+  ok4 = Ei.R(y: A{n: 2})
+  let free = Free.FL(x: 1)
+  let none = None
+  let isl = match free {
+    FL(_) => 1
+    FR(_) => 0
+  }
+  os.stdio.println("${bad.sum()} ${bad2.a.n} ${bad3} ${bad4.sum()}")
+  os.stdio.println("${ok.sum()} ${ok2.sum()} ${ok3.a.n} ${ok4.sum()} ${give().sum()} ${isl} ${none ?? 0}")
+}

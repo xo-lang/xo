@@ -526,14 +526,16 @@ pub struct TypeRec {
   pub ty: Int
 }
 
-/// The inference variable of a type parameter at a call (XO0402 when
-/// nothing binds it).
+/// The inference variable of a type parameter at a call, or of a bounded
+/// one at a constructor (ctor: a struct literal, a variant, a newtype),
+/// which is XO0402 when nothing binds it.
 pub struct TypeArgVar {
   pub v: Int
   pub param: Str
   pub fn_name: Str
   pub file: Str
   pub span: Span
+  pub ctor: Bool = false
 }
 
 /// A call of a declared function or a function value (check.go

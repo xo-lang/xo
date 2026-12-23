@@ -889,6 +889,11 @@ pub fn largest[T: Ord](a: T, b: T) -> T { if a > b { a } else { b } }
 - Explicit type arguments at a call: `json.decode[User](body)`.
 - Monomorphized at compile time. Type arguments are inferred at call sites when
   unambiguous; otherwise error `XO0402` lists the candidates.
+- A constructor (a struct literal, an enum variant, a newtype) infers its
+  type's arguments from its operands, the expected type and the later uses
+  of the value. A parameter with a constraint that none of them determines
+  is `XO0402` at the constructor; one without a constraint may stay
+  undetermined (`let x = None`).
 - No higher kinded types, no specialization, no variadic generics.
 
 ### 2.8 Type aliases and newtypes

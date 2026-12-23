@@ -16,6 +16,7 @@ the text of every entry is unchanged).
 - Fixed (LLVM backend, linux/amd64): a program that rounds a `Float32` with `floor`, `ceil`, `trunc` or `round` did not link (`undefined reference to floorf`).
 - Fixed (all backends): `Never` as the argument of a bounded type parameter (`Ei[A, Never]` with `Y: Cell`) was refused with XO1201 when a method of the bound was called on it; it satisfies every interface (core 2.4), and the call is never reached.
 - Fixed (native backends): a program that copies a generic enum and then calls a `var self` method that changes its payload could be built without inlining, with a warning; its output was right, but it ran slower.
+- Breaking (checker, decision 0837): a constructor whose type has a constrained parameter that nothing determines (`let c = Ei.L(x: a)` for `enum Ei[X: Cell, Y: Cell]`) is XO0402 at the constructor. It compiled as long as no method of the constraint was called on that parameter, and was a misleading XO1201 inside the method otherwise. Write the type: `let c: Ei[A, B] = Ei.L(x: a)`. Parameters without a constraint (`None`, `Ok(1)`) are unchanged.
 
 ## v0.65.3 (2026-12-22)
 

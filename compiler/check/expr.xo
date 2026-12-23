@@ -1925,7 +1925,13 @@ fn (var c: Checker) instantiate(obj: Int, args: List[Int], has_args: Bool, sp: S
   }
   var out: List[Int] = []
   for p in tps {
-    out.push(c.fresh_arg(p))
+    let v = c.fresh_arg(p)
+    out.push(v)
+    // a bound's methods need the type (core 2.7); without a bound nothing
+    // reads it (`None`, `Ok(1)`)
+    if c.objs[p].constraint >= 0 && !c.objs[p].flags.effect() {
+      c.type_arg_vars.push(TypeArgVar{v: v, param: text(c.objs[p].name), fn_name: c.qual_name(obj), file: c.path, span: sp, ctor: true})
+    }
   }
   c.mk_named(obj, out)
 }

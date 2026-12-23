@@ -379,8 +379,22 @@ fn (var c: Checker) run() -> () ! Str {
   }
   // XO0402: type parameters that nothing determined
   var done: List[Str] = []
+  var roots: List[Int] = []
   for tv in c.type_arg_vars {
     let key = "${tv.file}:${tv.span.start.offset}:${tv.span.end.offset}"
+    if tv.ctor {
+      // several constructors of one value (`x = Ei.L(1)` after `var x =
+      // Ei.L(0)`) share the variable: one error, at the first
+      let root = c.resolve(tv.v)
+      if !c.is_open_var(root) || roots.contains(root) || done.contains(key) {
+        continue
+      }
+      done.push(key)
+      roots.push(root)
+      let d = c.report(tv.file, "XO0402", tv.span, "cannot infer type argument `${tv.param}` of `${tv.fn_name}`")
+      c.note(d, "nothing here says what `${tv.param}` is: give the value a type, as in `let x: ${tv.fn_name}[...] = ...` (core 2.7)")
+      continue
+    }
     if c.tys[tv.v].ref >= 0 || done.contains(key) {
       continue
     }

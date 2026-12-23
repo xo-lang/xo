@@ -6,7 +6,10 @@ draft's section here (decision 0089; scripts/specdraft).
 
 ## Changes in 0.66
 
-None yet.
+- 2.7: a constrained type parameter that nothing determines at a
+  constructor (`let c = Ei.L(x: a)` for `enum Ei[X: Cell, Y: Cell]`) is
+  `XO0402` at the constructor. Before, it was accepted unless a method of
+  the constraint was called on it, which was a misplaced `XO1201`.
 
 ## Changes in 0.65
 
