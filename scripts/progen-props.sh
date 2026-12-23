@@ -8,6 +8,10 @@
 #
 # One line per run, then each failing seed's first lines. Exit 1 when a seed
 # failed. Failing seeds are not reduced here (XO_PROP_TRIAGE=off).
+#
+# XO_PROPS_BACKEND names the backend; the default is Xo's own for the machine.
+# The tests' own default (xotool.NativeBackend) is llvm on amd64, so without
+# it a run there tested no amd64 code (2026-12-23).
 set -u
 first=${1:?usage: progen-props.sh FIRST COUNT [KIND...]}
 count=${2:?usage: progen-props.sh FIRST COUNT [KIND...]}
@@ -15,6 +19,13 @@ shift 2
 : "${XO_CLI:?progen-props.sh: set XO_CLI to a built xo}"
 cd "$(dirname "$0")/.." || exit 2
 export XO_PROP_TRIAGE=${XO_PROP_TRIAGE:-off}
+case $(uname -m) in
+arm64 | aarch64) be=arm64 ;;
+x86_64) be=amd64 ;;
+*) be= ;;
+esac
+be=${XO_PROPS_BACKEND:-$be}
+[ -n "$be" ] || { echo "progen-props: no backend for $(uname -m): set XO_PROPS_BACKEND"; exit 2; }
 logs=$(mktemp -d) || exit 2
 rc=0
 [ $# = 0 ] && set -- aggregate checked text float flow
@@ -24,12 +35,12 @@ go test -c -o "$logs/progen.test" ./internal/progen || exit 2
 run() {
 	local log="$logs/$1-$4.txt" t pass fail
 	t=$(date +%s)
-	(cd internal/progen && env "$3FIRST=$4" "$3SEEDS=$count" "$logs/progen.test" -test.run "^$2\$" -test.v -test.timeout 40m) >"$log" 2>&1 || rc=1
-	pass=$(grep -cE '^ +--- PASS' "$log")
-	fail=$(grep -cE '^ +--- FAIL' "$log")
+	(cd internal/progen && env "$3BACKENDS=$be" "$3FIRST=$4" "$3SEEDS=$count" "$logs/progen.test" -test.run "^$2\$" -test.v -test.timeout 40m) >"$log" 2>&1 || rc=1
+	pass=$(grep -cE "^ +--- PASS: $2/$be/" "$log")
+	fail=$(grep -cE "^ +--- FAIL: $2/$be/" "$log")
 	# a run that stopped early is a failure, not a pass
 	[ $((pass + fail)) = "$count" ] || { rc=1; echo "progen-props: $1 from $4 ran $((pass + fail)) of $count seeds"; tail -5 "$log"; }
-	echo "progen-props: $1 from $4: $pass pass, $fail fail, $(($(date +%s) - t)) s"
+	echo "progen-props: $be $1 from $4: $pass pass, $fail fail, $(($(date +%s) - t)) s"
 	grep -E -A6 '^ +[a-z_]+_test.go:[0-9]+: seed' "$log" | cut -c1-300 | head -60
 }
 for kind in "$@"; do

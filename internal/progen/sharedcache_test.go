@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -73,7 +74,12 @@ func TestSharedCacheProperty(t *testing.T) {
 			t.Fatalf("xo dev stdcache %s: %v\n%s", c, err, out)
 		}
 	}
-	backend := "--backend=" + xotool.NativeBackend()
+	// Xo's own backend, which keeps the cache (xotool.NativeBackend is llvm
+	// on amd64)
+	if runtime.GOARCH != "arm64" && runtime.GOARCH != "amd64" {
+		t.Skip("no backend of Xo's own for " + runtime.GOARCH)
+	}
+	backend := "--backend=" + runtime.GOARCH
 	one := func(t *testing.T, name string, gen func(int64) (map[string]string, string), seed int64) {
 		files, want := gen(seed)
 		dir := filepath.Join(work, fmt.Sprintf("%s-%d", name, seed))
