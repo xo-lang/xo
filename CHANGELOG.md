@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (runtime, all backends): report the first uncaught fault of a process first and print any subsequent faults after it as `follow-on fault:`; stop a completed `Mutex.with` inside a `defer` during unwinding from poisoning the mutex; and include the poisoning fault's message/code and location in `XO-F010`.
+
 ## v0.65.3 (2026-12-22)
 
 - Fixed (native backends, task #2565): keep unwind-only landing pad blocks in `thread()` and `reached_order()` across arm64, amd64, and riscv64 so native builds no longer emit references to undefined local block labels, and verify every referenced block label is defined before invoking the assembler.

@@ -1,0 +1,42 @@
+// A fault in the main task with a defer that runs Mutex.with and several
+// pinned tasks waiting on that mutex: the completed defer Mutex.with must
+// not poison the mutex, and the process must report the main task's fault
+// (not XO-F010).
+use std/task
+
+fn defer_unpoisoned() -> Int {
+  let m = Mutex.new(1)
+  let _ = task.isolate(fn() -> () ! () {
+    defer {
+      m.with(fn(var n) { n += 1 })
+    }
+    fault("isolated primary fault")
+  }).ignore_err("expected isolated fault")
+  m.with_read(fn(n) { n })
+}
+
+fn main(os: Os) uses stdio {
+  os.stdio.println("defer with ok: ${defer_unpoisoned()}")
+  let m = Mutex.new(0)
+  let ready: Chan[Int] = Chan.new(4)
+  scope s {
+    for _ in 0..4 {
+      s.spawn_pinned(fn() {
+        ready.send(1)
+        while !task.is_canceled() {
+          let _ = m.with(fn(var n) {
+            n += 1
+            n
+          })
+        }
+      })
+    }
+    for _ in 0..4 {
+      let _ = ready.recv()
+    }
+    defer {
+      m.with(fn(var n) { n += 100 })
+    }
+    fault("main task primary fault")
+  }
+}

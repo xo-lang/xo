@@ -13,6 +13,7 @@ use native/llrt/budget
 use native/llrt/ctx
 use native/llrt/det
 use native/llrt/fault
+use native/llrt/heapblk
 use native/llrt/pool
 use native/llrt/raw
 use native/llrt/rtstats
@@ -42,9 +43,12 @@ const M_READ = 88
 const M_READ_W = 11
 /// Whether a fault unwound out of a `with` closure that changes the value
 /// (1; unlock_put): every later with and with_read faults (XO-F010)
-/// until reset (decision 0482)
+/// until reset (decision 0482), along with copies of the poisoning fault's
+/// message and location (freed on reset or mutex free).
 const M_POISON = 96
-const M_SIZE = 104
+const M_POISON_MSG = 104
+const M_POISON_LOC = 112
+const M_SIZE = 120
 /// The most Mutex takes since its last I/O wait a releasing context may
 /// have made and still yield to the writer it woke (wake; ctx.xo
 /// C_LOCKS): a server handler takes one or two between socket waits, a
@@ -350,6 +354,8 @@ pub fn new(l: Int, drop: Int) -> Int {
   st(m, M_DROP, drop)
   st(m, M_READ, 0)
   st(m, M_POISON, 0)
+  st(m, M_POISON_MSG, 0)
+  st(m, M_POISON_LOC, 0)
   m
 }
 
@@ -451,10 +457,59 @@ pub fn lock(m: Int, lp: Int, ln: Int) -> Int {
   r
 }
 
+/// Zero-terminated copy of C string p in a heap_large block (freed with
+/// heapblk.release), or 0 when p is 0.
+fn poison_dup(p: Int) -> Int {
+  if p == 0 {
+    return 0
+  }
+  let n = raw.cstr_len(p)
+  let b = rt.heap_large(n + 1)
+  rt.mem_copy(b, p, n)
+  rt.mem_store(b, n, 0, 1)
+  b
+}
+
+/// Clears and frees the poisoning fault's message and location on m.
+fn poison_clear(m: Int) {
+  let pm = ld(m, M_POISON_MSG)
+  if pm != 0 {
+    heapblk.release(pm)
+    st(m, M_POISON_MSG, 0)
+  }
+  let pl = ld(m, M_POISON_LOC)
+  if pl != 0 {
+    heapblk.release(pl)
+    st(m, M_POISON_LOC, 0)
+  }
+}
+
+/// Records the poisoning fault's message and location from context c on m.
+fn poison_set(m: Int, c: Int) {
+  poison_clear(m)
+  if c != 0 {
+    st(m, M_POISON_MSG, poison_dup(ld(c, ctx.C_FAULT_MSG)))
+    st(m, M_POISON_LOC, poison_dup(ld(c, ctx.C_FAULT_LOC)))
+  }
+}
+
+/// Formats the poisoning fault clause while m is held so callers do not
+/// race with a concurrent reset.
+fn poison_clause(m: Int) -> Str {
+  let pm = ld(m, M_POISON_MSG)
+  let pl = ld(m, M_POISON_LOC)
+  if pm == 0 && pl == 0 {
+    return ""
+  }
+  let ms = if pm == 0 { "fault" } else { raw.str_at(pm, raw.cstr_len(pm)) }
+  let ls = if pl == 0 { "?" } else { raw.str_at(pl, raw.cstr_len(pl)) }
+  "; poisoned by: ${ms} at ${ls}"
+}
+
 /// The XO-F010 fault of a with or with_read (what) on a poisoned Mutex,
-/// at the ln bytes at lp (decision 0482).
-fn poisoned(what: Str, lp: Int, ln: Int) {
-  fault.raise_str_at("XO-F010: Mutex.${what} on a mutex poisoned by a fault inside an earlier Mutex.with; reset gives it a new value", lp, ln)
+/// at the ln bytes at lp (decision 0482), naming the poisoning fault.
+fn poisoned(what: Str, cause: Str, lp: Int, ln: Int) {
+  fault.raise_str_at("XO-F010: Mutex.${what} on a mutex poisoned by a fault inside an earlier Mutex.with${cause}; reset gives it a new value", lp, ln)
 }
 
 /// lock_body for lock (check: a poisoned m faults) and reset (it does not).
@@ -468,9 +523,10 @@ fn lock_body(m: Int, lp: Int, ln: Int, check: Bool) -> Int {
   // (R_FAST), its fields this task's alone until the release
   if rt.slot_cas(m, R_W, 0, R_WRITER | R_FAST, ACQUIRE) {
     if check && ld(m, M_POISON) != 0 {
+      let cause = poison_clause(m)
       fast_release(m)
       held_del(c, m)
-      poisoned("with", lp, ln)
+      poisoned("with", cause, lp, ln)
     }
     let l = ld(m, M_SLOT)
     st(m, M_SLOT, 0)
@@ -504,6 +560,7 @@ fn lock_body(m: Int, lp: Int, ln: Int, check: Bool) -> Int {
     st(m, M_WWAIT, ld(m, M_WWAIT) - 1)
   }
   if check && ld(m, M_POISON) != 0 {
+    let cause = poison_clause(m)
     let _y = wake(m, false)
     // the writer bit after the wake: waiting readers granted
     // first are counted in the word, so no fast writer takes m
@@ -511,7 +568,7 @@ fn lock_body(m: Int, lp: Int, ln: Int, check: Bool) -> Int {
     sync_writer(m)
     pool.unlock(m + M_MU)
     held_del(c, m)
-    poisoned("with", lp, ln)
+    poisoned("with", cause, lp, ln)
   }
   st4(m, M_WRITER, 1)
   let l = ld(m, M_SLOT)
@@ -539,13 +596,14 @@ pub fn try_lock(m: Int, lp: Int, ln: Int) -> Int {
     return tasks.empty_list()
   }
   if ld(m, M_POISON) != 0 {
+    let cause = poison_clause(m)
     let _y = wake(m, false)
     // the writer bit after the wake: waiting readers granted
     // first are counted in the word, so no fast writer takes m
     // between (task #2258)
     sync_writer(m)
     pool.unlock(m + M_MU)
-    poisoned("try_with", lp, ln)
+    poisoned("try_with", cause, lp, ln)
   }
   st4(m, M_WRITER, 1)
   let l = ld(m, M_SLOT)
@@ -575,7 +633,12 @@ pub fn unlock(m: Int, l: Int) {
 pub fn unlock_put(m: Int, l: Int) {
   sanhook.release(m)
   let c = ctx.cur()
-  unlock_body(m, l, if c != 0 && ld4(c, ctx.C_FAULTING) != 0 { 1 } else { 0 })
+  // Only poison when a fault unwound out of this `with` closure itself
+  // (both C_FAULTING and C_UNWINDING set). Inside a `defer` running during
+  // an outer fault unwind, shield_begin clears C_UNWINDING to 0, so a
+  // `with` that completes normally there must not poison the mutex.
+  let poison = if c != 0 && ld4(c, ctx.C_FAULTING) != 0 && ld4(c, ctx.C_UNWINDING) != 0 { 1 } else { 0 }
+  unlock_body(m, l, poison)
 }
 
 /// `m.reset(v)` (xo_mutex_reset): takes m exclusively whether or not it
@@ -604,8 +667,10 @@ fn unlock_body(m: Int, l: Int, poison: Int) {
     // this task's fast hold (no other writer holds m while R_FAST is set)
     if poison == 1 {
       st(m, M_POISON, 1)
+      poison_set(m, ctx.cur())
     } else if poison == 2 {
       st(m, M_POISON, 0)
+      poison_clear(m)
     }
     st(m, M_SLOT, l)
     fast_release(m)
@@ -615,8 +680,10 @@ fn unlock_body(m: Int, l: Int, poison: Int) {
   pool.lock_k(m + M_MU, pool.ST_LOCK_MUTEX)
   if poison == 1 {
     st(m, M_POISON, 1)
+    poison_set(m, ctx.cur())
   } else if poison == 2 {
     st(m, M_POISON, 0)
+    poison_clear(m)
   }
   st(m, M_SLOT, l)
   st4(m, M_WRITER, 0)
@@ -712,9 +779,10 @@ fn rlock_body(m: Int, lp: Int, ln: Int) -> Int {
 /// which this share's take ordered before it (decision 0482).
 fn rchecked(m: Int, c: Int, l: Int, lp: Int, ln: Int) -> Int {
   if ld(m, M_POISON) != 0 {
+    let cause = poison_clause(m)
     reader_out(m)
     held_del(c, m)
-    poisoned("with_read", lp, ln)
+    poisoned("with_read", cause, lp, ln)
   }
   l
 }
@@ -735,6 +803,7 @@ fn runlock_body(m: Int, l: Int) {
 
 /// A Mutex's free function (mutex_free): its value.
 pub fn free(m: Int) {
+  poison_clear(m)
   tasks.list_release(ld(m, M_SLOT), ld(m, M_DROP))
   tasks.free_handle(m)
 }

@@ -1,0 +1,5 @@
+exit 70
+--- stdout
+--- stderr
+fault: first process fault at main.xo:9:3
+follow-on fault: second defer fault at main.xo:7:5

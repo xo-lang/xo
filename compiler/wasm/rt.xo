@@ -50,6 +50,13 @@ fn rt_imports() -> Str {
     (global $dqcap (mut i32) (i32.const 0))
     (global $ddepth (mut i32) (i32.const 0))
     (global $fdetn (mut i32) (i32.const 0))
+    (global $ff_msg (mut i32) (i32.const 0))
+    (global $ff_msgn (mut i32) (i32.const 0))
+    (global $ff_loc (mut i32) (i32.const 0))
+    (global $ff_locn (mut i32) (i32.const 0))
+    (global $ff_locobj (mut i32) (i32.const 0))
+    (global $ff_det (mut i32) (i32.const 0))
+    (global $ff_detn (mut i32) (i32.const 0))
     ;; Proc.request_stop ran (rt3.xo's stop state uses it too)
     (global $stop_req (mut i32) (i32.const 0))
     ;; env_real_at's copy of the environment (WASI environ_get): the
@@ -67,6 +74,7 @@ fn rt_text(var g: Gen) -> Str {
   let oom = g.litp("fatal: out of memory\n")
   let nl = g.litp("\n")
   let fault = g.litp("fault: ")
+  let follow_on = g.litp("follow-on fault: ")
   let testfail_loc_s = "\u{1}xo-test-fail"
   let testfail_loc = g.raw(testfail_loc_s.bytes())
   let testfail_len = testfail_loc_s.len()
@@ -1305,18 +1313,53 @@ fn rt_text(var g: Gen) -> Str {
     ;; faults: the message (a string object the runtime keeps) and the
     ;; position, reported when the fault leaves main
     (func $fault_set (param $m i32) (param $mn i32) (param $lp i32) (param $ln i32)
-      ;; a fault raised while one unwinds replaces it
+      ;; a fault raised while one unwinds replaces it on the current fault
+      ;; record (for task.isolate), while preserving the first fault in
+      ;; $ff_* so $fault_report always prints the first fault first.
       global.get $fmsg
       if
-        global.get $fmsg
-        call $free
-      end
-      global.get $flocobj
-      if
+        global.get $ff_msg
+        i32.eqz
+        if
+          global.get $fmsg
+          global.set $ff_msg
+          global.get $fmsgn
+          global.set $ff_msgn
+          global.get $floc
+          global.set $ff_loc
+          global.get $flocn
+          global.set $ff_locn
+          global.get $flocobj
+          global.set $ff_locobj
+          global.get $fdet
+          global.set $ff_det
+          global.get $fdetn
+          global.set $ff_detn
+          i32.const 0
+          global.set $flocobj
+          i32.const 0
+          global.set $fdet
+          i32.const 0
+          global.set $fdetn
+        else
+          global.get $fmsg
+          call $free
+          global.get $flocobj
+          if
+            global.get $flocobj
+            call $free
+            i32.const 0
+            global.set $flocobj
+          end
+        end
+      else
         global.get $flocobj
-        call $free
-        i32.const 0
-        global.set $flocobj
+        if
+          global.get $flocobj
+          call $free
+          i32.const 0
+          global.set $flocobj
+        end
       end
       local.get $m
       global.set $fmsg
@@ -1762,6 +1805,35 @@ fn rt_text(var g: Gen) -> Str {
       ;; conc_scope_bg_outlive, 2026-11-05)
       i32.const 0
       global.set $unw
+      global.get $ff_msg
+      if
+        global.get $ff_msg
+        call $free
+        i32.const 0
+        global.set $ff_msg
+        i32.const 0
+        global.set $ff_msgn
+      end
+      global.get $ff_locobj
+      if
+        global.get $ff_locobj
+        call $free
+        i32.const 0
+        global.set $ff_locobj
+      end
+      i32.const 0
+      global.set $ff_loc
+      i32.const 0
+      global.set $ff_locn
+      global.get $ff_det
+      if
+        global.get $ff_det
+        call $free
+        i32.const 0
+        global.set $ff_det
+        i32.const 0
+        global.set $ff_detn
+      end
       i32.const 1)
 
     (func $fault_msg (result i32 i32)
@@ -1827,9 +1899,47 @@ fn rt_text(var g: Gen) -> Str {
         i32.const 1
         call $proc_exit
       end
-      i32.const 2
-      ${fault}
-      call $write
+      global.get $ff_msg
+      if
+        i32.const 2
+        ${fault}
+        call $write
+        i32.const 2
+        global.get $ff_msg
+        i32.const 8
+        i32.add
+        global.get $ff_msgn
+        call $write
+        i32.const 2
+        ${at}
+        call $write
+        i32.const 2
+        global.get $ff_loc
+        global.get $ff_locn
+        call $write
+        i32.const 2
+        ${nl}
+        call $write
+        global.get $ff_detn
+        if
+          i32.const 2
+          global.get $ff_det
+          i32.const 8
+          i32.add
+          global.get $ff_detn
+          call $write
+          i32.const 2
+          ${nl}
+          call $write
+        end
+        i32.const 2
+        ${follow_on}
+        call $write
+      else
+        i32.const 2
+        ${fault}
+        call $write
+      end
       i32.const 2
       global.get $fmsg
       i32.const 8

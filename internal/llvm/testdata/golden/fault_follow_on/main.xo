@@ -1,0 +1,10 @@
+// Uncaught fault followed by a second fault in deferred code: the first
+// fault of the process is always reported first, and any subsequent fault
+// is printed after it as a follow-on fault.
+
+fn main() {
+  defer {
+    fault("second defer fault")
+  }
+  fault("first process fault")
+}

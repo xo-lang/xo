@@ -1,7 +1,7 @@
 exit 0
 --- stdout
 with: fault bump 5 with 3 values at main.xo:21:7
-after the fault: fault XO-F010: Mutex.with_read on a mutex poisoned by a fault inside an earlier Mutex.with; reset gives it a new value at main.xo:31
+after the fault: fault XO-F010: Mutex.with_read on a mutex poisoned by a fault inside an earlier Mutex.with; poisoned by: bump 5 with 3 values at main.xo:21:7; reset gives it a new value at main.xo:31
 after reset: 2 values, last 1
   faulter: deferred
   waiter: deferred (canceled)

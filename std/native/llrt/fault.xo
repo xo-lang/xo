@@ -33,15 +33,24 @@ use native/rt
 /// export of a zero terminated message and location that records the
 /// fault in the current context and raises it, or with a null message
 /// raises the fault already recorded; never returns), set by init.
-const RAISE = 64
+const RAISE = 150
 
 /// rt.static_word: the address of cabi.xo fault_raise_pos, the raise of
 /// a generated code position (a file name, line, and column rather than
 /// a "file:line:col" string: the checked operations of every native
 /// build pass those three words, and the file name is shared by all the
-/// sites of the file), set by init_pos. Word 66, next to RAISE and TB,
-/// so this file owns one range (90 until 2026-10-25).
-const RAISE_POS = 66
+/// sites of the file), set by init_pos.
+const RAISE_POS = 152
+
+/// rt.static_word: spinlock and record pointer for the process-wide active
+/// fault log (first fault reported first, follow-on faults after it).
+const W_LOG_LOCK = 153
+const W_LOG_REC = 154
+
+const LOG_CAP = 32
+const LOG_HDR = 24
+const LOG_STRIDE = 40
+const LOG_BYTES = 1304
 
 /// xo_ctx's fields: `unwinding` and `faulting` (C ints), the message,
 /// location, and detail (char pointers, NULL when unset).
@@ -59,7 +68,7 @@ const C_FAULT_TRACE = layout.C_FAULT_TRACE
 /// is even) (cabi.xo fault_traceback, called through a pointer:
 /// called directly, prof.xo's code in exit's reach grew the raise's
 /// frame and every fault in a task overflowed its stack).
-const TB = 65
+const TB = 151
 /// The frames a traceback keeps.
 const TB_DEPTH = 64
 /// The registers kept per frame for XO_TRACEBACK=locals: the unwinder's
@@ -91,10 +100,186 @@ fn drop(c: Int, off: Int) {
   }
 }
 
+/// Spinlock for the process-wide active fault log.
+fn log_lock() {
+  let w = rt.static_word(W_LOG_LOCK)
+  while !rt.slot_cas(w, 0, 0, 1, 1) {
+    rt.spin_hint()
+  }
+}
+
+fn log_unlock() { rt.slot_store(rt.static_word(W_LOG_LOCK), 0, 0, 2) }
+
+/// Zero-terminated copy of C string p in a heap_large block (freed with
+/// heapblk.release), or 0 when p is 0.
+fn log_dup(p: Int) -> Int {
+  if p == 0 {
+    return 0
+  }
+  let n = raw.cstr_len(p)
+  let b = rt.heap_large(n + 1)
+  rt.mem_copy(b, p, n)
+  rt.mem_store(b, n, 0, 1)
+  b
+}
+
+/// Whether two C strings (possibly 0) are byte-equal.
+fn cstr_eq(a: Int, b: Int) -> Bool {
+  if a == b {
+    return true
+  }
+  if a == 0 || b == 0 {
+    return false
+  }
+  let na = raw.cstr_len(a)
+  if na != raw.cstr_len(b) {
+    return false
+  }
+  var i = 0
+  while i < na {
+    if rt.mem_load(a, i, 1) != rt.mem_load(b, i, 1) {
+      return false
+    }
+    i += 1
+  }
+  true
+}
+
+/// Whether C string l equals TEST_FAIL_LOC.
+fn is_test_fail_loc(l: Int) -> Bool {
+  if l == 0 {
+    return false
+  }
+  let wb = twflags.TEST_FAIL_LOC.bytes()
+  if raw.cstr_len(l) != wb.len() {
+    return false
+  }
+  var i = 0
+  while i < wb.len() {
+    if rt.mem_load(l, i, 1) != Int(wb[i]) {
+      return false
+    }
+    i += 1
+  }
+  true
+}
+
+/// Frees the strings in entry i of the active fault log rec.
+fn log_free_entry(rec: Int, i: Int) {
+  let off = LOG_HDR + i * LOG_STRIDE
+  let m = rt.mem_load(rec, off + 8, 8)
+  if m != 0 {
+    heapblk.release(m)
+  }
+  let l = rt.mem_load(rec, off + 16, 8)
+  if l != 0 {
+    heapblk.release(l)
+  }
+  let d = rt.mem_load(rec, off + 24, 8)
+  if d != 0 {
+    heapblk.release(d)
+  }
+}
+
+/// Appends an active fault (owner, m, l, d) to the process-wide log in
+/// chronological order, skipping duplicates for the same owner/msg/loc
+/// (scope rethrows) and test-failure sentinel faults.
+fn log_add(owner: Int, mp: Int, lp: Int, dp: Int) {
+  if is_test_fail_loc(lp) {
+    return
+  }
+  log_lock()
+  var rec = rt.mem_load(rt.static_word(W_LOG_REC), 0, 8)
+  if rec == 0 {
+    rec = rt.heap_large(LOG_BYTES)
+    rt.mem_set(rec, 0, LOG_BYTES)
+    rt.mem_store(rt.static_word(W_LOG_REC), 0, rec, 8)
+  }
+  let n = rt.mem_load(rec, 0, 8)
+  var dup_found = false
+  var i = 0
+  while i < n {
+    let off = LOG_HDR + i * LOG_STRIDE
+    if rt.mem_load(rec, off, 8) == owner && cstr_eq(rt.mem_load(rec, off + 8, 8), mp) && cstr_eq(rt.mem_load(rec, off + 16, 8), lp) {
+      dup_found = true
+      break
+    }
+    i += 1
+  }
+  if !dup_found && n < LOG_CAP {
+    let off = LOG_HDR + n * LOG_STRIDE
+    rt.mem_store(rec, off, owner, 8)
+    rt.mem_store(rec, off + 8, log_dup(mp), 8)
+    rt.mem_store(rec, off + 16, log_dup(lp), 8)
+    rt.mem_store(rec, off + 24, log_dup(dp), 8)
+    rt.mem_store(rec, off + 32, 0, 8)
+    rt.mem_store(rec, 0, n + 1, 8)
+  }
+  log_unlock()
+}
+
+/// Moves active fault log entries from old_owner to new_owner (task to
+/// scope/parent on task_unwound, take_task_fault, and fault_rethrow).
+pub fn log_transfer(old_owner: Int, new_owner: Int) {
+  if old_owner == 0 || old_owner == new_owner {
+    return
+  }
+  log_lock()
+  let rec = rt.mem_load(rt.static_word(W_LOG_REC), 0, 8)
+  if rec != 0 {
+    let n = rt.mem_load(rec, 0, 8)
+    var i = 0
+    while i < n {
+      let off = LOG_HDR + i * LOG_STRIDE
+      if rt.mem_load(rec, off, 8) == old_owner {
+        rt.mem_store(rec, off, new_owner, 8)
+      }
+      i += 1
+    }
+  }
+  log_unlock()
+}
+
+/// Drops all active fault log entries owned by owner (when task.isolate
+/// catches a fault or a faulted task is freed). Frees the log block when
+/// empty and not exiting so leak checks see zero retained bytes.
+pub fn log_drop(owner: Int) {
+  if owner == 0 {
+    return
+  }
+  log_lock()
+  let rec = rt.mem_load(rt.static_word(W_LOG_REC), 0, 8)
+  if rec != 0 {
+    let n = rt.mem_load(rec, 0, 8)
+    var w = 0
+    var i = 0
+    while i < n {
+      let off = LOG_HDR + i * LOG_STRIDE
+      if rt.mem_load(rec, off, 8) == owner {
+        log_free_entry(rec, i)
+      } else {
+        if w != i {
+          let dst = LOG_HDR + w * LOG_STRIDE
+          rt.mem_copy(rec + dst, rec + off, LOG_STRIDE)
+        }
+        w += 1
+      }
+      i += 1
+    }
+    rt.mem_store(rec, 0, w, 8)
+    if w == 0 && rt.mem_load(rec, 8, 8) == 0 {
+      heapblk.release(rec)
+      rt.mem_store(rt.static_word(W_LOG_REC), 0, 0, 8)
+    }
+  }
+  log_unlock()
+}
+
 /// Records the fault of the context c: the mn bytes at mp its message,
 /// the ln bytes at lp its location (a fault raised while one unwinds
-/// replaces it, as a panic in Go's deferred code does). The detail line,
-/// set just before by detail, stays.
+/// replaces it on c for task.isolate, while the process-wide active fault
+/// log keeps the first fault first for uncaught exit reporting). The detail
+/// line, set just before by detail, stays.
 pub fn set(c: Int, mp: Int, mn: Int, lp: Int, ln: Int) {
   let m = dup(mp, mn)
   let l = dup(lp, ln)
@@ -102,6 +287,7 @@ pub fn set(c: Int, mp: Int, mn: Int, lp: Int, ln: Int) {
   drop(c, C_LOC)
   rt.mem_store(c, C_FAULT_MSG, m, 8)
   rt.mem_store(c, C_LOC, l, 8)
+  log_add(c, m, l, rt.mem_load(c, C_DETAIL, 8))
   if traceback_on() {
     trace(c)
   }
@@ -118,6 +304,7 @@ pub fn set_pos(c: Int, mp: Int, mn: Int, file: Int, line: Int, col: Int) {
   drop(c, C_LOC)
   rt.mem_store(c, C_FAULT_MSG, m, 8)
   rt.mem_store(c, C_LOC, l, 8)
+  log_add(c, m, l, rt.mem_load(c, C_DETAIL, 8))
   if traceback_on() {
     trace(c)
   }
@@ -219,6 +406,7 @@ pub fn take(c: Int) -> Int {
   rt.mem_store(c, C_FAULTING, 0, 4)
   rt.mem_store(c, layout.C_FAULT_AFTER_CANCEL, 0, 4)
   rt.mem_store(c, C_UNWINDING, 0, 4)
+  log_drop(c)
   1
 }
 
@@ -227,6 +415,7 @@ pub fn take(c: Int) -> Int {
 /// frees with rt.heap_release; 0 when unset) and clears the rest of the
 /// record: a lazy constant's stored fault (decision 0332).
 pub fn move_out(c: Int, mp: Int, lp: Int) {
+  log_drop(c)
   rt.mem_store(mp, 0, rt.mem_load(c, C_FAULT_MSG, 8), 8)
   rt.mem_store(lp, 0, rt.mem_load(c, C_LOC, 8), 8)
   rt.mem_store(c, C_FAULT_MSG, 0, 8)
@@ -275,12 +464,33 @@ fn test_fail_at(c: Int) -> Bool {
   true
 }
 
+/// Formats and emits one fault line ("<prefix><m> at <l>\n" plus optional
+/// detail line) to stderr / XO_CRASH_FILE in one write.
+fn report_line(prefix: Str, m: Int, l: Int, d: Int) {
+  let mn = if m == 0 { 5 } else { raw.cstr_len(m) }
+  let ln = if l == 0 { 1 } else { raw.cstr_len(l) }
+  let dn = if d == 0 { 0 } else { raw.cstr_len(d) }
+  let n = prefix.len() + mn + 4 + ln + 1 + dn + (if dn > 0 { 1 } else { 0 })
+  let b = rt.heap_large(n)
+  var o = put(b, 0, prefix)
+  o = if m == 0 { put(b, o, "fault") } else { put_at(b, o, m, mn) }
+  o = put(b, o, " at ")
+  o = if l == 0 { put(b, o, "?") } else { put_at(b, o, l, ln) }
+  o = put(b, o, "\n")
+  if dn > 0 {
+    o = put_at(b, o, d, dn)
+    o = put(b, o, "\n")
+  }
+  crashfile.report(b, o)
+}
+
 /// Reports the fault of the context c that nothing caught and ends the
-/// process with status 70: standard output flushed, then "fault: MSG at
-/// LOC" and the detail line, if any, on standard error in one write. A
-/// failed test's fault (testworld.fail, task #2339) instead writes
-/// XO-TEST-FAIL and its message on the real standard output and exits 1,
-/// as a failed expect always did, after its deferred code ran.
+/// process with status 70: standard output flushed, then the first active
+/// fault of the process ("fault: MSG at LOC") followed by any follow-on
+/// faults ("follow-on fault: MSG at LOC") on standard error. A failed
+/// test's fault (testworld.fail, task #2339) instead writes XO-TEST-FAIL
+/// and its message on the real standard output and exits 1, as a failed
+/// expect always did, after its deferred code ran.
 pub fn exit(c: Int) {
   if test_fail_at(c) {
     let m = rt.mem_load(c, C_FAULT_MSG, 8)
@@ -292,30 +502,55 @@ pub fn exit(c: Int) {
     process.os_exit(1)
     return
   }
+  // Serialize fatal exit across threads: only the first thread to enter
+  // prints and calls os_exit(70); any racing thread waits for os_exit.
+  log_lock()
+  var rec = rt.mem_load(rt.static_word(W_LOG_REC), 0, 8)
+  if rec == 0 {
+    rec = rt.heap_large(LOG_BYTES)
+    rt.mem_set(rec, 0, LOG_BYTES)
+    rt.mem_store(rt.static_word(W_LOG_REC), 0, rec, 8)
+  }
+  if rt.mem_load(rec, 8, 8) != 0 {
+    log_unlock()
+    while true {
+      rt.spin_hint()
+    }
+  }
+  rt.mem_store(rec, 8, 1, 8)
+  let log_n = rt.mem_load(rec, 0, 8)
+  log_unlock()
   stdio.flush()
   // a property case with a testing.Gen input: its choices so far
   // (decision 0764), which the harness replays and shrinks
   twflags.prop_end()
   // the terminal as the program found it (decision 0581: raw input)
   let _tty = rt.call_c2(rt.fn_addr("tty_restore"), 0, 0)
-  let m = rt.mem_load(c, C_FAULT_MSG, 8)
-  let l = rt.mem_load(c, C_LOC, 8)
-  let d = rt.mem_load(c, C_DETAIL, 8)
-  let mn = if m == 0 { 5 } else { raw.cstr_len(m) }
-  let ln = if l == 0 { 1 } else { raw.cstr_len(l) }
-  let dn = if d == 0 { 0 } else { raw.cstr_len(d) }
-  let n = 7 + mn + 4 + ln + 1 + dn + (if dn > 0 { 1 } else { 0 })
-  let b = rt.heap_large(n)
-  var o = put(b, 0, "fault: ")
-  o = if m == 0 { put(b, o, "fault") } else { put_at(b, o, m, mn) }
-  o = put(b, o, " at ")
-  o = if l == 0 { put(b, o, "?") } else { put_at(b, o, l, ln) }
-  o = put(b, o, "\n")
-  if dn > 0 {
-    o = put_at(b, o, d, dn)
-    o = put(b, o, "\n")
+  if log_n > 0 {
+    let m0 = rt.mem_load(rec, LOG_HDR + 8, 8)
+    let l0 = rt.mem_load(rec, LOG_HDR + 16, 8)
+    let d0 = rt.mem_load(rec, LOG_HDR + 24, 8)
+    report_line("fault: ", m0, l0, d0)
+    // Keep c's record aligned with the first fault for crash_fault below.
+    if m0 != 0 {
+      let dm = dup(m0, raw.cstr_len(m0))
+      drop(c, C_FAULT_MSG)
+      rt.mem_store(c, C_FAULT_MSG, dm, 8)
+    }
+    if l0 != 0 {
+      let dl = dup(l0, raw.cstr_len(l0))
+      drop(c, C_LOC)
+      rt.mem_store(c, C_LOC, dl, 8)
+    }
+    var i = 1
+    while i < log_n {
+      let off = LOG_HDR + i * LOG_STRIDE
+      report_line("follow-on fault: ", rt.mem_load(rec, off + 8, 8), rt.mem_load(rec, off + 16, 8), rt.mem_load(rec, off + 24, 8))
+      i += 1
+    }
+  } else {
+    report_line("fault: ", rt.mem_load(c, C_FAULT_MSG, 8), rt.mem_load(c, C_LOC, 8), rt.mem_load(c, C_DETAIL, 8))
   }
-  crashfile.report(b, o)
   // XO_TRACEBACK: the frames the fault was raised in, by function and
   // .xo line (cabi.xo fault_traceback, through its address)
   let f = rt.mem_load(rt.static_word(TB), 0, 8)

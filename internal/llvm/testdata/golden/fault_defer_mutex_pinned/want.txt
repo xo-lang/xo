@@ -1,0 +1,5 @@
+exit 70
+--- stdout
+defer with ok: 2
+--- stderr
+fault: main task primary fault at main.xo:40:5

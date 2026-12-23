@@ -387,6 +387,7 @@ pub fn task_unwound(t: Int) {
   st(c, ctx.C_FAULT_MSG, 0)
   st(c, ctx.C_FAULT_LOC, 0)
   st(c, ctx.C_FAULT_DETAIL, 0)
+  fault.log_transfer(c, t)
   fail_scope(t, S_FAULT)
 }
 
@@ -394,6 +395,7 @@ pub fn task_unwound(t: Int) {
 /// task #2144): the unwind goes on, now with t's message, location and
 /// detail (no second raise from the scope's landing).
 fn take_task_fault(c: Int, t: Int) {
+  fault.log_transfer(t, c)
   fault.clear(c)
   let d = ld(t, T_FAULT_DETAIL)
   if d != 0 {
@@ -411,6 +413,7 @@ fn take_task_fault(c: Int, t: Int) {
 pub fn fault_rethrow(s: Int) {
   let c = ctx.cur()
   let t = ld(s, S_FAULT)
+  fault.log_transfer(t, c)
   fault.clear(c)
   let d = ld(t, T_FAULT_DETAIL)
   if d != 0 {
@@ -1008,6 +1011,7 @@ pub fn task_free(t: Int) {
     fxring.release(ld(t, T_RING))
   }
   list_release(ld(t, T_RESULT), ld(t, T_DROP))
+  fault.log_drop(t)
   mfree(ld(t, T_FAULT_MSG))
   mfree(ld(t, T_FAULT_LOC))
   mfree(ld(t, T_FAULT_DETAIL))

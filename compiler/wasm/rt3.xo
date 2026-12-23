@@ -142,9 +142,12 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
   let reent2 = g.litp(" called re-entrantly in one task; the mutex is already held from ")
   let w_with = g.raw("with".bytes())
   let w_read = g.raw("with_read".bytes())
-  let pz_with = g.litp("XO-F010: Mutex.with on a mutex poisoned by a fault inside an earlier Mutex.with; reset gives it a new value")
-  let pz_try = g.litp("XO-F010: Mutex.try_with on a mutex poisoned by a fault inside an earlier Mutex.with; reset gives it a new value")
-  let pz_read = g.litp("XO-F010: Mutex.with_read on a mutex poisoned by a fault inside an earlier Mutex.with; reset gives it a new value")
+  let pz_with = g.litp("XO-F010: Mutex.with on a mutex poisoned by a fault inside an earlier Mutex.with")
+  let pz_try = g.litp("XO-F010: Mutex.try_with on a mutex poisoned by a fault inside an earlier Mutex.with")
+  let pz_read = g.litp("XO-F010: Mutex.with_read on a mutex poisoned by a fault inside an earlier Mutex.with")
+  let pz_by = g.litp("; poisoned by: ")
+  let pz_at = g.litp(" at ")
+  let pz_tail = g.litp("; reset gives it a new value")
   let dead = g.litp("fault: XO-F001: deadlock: every task is blocked\n")
   let notasks = g.str_obj(b"os.tasks is not available here")
   let notasks_n = 30
@@ -300,18 +303,30 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       i32.store
       call $wake)
 
-    ;; a shield's token: the start time ($mono ns) times 2, plus the
-    ;; unwinding flag it hides (llrt ctx.xo's shield_begin)
+    ;; a shield's token: the start time ($mono ns) times 4, plus the
+    ;; faulting flag (bit 1) and unwinding flag (bit 0) it hides while the
+    ;; deferred body runs (so a completed Mutex.with inside a defer during
+    ;; fault unwinding sees $faulting == 0 and does not poison the mutex)
     (func $shield_begin (result i64) (local $t i64)
       call $mono_real
-      i64.const 1
+      i64.const 2
       i64.shl
+      global.get $faulting
+      i32.const 1
+      i32.and
+      i32.const 1
+      i32.shl
       global.get $unw
+      i32.const 1
+      i32.and
+      i32.or
       i64.extend_i32_u
       i64.or
       local.set $t
       i32.const 0
       global.set $unw
+      i32.const 0
+      global.set $faulting
       global.get $shield
       i32.const 1
       i32.add
@@ -331,9 +346,18 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       i32.const 1
       i32.and
       global.set $unw
+      global.get $faulting
+      local.get $t
+      i32.wrap_i64
+      i32.const 1
+      i32.shr_u
+      i32.const 1
+      i32.and
+      i32.or
+      global.set $faulting
       call $mono_real
       local.get $t
-      i64.const 1
+      i64.const 2
       i64.shr_u
       i64.sub
       local.tee $el
@@ -365,7 +389,16 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       i32.wrap_i64
       i32.const 1
       i32.and
-      global.set $unw)
+      global.set $unw
+      global.get $faulting
+      local.get $t
+      i32.wrap_i64
+      i32.const 1
+      i32.shr_u
+      i32.const 1
+      i32.and
+      i32.or
+      global.set $faulting)
 
     ;; ------------------------------------------------------------------
     ;; suspending: the current task waits; the code above it saves its
@@ -3701,7 +3734,7 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
     ;; Mutex and Atomic
 
     (func $mutex_new (param $l i32) (param $drop i64) (result i32) (local $m i32)
-      i32.const 32
+      i32.const 48
       i32.const ${mutex_free}
       call $obj_new
       local.tee $m
@@ -3714,9 +3747,119 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       local.get $m
       i32.const 0
       i32.store offset=28
+      local.get $m
+      i32.const 0
+      i32.store offset=32
+      local.get $m
+      i32.const 0
+      i32.store offset=36
+      local.get $m
+      i32.const 0
+      i32.store offset=40
+      local.get $m
+      i32.const 0
+      i32.store offset=44
       local.get $m)
 
+    (func $mutex_poison_clear (param $m i32)
+      local.get $m
+      i32.load offset=32
+      if
+        local.get $m
+        i32.load offset=32
+        call $free
+        local.get $m
+        i32.const 0
+        i32.store offset=32
+        local.get $m
+        i32.const 0
+        i32.store offset=36
+      end
+      local.get $m
+      i32.load offset=40
+      if
+        local.get $m
+        i32.load offset=40
+        call $free
+        local.get $m
+        i32.const 0
+        i32.store offset=40
+        local.get $m
+        i32.const 0
+        i32.store offset=44
+      end)
+
+    (func $mutex_poison_raise (param $m i32) (param $pp i32) (param $pn i32) (param $lo i32) (param $ln i32) (local $s i32) (local $n i32)
+      i32.const 0
+      call $rs_new
+      i32.const 0
+      local.get $pp
+      local.get $pn
+      call $sapp
+      local.set $n
+      local.set $s
+      local.get $m
+      i32.load offset=32
+      local.get $m
+      i32.load offset=40
+      i32.or
+      if
+        local.get $s
+        local.get $n
+        ${pz_by}
+        call $sapp
+        local.set $n
+        local.set $s
+        local.get $m
+        i32.load offset=32
+        if
+          local.get $s
+          local.get $n
+          local.get $m
+          i32.load offset=32
+          i32.const 8
+          i32.add
+          local.get $m
+          i32.load offset=36
+          call $sapp
+          local.set $n
+          local.set $s
+        end
+        local.get $s
+        local.get $n
+        ${pz_at}
+        call $sapp
+        local.set $n
+        local.set $s
+        local.get $m
+        i32.load offset=40
+        if
+          local.get $s
+          local.get $n
+          local.get $m
+          i32.load offset=40
+          i32.const 8
+          i32.add
+          local.get $m
+          i32.load offset=44
+          call $sapp
+          local.set $n
+          local.set $s
+        end
+      end
+      local.get $s
+      local.get $n
+      ${pz_tail}
+      call $sapp
+      local.get $lo
+      i32.const 8
+      i32.add
+      local.get $ln
+      call $fault_set)
+
     (func $mutex_free (param $m i32)
+      local.get $m
+      call $mutex_poison_clear
       local.get $m
       i32.load offset=20
       local.get $m
@@ -3916,16 +4059,11 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
         local.get $m
         call $held_del
         call $wake
-        i32.const 0
-        call $rs_new
-        i32.const 0
+        local.get $m
         ${pz_with}
-        call $sapp
         local.get $lo
-        i32.const 8
-        i32.add
         local.get $ln
-        call $fault_set
+        call $mutex_poison_raise
         i32.const ${empty}
         return
       end
@@ -3959,16 +4097,11 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       local.get $m
       i32.load offset=28
       if
-        i32.const 0
-        call $rs_new
-        i32.const 0
+        local.get $m
         ${pz_try}
-        call $sapp
         local.get $lo
-        i32.const 8
-        i32.add
         local.get $ln
-        call $fault_set
+        call $mutex_poison_raise
         i32.const ${empty}
         return
       end
@@ -4004,13 +4137,53 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       call $wake)
 
     ;; unlock after a `with` closure with a `var` parameter: a fault that
-    ;; unwound out of it poisons m (decision 0482)
-    (func $mutex_unlock_put (param $m i32) (param $l i32)
+    ;; unwound out of it poisons m (decision 0482); $shield_begin hides an
+    ;; outer $faulting while deferred code runs, so a completed `with` in a
+    ;; defer sees $faulting == 0 and does not poison m.
+    (func $mutex_unlock_put (param $m i32) (param $l i32) (local $s i32) (local $n i32)
       global.get $faulting
       if
         local.get $m
         i32.const 1
         i32.store offset=28
+        local.get $m
+        call $mutex_poison_clear
+        global.get $fmsg
+        if
+          i32.const 0
+          call $rs_new
+          i32.const 0
+          global.get $fmsg
+          i32.const 8
+          i32.add
+          global.get $fmsgn
+          call $sapp
+          local.set $n
+          local.set $s
+          local.get $m
+          local.get $s
+          i32.store offset=32
+          local.get $m
+          local.get $n
+          i32.store offset=36
+        end
+        global.get $floc
+        if
+          i32.const 0
+          call $rs_new
+          i32.const 0
+          global.get $floc
+          global.get $flocn
+          call $sapp
+          local.set $n
+          local.set $s
+          local.get $m
+          local.get $s
+          i32.store offset=40
+          local.get $m
+          local.get $n
+          i32.store offset=44
+        end
       end
       local.get $m
       local.get $l
@@ -4043,6 +4216,8 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       local.get $m
       i32.const 0
       i32.store offset=28
+      local.get $m
+      call $mutex_poison_clear
       local.get $m
       local.get $l
       call $mutex_unlock
@@ -4090,16 +4265,11 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       if
         local.get $m
         call $held_del
-        i32.const 0
-        call $rs_new
-        i32.const 0
+        local.get $m
         ${pz_read}
-        call $sapp
         local.get $lo
-        i32.const 8
-        i32.add
         local.get $ln
-        call $fault_set
+        call $mutex_poison_raise
         i32.const ${empty}
         return
       end
