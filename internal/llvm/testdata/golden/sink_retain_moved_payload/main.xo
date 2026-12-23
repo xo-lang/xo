@@ -1,0 +1,121 @@
+// The match arm of an inlined `var self` method on a generic enum moves
+// its payload out, which takes the enum. A retain of the enum before the
+// match was moved down past that payload, onto a value already gone, so
+// the program was built without inlining (an error in this test, which
+// sets XO_INLINE_STRICT=1). Found by progen.Generics, seed 1597.
+interface Cell {
+  fn add(var self, k: Int) -> Int
+  fn sum(self) -> Int
+  fn tag(self) -> Str
+}
+struct B {
+  s: Str
+  xs: List[Int]
+}
+fn (var x: B) add(k: Int) -> Int {
+  x.xs.len()
+}
+fn (x: B) sum() -> Int { x.xs.fold(x.s.len(), fn(h, v) { h.wrapping_mul(31).wrapping_add(v) }) }
+fn (x: B) tag() -> Str { "B${x.xs.len()}" }
+enum E {
+  Off
+  On(n: Int)
+  Txt(s: Str, n: Int)
+}
+fn (var x: E) add(k: Int) -> Int {
+  x = match x {
+    Off => E.On(n: k)
+    On(n) => if k & 1 == 0 { E.Off } else { E.Txt(s: "t${n}", n: n.wrapping_add(k)) }
+    Txt(_, n) => E.On(n: n ^ k)
+  }
+  x.sum()
+}
+fn (x: E) sum() -> Int {
+  match x {
+    Off => 3
+    On(n) => n
+    Txt(s, n) => n.wrapping_mul(2).wrapping_add(s.len())
+  }
+}
+fn (x: E) tag() -> Str {
+  match x {
+    Off => "off"
+    On(_) => "on"
+    Txt(s, _) => s
+  }
+}
+struct Two[X: Cell, Y: Cell] {
+  a: X
+  b: Y
+  n: Int
+}
+fn (x: Two[X, Y]) sum() -> Int { x.a.sum().wrapping_mul(31).wrapping_add(x.b.sum()) ^ x.n }
+struct Many[X: Cell] {
+  xs: List[X]
+  n: Int
+}
+fn (var x: Many[X]) add(k: Int) -> Int {
+  let i = x.n % x.xs.len()
+  let r = x.xs[i].add(k)
+  r
+}
+fn (x: Many[X]) sum() -> Int { x.xs.fold(x.n, fn(h, v) { h.wrapping_mul(31).wrapping_add(v.sum()) }) }
+fn (x: Many[X]) tag() -> Str { "[" + x.xs.map(fn(v) { v.tag() }).join(",") + "]" }
+enum Ei[X: Cell, Y: Cell] {
+  L(x: X)
+  R(y: Y, x: X)
+}
+fn (var e: Ei[X, Y]) add(k: Int) -> Int {
+  match e {
+    L(x) => {
+      var z = x
+      let r = z.add(k)
+      e = Ei.L(x: z)
+      r
+    }
+    R(y, x) => {
+      var z = y
+      let r = z.add(k)
+      e = if r & 1 == 0 { Ei.R(y: z, x: x) } else { Ei.L(x: x) }
+      r
+    }
+  }
+}
+fn (e: Ei[X, Y]) sum() -> Int {
+  match e {
+    L(x) => x.sum()
+    R(y, x) => y.sum().wrapping_mul(7) ^ x.sum()
+  }
+}
+fn (e: Ei[X, Y]) tag() -> Str {
+  match e {
+    L(x) => "l" + x.tag()
+    R(y, _) => "r" + y.tag()
+  }
+}
+type Nt[X: Cell] struct(X)
+fn (var x: Nt[X]) add(k: Int) -> Int { x.0.add(k + 1) }
+fn (x: Nt[X]) sum() -> Int { x.0.sum() ^ 9 }
+fn (x: Nt[X]) tag() -> Str { "n" + x.0.tag() }
+fn g1[T: Cell, U: Cell](var t: T, u0: U, k: Int) -> Two[U, T] {
+  var u = u0
+  var h = k
+  var c9 = t
+  h = h.wrapping_mul(31).wrapping_add(c9.add(38))
+  var w10: Cell = u
+  if u.sum() & 1 == 0 {
+    var w13: Ei[Cell, T] = Ei.L(x: w10)
+    var w14: Cell = t
+    h = h.wrapping_mul(31).wrapping_add(w13.sum())
+    h = h.wrapping_mul(31).wrapping_add(w14.sum())
+    h = h.wrapping_mul(31).wrapping_add(t.add(9))
+  }
+  h = h.wrapping_mul(31).wrapping_add(u.sum())
+  Two{a: u, b: t, n: h & 7}
+}
+fn main(os: Os) {
+  var a30: Ei[Nt[E], E] = Ei.L(x: Nt(E.Off))
+  let b31: Many[B] = Many{xs: [B{s: "s21", xs: [21]}], n: 0}
+  let r32 = g1(a30, b31, 17)
+  os.stdio.println("${r32.sum()} ${a30.sum()} ${a30.tag()} ${b31.sum()}")
+}

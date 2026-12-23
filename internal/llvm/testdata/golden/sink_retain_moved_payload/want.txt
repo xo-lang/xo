@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+3543 3 lnon 114
+--- stderr

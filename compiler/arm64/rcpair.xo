@@ -50,7 +50,7 @@ fn cancel_rc_pairs(var f: ssa.Func) -> Bool {
               break
             }
           }
-          if !rc_pure(y) {
+          if !rc_pure(y) || f.moved.contains(cins[j]) {
             done = true
             break
           }
@@ -129,7 +129,8 @@ fn sink_retains(var f: ssa.Func, m: ssa.Module, by_name: Map[Str, Int]) -> Bool 
         if x.op == ssa.Op.Retain && x.args.len() == 1 && sink_root_ok(f, by_name, f.arg(x.args, 0), 4) {
           var ok = true
           for j in k + 1..ins.len() - 1 {
-            if !sink_past(f, m, by_name, f.values[ins[j]], f.arg(x.args, 0)) {
+            // a moved payload takes its enum: a retain after it is too late
+            if f.moved.contains(ins[j]) || !sink_past(f, m, by_name, f.values[ins[j]], f.arg(x.args, 0)) {
               ok = false
               break
             }
@@ -285,6 +286,8 @@ fn leaf_key(f: ssa.Func, v: Int) -> Str {
 /// Whether x neither counts, frees, nor consumes a heap value, nor calls
 /// anything that could: fields, constants, arithmetic, compares, tags
 /// and payloads read, and the unit tuple (a tuple of values takes them).
+/// The caller asks Func.moved itself, by value number: a payload there
+/// takes its enum's ownership.
 fn rc_pure(x: ssa.Value) -> Bool {
   (x.op == ssa.Op.Tuple && x.args.is_empty()) || x.op is ssa.Op.Field | ssa.Op.Const | ssa.Op.Add | ssa.Op.Sub | ssa.Op.Mul | ssa.Op.And | ssa.Op.Or | ssa.Op.Xor | ssa.Op.Not | ssa.Op.Neg | ssa.Op.Shl | ssa.Op.Shr | ssa.Op.Eq | ssa.Op.Ne | ssa.Op.Lt | ssa.Op.Le | ssa.Op.Gt | ssa.Op.Ge | ssa.Op.Tag | ssa.Op.Payload | ssa.Op.IntConv | ssa.Op.IntToFloat
 }
