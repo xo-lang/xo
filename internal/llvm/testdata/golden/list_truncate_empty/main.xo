@@ -1,0 +1,72 @@
+// truncate and clear of an empty list of words: on the native backends an
+// empty list may be a read only constant, so nothing may be stored in it
+// (it was a bus error on arm64). Found by progen.Collections.
+
+use std/task
+
+struct Lane {
+  xs: List[Int]
+  n: Int
+}
+
+fn (var b: Lane) reset() {
+  b.xs.clear()
+  b.n += 1
+}
+
+fn cut(var xs: List[Float], n: Int) {
+  xs.truncate(n)
+}
+
+fn main(os: Os) {
+  var a: List[Int] = []
+  a.clear()
+  a.truncate(0)
+  a.truncate(5)
+  os.stdio.println("${a}")
+
+  let some = [4, 8, 12]
+  var f = some.filter(fn(x) { x % 4 == 1 })
+  f.truncate(3)
+  f.push(7)
+  f.clear()
+  f.clear()
+  os.stdio.println("${f} ${some}")
+
+  var p = [1]
+  let last = p.pop()
+  let q = p
+  p.clear()
+  p.push(2)
+  os.stdio.println("${p} ${q} ${last ?? 0}")
+
+  var b = Lane{xs: [], n: 0}
+  b.reset()
+  b.xs.push(3)
+  b.reset()
+  b.reset()
+  os.stdio.println("${b.xs} ${b.n}")
+
+  var fs: List[Float] = []
+  cut(fs, 2)
+  fs.push(1.5)
+  fs.push(2.5)
+  cut(fs, 1)
+  os.stdio.println("${fs}")
+
+  var bytes: List[UInt8] = []
+  for i in 0..3 {
+    bytes.clear()
+    for j in 0..i {
+      bytes.push(UInt8(j))
+    }
+  }
+  os.stdio.println("${bytes}")
+
+  // a fault for a negative n stays, on an empty list too
+  let r = task.isolate(fn() {
+    var e: List[Int] = []
+    e.truncate(0 - 1)
+  })
+  os.stdio.println("${r is Err(_)}")
+}

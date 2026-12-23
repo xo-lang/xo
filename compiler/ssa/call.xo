@@ -2459,8 +2459,19 @@ fn (var b: Builder) std_call(x: Expr, ci: check.CallInfo) -> Int {
                   n = b.call(cname, it, "", [a, b.const_str(b.pos_line(span))])
                   b.check(cname)
                 }
+                // only a longer list is written: an empty one may be the
+                // native backends' read only empty list
+                // (gotchas/truncate-writes-shared-empty-list.md)
                 let l = b.place_get(p)
-                b.place_set(p, b.call("list.trunc", lt, "", [l, n]))
+                let (yes, no) = b.branch(b.add(Op.Lt, b.bool_t(), Aux.None, [n, b.call("list.len", it, "", [l])]))
+                let join = b.new_block()
+                b.s.cur = yes
+                b.place_set(p, b.call("list.trunc", lt, "", [b.place_get(p), n]))
+                b.jump(join, [])
+                b.s.cur = no
+                b.jump(join, [])
+                b.seal(join)
+                b.s.cur = join
                 return b.unit()
               }
             }
