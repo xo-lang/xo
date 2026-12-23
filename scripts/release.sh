@@ -264,10 +264,10 @@ if [ "$win" = llvm ]; then
 	fi
 fi
 # the linux/arm64 race runtime and the linux sqlite objects build in
-# Docker (below)
+# scripts/docker-linux.sh's Linux: a Visor sandbox, or Docker (below)
 race_reuse() { [ "${XO_RELEASE_RACE:-}" = reuse ] && [ -d "lib/xo/race/$1" ] && [ -f lib/xo/race/LICENSE.TXT ]; }
-if ! docker info >/dev/null 2>&1; then
-	echo "release.sh: Docker is not running: std/sqlite's linux objects (scripts/sqlite-prebuilt.sh) and the linux/arm64 race runtime (scripts/race-runtime.sh ... linux-arm64, unless XO_RELEASE_RACE=reuse) build in it; start Docker" >&2
+if [ ! -x "${VISOR_BIN:-$HOME/xo-lead/visor/bin/visor}" ] && ! command -v visor >/dev/null 2>&1 && ! docker info >/dev/null 2>&1; then
+	echo "release.sh: no Visor, and Docker is not running: std/sqlite's linux objects (scripts/sqlite-prebuilt.sh) and the linux/arm64 race runtime (scripts/race-runtime.sh ... linux-arm64, unless XO_RELEASE_RACE=reuse) build in one of them; install Visor or start Docker" >&2
 	exit 1
 fi
 

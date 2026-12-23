@@ -16,6 +16,12 @@
 # it is removed when the command ends; nothing else is started or
 # stopped. The command runs under sh -c as the host's uid and gid
 # (XO_DOCKER_ROOT=1: as root); its exit status is the script's.
+#
+# An arm64 run as root that reads nothing of /xo, or finds it in WORK/xo,
+# runs in a Visor sandbox instead (scripts/visor-linux.sh, image
+# xo-linux-build: the same compilers) where Visor is installed: the
+# release builds (race-runtime.sh, sqlite-prebuilt.sh) need no Docker
+# (owner, 2026-12-23). XO_LINUX_BACKEND=docker keeps Docker.
 set -eu
 if [ $# -lt 3 ]; then
   echo "usage: scripts/docker-linux.sh arm64|amd64 WORKDIR [--] COMMAND..." >&2
@@ -37,6 +43,17 @@ esac
 repo=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$work"
 work=$(cd "$work" && pwd)
+if [ "$arch" = arm64 ] && [ "${XO_DOCKER_ROOT:-}" = 1 ] && [ "${XO_LINUX_BACKEND:-}" != docker ] && [ -z "${XO_DOCKER_BASE:-}" ] &&
+  [ -x "$repo/scripts/visor-linux.sh" ] && { [ -x "${VISOR_BIN:-$HOME/xo-lead/visor/bin/visor}" ] || command -v visor >/dev/null 2>&1; }; then
+  case "$*" in
+  */xo/*) [ -d "$work/xo" ] && visor=1 || visor=0 ;;
+  *) visor=1 ;;
+  esac
+  if [ "$visor" = 1 ]; then
+    export XO_VISOR_IMAGE="${XO_VISOR_IMAGE:-xo-linux-build}" XO_VISOR_RAM_MB="${XO_VISOR_RAM_MB:-8192}" XO_VISOR_CPUS="${XO_VISOR_CPUS:-8}"
+    exec "$repo/scripts/visor-linux.sh" "$work" -- "$*"
+  fi
+fi
 base=${XO_DOCKER_BASE:-debian:trixie-slim}
 # the -3: the Dockerfile below changed (-2: compiler-rt's sanitizer
 # runtimes; -3: yara, for internal/arm64 TestXProtectRules; -4: GNU time,

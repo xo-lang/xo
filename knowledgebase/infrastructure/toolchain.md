@@ -244,6 +244,14 @@ is not running, with or without `XO_RELEASE_RACE=reuse`. Last verified:
 checks (host, clean tree, Docker, the Windows tools) and prints each
 step's command without building, writing, or deleting anything. Last
 verified: 2026-10-22 (the dry run, the refusal with no Docker, reuse).
+Since 2026-12-23 (owner: Visor only) a release needs no Docker: where
+Visor is installed, `scripts/docker-linux.sh arm64` as root runs its
+command in a Visor sandbox (`scripts/visor-linux.sh`, image
+`xo-linux-build` of `scripts/visor-linux-image.sh`: trixie and the same
+compilers, no network), so seed-cut.sh, release.sh, race-runtime.sh and
+sqlite-prebuilt.sh do; linux-amd64's race runtime builds on the amd64
+host (`XO_RACE_REMOTE_LINUX_AMD64=race-remote.sh`, which release-all.sh
+sets). `XO_LINUX_BACKEND=docker` keeps Docker.
 
 For the first public binary release (0.25.1, 2026-10-22) release.sh also:
 
@@ -5028,6 +5036,12 @@ volume makes it splat without symlinks.) A cross build:
 on the Mac. Last verified: 2026-10-15 (clang 23.1.3, xwin 0.10.0).
 
 ### Linux in Docker on the Mac
+
+Since 2026-12-23 (owner) nothing starts Docker Desktop on the lead's Mac:
+use `scripts/visor-linux.sh WORKDIR -- COMMAND` (linux/arm64, no
+network). `docker-linux.sh arm64` goes there by itself for a run as root
+that reads nothing of `/xo`, or finds it in `WORKDIR/xo`. The scripts
+below that need the checkout at `/xo`, or linux/amd64, still need Docker.
 
 Since 2026-10-15 (xo-fa, the owner's request): Docker Desktop on this
 Mac runs Debian containers natively as linux/arm64 and, emulated, as

@@ -14,8 +14,8 @@
 # when it binds the header: a build of a std/sqlite program first).
 #   darwin-arm64, darwin-amd64: Apple's clang (-arch), on the Mac;
 #   linux-arm64, linux-amd64: on the Mac (release.sh), Debian's clang in
-#     the linux/arm64 Docker image (scripts/docker-linux.sh, native, no
-#     emulation) with --target for each, against Debian's glibc headers
+#     the linux/arm64 image (scripts/docker-linux.sh: a Visor sandbox, or
+#     Docker without Visor; native, no emulation) with --target for each, against Debian's glibc headers
 #     (libc6-dev-amd64-cross for amd64; task #622); elsewhere
 #     $XO_SQLITE_CC (a cc for that target, run on its offload host), else
 #     cc when the host is that target;
@@ -87,7 +87,8 @@ build_plat() {
 	darwin-amd64) cmd=(cc -arch x86_64 -g -O2 "-ffile-prefix-map=$repo=." "-ffile-prefix-map=$work=.") ;;
 	linux-arm64|linux-amd64)
 		if [ "$(uname -s)" = Darwin ] && [ -z "${XO_SQLITE_CC:-}" ]; then
-			# docker-linux.sh mounts REPO at /xo and the work directory at /work
+			# docker-linux.sh's /xo is REPO, or the sources copied to the work
+			# directory's xo/ (Visor mounts one directory); /work is the latter
 			docker=1
 			tgt=$([ "$arch" = arm64 ] && echo aarch64 || echo x86_64)-linux-gnu
 			cmd=(clang "--target=$tgt" -g -O2 -fPIC "-ffile-prefix-map=/xo=.")
@@ -139,8 +140,11 @@ EOF
 		printf '#include "/xo/std/native/sqlite/sqlite3.c"\n#include "/xo/std/native/sqlite/xo_sqlite.c"\n#include "/xo/%s"\n' "${adapter#"$repo"/}" > "$w/dunit.c"
 		dev=libc6-dev; [ "$arch" = amd64 ] && dev=libc6-dev-amd64-cross
 		rm -f "$w/sqlite.o" "$w/cc-version"
-		XO_DOCKER_ROOT=1 nice -n 10 "$(dirname "$0")/docker-linux.sh" arm64 "$w" -- "(apt-get update -qq && apt-get install -y -qq --no-install-recommends $dev) >/dev/null 2>&1 && clang --version | head -1 > /work/cc-version && ${cmd[*]} ${features[*]} -I /xo/std/native/sqlite -I /xo/std/native -c /work/dunit.c -o /work/sqlite.o"
-		[ -s "$w/sqlite.o" ] || { echo "sqlite-prebuilt.sh: the Docker compile wrote no $plat object" >&2; exit 1; }
+		mkdir -p "$w/xo/std/native" "$w/xo/$(dirname "${adapter#"$repo"/}")"
+		cp -R "$src" "$w/xo/std/native/sqlite"
+		cp "$adapter" "$w/xo/${adapter#"$repo"/}"
+		XO_DOCKER_ROOT=1 nice -n 10 "$(dirname "$0")/docker-linux.sh" arm64 "$w" -- "(dpkg -s $dev || (apt-get update -qq && apt-get install -y -qq --no-install-recommends $dev)) >/dev/null 2>&1 && clang --version | head -1 > /work/cc-version && ${cmd[*]} ${features[*]} -I /xo/std/native/sqlite -I /xo/std/native -c /work/dunit.c -o /work/sqlite.o"
+		[ -s "$w/sqlite.o" ] || { echo "sqlite-prebuilt.sh: the Linux compile wrote no $plat object" >&2; exit 1; }
 	else
 		"${cmd[@]}" "${features[@]}" -I "$src" -I "$repo/std/native" -c "$work/unit.c" -o "$w/sqlite.$ext"
 	fi

@@ -167,16 +167,20 @@ fi
 [ "${XO_SEED_PRECHECK_ONLY:-0}" != 1 ] || { echo "seed-cut: prechecks ok"; exit 0; }
 [ "$(uname -s)-$(uname -m)" = Darwin-arm64 ] || die "run on the development Mac (darwin/arm64): the darwin-arm64 seed is built natively"
 command -v go >/dev/null && command -v clang >/dev/null || die "needs go and clang"
-# before anything is pushed: step 6 builds linux-arm64's race runtime in it
-# a daemon just started can answer once and then not for a few seconds
-# (the 0.44.0 cut's first try): one minute of retries, then the fix
-d=0
-until docker info >/dev/null 2>&1; do
-  [ $d -lt 12 ] || die "Docker is not answering after a minute (step 6 builds the linux-arm64 race runtime in it): start Docker Desktop (open -a Docker), wait for docker info to succeed, then rerun"
-  sleep 5; d=$((d + 1))
-done
+# before anything is pushed: step 6 builds the linux-arm64 and
+# windows-amd64 race runtimes in scripts/docker-linux.sh's Linux: a Visor
+# sandbox, or Docker without Visor. Docker's daemon just started can answer
+# once and then not for a few seconds (the 0.44.0 cut's first try): one
+# minute of retries, then the fix
+if [ ! -x "${VISOR_BIN:-$HOME/xo-lead/visor/bin/visor}" ] && ! command -v visor >/dev/null 2>&1; then
+  d=0
+  until docker info >/dev/null 2>&1; do
+    [ $d -lt 12 ] || die "no Visor, and Docker is not answering after a minute (step 6 builds the linux-arm64 race runtime in one of them): install Visor, or start Docker Desktop, then rerun"
+    sleep 5; d=$((d + 1))
+  done
+fi
 if [ -z "${XO_RACE_REMOTE_LINUX_AMD64:-}" ] && [ "$(docker run --rm --platform linux/amd64 alpine:3.20 uname -m 2>&1 | tail -1)" != x86_64 ]; then
-  die "Docker cannot run linux/amd64 containers (step 6 builds linux-amd64's race runtime in one): set XO_RACE_REMOTE_LINUX_AMD64 (the lead's agents/race-remote.sh), or turn on Docker Desktop's x86_64/amd64 emulation (Rosetta)"
+  die "step 6 builds linux-amd64's race runtime on a linux/amd64 machine: set XO_RACE_REMOTE_LINUX_AMD64 (the lead's agents/race-remote.sh); without it Docker must run linux/amd64 containers, and it does not"
 fi
 
 repo=$(git rev-parse --show-toplevel)
