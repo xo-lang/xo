@@ -3270,14 +3270,13 @@ struct Uniq {
   idom: List[Int] = []
 }
 
-/// Whether List leaf l is provably unique where it is used (unique's
-/// uniq).
-fn (var r: Rc) uniq(f: Func, u: Uniq, l: Leaf) -> Bool {
-  if u.retained.contains(leaf_key(l)) || ty_of(f.values[l.root].tb) < 0 {
-    return false
+/// The operand's leaf that l is, when l's root is a struct, a tuple or a
+/// setfield made of others.
+fn (var r: Rc) operand_leaf(f: Func, l: Leaf) -> Option[Leaf] {
+  let x = f.values[l.root]
+  if !(x.op is Op.Struct | Op.Tuple | Op.SetField) {
+    return None
   }
-  let v = l.root
-  let x = f.values[v]
   var head = l.path
   var rest = ""
   if !head.is_empty() {
@@ -3291,6 +3290,27 @@ fn (var r: Rc) uniq(f: Func, u: Uniq, l: Leaf) -> Bool {
   if !head.is_empty() {
     idx = Int.parse(head[1..head.len()]) ?? -1
   }
+  if x.op == Op.SetField && idx != auxw_int(x.aux) {
+    let b = r.base(f, f.arg(x.args, 0))
+    return Some(r.leaf(b.root, "${b.path}${l.path}"))
+  }
+  if x.op == Op.SetField {
+    idx = 1
+  }
+  if idx < 0 {
+    return None
+  }
+  let b = r.base(f, f.arg(x.args, idx))
+  Some(r.leaf(b.root, "${b.path}${rest}"))
+}
+
+/// Whether List leaf l is provably unique where it is used (unique's
+/// uniq).
+fn (var r: Rc) uniq(f: Func, u: Uniq, l: Leaf) -> Bool {
+  if u.retained.contains(leaf_key(l)) || ty_of(f.values[l.root].tb) < 0 {
+    return false
+  }
+  let x = f.values[l.root]
   match x.op {
     Call => {
       let name = f.name_of(x)
@@ -3302,19 +3322,10 @@ fn (var r: Rc) uniq(f: Func, u: Uniq, l: Leaf) -> Bool {
       }
     }
     Reuse => return l.path.is_empty()
-    Struct | Tuple => {
-      if idx >= 0 {
-        let b = r.base(f, f.arg(x.args, idx))
-        return r.uniq(f, u, r.leaf(b.root, "${b.path}${rest}"))
+    Struct | Tuple | SetField => {
+      if let Some(o) = r.operand_leaf(f, l) {
+        return r.uniq(f, u, o)
       }
-    }
-    SetField => {
-      if idx == auxw_int(x.aux) {
-        let b = r.base(f, f.arg(x.args, 1))
-        return r.uniq(f, u, r.leaf(b.root, "${b.path}${rest}"))
-      }
-      let b = r.base(f, f.arg(x.args, 0))
-      return r.uniq(f, u, r.leaf(b.root, "${b.path}${l.path}"))
     }
     Param => {
       if block_of(x.tb) == 0 {

@@ -1,0 +1,84 @@
+// uniq_here (verify.xo): an update's list is unique when no retain of the
+// value it has at the update has run, trip by trip of the loops around it.
+
+/// Which block retains which value in nested().
+enum Keep {
+  Nothing
+  /// the inner loop's list, past the inner loop
+  AfterInner
+  /// the pushed list, before the back edge that passes it
+  Pushed
+  /// the inner loop's list, before the push
+  BeforePush
+}
+
+/// outer(o) { inner(i) { i = push(i) } }: the outer loop makes o unique
+/// before the inner loop when reuse. The function, the push's block, and
+/// the inner loop's list.
+fn nested(keep: Keep, reuse: Bool) -> (Module, Func, Int, Int) {
+  var m = Module{}
+  let it = m.intern(SType{kind: Kind.Int, name: "Int"})
+  let bt = m.intern(SType{kind: Kind.Bool, name: "Bool"})
+  let ut = m.builtin(Kind.Unit)
+  let lt = m.intern(SType{kind: Kind.List, name: "List[Int]", elems: [it]})
+  let fi = m.new_func("f", [it, bt], [lt])
+  var f = m.funcs[fi]
+  let n = f.blocks[0].params[0]
+  let c = f.blocks[0].params[1]
+  let z = f.add(0, Op.Call, lt, Aux.S(s: "list.new"), [n])
+  let outer = f.new_block()
+  let o = f.add_param(outer, lt)
+  let _j0 = f.jump(0, outer, [z])
+  let u = if reuse { f.add(outer, Op.Reuse, lt, Aux.None, [o]) } else { o }
+  let inner = f.new_block()
+  let i = f.add_param(inner, lt)
+  let _j1 = f.jump(outer, inner, [u])
+  let body = f.new_block()
+  let after = f.new_block()
+  let _b = f.branch(inner, c, body, after)
+  if keep is BeforePush {
+    let _k = f.add(body, Op.Retain, ut, Aux.None, [i])
+  }
+  let w = f.add(body, Op.Call, lt, Aux.S(s: "list.push"), [i, n])
+  if keep is Pushed {
+    let _k = f.add(body, Op.Retain, ut, Aux.None, [w])
+  }
+  let _j2 = f.jump(body, inner, [w])
+  if keep is AfterInner {
+    let _k = f.add(after, Op.Retain, ut, Aux.None, [i])
+  }
+  let ex = f.new_block()
+  let _b2 = f.branch(after, c, outer, ex)
+  let back = f.values[f.term(after)].succs()[0]
+  f.edges[back].args = [i]
+  let _r = f.add(ex, Op.Return, -1, Aux.None, [i])
+  m.funcs[fi] = f
+  (m, f, body, i)
+}
+
+/// uniq_here of the push's list.
+fn push_unique(keep: Keep, reuse: Bool) -> Bool {
+  let (m, f, body, i) = nested(keep, reuse)
+  var r = rc_checker(m)
+  r.uniq_here(f, body, r.leaf(i, ""))
+}
+
+test "a list no one retains is unique at the push" {
+  expect(push_unique(Keep.Nothing, false)) == true
+}
+
+test "a retain past the inner loop is of the trip before's list once the outer loop makes it unique" {
+  expect(push_unique(Keep.AfterInner, true)) == true
+}
+
+test "a retained list the outer loop passes on as it is is not unique" {
+  expect(push_unique(Keep.AfterInner, false)) == false
+}
+
+test "a pushed list retained before the back edge is not unique" {
+  expect(push_unique(Keep.Pushed, true)) == false
+}
+
+test "a list retained before its push is not unique" {
+  expect(push_unique(Keep.BeforePush, true)) == false
+}

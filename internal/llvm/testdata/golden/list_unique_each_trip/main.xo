@@ -1,0 +1,82 @@
+// An inner loop pushes to a list that each trip of the outer loop makes
+// unique first, and drive, inlined past the inner loop, retains it. The
+// verifier took that retain for one the next trip's push could see, and
+// the program was built without inlining (progen.Aggregate seed 1004269,
+// reduced).
+struct Box[T] {
+  pub n: Int
+  pub v: T
+  pub xs: List[T]
+  pub p0: Int
+  pub p1: Int
+  pub p2: Int
+}
+interface Agg {
+  fn bump(var self, n: Int)
+  fn total(self) -> Int
+}
+pub fn (var b: Box[T]) put(v: T) {
+}
+fn drive[T: Agg](var t: T, n: Int) -> Int {
+  defer { t.bump(5) }
+  t.bump(n)
+  t.total()
+}
+fn fold(xs: List[Int]) -> Int {
+  var h = 0
+  h
+}
+enum E0 {
+  Nil0
+  V0a(p0: List[Int], p1: Str, p2: Str)
+  V0b(p0: Str, p1: List[Int])
+  V0c(p0: Str, p1: Str)
+}
+fn weigh_e0(e: E0) -> Int {
+  match e {
+    Nil0 => 0
+    V0a(p0, p1, p2) => (((1).wrapping_mul(31).wrapping_add(fold(p0))).wrapping_mul(31).wrapping_add(p1.len())).wrapping_mul(31).wrapping_add(p2.len())
+    V0b(p0, p1) => ((2).wrapping_mul(31).wrapping_add(p0.len())).wrapping_mul(31).wrapping_add(fold(p1))
+    V0c(p0, p1) => ((3).wrapping_mul(31).wrapping_add(p0.len())).wrapping_mul(31).wrapping_add(p1.len())
+  }
+}
+pub struct S0 {
+  pub a: Int
+  pub f2: Int
+  pub f3: Str
+  pub f0: E0
+  pub f1: List[Int]
+}
+pub fn (s: S0) total() -> Int {
+  (((((0).wrapping_mul(31).wrapping_add(s.a)).wrapping_mul(31).wrapping_add(s.f2)).wrapping_mul(31).wrapping_add(s.f3.len())).wrapping_mul(31).wrapping_add(weigh_e0(s.f0))).wrapping_mul(31).wrapping_add(fold(s.f1))
+}
+pub fn (var s: S0) bump(n: Int) {
+  var acc = n
+  let c1 = fn(n2: Int) -> Int { (n).wrapping_add(n2) }
+  acc = acc.wrapping_mul(31).wrapping_add(c1(22))
+}
+fn e2(os: Os) {
+  var acc = 0
+  var w0 = S0{a: (76).wrapping_mul(10), f2: (58).wrapping_sub(62), f3: "s7", f0: E0.V0c(p0: "s52", p1: "s2"), f1: [63, 8]}
+  var w1 = S0{a: 78, f2: (46).wrapping_mul(35), f3: "s4", f0: E0.V0b(p0: "s8", p1: [8]), f1: []}
+  var w2: Box[Int] = Box{n: 11, v: 11, xs: [42, 63], p0: 81, p1: (39).wrapping_add(26), p2: 84}
+  var w3 = S0{a: (44).wrapping_add(76), f2: (78).wrapping_mul(46), f3: "s3", f0: E0.V0a(p0: [76], p1: "s10", p2: "s68"), f1: [55, (13).wrapping_mul(55)]}
+  if w1.a > 0 {
+    let c60 = fn(n61: Int) -> Int { (w1.f2).wrapping_add(n61) }
+    let v62 = w3
+    acc = acc.wrapping_mul(31).wrapping_add(c60(33))
+    for _ in 0..3 {
+      for x65 in w3.f1 {
+        w0.f1.push(w0.f2)
+        acc = acc.wrapping_mul(31).wrapping_add(x65)
+      }
+      acc = acc.wrapping_mul(31).wrapping_add(drive(w0, w3.f2))
+    }
+    w2.put(fold(w2.xs))
+    acc = acc.wrapping_mul(31).wrapping_add(v62.total())
+  }
+  os.stdio.println("${acc} ${w0.f1:?} ${w3.f1:?}")
+}
+fn main(os: Os) {
+  e2(os)
+}
