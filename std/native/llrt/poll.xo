@@ -1959,9 +1959,10 @@ fn wait(c: Int) {
 /// through the self pipe, whose thread runs the shutdown's step. Async
 /// signal safe: no allocation, lock, or scratch buffer (the byte written
 /// is a literal's), and errno kept (libSystem's write may set it; Linux's
-/// is a system call).
+/// is a system call). A --race build checks nothing here (compiler/llvm
+/// race_handler), so the record's address is read here, not by ev().
 pub fn on_signal(sig: Int) {
-  let e = ev()
+  let e = rt.mem_load(rt.static_word(W_EV), 0, 8)
   let i = sig_index(sig)
   if i >= 0 && ((rt.slot_load(addw(e, EV_SUBS), 0, ACQUIRE) >> i) & 1) != 0 {
     // a subscription takes it (decision 0407): delivered by the poller
@@ -2048,7 +2049,7 @@ pub fn sig_number(i: Int) -> Int {
 /// wakes the poller, whose thread writes the task tree (`xo dump`); async
 /// signal safe as on_signal.
 pub fn on_quit() {
-  let e = ev()
+  let e = rt.mem_load(rt.static_word(W_EV), 0, 8)
   if ((rt.slot_load(addw(e, EV_SUBS), 0, ACQUIRE) >> SIG_QUIT) & 1) != 0 {
     let _p = rt.slot_add(addw(e, EV_PENDN + 8 * SIG_QUIT), 0, 1, ACQ_REL)
   } else {

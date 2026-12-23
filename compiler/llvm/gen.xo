@@ -132,6 +132,8 @@ pub struct Gen {
   /// from one (its memory accesses get !nosanitize, func.xo emit)
   race_skip: List[Bool] = []
   nosan: Bool = false
+  /// the whole function is one (func.xo race_handler)
+  nosan_fn: Bool = false
 
   // The function being lowered (sfn).
   f: ssa.Func = ssa.Func{name: ""}
@@ -1099,7 +1101,7 @@ fn (var g: Gen) exports() {
         ps.push("ptr %len")
         g.funcs.push("define ptr @${f.export}(${ps.join(", ")}) #1 {\n  %r = ${call}\n  %o = extractvalue %xo.str %r, 0\n  %n = extractvalue %xo.str %r, 1\n  store i64 %n, ptr %len\n  ret ptr %o\n}\n")
       }
-      Unit => g.funcs.push("define void @${f.export}(${ps.join(", ")}) #1 {\n  ${call}\n  ret void\n}\n")
+      Unit => g.funcs.push("define void @${f.export}(${ps.join(", ")}) ${if g.tsan && race_handler(f) { "#13" } else { "#1" }} {\n  ${call}\n  ret void\n}\n")
       _ => g.funcs.push("define ${rl} @${f.export}(${ps.join(", ")}) #1 {\n  %r = ${call}\n  ret ${rl} %r\n}\n")
     }
     if f.name.starts_with("cabi_libc.") && f.export is "trunc" | "floor" | "ceil" | "round" | "fmod" {

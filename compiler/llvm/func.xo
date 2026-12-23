@@ -791,7 +791,8 @@ fn (var g: Gen) lower_func(fi: Int) {
   // xo's inliner copied it in, so the function's sanitize_thread
   // covered it (2026-11-05 race stress: hconn.tls_ops_set's table and
   // pool.held reported as the program's races)
-  g.nosan = false
+  g.nosan_fn = g.tsan && race_handler(g.f)
+  g.nosan = g.nosan_fn
   g.race_skip = []
   if g.tsan && !g.tsan_runtime && !race_unchecked(g.f.file) {
     for s in g.f.inl_sites {
@@ -967,7 +968,7 @@ fn (var g: Gen) lower_func(fi: Int) {
     g.frame_attrs()
     attrs = "#9"
   }
-  if g.tsan && !g.tsan_runtime && race_unchecked(g.f.file) {
+  if g.tsan && (g.nosan_fn || !g.tsan_runtime && race_unchecked(g.f.file)) {
     // --race leaves the runtime out, as Go's race detector does (decision
     // 0273 mode 2): its per thread state and its hand offs between
     // threads and fibers are not the program's, and what orders the
@@ -1313,7 +1314,7 @@ fn (var g: Gen) instr(v: Int) {
     g.cur_inl = ssa.inl_of(g.f.values[v].pi)
   }
   let site = ssa.inl_of(g.f.values[v].pi)
-  g.nosan = site >= 0 && site < g.race_skip.len() && g.race_skip[site]
+  g.nosan = g.nosan_fn || site >= 0 && site < g.race_skip.len() && g.race_skip[site]
   let pad = ssa.pad_of(g.f.values[v].pi)
   if pad >= 0 {
     // a fault lands on the cleanup of its check (decision 0085)
@@ -2128,6 +2129,20 @@ fn (var g: Gen) ret(v: Int) {
 /// are the program's, on the cell the inline get and set use).
 pub fn race_unchecked(file: Str) -> Bool {
   (file.contains("/native/llrt/") || file.starts_with("native/llrt/")) && !file.ends_with("llrt/atomic.xo")
+}
+
+/// Whether f is the runtime's handler of a signal the kernel delivers past
+/// ThreadSanitizer (poll.xo on_signal and on_quit, installed by a system
+/// call on Linux, and their C entries in cabi.xo). It may interrupt
+/// ThreadSanitizer's own code, which holds locks that are not recursive,
+/// so it calls none of it: LLVM's pass checks the atomics of a function
+/// without sanitize_thread too, and an atomic add there waited for the
+/// lock its own thread held (gotchas/tsan-signal-handler-deadlock.md).
+/// Installed through ThreadSanitizer, as SIGPROF's is, it would run only at
+/// the thread's next intercepted call, which a worker asleep in the
+/// runtime's own futex wait never makes.
+pub fn race_handler(f: ssa.Func) -> Bool {
+  f.name is "poll.on_signal" | "poll.on_quit" | "cabi.on_signal" | "cabi.on_quit"
 }
 
 /// Whether f is a constant's initializer (ssa show.xo: xo.const[M.N], or

@@ -404,11 +404,28 @@ func TestGoldenRun(t *testing.T) {
 				t.Fatal(err)
 			}
 			if string(want) != got.String() {
+				if timingGoldens[filepath.Base(dir)] {
+					// a loaded runner delays a wake once; starvation, which
+					// the golden is for, delays it on every run
+					again := runBinary(t, dir, bin)
+					if string(want) == again.String() {
+						t.Logf("the first run differed from want.txt, the second matched (a timing golden under load):\n%s", got)
+						return
+					}
+					got = again
+				}
 				t.Errorf("output differs from want.txt\n--- want\n%s\n--- got\n%s", want, got)
 			}
 		})
 	}
 }
+
+// timingGoldens print whether a time bound held, so a difference counts
+// only when it repeats (public CI run 51315945211: fair_pairs' "median wake
+// under 300 ms late: false" on a 4 vCPU runner beside other goldens; task
+// #2122's rule in internal/llvm matchesOnRerun). Every other golden must
+// match on its first run: a rerun would hide a race.
+var timingGoldens = map[string]bool{"fair_pairs": true}
 
 // TestRun builds the programs of testdata/run with the arm64 backend
 // and requires the Go backend's exit status, stdout, and fault messages

@@ -504,7 +504,13 @@ func TestGoldenTasks(t *testing.T) {
 				cmd.Env = append(append(os.Environ(), progEnv(dir)...), tsanOptions(), "XO_LEAKCHECK=1", "XO_THREADS="+threads)
 				var stdout, stderr bytes.Buffer
 				cmd.Stdout, cmd.Stderr = &stdout, &stderr
-				err := cmd.Run()
+				// a limit each (testtmp.ProgTimeout): signal_notify hung for
+				// 125 minutes in public CI run 51315945211, until go test's
+				// own limit ended the package with no test's name in it
+				timedOut, err := testtmp.RunTimed(cmd)
+				if timedOut {
+					t.Fatalf("XO_THREADS=%q: still running after %v, stopped (XO_TEST_PROG_TIMEOUT sets the limit); stdout so far:\n%s\nstderr so far:\n%s", threads, testtmp.ProgTimeout(), stdout.String(), stderr.String())
+				}
 				code := 0
 				var ee *exec.ExitError
 				if errors.As(err, &ee) {
