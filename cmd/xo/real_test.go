@@ -422,3 +422,73 @@ test "real fileinfo and sub confinement" uses (fs) {
 		t.Fatalf("xo test --real (llvm) failed:\n%s\n%s", r.out, r.err)
 	}
 }
+
+// TestProcStdinConcurrentFeed verifies that Cmd.stdin(data) feeds input
+// exactly once (byte-for-byte, no duplicates, no double-close/free) when
+// one task calls child.read while another calls child.read_err, both when
+// stderr receives data (tee /dev/stderr), when stdout only receives data
+// (cat), and when stderr closes early while stdin still has data left.
+func TestProcStdinConcurrentFeed(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("spawns child processes with 1 MiB stdin")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX tee/cat/sh")
+	}
+	dir := writeFiles(t, map[string]string{
+		"main.xo": `fn check_case(os: Os, label: Str, cmd: Str, args: List[Str], data: Bytes, want_err: Bool) -> () ! ProcErr uses proc, stdio {
+  let child = os.proc.cmd(cmd, args).stdin(data).spawn()?
+  let err_task = os.tasks.spawn(fn() -> Bytes uses proc {
+    var eb = BytesBuilder.new()
+    while let Ok(Some(chunk)) = child.read_err(32768) {
+      eb.write(chunk)
+    }
+    eb.freeze()
+  })
+  var ob = BytesBuilder.new()
+  while let Ok(Some(chunk)) = child.read(32768) {
+    ob.write(chunk)
+  }
+  let got_err = err_task.await
+  let code = child.wait()?
+  if code != 0 {
+    fault("${label}: exit code ${code}")
+  }
+  let got_out = ob.freeze()
+  if got_out.len() != data.len() {
+    fault("${label}: stdout len ${got_out.len()} != ${data.len()}")
+  }
+  if got_out != data {
+    fault("${label}: stdout bytes differ")
+  }
+  if want_err {
+    if got_err.len() != data.len() {
+      fault("${label}: stderr len ${got_err.len()} != ${data.len()}")
+    }
+    if got_err != data {
+      fault("${label}: stderr bytes differ")
+    }
+  } else if got_err.len() != 0 {
+    fault("${label}: unexpected stderr len ${got_err.len()}")
+  }
+  Ok(())
+}
+
+fn main(os: Os) -> () ! ProcErr uses proc, stdio {
+  let data = "0123456789abcdef".repeat(65536).bytes()
+  for i in 0..3 {
+    check_case(os, "tee-${i}", "tee", ["/dev/stderr"], data, true)?
+  }
+  check_case(os, "cat", "cat", [], data, false)?
+  check_case(os, "stderr-closed", "sh", ["-c", "exec 2>&-; cat"], data, false)?
+  os.stdio.println("ok ${data.len()}")
+  Ok(())
+}
+`,
+	})
+	r := xo(t, "run", dir).want(0)
+	if strings.TrimSpace(r.out) != "ok 1048576" {
+		t.Fatalf("unexpected output: %q (stderr: %s)", r.out, r.err)
+	}
+}

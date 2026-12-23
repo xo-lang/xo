@@ -590,7 +590,6 @@ fn spawn_linux(file: Int, dir: Int, argv: Int, envp: Int, inf: Int, outf: Int, e
   (pid, 0)
 }
 
-
 /// waitpid(pid) of a child that failed to exec (wait4, blocking).
 fn wait_any(pid: Int) -> Int { linux.wait4(pid, 0) }
 
@@ -1496,6 +1495,7 @@ const CH_FBUF = 160
 const CH_FBUF_N = 176
 const CH_FAT = 192
 const CH_FEED = 208
+const CH_FEED_W = 26
 const CH_FEED_P = 216
 const CH_FEED_N = 224
 const CH_FEED_AT = 232
@@ -1516,8 +1516,12 @@ const CH_GROUP = 272
 const CH_OSPID = 280
 /// ch_read's result when the read deadline passes
 const READ_TIMEOUT = -1000000
+/// atomic ownership flag for feed() so concurrent read / read_err / wait
+/// tasks never write the same stdin slice twice or double-close/free CH_FEED
+const CH_FEED_LOCK = 288
+const CH_FEED_LOCK_W = 36
 /// The record's size (xo_proc.c CHILD_X_SIZE, before CH_RDL).
-pub const CH_SIZE = 288
+pub const CH_SIZE = 296
 
 fn ld(ch: Int, k: Int) -> Int { rt.mem_load(ch, k, 8) }
 
@@ -1594,6 +1598,7 @@ pub fn spawn(spec: List[Str], input: Bytes, has_input: Bool, kill_parent: Bool) 
   st(ch, CH_FD, -1)
   st(ch, CH_FD + 8, -1)
   st(ch, CH_FEED, -1)
+  st(ch, CH_FEED_LOCK, 0)
   st(ch, CH_RDL, 0)
   st(ch, CH_GROUP, 0)
   if poll.canceled() {
@@ -1811,10 +1816,19 @@ pub fn spawn(spec: List[Str], input: Bytes, has_input: Bool, kill_parent: Bool) 
 
 /// Writes what the pipe takes now of the child's standard input data;
 /// closes it once written (or once the child stops reading it): whether
-/// some is left.
+/// some is left. At most one task owns the feed at a time; a concurrent
+/// reader skips writing and returns true so step_wait keeps a short poll
+/// deadline and wakes to take over if the owner exits with input left.
 fn feed(l: Int, ch: Int) -> Bool {
+  if rt.slot_load(ch, CH_FEED_W, 1) < 0 {
+    return false
+  }
+  if !rt.slot_cas(ch, CH_FEED_LOCK_W, 0, 1, 1) {
+    return true
+  }
   let fd = ld(ch, CH_FEED)
   if fd < 0 {
+    rt.slot_store(ch, CH_FEED_LOCK_W, 0, 2)
     return false
   }
   let n = ld(ch, CH_FEED_N)
@@ -1830,15 +1844,17 @@ fn feed(l: Int, ch: Int) -> Bool {
     }
     if w == -eagain(l) {
       st(ch, CH_FEED_AT, at)
+      rt.slot_store(ch, CH_FEED_LOCK_W, 0, 2)
       return true
     }
     // EPIPE: the child does not read it (os/exec stops too)
     break
   }
   close_fd(l, fd)
-  st(ch, CH_FEED, -1)
+  rt.slot_store(ch, CH_FEED_W, -1, 2)
   free_block(ld(ch, CH_FEED_P))
   st(ch, CH_FEED_P, 0)
+  rt.slot_store(ch, CH_FEED_LOCK_W, 0, 2)
   false
 }
 

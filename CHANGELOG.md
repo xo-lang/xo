@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (std, proc): serialize `Cmd.stdin(data)` pipe feeding in `std/native/llrt/proc.xo` with an atomic ownership flag so concurrent `child.read` and `child.read_err` tasks never duplicate stdin chunks or double-close/free the feed descriptor and buffer.
+
 - Fixed (std, Linux, since v0.65.3): `FileInfo.inode` held the file's access time and `FileInfo.device` a part of its device number; two files read in the same second seemed to be one.
 - Fixed (native backends): a loop over a constant range wider than `Int` (`for i in (-9223372036854775806)..9`) stopped the compiler with an integer overflow fault.
 - Fixed (native backends): a program whose inner loop pushes to a list that the outer loop shares again later could be built without inlining, with a warning; its output was right, but it ran slower.
