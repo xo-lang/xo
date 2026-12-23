@@ -170,3 +170,12 @@ func TestGenericsProperty(t *testing.T) {
 	t.Parallel()
 	modelProperty(t, "generics", "XO_GNR_", progen.Generics, func(i int64) int64 { return 1 + i })
 }
+
+// TestCollectionsProperty builds progen.Collections' programs of List, Map
+// and Set calls and compares each run with the generator's own model.
+// XO_COL_SEEDS=N, XO_COL_FIRST=N and XO_COL_BACKENDS=... as in
+// TestAggregateProperty.
+func TestCollectionsProperty(t *testing.T) {
+	t.Parallel()
+	modelProperty(t, "collections", "XO_COL_", progen.Collections, func(i int64) int64 { return 1 + i })
+}
