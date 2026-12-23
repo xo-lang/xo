@@ -574,6 +574,18 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
 ## Guards, fuzzers and other scripts
 
 - `scripts/progen-batches.sh`, the amd64 progen runner, TestArithOracle.
+- `scripts/progen-props.sh FIRST COUNT [KIND...]`: the five generators
+  below on one machine, both seed ranges, for an offload host
+  (`amd64-run.sh REV NAME script scripts/progen-props.sh 1 300`; the amd64
+  lane takes at most 45 minutes: OFF_MAX_MIN=40). Last verified: 2026-12-23
+- `internal/progen` TestSharedCacheProperty: programs of all five
+  generators built into one back-end cache, each run against its model and
+  built again with XO_BACKEND_CACHE=verify. It finds a cache key that leaves
+  something out: v0.65.2 fails on
+  `XO_SHC_LIST=flow/10906,flow/12993` (gotcha
+  cln-cache-key-left-out-borrowed-captures.md). XO_SHC_SEEDS (of each kind)
+  and XO_SHC_FIRST choose others. Run some hundred seeds after a change to a
+  cache key. Last verified: 2026-12-23
 - `internal/progen` TestCheckedProperty (progen.Checked): programs of
   checked arithmetic on Int and the sized integers, with conversions,
   list reads and slices under branches and loops, called with values at
