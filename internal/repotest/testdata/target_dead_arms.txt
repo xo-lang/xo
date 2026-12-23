@@ -13,6 +13,9 @@
 # wasm lane (ce4e847c1 to 394900f238), and 6a5c38d676 banked that.
 # Task #2495 (2026-12-19): darwin/amd64 24, not 25: heapos's sweep runs
 # on darwin, so advise_run's darwin arm is linked there.
+# Task #2568 (2026-12-22): wasi/wasm32 132, not 131: Fs.sub symlink
+# confinement added a native target.os arm in fsops.xo that wasi/wasm32
+# does not link.
 linux/arm64 2
 linux/amd64 2
 linux/riscv64 16
@@ -22,4 +25,4 @@ windows/amd64 21
 windows/arm64 31
 freebsd/amd64 21
 freebsd/arm64 20
-wasi/wasm32 131
+wasi/wasm32 132
