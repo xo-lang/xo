@@ -162,3 +162,11 @@ var tasksEnvs = [][]string{
 }
 
 var leakLine = regexp.MustCompile(`(?m)^xo leakcheck: 0 live of [0-9]+ allocations\n`)
+
+// TestGenericsProperty does the same with progen.Generics's programs of
+// generic functions and types over an interface bound (XO_GNR_SEEDS,
+// XO_GNR_FIRST, XO_GNR_BACKENDS; seeds from 1).
+func TestGenericsProperty(t *testing.T) {
+	t.Parallel()
+	modelProperty(t, "generics", "XO_GNR_", progen.Generics, func(i int64) int64 { return 1 + i })
+}
