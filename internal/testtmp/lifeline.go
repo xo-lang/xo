@@ -83,63 +83,71 @@ func Lifeline(t testing.TB, cmd *exec.Cmd, d time.Duration) (cut func()) {
 }
 
 var lifeline struct {
-	once sync.Once
+	mu   sync.Mutex
 	path string
 	err  error
 }
 
-// lifelineBinary builds the wrapper once per process, into the user
-// cache under the hash of its source (a rebuild only when it changes);
+// lifelineBinary is the wrapper's path, built into the user cache under
+// the hash of its source (a rebuild only when it changes, or when it is
+// gone: a host's cache prune deleted it under a running tier and every
+// later test failed to start, 130 in the llvm step alone, 2026-12-23);
 // $XO_LIFELINE names a prebuilt one instead (test binaries run where
 // there is no Go toolchain, as a Docker container).
 func lifelineBinary() (string, error) {
-	lifeline.once.Do(func() {
-		if p := os.Getenv("XO_LIFELINE"); p != "" {
-			lifeline.path = p
-			return
+	if p := os.Getenv("XO_LIFELINE"); p != "" {
+		return p, nil
+	}
+	lifeline.mu.Lock()
+	defer lifeline.mu.Unlock()
+	if lifeline.err != nil {
+		return "", lifeline.err
+	}
+	if lifeline.path != "" {
+		if _, err := os.Stat(lifeline.path); err == nil {
+			return lifeline.path, nil
 		}
-		_, self, _, _ := runtime.Caller(0)
-		src := filepath.Join(filepath.Dir(self), "lifeline")
-		text, err := os.ReadFile(filepath.Join(src, "main.go"))
-		if err != nil {
-			lifeline.err = err
-			return
-		}
-		sum := sha256.Sum256(append(text, runtime.Version()...))
-		cache, err := cachehome.UserCacheDir()
-		if err != nil {
-			cache = os.TempDir()
-		}
-		dir := filepath.Join(cache, "xo", "lifeline", hex.EncodeToString(sum[:8]))
-		bin := filepath.Join(dir, "xo-lifeline")
-		if _, err := os.Stat(bin); err == nil {
-			lifeline.path = bin
-			return
-		}
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			lifeline.err = err
-			return
-		}
-		tmp, err := os.CreateTemp(dir, "build-")
-		if err != nil {
-			lifeline.err = err
-			return
-		}
-		tmp.Close()
-		build := exec.Command("go", "build", "-o", tmp.Name(), ".")
-		build.Dir = src
-		if out, err := build.CombinedOutput(); err != nil {
-			os.Remove(tmp.Name())
-			lifeline.err = &buildError{err, string(out)}
-			return
-		}
-		// another test process may have built it meanwhile: either is the same
-		if err := os.Rename(tmp.Name(), bin); err != nil {
-			os.Remove(tmp.Name())
-		}
-		lifeline.path = bin
-	})
+	}
+	lifeline.path, lifeline.err = buildLifeline()
 	return lifeline.path, lifeline.err
+}
+
+func buildLifeline() (string, error) {
+	_, self, _, _ := runtime.Caller(0)
+	src := filepath.Join(filepath.Dir(self), "lifeline")
+	text, err := os.ReadFile(filepath.Join(src, "main.go"))
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(append(text, runtime.Version()...))
+	cache, err := cachehome.UserCacheDir()
+	if err != nil {
+		cache = os.TempDir()
+	}
+	dir := filepath.Join(cache, "xo", "lifeline", hex.EncodeToString(sum[:8]))
+	bin := filepath.Join(dir, "xo-lifeline")
+	if _, err := os.Stat(bin); err == nil {
+		return bin, nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	tmp, err := os.CreateTemp(dir, "build-")
+	if err != nil {
+		return "", err
+	}
+	tmp.Close()
+	build := exec.Command("go", "build", "-o", tmp.Name(), ".")
+	build.Dir = src
+	if out, err := build.CombinedOutput(); err != nil {
+		os.Remove(tmp.Name())
+		return "", &buildError{err, string(out)}
+	}
+	// another test process may have built it meanwhile: either is the same
+	if err := os.Rename(tmp.Name(), bin); err != nil {
+		os.Remove(tmp.Name())
+	}
+	return bin, nil
 }
 
 type buildError struct {

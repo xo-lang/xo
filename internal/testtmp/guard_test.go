@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -86,4 +87,37 @@ func guardParent() {
 	line, _ := bufio.NewReader(out).ReadString('\n')
 	fmt.Println("pids " + strings.TrimSpace(line))
 	os.Exit(0)
+}
+
+// TestLifelineRebuilt: the wrapper is built again when it is gone, as a
+// host's cache prune left it under a running tier (2026-12-23).
+func TestLifelineRebuilt(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the lifeline wrapper")
+	}
+	if os.Getenv("XO_LIFELINE") != "" {
+		t.Skip("XO_LIFELINE names a prebuilt wrapper")
+	}
+	t.Setenv("XO_CACHE_HOME", t.TempDir())
+	lifeline.mu.Lock()
+	path, lerr := lifeline.path, lifeline.err
+	lifeline.path, lifeline.err = "", nil
+	lifeline.mu.Unlock()
+	t.Cleanup(func() {
+		lifeline.mu.Lock()
+		lifeline.path, lifeline.err = path, lerr
+		lifeline.mu.Unlock()
+	})
+	for _, when := range []string{"first", "after the cache was pruned"} {
+		bin, err := lifelineBinary()
+		if err != nil {
+			t.Fatal(when, err)
+		}
+		if err := Guard(exec.Command("true")).Run(); err != nil {
+			t.Errorf("%s: a guarded command: %v", when, err)
+		}
+		if err := os.RemoveAll(filepath.Dir(bin)); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

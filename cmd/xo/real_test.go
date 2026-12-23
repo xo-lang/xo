@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -166,6 +167,9 @@ func TestTestRealStdFsHelpers(t *testing.T) {
 	sepcompDefault(t)
 	setenv(t, "XO_NO_SERVE", "1")
 	setenv(t, "XO_TEST_CACHE", "off")
+	// the cache on (a gate and the public CI export XO_BACKEND_CACHE=off,
+	// and stdcache then refuses)
+	setenv(t, "XO_BACKEND_CACHE", "on")
 
 	// Ensure the precompiled std test variants exist so sepcomp links them
 	// rather than falling back to a whole-program build.
@@ -251,6 +255,30 @@ test "real eval_symlinks" uses (fs) {
 	}
 }
 
+// statID is path's inode and device as Go's os.Stat gives them, the
+// device as Xo's FileInfo says it: on Linux its major number in the high
+// 32 bits and its minor in the low, elsewhere st_dev.
+func statID(t *testing.T, path string) (ino, dev uint64) {
+	t.Helper()
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := reflect.ValueOf(fi.Sys()).Elem() // *syscall.Stat_t, which Windows has not
+	d := st.FieldByName("Dev")
+	if d.CanInt() {
+		dev = uint64(uint32(d.Int()))
+	} else {
+		dev = d.Uint()
+	}
+	if runtime.GOOS == "linux" {
+		major := (dev>>8)&0xfff | (dev>>32)&^0xfff
+		minor := dev&0xff | (dev>>12)&0xffffff00
+		dev = major<<32 | minor
+	}
+	return st.FieldByName("Ino").Uint(), dev
+}
+
 // TestFsSubConfinementAndFileInfo (task #2568):
 //  1. Fs.sub rejects symlink escapes (relative, absolute, and intermediate dir
 //     symlinks) on open/read/write/stat/remove/rename/sub while allowing
@@ -274,6 +302,15 @@ func TestFsSubConfinementAndFileInfo(t *testing.T) {
 	realRoot := filepath.Join(base, "real_case")
 	_ = os.RemoveAll(realRoot)
 	t.Cleanup(func() { _ = os.RemoveAll(realRoot) })
+
+	// What Go's os.Stat says of one file: on Linux the inode was the
+	// file's access time and the device a part of it (fixed 2026-12-23), so
+	// that two files differ is not enough to check.
+	known := filepath.Join(base, "known.txt")
+	if err := os.WriteFile(known, []byte("known"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ino, dev := statID(t, known)
 
 	dir := filepath.Join(base, "pkg")
 	modtest.WriteFiles(t, dir, map[string]string{
@@ -354,12 +391,19 @@ test "memfs fileinfo and sub confinement" {
 }
 
 test "real fileinfo and sub confinement" uses (fs) {
+  let known = %q
+  let k = os.fs.stat(known)? ?? fault("missing known")
+  let kf = os.fs.open(known)?
+  defer { kf.close().ignore_err("close") }
+  let o = kf.stat()?
+  expect((k.inode, k.device)) == (%d, %d)
+  expect((o.inode, o.device)) == (%d, %d)
   let d = %q
   defer { let _ = os.fs.remove_all(d).ignore_err("cleanup") }
   check_fileinfo(os.fs, "${d}/fi", true)?
   check_sub_confinement(os.fs, "${d}/sub")?
 }
-`, realRoot),
+`, known, ino, dev, ino, dev, realRoot),
 	})
 
 	// 1. MemFs mode

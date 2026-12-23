@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (std, Linux, since v0.65.3): `FileInfo.inode` held the file's access time and `FileInfo.device` a part of its device number; two files read in the same second seemed to be one.
 - Fixed (runtime, all backends): report the first uncaught fault of a process first and print any subsequent faults after it as `follow-on fault:`; stop a completed `Mutex.with` inside a `defer` during unwinding from poisoning the mutex; and include the poisoning fault's message/code and location in `XO-F010`.
 - Fixed (amd64 backend): a fault in some functions passed `task.isolate` and every other catch and ended the program with exit 70. It happened when the function makes its stack frame only on its cold paths and the unwind rules for it were left out.
 - Fixed (amd64 backend): the message of an overflow could name the wrong left operand.

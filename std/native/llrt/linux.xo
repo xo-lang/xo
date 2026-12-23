@@ -231,7 +231,8 @@ pub fn fstat(fd: Int) -> (Stat, Int) {
 }
 
 /// statx into the thread's scratch buffer (struct statx: stx_mode at
-/// 28, stx_size at 40, stx_mtime at 112).
+/// 28, stx_ino at 32, stx_size at 40, stx_mtime at 112, stx_dev_major at
+/// 136, stx_dev_minor at 140).
 fn statx(dirfd: Int, path_addr: Int, flags: Int) -> (Stat, Int) {
   let buf = obj.scratch()
   let r = if target.os == TargetOs.FreeBSD { -FB_ENOSYS } else { rt.sys6(nr(291, 332), dirfd, path_addr, flags, STATX_BASIC_STATS, buf, 0) }
@@ -240,11 +241,11 @@ fn statx(dirfd: Int, path_addr: Int, flags: Int) -> (Stat, Int) {
   }
   let mode = (rt.mem_load(buf, 24, 8) >> 32) & 65535
   let size = rt.mem_load(buf, 40, 8)
-  let ino = rt.mem_load(buf, 64, 8)
+  let ino = rt.mem_load(buf, 32, 8)
   let sec = rt.mem_load(buf, 112, 8)
   let nsec = rt.mem_load(buf, 120, 8) & 4294967295
-  let dev_maj = rt.mem_load(buf, 140, 4) & 4294967295
-  let dev_min = rt.mem_load(buf, 144, 4) & 4294967295
+  let dev_maj = rt.mem_load(buf, 136, 4) & 4294967295
+  let dev_min = rt.mem_load(buf, 140, 4) & 4294967295
   let dev = (dev_maj << 32) | dev_min
   (Stat{mode: mode, size: size, mtime: sec * 1000000000 + nsec, dev: dev, ino: ino}, 0)
 }

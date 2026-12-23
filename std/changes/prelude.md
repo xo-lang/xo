@@ -1,5 +1,18 @@
 # prelude changes
 
+## 2026-12-23: fix: FileInfo.inode and FileInfo.device on Linux
+
+- Kind: fix
+- Commit: this commit
+- Found by: public CI run 51192784339 (linux/arm64), TestFsSubConfinementAndFileInfo: "distinct files share inode: 1797982668"
+- Go reference: os.FileInfo.Sys's Stat_t Ino and Dev
+- Test: cmd/xo TestFsSubConfinementAndFileInfo (compares with Go's os.Stat of the same file)
+- Shipped in: not yet released (wrong since v0.65.3)
+
+std/native/llrt/linux.xo's statx read stx_atime (offset 64) as the inode,
+which is at 32, and the device's major and minor 4 bytes late (140 and 144
+for 136 and 140). os.same_file has its own call and was right.
+
 ## 2026-12-18: fix: MutBytes and File.write_at work on wasm (task #2426)
 
 - Kind: fix

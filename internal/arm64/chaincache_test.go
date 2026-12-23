@@ -283,8 +283,9 @@ func TestClosureCaptureSharedCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	// std's variants first, not by the detached child of the first build:
-	// the keys differ with and without them
-	base := append(os.Environ(), "XO_SEPCOMP_BG=0", "XO_BIN_CACHE=off", "XO_BACKEND_CACHE_DIR="+filepath.Join(work, "cache"))
+	// the keys differ with and without them. The cache on: a gate and the
+	// public CI export XO_BACKEND_CACHE=off, and stdcache then refuses
+	base := append(os.Environ(), "XO_BACKEND_CACHE=on", "XO_SEPCOMP_BG=0", "XO_BIN_CACHE=off", "XO_BACKEND_CACHE_DIR="+filepath.Join(work, "cache"))
 	for _, c := range []string{"--conc=0", "--conc=1"} {
 		cmd := testtmp.Guard(exec.Command(xo, "dev", "stdcache", c))
 		cmd.Env = base
