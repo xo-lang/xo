@@ -21,3 +21,11 @@ and the stub read that.
 
 Every constant fault argument becomes an immediate, listed or not. Golden:
 `fault_constant_operand`.
+
+## The same symptom from another cause
+
+`-6 - 9223372036854775807` was reported as `-10 - -10` (seed 420). The stub
+rebuilds the left operand from the result in a spare register
+(`x86_recover_operand`, `x86emit.xo`). With six arguments, the result and the
+other operand every candidate was in use, and it fell back to r10, which held
+the other operand. It takes r11 then. Golden: `fault_operand_recovered`.

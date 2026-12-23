@@ -1521,7 +1521,19 @@ fn (g: G) x86_recover_operand(var b: List[Str], inst: Inst, var ms: List[Move]) 
       used.push(al.reg)
     }
   }
+  // none free (six arguments, the result and the other operand): r10, and
+  // r11 when the other operand is in r10. x86_other_reg takes r11 only for
+  // an operand in no register. (r10 over the operand in it: `-6 - MAX` was
+  // reported as `-10 - -10`, progen.Checked seed 420.)
   var tmp = 10
+  for a in args {
+    if a.kind == S_REG && a.v != 0 && dl.reg != 10 {
+      let (al, _) = g.vloc(a.v)
+      if al.reg == 10 {
+        tmp = XR_SCRATCH
+      }
+    }
+  }
   for r in [10, 9, 8, 1, 2, 6, 7, 0] {
     if !used.contains(r) {
       tmp = r

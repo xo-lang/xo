@@ -1,0 +1,47 @@
+// The message of a failed `-c - xs[b]` names both operands when every
+// register the fault stub can take is in use: the amd64 stub rebuilt the
+// left one in r10, over the right one, and reported `-10 - -10`
+// (progen.Checked seed 420, 2026-12-23).
+
+use std/task
+
+fn arg(s: Str) -> Int { Int.parse(s) ?? 0 }
+
+fn f1(a: Int, b: Int, c: Int, xs: List[Int]) -> Int {
+  var h = 0
+  h = h.wrapping_add(a ^ b ^ Int(c & 1)).wrapping_add(xs.len())
+  h = 0
+  let v2: Int = ((-c) - xs[b])
+  var v3: UInt64 = UInt64(1)
+  var n4 = 0
+  while v3 > 0 && n4 < 40 {
+    n4 += 1
+    v3 -= 6
+    h = h.wrapping_mul(31).wrapping_add((a).wrapping_mul(xs.len()))
+  }
+  if (b >= xs.len()) {
+    let v5: Int = (if (c < v2) { (a).abs() } else { xs[(b - b)..6].len() })
+    h = h.wrapping_mul(31).wrapping_add(v5)
+    return (v2 | 8)
+  }
+  h = h.wrapping_mul(31).wrapping_add((a + 0))
+  h = h.wrapping_mul(31).wrapping_add(v2)
+  h = h.wrapping_mul(31).wrapping_add(Int(v3))
+  h.wrapping_mul(31).wrapping_add((a + 4))
+}
+
+fn show(os: Os, name: Str, f: fn() -> Int) {
+  match task.isolate(f) {
+    Ok(v) => os.stdio.println("${name} ${v}")
+    Err(Faulted(i)) => os.stdio.println("${name} fault ${i.msg}")
+    Err(e) => os.stdio.println("${name} other ${e}")
+  }
+}
+
+fn main(os: Os) {
+  let xs = [1, 2, arg("9223372036854775807")]
+  show(os, "sub", fn() { f1(9223372036854775807, 2, arg("6"), xs) })
+  show(os, "neg", fn() { f1(3, 0, arg("-9223372036854775808"), xs) })
+  show(os, "index", fn() { f1(3, 5, arg("6"), xs) })
+  show(os, "under", fn() { f1(3, 1, arg("6"), xs) })
+}

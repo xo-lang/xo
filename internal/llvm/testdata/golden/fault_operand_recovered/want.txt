@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+sub fault integer overflow: -6 - 9223372036854775807 does not fit Int
+neg fault integer overflow: -(-9223372036854775808) does not fit Int
+index fault index 5 out of range for List of length 3
+under fault integer overflow: 1 - 6 does not fit UInt64
+--- stderr
