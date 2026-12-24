@@ -248,6 +248,10 @@ test "the resumer takes parked records back under the server's lock and touches 
 }
 
 test "stop_at unparks parked HTTP/2 records (PC_KEEP) onto SR_READY without closing them (task #2599)" {
+  if target.arch == TargetArch.Wasm32 {
+    // no idle parking on wasm (decision 0449)
+    return
+  }
   let a = rt.heap_large(hconn.SR_SIZE)
   rt.mem_set(a, 0, hconn.SR_SIZE)
   let pd1 = bare_pd()
