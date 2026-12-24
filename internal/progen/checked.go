@@ -832,7 +832,9 @@ fn show(os: Os, name: Str, f: fn() -> Int) {
 			v := g.near(chkI64)
 			xs, ts = append(xs, v), append(ts, `arg("`+v.String()+`")`)
 		}
-		fmt.Fprintf(&b, "  let xs%d: List[Int] = [%s]\n", li, strings.Join(ts, ", "))
+		// declared before its first call: a list whose every call is slow
+		// would be an unused binding (XO0110, seed 320745)
+		decl := fmt.Sprintf("  let xs%d: List[Int] = [%s]\n", li, strings.Join(ts, ", "))
 		for _, fn := range g.fns {
 			for k := 0; k < 4; k++ {
 				p := []*big.Int{g.near(chkI64), g.near(chkI64), g.near(fn.t)}
@@ -860,6 +862,8 @@ fn show(os: Os, name: Str, f: fn() -> Int) {
 					}
 					as = append(as, s)
 				}
+				b.WriteString(decl)
+				decl = ""
 				shown++
 				name := fmt.Sprintf("%s.%d", fn.name, shown)
 				fmt.Fprintf(&b, "  show(os, \"%s\", fn() { %s(%s, xs%d) })\n", name, fn.name, strings.Join(as, ", "), li)
