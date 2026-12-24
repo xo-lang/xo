@@ -1126,6 +1126,43 @@ test "wd_mismatch: a --wd that is not the working directory is an error" {
   expect(wd_mismatch(Some("/a"), "b")) == "--wd=b is not the working directory (/a): run from /a/b, or leave --wd out"
 }
 
+test "an open enum's package is its xo.mod root in the working directory too (no XO0306)" {
+  // the root was `.` there, a prefix of no module's directory (2026-12-23)
+  os.fs.create_dir_all("std")?
+  os.fs.write("std/prelude.xo", PRELUDE.bytes())?
+  os.fs.write("std/testing.xo", b"")?
+  for top in ["", "/w/a/"] {
+    os.fs.create_dir_all("${top}lib")?
+    os.fs.create_dir_all("${top}app")?
+    os.fs.write("${top}xo.mod", b"module ex.com/a\n")?
+    os.fs.write("${top}lib/lib.xo", """
+      pub open enum Bad {
+        X
+        Y
+      }
+      """.bytes())?
+    os.fs.write("${top}app/app.xo", """
+      use ex.com/a/lib
+
+      pub fn f(e: lib.Bad) -> Int {
+        match e {
+          X => 1
+          Y => 2
+        }
+      }
+      """.bytes())?
+  }
+  for (wd, dir) in [("/w/a", "app"), ("", "app"), ("/other", "/w/a/app")] {
+    var c = new_checker(os.fs, "std")
+    c.deps.wd = wd
+    if let Err(e) = c.check_dirs([dir]) {
+      fault("check: ${e}")
+    }
+    let out = lines(c.dump(true, true, false, true, false))
+    expect((wd, out.filter(fn(l) { l.contains("\"XO0") }))) == (wd, [])
+  }
+}
+
 test "an open enum needs a `_` arm outside its package (XO0306), not inside it; `open` needs `pub` (XO0307)" {
   // decision 0649
   os.fs.create_dir_all("std")?
