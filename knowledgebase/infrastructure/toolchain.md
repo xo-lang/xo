@@ -5564,12 +5564,13 @@ a checkout of the repository, in two steps:
     # 3b. install on the offload hosts: seed-upload.sh runs
     #     scripts/lead/seed-place.sh WORKDIR/out itself (arm64 hosts 1 to 4,
     #     WSL, Windows, windows/arm64; each checked with `xo version`,
-    #     then its OFF_SEED pointed at it);
+    #     then its OFF_SEED pointed at it), all hosts at the same time
+    #     (task #2601: the longest queue sets the wait, not their sum);
     #     on a failure rerun the line it prints (SEED_PLACE_HOSTS=...).
     #     Each step is named before it runs (put, then the unpack job's
     #     lease and ssh) with a heartbeat every 60 s; a host past 900 s
     #     (SEED_PLACE_HOST_SEC) is stopped, reported FAILED (timed out,
-    #     naming the step) and the next host goes on (task #1864)
+    #     naming the step) and the others go on (task #1864)
     #     The unpack job's 900 s start with its lease, not in heavyd's
     #     queue (it asks OFF_PRIORITY=1); a lease still queued after
     #     3600 s (SEED_PLACE_QUEUE_SEC) is stopped (task #1932)
