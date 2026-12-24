@@ -1949,7 +1949,10 @@ fn dispatch(r: Router, req: Request) -> http.Response {
       allow.push("HEAD")
     }
     if !allow.is_empty() {
-      let resp = if r.allow_h.is_empty() { json_error(405, "method not allowed") } else { let h = r.allow_h[0]; isolated(fn() -> http.Response { h(req) }) }
+      let resp = if r.allow_h.is_empty() { json_error(405, "method not allowed") } else {
+        let h = r.allow_h[0]
+        isolated(fn() -> http.Response { h(req) })
+      }
       return with_allow(resp, allow.sort().join(", "))
     }
     if r.miss_h.is_empty() {
@@ -4123,6 +4126,22 @@ fn (s: Server) serve() -> () ! http.HttpErr uses net.listen {
   let wasm = target.arch == TargetArch.Wasm32
   scope cs {
     let conns = if wasm { cs.group() } else { hserve.srv_group(srv) }
+    if !wasm {
+      // the connections parked idle (decision 0449): each resumes in a
+      // task of the connection scope when bytes come, or at a graceful
+      // stop so parked HTTP/2 connections send GOAWAY before closing
+      // (task #2599). Kept in cs, outside the accept scope sc, so a
+      // stop ending sc does not cancel and drain the resumer before it
+      // hands parked HTTP/2 connections off.
+      cs.spawn_background(fn() {
+        while true {
+          match hserve.resume_next(srv) {
+            Some(f) => conns.spawn_background(f)
+            None => break
+          }
+        }
+      })
+    }
     scope sc {
       let stp = s.stopper
       sc.spawn_background(fn() {
@@ -4139,16 +4158,6 @@ fn (s: Server) serve() -> () ! http.HttpErr uses net.listen {
         }
         hserve.srv_stop(srv)
         l.close()
-      })
-      sc.spawn_background(fn() {
-        // the connections parked idle (decision 0449): each resumes in a
-        // task of the connection scope when bytes come
-        while true {
-          match hserve.resume_next(srv) {
-            Some(f) => conns.spawn_background(f)
-            None => break
-          }
-        }
       })
       while {
         match l.accept() {
@@ -4665,7 +4674,7 @@ fn (c: Client) with_idle_pings(tasks: task.Group, clock: Clock) -> Client uses c
     Some(f) if f.send_ping_timeout > 0s && f.send_ping_timeout < 1s => f.send_ping_timeout
     _ => 1s
   }
-  tasks.spawn_background(fn() uses (clock, sync) { idle_pinger(clock, tick) })
+  tasks.spawn_background(fn() uses clock, sync { idle_pinger(clock, tick) })
   c with {idle_pings: true}
 }
 

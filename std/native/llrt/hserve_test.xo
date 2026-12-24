@@ -164,7 +164,6 @@ test "no connection parks once the resumer has drained, or the server stops (tas
   heapblk.release(a)
 }
 
-
 /// A poll descriptor's record with nothing behind it (no file descriptor):
 /// what pd_park and pd_unpark read and write.
 fn bare_pd() -> Int {
@@ -245,5 +244,42 @@ test "the resumer takes parked records back under the server's lock and touches 
   heapblk.release(pd1)
   heapblk.release(pd2)
   heapblk.release(pd3)
+  heapblk.release(a)
+}
+
+test "stop_at unparks parked HTTP/2 records (PC_KEEP) onto SR_READY without closing them (task #2599)" {
+  let a = rt.heap_large(hconn.SR_SIZE)
+  rt.mem_set(a, 0, hconn.SR_SIZE)
+  let pd1 = bare_pd()
+  let pd2 = bare_pd()
+  let pc1 = parked_rec(a, pd1, 0)
+  let pc2 = parked_rec(a, pd2, 0)
+  st(pc2, PC_KEEP, 1)
+  expect(poll.pd_park(pd1, pc1)) == true
+  expect(poll.pd_park(pd2, pc2)) == true
+  stop_at(a)
+  // PC_KEEP record was taken back from its descriptor and queued for the resumer
+  expect(ld(pd2, layout.D_CONT)) == 0
+  expect(ld(a, hconn.SR_READY)) == pc2
+  expect(ld(a, hconn.SR_PARKED)) == 1
+  // non-PC_KEEP record not in SR_CONNS was left alone
+  expect(ld(pd1, layout.D_CONT)) == pc1
+  // clean up pc2 from SR_READY
+  st(a, hconn.SR_READY, 0)
+  let id2 = ld(pc2, PC_ID)
+  obj.free_obj(pc2)
+  let _f2 = stream_get(id2, true)
+  // clean up pc1
+  expect(poll.pd_unpark(pd1, pc1)) == true
+  hconn.rlock(a)
+  parked_del(a, pc1)
+  hconn.runlock(a)
+  let id1 = ld(pc1, PC_ID)
+  obj.free_obj(pc1)
+  let _f1 = stream_get(id1, true)
+  expect(ld(a, hconn.SR_PARKED)) == 0
+  expect(ld(a, hconn.SR_PARKLIST)) == 0
+  heapblk.release(pd1)
+  heapblk.release(pd2)
   heapblk.release(a)
 }

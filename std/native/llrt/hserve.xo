@@ -391,6 +391,7 @@ pub fn resume_next(s: rthttp.Srv) -> (fn() -> ())? {
       continue
     }
     if hconn.stopping_at(a) && ld(a, hconn.SR_PARKED) == 0 {
+      st(a, hconn.SR_NORESUME, 1)
       hconn.runlock(a)
       return None
     }
@@ -515,10 +516,25 @@ fn stop_at(a: Int) {
     // no resumer (no idle parking on wasm)
     return
   }
-  // the resumer looks again: nothing parked ends it
+  // parked HTTP/2 connections (PC_KEEP) were marked stopping above
+  // (TO_H2_STOP) without closing their sockets: take them back from the
+  // poller under SR_RLOCK (same order as claim_parked, task #1046) and
+  // hand them to the resumer so h2srv.next sends GOAWAY and lingers
+  // before closing (task #2599)
+  var h2_fired: List[Int] = []
   hconn.rlock(a)
+  var pc = ld(a, hconn.SR_PARKLIST)
+  while pc != 0 {
+    if ld(pc, PC_KEEP) != 0 && poll.pd_unpark(ld(pc, PC_PD), pc) {
+      h2_fired.push(pc)
+    }
+    pc = ld(pc, PC_PLINK)
+  }
   let w = ld(a, hconn.SR_RESUMER)
   hconn.runlock(a)
+  for fpc in h2_fired {
+    cont_fire(fpc)
+  }
   if w != 0 {
     wake_resumer(w)
   }

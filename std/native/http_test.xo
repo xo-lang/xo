@@ -1908,7 +1908,7 @@ test "a second FakeNet.handle for the same pattern replaces the first, and param
 // req.Proto), and the client's Response.proto() must agree with it (task
 // #2349); "error" is any failed request. The certificate is made at run
 // time.
-test "the client and server agree on HTTP/1.1 or HTTP/2 by their protocol sets, as Go's TestTransportServerProtocols" uses (net, clock, rand) {
+test "the client and server agree on HTTP/1.1 or HTTP/2 by their protocol sets, as Go's TestTransportServerProtocols" uses net, clock, rand {
   let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
   let now = os.clock.now()
   let t = x509.Template{subject: x509.Name{common_name: "localhost"}, not_before: now - 1h, not_after: now + 24h, ip_addresses: [netip.parse_addr("127.0.0.1").or_fault("ip")], dns_names: ["localhost"], key_usage: [x509.KeyUsage.DigitalSignature, x509.KeyUsage.KeyEncipherment], ext_key_usage: [x509.ExtKeyUsage.ServerAuth]}
@@ -2496,7 +2496,7 @@ test "a bare Listener's chunked and close delimited responses, and the request i
   }
 }
 
-test "a chunked body of many small chunks in one buffer is read without copying the buffer per chunk" uses (net, clock) {
+test "a chunked body of many small chunks in one buffer is read without copying the buffer per chunk" uses net, clock {
   // the client parsed each chunk's size line and CRLF out of a copy of
   // all the buffered input, so a buffer of k chunks was copied k times
   // (std/sse stress, 2026-11-17: 59% of its allocation); a long header
@@ -2605,7 +2605,7 @@ test "to_url gives the url.Url of the same text, its query sorted as Values.enco
 // net/http: a handler that sets Header["Date"] = nil sends no Date; Xo's
 // headers hold no nil, so an empty Date value says the same (HTTP/1.1 and
 // HTTP/2; std/grpc's head uses it, as grpc-go's has no Date)
-test "a Date set empty sends no Date, as net/http's Header[\"Date\"] = nil" uses (net, clock) {
+test "a Date set empty sends no Date, as net/http's Header[\"Date\"] = nil" uses net, clock {
   var r = http.router()
   r.handle("GET /plain", fn(_req) { http.text(200, "a") })
   r.handle("GET /nodate", fn(_req) { http.text(200, "b").with_header("Date", "") })
@@ -2625,7 +2625,7 @@ test "a Date set empty sends no Date, as net/http's Header[\"Date\"] = nil" uses
 
 // Go's Transport.DialContext to one address: the request goes over a Unix socket with the URL's host in Host, and an
 // attenuated Net refuses an address it does not admit
-test "with_dial_addr dials one address for every request, a Unix socket included" uses (net, clock, env) {
+test "with_dial_addr dials one address for every request, a Unix socket included" uses net, clock, env {
   // the temporary directory, not /tmp: Windows has none (task #2041)
   let path = "${temp_dir(os.env)}/xo-dialaddr-${os.clock.now().unix_nanos()}.sock"
   var r = http.router()
@@ -2649,7 +2649,7 @@ test "with_dial_addr dials one address for every request, a Unix socket included
 // decision 0718 (Go's r.Context().Done()): a handler waiting on gone()
 // returns when its HTTP/2 client resets the stream, and gone() of a
 // request built in Xo code never closes
-test "Request.gone closes when the HTTP/2 client resets the stream" uses (net, clock) {
+test "Request.gone closes when the HTTP/2 client resets the stream" uses net, clock {
   let saw = Chan[Int].new(1)
   var r = http.router()
   r.handle("GET /wait", fn(req) {
@@ -3200,22 +3200,14 @@ test "the server reads a request line, Host, Content-Length and chunked bodies a
 // body for HEAD or a 204, and two pipelined requests on one connection.
 test "the server frames responses on the wire as Go's net/http" {
   let rows: List[(Str, Str)] = [
-    ("GET /text HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
-      "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"),
-    ("HEAD /text HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
-      "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 5\r\nConnection: close\r\n\r\n"),
-    ("GET /stream HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
-      "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n3\r\ncde\r\n0\r\n\r\n"),
-    ("GET /stream HTTP/1.0\r\n\r\n",
-      "HTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nabcde"),
-    ("GET /empty HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
-      "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"),
-    ("GET /text HTTP/1.0\r\n\r\n",
-      "HTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 5\r\n\r\nhello"),
-    ("GET /text HTTP/1.0\r\nConnection: keep-alive\r\n\r\nGET /text HTTP/1.0\r\n\r\n",
-      "HTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 5\r\nConnection: keep-alive\r\n\r\nhelloHTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 5\r\n\r\nhello"),
-    ("GET /text HTTP/1.1\r\nHost: a\r\n\r\nGET /empty HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
-      "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 5\r\n\r\nhelloHTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"),
+    ("GET /text HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"),
+    ("HEAD /text HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 5\r\nConnection: close\r\n\r\n"),
+    ("GET /stream HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n3\r\ncde\r\n0\r\n\r\n"),
+    ("GET /stream HTTP/1.0\r\n\r\n", "HTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nabcde"),
+    ("GET /empty HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"),
+    ("GET /text HTTP/1.0\r\n\r\n", "HTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 5\r\n\r\nhello"),
+    ("GET /text HTTP/1.0\r\nConnection: keep-alive\r\n\r\nGET /text HTTP/1.0\r\n\r\n", "HTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 5\r\nConnection: keep-alive\r\n\r\nhelloHTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 5\r\n\r\nhello"),
+    ("GET /text HTTP/1.1\r\nHost: a\r\n\r\nGET /empty HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 5\r\n\r\nhelloHTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"),
   ]
   var r = http.router()
   r.handle("/text", fn(_req) { http.text(200, "hello") })
@@ -3292,7 +3284,7 @@ fn h2_ping_run(net: Net, ack_data: Bytes, respond: Bool) -> (Str, Int) uses (net
   let pings = Atomic[Int].new(0)
   var out = ""
   scope s {
-    s.spawn_background(fn() uses (net, sync) {
+    s.spawn_background(fn() uses net, sync {
       if let Ok(c) = l.accept() {
         var got = b""
         var acked = 0
@@ -3331,7 +3323,7 @@ fn h2_ping_run(net: Net, ack_data: Bytes, respond: Bool) -> (Str, Int) uses (net
   (out, pings.get())
 }
 
-test "a PING ack with other data does not answer the client's PING: the connection is lost after ping_timeout, as Go's http2 healthCheck (task #1398)" uses (net, clock) {
+test "a PING ack with other data does not answer the client's PING: the connection is lost after ping_timeout, as Go's http2 healthCheck (task #1398)" uses net, clock {
   // the PING's own ack keeps the request going
   expect(h2_ping_run(os.net, b"", true)) == ("status 200", 1)
   // an ack with other data is ignored: one PING, then the connection is lost
@@ -3756,7 +3748,6 @@ test "file_server on Go's TestServeFileRejectsInvalidSuffixLengths rows answers 
   }
   expect(bad) == []
 }
-
 
 // net/http's TestTransportReadToEndReusesConn (go1.26.11, HTTP/1): three
 // GETs of a Content-Length body, then three of a chunked one, each read to
@@ -4382,7 +4373,7 @@ test "an unread body is read past to the next request only when small and kept a
 // the server ends the connection at once, where a read to the declared
 // end would wait on the client for good (the read deadline turns that
 // into a failure)
-test "an unread body far over the limit is not read after the handler, as Go's TestHandlerFinishSkipBigContentLengthRead" uses (net, clock) {
+test "an unread body far over the limit is not read after the handler, as Go's TestHandlerFinishSkipBigContentLengthRead" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   var r = http.router()
   r.handle_stream("/", fn(_req, _body) { http.Response{status: 404, headers: {}, body: b""} })
@@ -4400,8 +4391,14 @@ test "an unread body far over the limit is not read after the handler, as Go's T
     while {
       match c.read(65536) {
         Ok(Some(b)) => text = text + b.to_str_lossy()
-        Ok(None) => { ended = true; break }
-        Err(_) => { ended = !text.is_empty(); break }
+        Ok(None) => {
+          ended = true
+          break
+        }
+        Err(_) => {
+          ended = !text.is_empty()
+          break
+        }
       }
     }
     c.close()
@@ -5137,7 +5134,7 @@ test "a 307 redirect sends the POST body again, as Go's TestRedirectGetBody" use
 // net/http's TestClientTimeout_Headers (go1.26.11): a handler that never
 // writes its headers ends the client's request at its timeout, as a
 // timeout error (Go's net.Error with Timeout() true).
-test "a client timeout before the response headers is Timeout, as Go's TestClientTimeout_Headers" uses (net, clock) {
+test "a client timeout before the response headers is Timeout, as Go's TestClientTimeout_Headers" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   var r = http.router()
   r.handle("/", fn(req: http.Request) {
@@ -5287,7 +5284,7 @@ test "a form POST is urlencoded with its Content-Type and length, as Go's TestPo
 // net/http's TestClientSendsCookieFromJar (go1.26.11, task #1652 part
 // 30): cookies set in the client's jar for a URL go with every request
 // to it: GET, HEAD, POST, a form POST, and a request sent as built.
-test "a client sends its jar's cookies on every method, as Go's TestClientSendsCookieFromJar" uses (net, clock) {
+test "a client sends its jar's cookies on every method, as Go's TestClientSendsCookieFromJar" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   var r = http.router()
   r.handle("/", fn(req: http.Request) { http.text(200, "ok").with_header("X-Cookie", req.header("Cookie") ?? "-") })
@@ -5418,7 +5415,7 @@ fn raw_exchange(n: Net, clock: Clock, addr: Str, raw: Str) -> Str uses (net.dial
 // net/http's TestTolerateCRLFBeforeRequestLine (go1.26.11, task #1652
 // part 33): stray CRLFs between pipelined requests are skipped, so both
 // requests are answered.
-test "stray CRLFs before a request line are skipped, as Go's TestTolerateCRLFBeforeRequestLine" uses (net, clock) {
+test "stray CRLFs before a request line are skipped, as Go's TestTolerateCRLFBeforeRequestLine" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   var r = http.router()
   r.handle("/", fn(req: http.Request) { http.text(200, "${req.method}") })
@@ -5432,7 +5429,7 @@ test "stray CRLFs before a request line are skipped, as Go's TestTolerateCRLFBef
 
 // net/http's TestHTTP10ConnectionHeader (go1.26.11): an HTTP/1.0 reply has
 // no Connection field unless the request asked to keep the connection.
-test "an HTTP/1.0 reply names keep-alive only when asked, as Go's TestHTTP10ConnectionHeader" uses (net, clock) {
+test "an HTTP/1.0 reply names keep-alive only when asked, as Go's TestHTTP10ConnectionHeader" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   var r = http.router()
   r.handle("/", fn(req: http.Request) { http.empty(200) })
@@ -5448,7 +5445,7 @@ test "an HTTP/1.0 reply names keep-alive only when asked, as Go's TestHTTP10Conn
 
 // net/http's TestHTTP10KeepAlive204Response (go1.26.11): an HTTP/1.0 request
 // asking for keep-alive keeps the connection after a 204.
-test "an HTTP/1.0 keep-alive 204 keeps the connection, as Go's TestHTTP10KeepAlive204Response" uses (net, clock) {
+test "an HTTP/1.0 keep-alive 204 keeps the connection, as Go's TestHTTP10KeepAlive204Response" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   var r = http.router()
   r.handle("/", fn(req: http.Request) { http.empty(204) })
@@ -5492,7 +5489,7 @@ test "a HEAD or GET request's body reaches the handler, as Go's TestHeadBody and
 // serves its next request within the idle timeout and is closed once the
 // timeout passes with no request. Over one raw connection, since a
 // Request names the peer's IP and not its port.
-test "an idle kept alive connection is closed after the idle timeout, as Go's TestServerIdleTimeout" uses (net, clock) {
+test "an idle kept alive connection is closed after the idle timeout, as Go's TestServerIdleTimeout" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   var r = http.router()
   r.handle("/", fn(req: http.Request) { http.text(200, "ok") })
@@ -5548,7 +5545,7 @@ test "a body within max_body is echoed and one over it is 413, as Go's TestMaxBy
 // (go1.26.11, task #1652 part 36): a handler that answers in time passes
 // through; one past the limit gives 503 with Go's Timeout page as
 // text/html; a handler that writes nothing is an empty 200.
-test "timeout_handler passes a quick answer and times out a slow one, as Go's TestTimeoutHandler" uses (net, clock) {
+test "timeout_handler passes a quick answer and times out a slow one, as Go's TestTimeoutHandler" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   let clock = os.clock
   var r = http.router()
@@ -5577,7 +5574,7 @@ test "timeout_handler passes a quick answer and times out a slow one, as Go's Te
 // net/http's TestServerReadHeaderTimeoutIsCleared (go1.26.11, task #1652
 // part 37): the read header timeout covers the request head only, so a
 // response that keeps writing past it after a flush is not cut off.
-test "a flushed response outlives the read header timeout, as Go's TestServerReadHeaderTimeoutIsCleared" uses (net, clock) {
+test "a flushed response outlives the read header timeout, as Go's TestServerReadHeaderTimeoutIsCleared" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   let clock = os.clock
   var r = http.router()
@@ -5604,7 +5601,7 @@ test "a flushed response outlives the read header timeout, as Go's TestServerRea
 
 // net/http's TestServerNoReadTimeout (go1.26.11): with no read timeout a
 // request body that arrives late is read whole.
-test "with no read timeout a late request body is read, as Go's TestServerNoReadTimeout" uses (net, clock) {
+test "with no read timeout a late request body is read, as Go's TestServerNoReadTimeout" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   var r = http.router()
   r.handle("/", fn(req: http.Request) { http.text(200, "got ${req.body.to_str_lossy()}") })
@@ -5760,7 +5757,7 @@ test "a stray 408 after a response is ignored, as Go's TestTransportIgnores408" 
 // connection as Go's http2 Transport multiplexes them. The second request
 // starts while the first one's handler still runs; it gets the first one's
 // connection (GotConn reused), where before each request dialed its own.
-test "concurrent HTTP/2 requests share one connection (ADR 0803)" uses (net, clock) {
+test "concurrent HTTP/2 requests share one connection (ADR 0803)" uses net, clock {
   let entered = Chan[()].new(1)
   let release = Chan[()].new(0)
   var r = http.router()
@@ -5826,7 +5823,7 @@ fn h2_headers_count(h2: Bytes) -> Int {
 // written h2c server: stream 1's request never gets an answer; stream 3's
 // HEADERS frame (":status 200", HPACK 0x88) goes in two writes around the
 // cancel, then its DATA "ok".
-test "a shared HTTP/2 connection's I/O owner canceled mid-frame hands the read to a waiting stream (ADR 0803)" uses (net, clock) {
+test "a shared HTTP/2 connection's I/O owner canceled mid-frame hands the read to a waiting stream (ADR 0803)" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   let first = Chan[()].new(1)
   let both = Chan[()].new(1)
@@ -5945,7 +5942,7 @@ fn h2_count(fs: List[(Int, Int, Int, Bytes)], ty: Int) -> Int { fs.filter(fn(f) 
 // to take the connection: the PING is acked, the SETTINGS too, and the
 // request goes on the same connection (the hand written h2c server
 // accepts one connection only).
-test "frames a shared HTTP/2 connection gets while idle are handled by the next request (ADR 0803)" uses (net, clock) {
+test "frames a shared HTTP/2 connection gets while idle are handled by the next request (ADR 0803)" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   let idle_sent = Chan[()].new(1)
   let acks = Chan[(Int, Int)].new(1)
@@ -5983,7 +5980,7 @@ test "frames a shared HTTP/2 connection gets while idle are handled by the next 
 // shared connection is idle is read by the next request, whose stream is
 // past the GOAWAY's last stream: it is refused and sent again on a new
 // connection, as Go's Transport retries it.
-test "a GOAWAY a shared HTTP/2 connection gets while idle sends the next request to a new connection (ADR 0803)" uses (net, clock) {
+test "a GOAWAY a shared HTTP/2 connection gets while idle sends the next request to a new connection (ADR 0803)" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   let goaway_sent = Chan[()].new(1)
   scope s {
@@ -6016,7 +6013,7 @@ test "a GOAWAY a shared HTTP/2 connection gets while idle sends the next request
 // I/O owner role passing among them as they end. Every request that is
 // neither gets its own response (no frame given to the wrong stream), the
 // ended ones fail, and a request after them all still works.
-test "many concurrent HTTP/2 streams with timeouts and cancellations share connections correctly (ADR 0803)" uses (net, clock) {
+test "many concurrent HTTP/2 streams with timeouts and cancellations share connections correctly (ADR 0803)" uses net, clock {
   var r = http.router()
   r.handle("/n/{i}", fn(req: http.Request) {
     let i = req.param_int("i")
@@ -6087,7 +6084,7 @@ test "many concurrent HTTP/2 streams with timeouts and cancellations share conne
 // own stream's window, not the connection), then both are read to the end
 // in turns, so each stream's WINDOW_UPDATE follows its reader (x/net's
 // bufPipe). One dial in all.
-test "streamed HTTP/2 responses share a connection with per-stream flow control (ADR 0803)" uses (net, clock) {
+test "streamed HTTP/2 responses share a connection with per-stream flow control (ADR 0803)" uses net, clock {
   let big = "abcdefghijklmnop".repeat(6 * 65536)
   var r = http.router()
   r.handle("/big", fn(_req: http.Request) { http.text(200, big) })
@@ -6141,7 +6138,7 @@ test "streamed HTTP/2 responses share a connection with per-stream flow control 
 // Streams opened at once by many tasks, each body many DATA frames, so a
 // stream's data arrives while its task returns from open; the race shows
 // under `xo test --race`, and every body arrives whole.
-test "streamed HTTP/2 responses opened by many tasks at once on a shared connection (task #1905)" uses (net, clock) {
+test "streamed HTTP/2 responses opened by many tasks at once on a shared connection (task #1905)" uses net, clock {
   let big = "abcdefghijklmnop".repeat(16384)
   var r = http.router()
   r.handle("/big", fn(_req: http.Request) { http.text(200, big) })
@@ -6184,7 +6181,7 @@ test "streamed HTTP/2 responses opened by many tasks at once on a shared connect
 // flight at once, each written in 50 pieces of 1000 bytes by its own task,
 // while a whole buffered request goes on the same connection; each body
 // arrives whole, and there is one dial in all.
-test "piped HTTP/2 request bodies share a connection (ADR 0803)" uses (net, clock) {
+test "piped HTTP/2 request bodies share a connection (ADR 0803)" uses net, clock {
   var r = http.router()
   r.handle("/len", fn(req: http.Request) { http.text(200, "${req.body.len()}") })
   r.handle("/small", fn(_req: http.Request) { http.text(200, "small") })
@@ -6230,7 +6227,7 @@ test "piped HTTP/2 request bodies share a connection (ADR 0803)" uses (net, cloc
 // three connections by default (Go's Transport), and one with
 // strict_max_concurrent_streams, where each waits for the stream before it
 // to end (x/net's TestTransportRequestsStallAtServerLimit, in spirit).
-test "strict_max_concurrent_streams waits for a stream instead of dialing (ADR 0803)" uses (net, clock) {
+test "strict_max_concurrent_streams waits for a stream instead of dialing (ADR 0803)" uses net, clock {
   var r = http.router()
   r.handle("/slow", fn(_req: http.Request) uses clock {
     os.clock.sleep(30ms)
@@ -6280,7 +6277,7 @@ test "strict_max_concurrent_streams waits for a stream instead of dialing (ADR 0
 // Stream 3's request, reset before a response, is sent again on a new
 // connection (x/net's canRetryError: PROTOCOL_ERROR from the peer,
 // golang/go#47635); it once failed with the reset's error.
-test "an RST_STREAM PROTOCOL_ERROR on a shared HTTP/2 connection ends only its stream, sent again on a new connection (ADR 0803)" uses (net, clock) {
+test "an RST_STREAM PROTOCOL_ERROR on a shared HTTP/2 connection ends only its stream, sent again on a new connection (ADR 0803)" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   let first = Chan[()].new(1)
   scope s {
@@ -6357,7 +6354,7 @@ fn h2_frames(h2: Bytes) -> List[Str] {
 // request's HEADERS (stream 3) come after the client acked the SETTINGS
 // and after stream 1 ended, never before (a server that had acked SETTINGS
 // would reset an over-cap stream 3 with PROTOCOL_ERROR).
-test "a strict client waits for the server's SETTINGS before a second stream (ADR 0803)" uses (net, clock) {
+test "a strict client waits for the server's SETTINGS before a second stream (ADR 0803)" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   let first = Chan[()].new(1)
   let order: Chan[List[Str]] = Chan.new(1)
@@ -6414,7 +6411,7 @@ test "a strict client waits for the server's SETTINGS before a second stream (AD
 // and fails every stream when ping_timeout passes with no ack (x/net's
 // ReadIdleTimeout healthCheck, one per connection). They once each took a
 // connection of their own (three dials here).
-test "requests with keepalive PINGs share an HTTP/2 connection, and a dead one fails them all after ping_timeout (ADR 0803)" uses (net, clock) {
+test "requests with keepalive PINGs share an HTTP/2 connection, and a dead one fails them all after ping_timeout (ADR 0803)" uses net, clock {
   let run = fn(dead: Bool) -> (List[Str], Int) {
     let l = os.net.listen("127.0.0.1:0").or_fault("listen")
     let accepts = Mutex[Int].new(0)
@@ -6427,7 +6424,7 @@ test "requests with keepalive PINGs share an HTTP/2 connection, and a dead one f
     scope s {
       if dead {
         // answers SETTINGS, then reads and never acks a PING or responds
-        s.spawn_background(fn() uses (net, sync) {
+        s.spawn_background(fn() uses net, sync {
           while true {
             match l.accept() {
               Ok(c) => {
@@ -6484,7 +6481,7 @@ test "requests with keepalive PINGs share an HTTP/2 connection, and a dead one f
 
 // Go's TestTransportEventTrace (task #2401): a request's lookup of
 // localhost, alone, reports its addresses and Coalesced false.
-test "DnsDone of a lookup no other request shares is not coalesced (Go's TestTransportEventTrace)" uses (net, clock) {
+test "DnsDone of a lookup no other request shares is not coalesced (Go's TestTransportEventTrace)" uses net, clock {
   var r = http.router()
   r.handle("/", fn(_req: http.Request) { http.text(200, "ok") })
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
@@ -6513,10 +6510,10 @@ test "DnsDone of a lookup no other request shares is not coalesced (Go's TestTra
 // a dial in progress counts), so the server never sees two at once. Each
 // case has a server of its own: the idle pool is the program's, and an
 // earlier case's idle connections would serve the next.
-test "with_max_conns_per_host caps a host's connections and queues the rest (Go's TestTransportMaxConnsPerHost)" uses (net, clock) {
+test "with_max_conns_per_host caps a host's connections and queues the rest (Go's TestTransportMaxConnsPerHost)" uses net, clock {
   let active = Mutex[(Int, Int)].new((0, 0))
   var r = http.router()
-  r.handle("/slow", fn(_req: http.Request) uses (clock, sync) {
+  r.handle("/slow", fn(_req: http.Request) uses clock, sync {
     active.with(fn(var a) { a = (a.0 + 1, if a.0 + 1 > a.1 { a.0 + 1 } else { a.1 }) })
     os.clock.sleep(30ms)
     active.with(fn(var a) { a = (a.0 - 1, a.1) })
@@ -6577,7 +6574,7 @@ test "with_max_conns_per_host caps a host's connections and queues the rest (Go'
 // request queued for a place gives up at its timeout without taking one,
 // and a dial that fails gives its place back at once: the next request
 // is served, not queued behind a place no connection holds.
-test "a request queued by with_max_conns_per_host times out cleanly and a failed dial gives back its place (Go's TestTransportMaxConnsPerHostDialCancellation)" uses (net, clock) {
+test "a request queued by with_max_conns_per_host times out cleanly and a failed dial gives back its place (Go's TestTransportMaxConnsPerHostDialCancellation)" uses net, clock {
   var r = http.router()
   r.handle("/slow", fn(_req: http.Request) uses clock {
     os.clock.sleep(400ms)
@@ -6634,7 +6631,7 @@ test "a request queued by with_max_conns_per_host times out cleanly and a failed
 // ADR 0803, owner 2026-12-08 (xw #797): H2Config.conns_per_host spreads a
 // client's concurrent HTTP/2 requests to one host over up to that many
 // connections; the default shares one.
-test "conns_per_host spreads concurrent HTTP/2 requests over that many connections (ADR 0803)" uses (net, clock) {
+test "conns_per_host spreads concurrent HTTP/2 requests over that many connections (ADR 0803)" uses net, clock {
   var r = http.router()
   r.handle("/slow", fn(_req: http.Request) uses clock {
     os.clock.sleep(100ms)
@@ -6676,7 +6673,7 @@ test "conns_per_host spreads concurrent HTTP/2 requests over that many connectio
 // (ADR 0803): a GOAWAY naming stream 1 the last the server takes, while
 // streams 1 and 3 are open, lets stream 1 finish on that connection and
 // sends stream 3's request again on a new one.
-test "a GOAWAY on a shared HTTP/2 connection lets streams up to its last id finish and sends the rest on a new connection (ADR 0803)" uses (net, clock) {
+test "a GOAWAY on a shared HTTP/2 connection lets streams up to its last id finish and sends the rest on a new connection (ADR 0803)" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   let first = Chan[()].new(1)
   scope s {
@@ -6734,7 +6731,7 @@ test "a GOAWAY on a shared HTTP/2 connection lets streams up to its last id fini
 // bounded number of times (twice here: the shared connection, then one
 // new connection; Go's Transport retries up to 6 times with a backoff),
 // and the request ends in an error.
-test "a request every HTTP/2 connection refuses is sent a bounded number of times, then fails (ADR 0803)" uses (net, clock) {
+test "a request every HTTP/2 connection refuses is sent a bounded number of times, then fails (ADR 0803)" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   let conns = Mutex[Int].new(0)
   scope s {
@@ -6786,7 +6783,7 @@ fn cookie_map(req: http.Request) -> Str {
 // part 26): across four redirects the request's own Cookie field and the
 // jar's cookies change as the responses delete (MaxAge -1), modify and
 // add them; each hop must see exactly the expected set.
-test "redirects alter the request's cookies as the jar changes, as Go's TestClientAltersCookiesOnRedirect" uses (net, clock) {
+test "redirects alter the request's cookies as the jar changes, as Go's TestClientAltersCookiesOnRedirect" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   var r = http.router()
   r.handle("/", fn(req: http.Request) {
@@ -6984,7 +6981,7 @@ test "an invalid response trailer fails the body's read, as x/net/http2's TestTr
 // with no request (grpc-go's Dial WithBlock, TestDialWaitsForServerSettings):
 // it returns once the server's SETTINGS came, and the next request takes
 // that connection (one accept, its first stream is 1).
-test "h2_connect returns once the server's SETTINGS came, and the next request shares the connection (ADR 0802)" uses (net, clock) {
+test "h2_connect returns once the server's SETTINGS came, and the next request shares the connection (ADR 0802)" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   let accepts = Atomic[Int].new(0)
   scope s {
@@ -7035,7 +7032,7 @@ test "h2_connect returns once the server's SETTINGS came, and the next request s
 
 // grpc-go TestDialWaitsForServerSettingsAndFails: a server that never
 // sends SETTINGS fails h2_connect with Timeout within the client's timeout.
-test "h2_connect fails with Timeout when the server sends no SETTINGS (ADR 0802)" uses (net, clock) {
+test "h2_connect fails with Timeout when the server sends no SETTINGS (ADR 0802)" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   scope s {
     s.spawn_background(fn() {
@@ -7055,7 +7052,7 @@ test "h2_connect fails with Timeout when the server sends no SETTINGS (ADR 0802)
 // request, seeing no dial in flight, dialed a second one. Many concurrent
 // first requests over fresh clients widen that window; each client must
 // dial once.
-test "concurrent first requests share one dial with conns_per_host 1 (shared_or_dial race)" uses (net, clock) {
+test "concurrent first requests share one dial with conns_per_host 1 (shared_or_dial race)" uses net, clock {
   var r = http.router()
   r.handle("/slow", fn(_req: http.Request) uses clock {
     os.clock.sleep(20ms)
@@ -7461,7 +7458,7 @@ test "a HEAD reply with Transfer-Encoding: chunked keeps its connection, as Go's
 // #1652 part 43): the server closes a kept-alive connection after its
 // reply; the client's next POST goes out on a new connection rather than
 // failing on the dead one.
-test "a request after the server closed the idle connection succeeds on a new one, as Go's TestTransportRemovesDeadIdleConnections" uses (net, clock) {
+test "a request after the server closed the idle connection succeeds on a new one, as Go's TestTransportRemovesDeadIdleConnections" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   let accepts = Atomic[Int].new(0)
   scope s {
@@ -7499,7 +7496,7 @@ test "a request after the server closed the idle connection succeeds on a new on
 // and dial one, four connections in all. The server answers a wave only
 // once all three of its requests have arrived, so the three are in flight
 // together.
-test "at most two idle connections per host are kept, as Go's TestTransportMaxPerHostIdleConns" uses (net, clock) {
+test "at most two idle connections per host are kept, as Go's TestTransportMaxPerHostIdleConns" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   let accepts = Atomic[Int].new(0)
   let arrived = Atomic[Int].new(0)
@@ -7592,7 +7589,7 @@ test "a request's Connection: close is sent and its connection not reused, as Go
 // net/http's TestTransportFlushesRequestHeader (go1.26.11, task #1652
 // part 44): a request whose body is still being written has its head
 // flushed first, so the server sees the request before the body ends.
-test "a streamed request's head reaches the server before its body ends, as Go's TestTransportFlushesRequestHeader" uses (net, clock) {
+test "a streamed request's head reaches the server before its body ends, as Go's TestTransportFlushesRequestHeader" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   let got_head: Chan[Bool] = Chan.new(1)
   let body_done = Atomic[Bool].new(false)
@@ -7703,7 +7700,7 @@ fn expect100(n: Net, clock: Clock, wait: Duration, steps: List[Str]) -> (Str, Li
 // part 45): a 100 Continue releases the body; a final response with
 // Connection: close first is the result and no body is sent; when the
 // wait runs out the body goes anyway and the final response follows.
-test "Expect: 100-continue sends the body after 100 Continue or after the wait, as Go's TestTransportExpect100Continue tests" uses (net, clock) {
+test "Expect: 100-continue sends the body after 100 Continue or after the wait, as Go's TestTransportExpect100Continue tests" uses net, clock {
   expect(expect100(os.net, os.clock, 1h, ["HTTP/1.1 100 Continue", "B", "HTTP/1.1 200|Content-Length: 0"])) == ("200", ["body"], "")
   expect(expect100(os.net, os.clock, 1h, ["HTTP/1.1 200|Connection: close|Content-Length: 0"])) == ("200", [], "")
   expect(expect100(os.net, os.clock, 5ms, ["B", "HTTP/1.1 200|Content-Length: 0"])) == ("200", ["body"], "")
@@ -7717,7 +7714,7 @@ test "Expect: 100-continue sends the body after 100 Continue or after the wait, 
 // connection. Std then does not reuse that connection: the next request
 // on the client goes out on a new one, so the server never reads it as
 // the unsent body.
-test "a final response before 100 Continue keeps the body unsent and the connection unused, by design against Go's NoConnClose tests" uses (net, clock) {
+test "a final response before 100 Continue keeps the body unsent and the connection unused, by design against Go's NoConnClose tests" uses net, clock {
   expect(expect100(os.net, os.clock, 1h, ["HTTP/1.1 200|Content-Length: 0", "B"])) == ("200", ["no body"], "")
   expect(expect100(os.net, os.clock, 1h, ["HTTP/1.1 500|Content-Length: 0", "B"])) == ("500", ["no body"], "")
 
@@ -7832,10 +7829,12 @@ test "a keep-alive reply whose server hangs up still answers, as Go's TestTransp
   scope s {
     s.spawn_background(fn() { raw_server(l, b"HTTP/1.1 200 OK\r\nFoo: Bar\r\nContent-Length: 0\r\n\r\n") })
     let c = http.client(os.net, timeout: 10s)
-    let get = fn() -> Str { match c.get("http://${l.addr()}/") {
-      Ok(r) => "${r.status} ${r.header("Foo") ?? "none"} ${r.body.len()}"
-      Err(e) => "error: ${e.display()}"
-    } }
+    let get = fn() -> Str {
+      match c.get("http://${l.addr()}/") {
+        Ok(r) => "${r.status} ${r.header("Foo") ?? "none"} ${r.body.len()}"
+        Err(e) => "error: ${e.display()}"
+      }
+    }
     expect(get()) == "200 Bar 0"
     expect(get()) == "200 Bar 0"
     l.close()
@@ -7882,7 +7881,7 @@ fn h2_server_read_until(c: Conn, got0: Bytes, what: Str, want: fn(List[(Int, Int
 // resp_over_max hung on a loaded host). internal/stdtest
 // TestH2LateResetOneThread runs the same exchange with one worker thread,
 // where that order always holds.
-test "an HTTP/2 reset after a bodiless response to an unread request body is sent and gives back the body's window (task #1924)" uses (net, clock) {
+test "an HTTP/2 reset after a bodiless response to an unread request body is sent and gives back the body's window (task #1924)" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   var r = http.router()
   r.handle_stream("/reject", fn(_req, _body) { http.Response{status: 401, headers: {}, body: b""} })
@@ -7923,7 +7922,7 @@ test "an HTTP/2 reset after a bodiless response to an unread request body is sen
 // after a graceful end as Go's does (goAwayTimeout): it reads and drops
 // input until the client closes or a second passes. Here the client writes
 // a PING every millisecond for 300 ms without reading, then reads.
-test "an HTTP/2 stream's trailers after a stop reach a client that is still sending (task #1945)" uses (net, clock) {
+test "an HTTP/2 stream's trailers after a stop reach a client that is still sending (task #1945)" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   let go_on = Chan[()].new(cap: 1)
   var r = http.router()
@@ -8012,7 +8011,7 @@ fn peer_closed(c: Conn) -> Bool uses net {
   }
 }
 
-test "a stop returns with an idle parked connection while the resumer drains (task #2292)" uses (net, clock) {
+test "a stop returns with an idle parked connection while the resumer drains (task #2292)" uses net, clock {
   if target.arch == TargetArch.Wasm32 {
     // no idle parking on wasm (decision 0449)
     return
@@ -8036,7 +8035,7 @@ test "a stop returns with an idle parked connection while the resumer drains (ta
   l.close()
 }
 
-test "a close returns with a parked connection the stop left open while the resumer drains (task #2292)" uses (net, clock) {
+test "a close returns with a parked connection the stop left open while the resumer drains (task #2292)" uses net, clock {
   if target.arch == TargetArch.Wasm32 {
     return
   }
@@ -8200,7 +8199,7 @@ test "a FakeNet request to a bare Listener refuses a header name that is not a t
 // count and the insert are one step under the pool's lock, as Go's
 // tryPutIdleConn holds idleMu across both (task #2425: with a gap between
 // them, two returns both saw one idle and both stayed, 3 over a limit of 2)
-test "sixteen connections returned at once keep at most two idle (task #2425)" uses (net, clock) {
+test "sixteen connections returned at once keep at most two idle (task #2425)" uses net, clock {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   let accepts = Atomic[Int].new(0)
   let arrived = Atomic[Int].new(0)
@@ -8253,5 +8252,44 @@ test "sixteen connections returned at once keep at most two idle (task #2425)" u
       expect(x >= 14) == true
     }
     l.close()
+  }
+}
+
+// task #2599: an idle HTTP/2 connection parks on the poller (PC_KEEP = 1)
+// once its last stream finishes. A graceful stop (Stopper or SIGTERM)
+// must resume parked HTTP/2 connections so h2srv.next sends GOAWAY
+// NO_ERROR (and lingers on Windows, task #1945) instead of canceling the
+// resumer and draining them closed without a GOAWAY frame.
+test "a stop sends GOAWAY on an idle parked HTTP/2 connection before closing (task #2599)" uses net, clock {
+  for idle in [0ms, 50ms] {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    var r = http.router()
+    r.handle("GET /", fn(_req) { http.text(200, "hi") })
+    let st = http.stopper()
+    let hs = http.server(l, r).with_protocols(#{http.Protocol.UnencryptedHttp2}).with_stopper(st)
+    let served = Chan[()].new(cap: 1)
+    scope s {
+      s.spawn_background(fn() {
+        hs.serve().ignore_err("the stop ends the server")
+        served.send(())
+      })
+      let c = os.net.dial(hs.addr()).or_fault("dial")
+      c.set_read_deadline(os.clock, Some(os.clock.now() + 10s))
+      let head = h2_lit(":method", "GET") + h2_lit(":scheme", "http") + h2_lit(":path", "/") + h2_lit(":authority", "x")
+      c.write(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + h2_test_frame(4, 0, 0, b"") + h2_test_frame(1, 5, 1, head)).or_fault("write the request")
+      var got = h2_server_read_until(c, b"", "DATA hi", fn(fs) { fs.any(fn(f) { f.0 == 0 && f.2 == 1 && (f.1 & 1) != 0 }) })
+      if idle > 0ms {
+        os.clock.sleep(idle)
+      }
+      st.stop()
+      got = h2_server_read_until(c, got, "GOAWAY", fn(fs) { fs.any(fn(f) { f.0 == 7 && f.2 == 0 }) })
+      let goaways = h2_server_frames(got).filter(fn(f) { f.0 == 7 && f.2 == 0 })
+      expect(goaways.len() >= 1) == true
+      // last stream id = 1, error code = NO_ERROR (0)
+      expect(goaways[0].3.len() >= 8) == true
+      expect(goaways[0].3[0..8]) == b"\x00\x00\x00\x01\x00\x00\x00\x00"
+      c.close()
+      let _ = served.recv()
+    }
   }
 }

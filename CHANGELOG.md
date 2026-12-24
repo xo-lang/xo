@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (std, http, task #2599): a graceful server stop (`Stopper.stop` or `task.stopping`) now resumes idle parked HTTP/2 connections (`PC_KEEP`) instead of canceling the resumer and draining them closed without a `GOAWAY` frame; on Windows this also restores the post-`GOAWAY` linger so unread responses are not dropped by a TCP RST.
+
 - Fixed (wasm, since v0.49.0): a struct variable updated by a call that takes it by `var`, then replaced by a literal that reads its old fields (`w.put(x)  w = Out{n: w.p1, v: In{.., a: w.n}, p1: w.v.a}`), could read the new values of fields already written, for a struct wide enough to live in memory. The other backends were right.
 - Fixed (every backend that counts references, since v0.57.0): a `match` on a struct's enum field that sets another field, reads the payload, and then replaces the enum (`B(m) => { q.a = 1  let k = m.len()  q.e = E.B(q.s) }`) read the payload after it was freed and freed it twice. The build said so only as the warning `the inlined native module does not verify`, and the program it then built without inlining had the same fault.
 - Fixed (all native backends and LLVM, since v0.25.0): a list copied in a loop from a variable that nothing reads after the loop but an assignment (`for ... { var l = xs; grow(l) }  xs = [...]`), and passed to a function that changes it, could be changed in place although the next iteration copies it again: wrong output, or a crash. The proof that a `var` List parameter is always passed a list held once did not count the same use on the next iteration.
