@@ -9,9 +9,12 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (tools, task #2600): `xo mod sumdb serve --refresh` fetches each repository once a pass instead of once per module, so a new tag reaches `@v/list` within about one interval. With 1,731 modules in 4 repositories a pass took hours.
+
+## v0.66.2 (2026-12-24)
+
 - Fixed (std, Windows, task #2602): round positive sub-millisecond timer waits up to 1 ms in `poll.xo` `wait_events` (instead of 0 ms) and back off Windows non-overlapped child pipe polls from 1 ms to 50 ms in `proc.xo`, eliminating ~100% single-CPU spinning while waiting in `Child.read` / `Child.read_err` / `Child.write` / `collect` on a quiet child.
 
-- Fixed (tools, task #2600): `xo mod sumdb serve --refresh` fetches each repository once a pass instead of once per module, so a new tag reaches `@v/list` within about one interval. With 1,731 modules in 4 repositories a pass took hours.
 - Fixed (std, http, task #2599): a graceful server stop (`Stopper.stop` or `task.stopping`) now resumes idle parked HTTP/2 connections (`PC_KEEP`) instead of canceling the resumer and draining them closed without a `GOAWAY` frame; on Windows this also restores the post-`GOAWAY` linger so unread responses are not dropped by a TCP RST.
 
 - Fixed (native backends): deferred code that runs after a fault inside an inlined function (a call, or a sized integer's failed conversion such as `Int8(a)`) could read a wrong value, one the fault had kept from being computed or one the fault's message had overwritten: wrong output, or a fault that did not happen (`defer { seen.set((a & 255) * 77) }` in a function whose inlined callee computes the same after a call that faults). Debug and release builds; seen in v0.65.2. LLVM and wasm were right.
