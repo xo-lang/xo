@@ -82,18 +82,36 @@ func modelProperty(t *testing.T, kind, env string, gen func(int64) (map[string]s
 func modelSeed(t *testing.T, kind string, gen func(int64) (map[string]string, string), seed int64, be string) {
 	files, want := gen(seed)
 	dir := t.TempDir()
-	for name, text := range files {
-		p := filepath.Join(dir, name)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
-			t.Fatal(err)
+	write := func(files map[string]string) {
+		for name, text := range files {
+			p := filepath.Join(dir, name)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if old, err := os.ReadFile(p); err == nil && string(old) == text {
+				continue
+			}
+			if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
+	write(files)
 	o := xotool.Options{NoGC: true, Backend: be, Out: filepath.Join(dir, "prog"), Release: os.Getenv("XO_PROP_RELEASE") == "1"}
+	if files["xo.work"] != "" { // which a release build refuses (XO1308)
+		o.Release = false
+	}
 	if be == xotool.BackendWasm { // a wasip1 module under wasmtime
 		o.Backend, o.Targets, o.Out = "", "wasip1/wasm", o.Out+".wasm"
+	}
+	if kind == "edits" { // build the program before the edit first
+		before, _, _ := progen.ModulesEdit(seed)
+		write(before)
+		if res, err := xotool.Build([]string{dir}, o); err != nil || res.Failed {
+			t.Fatalf("seed %d: the %s build before the edit failed: %v\n%s\n%s", seed, be, err, buildText(res),
+				triage(kind+"-before", seed, before, be, true))
+		}
+		write(files)
 	}
 	res, err := xotool.Build([]string{dir}, o)
 	if err != nil || res.Failed {
@@ -201,4 +219,22 @@ func TestBytesProperty(t *testing.T) {
 func TestMixedProperty(t *testing.T) {
 	t.Parallel()
 	modelProperty(t, "mixed", "XO_MIX_", progen.Mixed, func(i int64) int64 { return 1 + i })
+}
+
+// TestModulesProperty does the same with progen.Modules's programs of
+// several packages that use each other's types, generic functions,
+// constants and errors (XO_MOD_SEEDS, XO_MOD_FIRST, XO_MOD_BACKENDS; by
+// default half the seeds from 1 and half from progen.ModulesWork).
+func TestModulesProperty(t *testing.T) {
+	t.Parallel()
+	modelProperty(t, "modules", "XO_MOD_", progen.Modules, func(i int64) int64 { return 1 + i/2 + i%2*progen.ModulesWork })
+}
+
+// TestEditsProperty builds progen.ModulesEdit's program before the edit,
+// writes the edited package over it and builds again in the same directory:
+// the second build must run as the model says (XO_EDT_SEEDS, XO_EDT_FIRST,
+// XO_EDT_BACKENDS).
+func TestEditsProperty(t *testing.T) {
+	t.Parallel()
+	modelProperty(t, "edits", "XO_EDT_", progen.Modules, func(i int64) int64 { return 1 + i/2 + i%2*progen.ModulesWork })
 }

@@ -47,7 +47,9 @@ func triage(test string, seed int64, files map[string]string, be string, crash b
 		return fmt.Sprintf("--- triage\n(could not keep the program: %v)\n", err)
 	}
 	for name, text := range files {
-		os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644)
+		p := filepath.Join(dir, name)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(text), 0o644)
 	}
 	fmt.Fprintf(&b, "--- triage\nprogram kept in %s\n", dir)
 	if os.Getenv("XO_PROP_TRIAGE") == "off" {
