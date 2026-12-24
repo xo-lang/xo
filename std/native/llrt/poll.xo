@@ -2782,12 +2782,10 @@ fn wait_events(poll: Int, evs: Int, ts: Int, wait: Int) -> Int {
     }
     TargetOs.Windows => {
       // the completion port dequeues OVERLAPPED_ENTRY records (32 bytes,
-      // the record at 8: event()), the count in ts; a wait under 1 ms
-      // does not wait (the port's timeout follows the 15.6 ms tick)
-      var ms = INFINITE
-      if wait >= 0 {
-        ms = if wait < 1000000 { 0 } else if wait > 1099511627776 { 1073741824 } else { addw(wait, 999999) / 1000000 }
-      }
+      // the record at 8: event()), the count in ts; round positive
+      // sub-millisecond waits up to 1 ms so timers <= 1 ms do not
+      // busy-spin (task #2602)
+      let ms = win_wait_ms(wait)
       rt.mem_store(ts, 0, 0, 8)
       if Int(sys_windows.GetQueuedCompletionStatusEx(poll, evs, NEVENTS, ts, ms, 0)) != 0 {
         rt.mem_load(ts, 0, 4)
@@ -2797,6 +2795,23 @@ fn wait_events(poll: Int, evs: Int, ts: Int, wait: Int) -> Int {
     }
     TargetOs.Wasi => 0
   }
+}
+
+/// Millisecond timeout for Windows GetQueuedCompletionStatusEx from a
+/// nanosecond wait (-1: INFINITE, 0: non-blocking poll, positive: round up
+/// to at least 1 ms so sub-millisecond timer waits do not busy-spin,
+/// task #2602).
+fn win_wait_ms(wait: Int) -> Int {
+  if wait < 0 {
+    return INFINITE
+  }
+  if wait == 0 {
+    return 0
+  }
+  if wait > 1099511627776 {
+    return 1073741824
+  }
+  addw(wait, 999999) / 1000000
 }
 
 /// Event i of evs: its descriptor (0: the self pipe) and its readiness (1

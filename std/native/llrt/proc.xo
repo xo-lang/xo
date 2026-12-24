@@ -937,6 +937,7 @@ fn collect(l: Int, fds: List[Int], feed: Int, data: Bytes, pids: List[Int], wait
   var off = 0
   let b = rt.heap_large(65536)
   var canceled = false
+  var poll_step = 1000000
   while left > 0 || fin >= 0 {
     if poll.canceled() {
       canceled = true
@@ -1003,6 +1004,9 @@ fn collect(l: Int, fds: List[Int], feed: Int, data: Bytes, pids: List[Int], wait
     if exit_at >= 0 && sysio.mono_ns() >= exit_at {
       break
     }
+    if got {
+      poll_step = 1000000
+    }
     if got || (left == 0 && fin < 0) {
       continue
     }
@@ -1030,7 +1034,7 @@ fn collect(l: Int, fds: List[Int], feed: Int, data: Bytes, pids: List[Int], wait
         }
       }
     }
-    let step = if fin >= 0 { 1000000 } else if !any_pd { 1000000 } else { 0 }
+    let step = if fin >= 0 { 1000000 } else if !any_pd { poll_step } else { 0 }
     var dl = if step == 0 { 0 } else { sysio.mono_ns() + step }
     if exit_at >= 0 && (dl == 0 || exit_at < dl) {
       dl = exit_at
@@ -1046,9 +1050,14 @@ fn collect(l: Int, fds: List[Int], feed: Int, data: Bytes, pids: List[Int], wait
         // poller handed it to this wait and not to a later pd_wait
         pid_gone[wk[w]] = true
       }
-    } else if poll.sleep_until(if dl == 0 { sysio.mono_ns() + 1000000 } else { dl }) == poll.CANCELED {
-      canceled = true
-      break
+    } else {
+      if poll.sleep_until(if dl == 0 { sysio.mono_ns() + poll_step } else { dl }) == poll.CANCELED {
+        canceled = true
+        break
+      }
+      if fin < 0 {
+        poll_step = backoff_step(poll_step)
+      }
     }
   }
   heapblk.release(b)
@@ -1915,10 +1924,17 @@ pub fn child_pid(h: rt.ProcChild) -> Int {
 /// "2" and "<what>: <errno text>" (xo_proc.c pr_io).
 fn io_fail(l: Int, what: Str, e: Int) -> List[Str] { ["2", "${what}: " + lower_first(sysio.err_msg(l, e))] }
 
+/// Next poll step for non-overlapped Windows pipes (1 ms doubling to
+/// 50 ms, matching wait_windows; task #2602).
+fn backoff_step(step: Int) -> Int {
+  let next = step * 2
+  if next > 50000000 { 50000000 } else { next }
+}
+
 /// Waits a step of a child's operation that has nothing to do now:
 /// writes standard input data meanwhile; CANCELED, or READY (or CLOSED
 /// for the poller record pd, 0 none).
-fn step_wait(l: Int, ch: Int, pd: Int) -> Int {
+fn step_wait(l: Int, ch: Int, pd: Int, step: Int) -> Int {
   stdio.flush()
   let feeding = feed(l, ch)
   let rdl = ld(ch, CH_RDL)
@@ -1926,8 +1942,8 @@ fn step_wait(l: Int, ch: Int, pd: Int) -> Int {
     var dl = if feeding { sysio.mono_ns() + 1000000 } else { 0 }
     if rdl != 0 {
       // the read deadline (decision 0611), on the poller's clock
-      let step = poll.now() + 1000000
-      dl = if feeding && step < rdl { step } else { rdl }
+      let fstep = poll.now() + 1000000
+      dl = if feeding && fstep < rdl { fstep } else { rdl }
     }
     let w = poll.pd_wait(pd, false, dl)
     if w == poll.TIMEOUT && rdl_passed(ch) {
@@ -1935,7 +1951,11 @@ fn step_wait(l: Int, ch: Int, pd: Int) -> Int {
     }
     return if w == poll.TIMEOUT { poll.READY } else { w }
   }
-  if poll.sleep_until(sysio.mono_ns() + 1000000) == poll.CANCELED {
+  var dl = poll.now() + step
+  if rdl != 0 && rdl != RDL_PAST && rdl < dl {
+    dl = rdl
+  }
+  if poll.sleep_until(dl) == poll.CANCELED {
     return poll.CANCELED
   }
   if rdl_passed(ch) { poll.TIMEOUT } else { poll.READY }
@@ -1981,19 +2001,22 @@ pub fn child_write(h: rt.ProcChild, data: Bytes) -> List[Str] {
   let l = sysio.layer()
   var off = 0
   let n = data.len()
+  var step = 1000000
   while off < n {
     let w = write_fd(l, ld(ch, CH_IN), raw.bytes_addr(data) + off, n - off)
     if w > 0 {
       off += w
+      step = 1000000
       continue
     }
     if w == -EINTR {
       continue
     }
     if w == -eagain(l) {
-      if step_wait(l, ch, 0) == poll.CANCELED {
+      if step_wait(l, ch, 0, step) == poll.CANCELED {
         return ["3", ""]
       }
+      step = backoff_step(step)
       continue
     }
     return io_fail(l, "write |1", if w < 0 { -w } else { 5 })
@@ -2020,6 +2043,7 @@ fn ch_read(l: Int, ch: Int, i: Int, b: Int, n: Int) -> Int {
   if rdl_passed(ch) {
     return READ_TIMEOUT
   }
+  var step = 1000000
   while true {
     let r = read_fd(l, ld(ch, CH_FD + 8 * i), b, n)
     if r >= 0 {
@@ -2031,7 +2055,7 @@ fn ch_read(l: Int, ch: Int, i: Int, b: Int, n: Int) -> Int {
     if r != -eagain(l) {
       return -2 + r
     }
-    let w = step_wait(l, ch, ld(ch, CH_PD + 8 * i))
+    let w = step_wait(l, ch, ld(ch, CH_PD + 8 * i), step)
     if w == poll.CANCELED {
       return -1
     }
@@ -2041,6 +2065,7 @@ fn ch_read(l: Int, ch: Int, i: Int, b: Int, n: Int) -> Int {
     if w == poll.CLOSED {
       return 0
     }
+    step = backoff_step(step)
   }
   0
 }

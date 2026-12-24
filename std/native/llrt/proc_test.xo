@@ -4,3 +4,13 @@ test "a count of 20 digits is Int's largest, as strtoll saturates (task #352)" {
   expect(count(["12x"], 0)) == 12
   expect(count([], 0)) == 0
 }
+
+test "Windows child pipe poll backoff doubles from 1 ms up to 50 ms (task #2602)" {
+  var s = 1000000
+  var got: List[Int] = [s]
+  for _ in 0..7 {
+    s = backoff_step(s)
+    got.push(s)
+  }
+  expect(got) == [1000000, 2000000, 4000000, 8000000, 16000000, 32000000, 50000000, 50000000]
+}

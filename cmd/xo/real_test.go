@@ -3,11 +3,13 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/xo-lang/xo/internal/mod/modtest"
 )
@@ -490,5 +492,50 @@ fn main(os: Os) -> () ! ProcErr uses proc, stdio {
 	r := xo(t, "run", dir).want(0)
 	if strings.TrimSpace(r.out) != "ok 1048576" {
 		t.Fatalf("unexpected output: %q (stderr: %s)", r.out, r.err)
+	}
+}
+
+// Regression test for task #2602: waiting in Child.read on a quiet child must
+// not busy-spin a CPU core (on Windows, wait_events rounded sub-ms waits down
+// to 0 ms while step_wait slept 1 ms at a time).
+func TestProcChildReadIdleLowCPU(t *testing.T) {
+	t.Parallel()
+	var childCmd, childArgs string
+	if runtime.GOOS == "windows" {
+		childCmd = `"powershell.exe"`
+		childArgs = `["-NoProfile", "-Command", "Start-Sleep -Milliseconds 1500"]`
+	} else {
+		childCmd = `"sleep"`
+		childArgs = `["1.5"]`
+	}
+	dir := filepath.Join(t.TempDir(), "quietread")
+	modtest.WriteFiles(t, dir, map[string]string{
+		"xo.mod": "module example/quietread\n",
+		"main.xo": fmt.Sprintf(`fn main(os: Os) -> () ! ProcErr uses proc, stdio {
+  let ch = os.proc.cmd(%s, %s).spawn()?
+  let _ = ch.read(100)?
+  let _ = ch.wait()?
+  os.stdio.println("done")
+  Ok(())
+}
+`, childCmd, childArgs),
+	})
+	bin := filepath.Join(t.TempDir(), "quietread")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	xo(t, "build", "-o", bin, dir).want(0)
+	cmd := exec.Command(bin)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run failed: %v\n%s", err, out)
+	}
+	if strings.TrimSpace(string(out)) != "done" {
+		t.Fatalf("unexpected output: %q", out)
+	}
+	cpu := cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime()
+	if cpu > 400*time.Millisecond {
+		t.Fatalf("idle Child.read burned %v CPU time (user %v, sys %v); expected < 400ms",
+			cpu, cmd.ProcessState.UserTime(), cmd.ProcessState.SystemTime())
 	}
 }
