@@ -228,10 +228,15 @@ fn (r: Rc) reads_only(f: Func, u: UUse) -> Bool {
 /// it, every other use that can run before it only reads (an owner on a
 /// path that cannot reach own is fine), and own's instruction or edge
 /// uses v only once (the same list as two `var` arguments, or as two
-/// block parameters).
+/// block parameters), and does not run again on the same v (in a loop
+/// that v comes from outside of: the next trip hands on the same list).
+/// A use in v's own block runs again only after a new v.
 fn (r: Rc) owned_at(f: Func, s: UFn, v: Int, own: UUse) -> Bool {
   let (ob, op) = use_at(f, s, own)
   let dblock = block_of(f.values[v].tb)
+  if ob != dblock && after(f, ob, op, ob, op, dblock) {
+    return false
+  }
   for u in s.us[v] {
     if u.v == own.v && u.e == own.e && u.k == own.k {
       continue

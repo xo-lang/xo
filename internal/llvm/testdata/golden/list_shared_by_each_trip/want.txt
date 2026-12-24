@@ -1,0 +1,14 @@
+exit 0
+--- stdout
+00 d,e,z
+01 d,e,z,zz
+02 d,e,z,zz,zzz
+10 d,e,z
+11 d,e,z,zz
+12 d,e,z,zz,zzz
+20 d,e,z
+21 d,e,z,zz
+22 d,e,z,zz,zzz
+["new"]
+[41, 41, 41]
+--- stderr

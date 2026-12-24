@@ -1,0 +1,48 @@
+// A list copied in a loop, whose copy a function grows, and overwritten
+// after the loop: nothing reads it after the copy, but the next trip
+// copies it again, so the copy is shared. The proof that every call of
+// grow passes a list held once (decision 0322) looked only for other uses
+// and not for the same one on the next trip: grow wrote into the caller's
+// list, or freed it (2026-12-23, progen text seed 60879).
+
+fn made(s: Str, n: Int) -> Str { s.repeat(n) }
+
+fn grow(var xs: List[Str], s: Str) -> Str {
+  xs.push(s)
+  xs.join(",")
+}
+
+fn trips(var xs: List[Str]) -> Str {
+  var log = ""
+  for i in 0..3 {
+    var l = xs
+    for j in 0..3 {
+      log += "${i}${j} ${grow(l, made("z", j + 1))}\n"
+    }
+  }
+  xs = [made("new", 1)]
+  log
+}
+
+fn bump(var xs: List[Int]) -> Int {
+  xs[0] += 1
+  xs[0]
+}
+
+// the call itself is the use that runs again
+fn same_start(n: Int) -> List[Int] {
+  let start = [n, n].map(fn(x) { x * 10 })
+  var out: List[Int] = []
+  for _ in 0..3 {
+    var l = start
+    out.push(bump(l))
+  }
+  out
+}
+
+fn main(os: Os) {
+  var x = [made("d", 1), made("e", 1)]
+  os.stdio.print(trips(x))
+  os.stdio.println("${x:?}")
+  os.stdio.println("${same_start(4):?}")
+}

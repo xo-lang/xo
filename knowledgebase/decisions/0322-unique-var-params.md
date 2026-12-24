@@ -170,3 +170,16 @@ prelude.pdq_heap's post-inline verification). Test:
 test/codegen/reploop (sieve and bump_evens without `rl_copy_n`, failed
 at 94a1b1fd5c; bump_shared, whose callee returns its parameter, keeps
 it).
+
+## Addendum (2026-12-23): the use itself, on the next trip of a loop
+
+owned_at asked whether any other use of the value can run after the
+owning one, and skipped the owning use itself. A value from outside a
+loop whose only use is in the loop is used once per trip: each trip
+passes on the same list. `for ... { var l = xs; grow(l) }  xs = [...]`
+has that shape (the assignment after the loop leaves the copy as the only
+use of xs before insert_rc adds the retains), so grow's parameter counted
+as unique and grow changed, or moved and freed, the list the next trip
+copies. owned_at now also refuses a use that can run again without
+passing the value's own block. Found by progen.Text, seed 60879; golden
+list_shared_by_each_trip.

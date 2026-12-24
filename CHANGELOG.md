@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (all native backends and LLVM, since v0.25.0): a list copied in a loop from a variable that nothing reads after the loop but an assignment (`for ... { var l = xs; grow(l) }  xs = [...]`), and passed to a function that changes it, could be changed in place although the next iteration copies it again: wrong output, or a crash. The proof that a `var` List parameter is always passed a list held once did not count the same use on the next iteration.
 - Fixed (std, proc): serialize `Cmd.stdin(data)` pipe feeding in `std/native/llrt/proc.xo` with an atomic ownership flag so concurrent `child.read` and `child.read_err` tasks never duplicate stdin chunks or double-close/free the feed descriptor and buffer.
 
 - Fixed (std, Linux, since v0.65.3): `FileInfo.inode` held the file's access time and `FileInfo.device` a part of its device number; two files read in the same second seemed to be one.
