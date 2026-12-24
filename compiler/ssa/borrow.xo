@@ -211,13 +211,15 @@ fn (var r: Rc) decide_borrow(f: Func, var st: Borrows, v: Int) {
 
 /// Whether instruction w is a setfield of root's own value (no path) of a
 /// field that is not path and holds no part of it: w's value then holds
-/// the leaf at path that root held (owner_chain).
-fn (r: Rc) carries(f: Func, w: Int, root: Int, path: Str) -> Bool {
+/// the leaf at path that root held (owner_chain), unless path is in one of
+/// w's holes (set_holes): a field a later setfield replaces is not passed
+/// on, but released at its last use before w.
+fn (var r: Rc) carries(f: Func, w: Int, root: Int, path: Str) -> Bool {
   let x = f.values[w]
   if x.op != Op.SetField || f.arg(x.args, 0) != root || path.is_empty() {
     return false
   }
-  !paths_overlap(".${auxw_int(x.aux)}", path)
+  !paths_overlap(".${auxw_int(x.aux)}", path) && !in_fields(path, "", r.set_holes(f, w))
 }
 
 /// Whether every use of projection v that a setfield of chain reaches

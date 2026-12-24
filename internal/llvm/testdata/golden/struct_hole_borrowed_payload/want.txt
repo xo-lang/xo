@@ -1,0 +1,5 @@
+exit 0
+--- stdout
+S{e: B(s: "s49s49"), n: 1, s: "s49s49", a: 6} S{e: B(s: "s49s49"), n: 1, s: "s49s49", a: 1}
+6 S{e: B(s: "s49s49"), n: 1, s: "s49s49", a: 1}
+--- stderr

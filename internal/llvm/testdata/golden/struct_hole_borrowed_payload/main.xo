@@ -1,0 +1,54 @@
+// A payload read out of a struct's enum field, another field set, the
+// payload read again, and then the enum replaced. The first update leaves
+// out the enum the second one replaces (task #470's holes), and so drops
+// it there; the payload was still borrowed from it, read after the free
+// and released twice (since v0.57.0; progen.Aggregate seed 100816).
+
+enum E {
+  Nil
+  B(s: Str)
+}
+
+struct S {
+  e: E
+  n: Int
+  s: Str
+  a: Int
+}
+
+fn made(s: Str) -> Str { s.repeat(2) }
+
+fn u(var q: S) -> S {
+  var acc = 0
+  match q.e {
+    Nil => {}
+    B(m) => {
+      q.a = q.n
+      defer {
+        q.e = E.B(q.s)
+      }
+      acc = acc.wrapping_mul(31).wrapping_add(m.len())
+    }
+  }
+  q with {a: acc}
+}
+
+fn direct(var q: S) -> Int {
+  match q.e {
+    Nil => 0
+    B(m) => {
+      q.a = q.n
+      let k = m.len()
+      q.e = E.B(q.s)
+      k
+    }
+  }
+}
+
+fn main(os: Os) {
+  var w = S{e: E.B(made("s18")), s: made("s49"), n: 1, a: 24}
+  let r = u(w)
+  os.stdio.println("${r:?} ${w:?}")
+  var x = S{e: E.B(made("s18")), s: made("s49"), n: 1, a: 24}
+  os.stdio.println("${direct(x)} ${x:?}")
+}
