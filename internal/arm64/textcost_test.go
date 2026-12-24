@@ -380,6 +380,20 @@ func TestTextCost(t *testing.T) {
 					if bTotal <= 0 {
 						t.Fatalf("the base form reported no CPU time")
 					}
+					// a busy host inflates system time, and the two forms ran
+					// one after the other: over the ceiling, more rounds of
+					// both, each form keeping its least (ctier dc5b2e99d5
+					// failed on a loaded host 4 and passed alone 3 of 3). A
+					// real regression's least stays over it.
+					for range 7 {
+						if float64(total) <= c.maxCPURatio*float64(bTotal) {
+							break
+						}
+						_, _, tot := run(c.prog, 1)
+						_, _, bTot := run(c.baseProg, 1)
+						total, bTotal = min(total, tot), min(bTotal, bTot)
+						runs++
+					}
 					ratio := float64(total) / float64(bTotal)
 					t.Logf("%v of user plus system CPU time (base %v, ratio %.3f, ceiling %.2f; least of %d runs)", total, bTotal, ratio, c.maxCPURatio, runs)
 					if ratio > c.maxCPURatio {
