@@ -460,8 +460,30 @@ fn (var c: ModCtx) locate_in(root: Str, path: Str) -> Location uses (fs.read, pr
 }
 
 /// mod repoDir: the bare clone of repo in the cache at root, created or
-/// refreshed (tags fetched) when refresh is set.
+/// refreshed (tags fetched) when refresh is set. With c.fetched, a
+/// repository is refreshed once and later calls get that answer.
 fn (c: ModCtx) repo_dir(root: Str, repo: Str, refresh: Bool) -> Str ! Str uses (fs, proc, rand, clock) {
+  let seen = match c.fetched {
+    Some(m) if refresh => m
+    _ => return c.repo_dir_now(root, repo, refresh)
+  }
+  let url = c.repo_url(repo)
+  if let Some(e) = seen.with_read(fn(m) { m.get(url) }) {
+    return if e.is_empty() { Ok(c.vcs_dir(root, repo)) } else { Err(e) }
+  }
+  let r = c.repo_dir_now(root, repo, true)
+  let e = match r {
+    Ok(_) => ""
+    Err(e) => e
+  }
+  seen.with(fn(var m) {
+    m[url] = e
+  })
+  r
+}
+
+/// repo_dir without c.fetched.
+fn (c: ModCtx) repo_dir_now(root: Str, repo: Str, refresh: Bool) -> Str ! Str uses (fs, proc, rand, clock) {
   let url = c.repo_url(repo)
   let dir = c.vcs_dir(root, repo)
   if c.exists("${dir}/HEAD") {

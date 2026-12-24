@@ -222,9 +222,12 @@ host.
     that interval, and written only when it changed. Without it a tag
     nobody looked up never reached the list, and a proxy client's
     `@latest` stayed on the older version, since a client falls back
-    to git only on a 404. The cost is one git fetch of tags per module
-    per interval (48 a day each; at the launch size about 33 a minute,
-    inside the unit's one core) and an R2 write only per new tag. A
+    to git only on a 404. The cost is one git fetch of tags per
+    repository per interval, one local `git tag --list` per module
+    (about 25 ms on the host) and an R2 write only per new tag. (Until
+    2026-12-24 it was one fetch per module: at 1,731 modules in 4
+    repositories a tick took hours, task #2600, cmd/xo
+    TestChecksumLogRefreshFetchOnce.) A
     module whose repository cannot be read waits 2^n ticks (at most 64)
     before its next try, so dead repositories do not hold up the
     sequential loop. Since 2026-12-03 (task #1242) the refresh also adds

@@ -624,6 +624,81 @@ func readHealth(t *testing.T, logURL string) healthz {
 	return h
 }
 
+// TestChecksumLogRefreshFetchOnce: a --refresh tick fetches a repository
+// once, however many of the log's modules it holds (task #2600: 1,731
+// modules in 4 repositories made a tick of --refresh=30m take hours).
+// The fetches are counted in git's own trace.
+func TestChecksumLogRefreshFetchOnce(t *testing.T) {
+	xotool.NeedPorts(t)
+	t.Parallel()
+	env := modSetup(t, "../../internal/mod/testdata/repos")
+	ws := t.TempDir()
+	// two more modules in billing's repository
+	tree := t.TempDir()
+	modtest.WriteFiles(t, tree, map[string]string{
+		"xo.mod":     "module github.com/acme/billing\nedition preview\n",
+		"billing.xo": "pub fn n() -> Int { 1 }\n",
+		"one/xo.mod": "module github.com/acme/billing/one\nedition preview\n",
+		"one/one.xo": "pub fn n() -> Int { 1 }\n",
+		"two/xo.mod": "module github.com/acme/billing/two\nedition preview\n",
+		"two/two.xo": "pub fn n() -> Int { 2 }\n",
+	})
+	env.Commit(t, "github.com/acme/billing", "one/v0.1.0", tree, false)
+	env.Commit(t, "github.com/acme/billing", "two/v0.1.0", tree, false)
+	key := filepath.Join(ws, "log.key")
+	xo(t, "mod", "sumdb", "keygen", "sum.test", key).want(0)
+	s3 := &fakeS3{keyID: "test-key", secret: "test-secret", region: "auto", objects: map[string]fakeObject{}}
+	srv := httptest.NewServer(s3)
+	defer srv.Close()
+	setenv(t, "XO_FILL_ACCESS_KEY_ID", s3.keyID)
+	setenv(t, "XO_FILL_SECRET_ACCESS_KEY", s3.secret)
+	logData := t.TempDir()
+	t.Cleanup(func() { modtest.MakeWritable(logData) })
+	setenv(t, "XO_SUMDB_REFRESH_MIN", "10ms")
+	trace := filepath.Join(ws, "git.trace")
+	setenv(t, "GIT_TRACE", trace)
+	logURL, _ := startHTTPServe(t, "mod", "sumdb", "serve", "--key="+key, "--fetch", "--fill-to="+srv.URL+"/modules", "--refresh=10ms", logData)
+	for _, m := range []string{"billing@v1.2.0", "billing/one@v0.1.0", "billing/two@v0.1.0"} {
+		if code, _, body := get(t, logURL+"/lookup/github.com/acme/"+m, nil); code != 200 {
+			t.Fatalf("lookup of %s: %d %s", m, code, body)
+		}
+	}
+	fetches := func() int {
+		b, err := os.ReadFile(trace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, l := range strings.Split(string(b), "\n") {
+			if strings.Contains(l, "built-in: git fetch ") && strings.Contains(l, "acme/billing") {
+				n++
+			}
+		}
+		return n
+	}
+	waitTicks := func(want int) {
+		t.Helper()
+		deadline := time.Now().Add(60 * time.Second)
+		for readHealth(t, logURL).RefreshTicks < want {
+			if time.Now().After(deadline) {
+				t.Fatalf("the refresh loop never reached tick %d: %+v", want, readHealth(t, logURL))
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	// two ticks past the lookups, whose own uploads read the repository
+	waitTicks(readHealth(t, logURL).RefreshTicks + 2)
+	from := readHealth(t, logURL).RefreshTicks
+	before := fetches()
+	waitTicks(from + 8)
+	n := fetches() - before
+	ticks := readHealth(t, logURL).RefreshTicks - from
+	// a tick under way at either end adds at most one each
+	if n > ticks+2 || n < 6 {
+		t.Errorf("%d fetches of one repository with 3 modules in %d ticks, want one a tick", n, ticks)
+	}
+}
+
 // TestChecksumLogRefreshBackoff: a module whose repository the --refresh
 // loop cannot read waits 2^n ticks between tries, so dead repositories
 // (a stalled one costs a minute of git) do not hold up the others, and

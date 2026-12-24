@@ -14,7 +14,9 @@ owner runs every step below by hand.
 - `xo-sumdb.service`: `xo mod sumdb serve` on 127.0.0.1:7071 with
   `--fetch`, `--rate=60`, `--copy-to` (the log bucket), `--fill-to`
   (the proxy bucket) and `--refresh=30m` (every module's `@v/list`
-  rewritten from its tags, written only when it changed), confined to
+  rewritten from its tags, written only when it changed; each
+  repository is fetched once a pass, however many modules it holds,
+  since v0.66.2), confined to
   `/srv/xomod` (3 GB, one CPU). An upload to the proxy bucket that
   fails waits in `/srv/xomod/log/fill-pending` (one `path@version` per
   line) and is retried on each refresh and at the next start; a line

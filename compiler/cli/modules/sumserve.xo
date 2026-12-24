@@ -585,16 +585,21 @@ fn (var c: ModCtx) run_mod_sumdb(args: List[Str]) -> Int uses (fs, net, proc, st
           rc.retry_pending(conf, fb)
           let tick = conf.health.with_read(fn(h) { h.ticks }) + 1
           let paths = state.with_read(fn(st) { log_paths(st) })
+          // each repository is fetched once a tick, however many modules it
+          // holds (task #2600: 1,731 modules in 4 repositories made a tick
+          // of --refresh=30m take hours)
+          var tc = rc
+          tc.fetched = Some(Mutex.new({}))
           for p in paths {
             let (n, next, _) = conf.health.with_read(fn(h) { h.failing.get(p) ?? (0, 0, "") })
             if tick < next {
               continue
             }
-            let failed = match rc.refresh_list(fb, "${data}/cache", p, conf.lists) {
+            let failed = match tc.refresh_list(fb, "${data}/cache", p, conf.lists) {
               Ok((_, git_err)) => git_err
               Err(e) => e
             }
-            let (_, add_errs) = rc.log_listed(state, conf, p)
+            let (_, add_errs) = tc.log_listed(state, conf, p)
             for e in add_errs {
               rc.os.stdio.eprintln("xo mod sumdb serve: refresh ${p}: ${e}")
             }
