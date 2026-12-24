@@ -14,12 +14,13 @@ the text of every entry is unchanged).
 - Fixed (wasm, since v0.49.0): a struct variable updated by a call that takes it by `var`, then replaced by a literal that reads its old fields (`w.put(x)  w = Out{n: w.p1, v: In{.., a: w.n}, p1: w.v.a}`), could read the new values of fields already written, for a struct wide enough to live in memory. The other backends were right.
 - Fixed (every backend that counts references, since v0.57.0): a `match` on a struct's enum field that sets another field, reads the payload, and then replaces the enum (`B(m) => { q.a = 1  let k = m.len()  q.e = E.B(q.s) }`) read the payload after it was freed and freed it twice. The build said so only as the warning `the inlined native module does not verify`, and the program it then built without inlining had the same fault.
 - Fixed (all native backends and LLVM, since v0.25.0): a list copied in a loop from a variable that nothing reads after the loop but an assignment (`for ... { var l = xs; grow(l) }  xs = [...]`), and passed to a function that changes it, could be changed in place although the next iteration copies it again: wrong output, or a crash. The proof that a `var` List parameter is always passed a list held once did not count the same use on the next iteration.
+- Fixed (checker): a `match` on an open enum from another package of the same module was refused with XO0306 when `xo` ran in the module's root directory (`xo check .`), and accepted when it ran from outside it. Inside the module that declares the enum no `_` arm is needed (core 2.3).
+
 ## v0.66.1 (2026-12-23)
 
 - Fixed (std, proc): serialize `Cmd.stdin(data)` pipe feeding in `std/native/llrt/proc.xo` with an atomic ownership flag so concurrent `child.read` and `child.read_err` tasks never duplicate stdin chunks or double-close/free the feed descriptor and buffer.
 
 - Fixed (std, Linux, since v0.65.3): `FileInfo.inode` held the file's access time and `FileInfo.device` a part of its device number; two files read in the same second seemed to be one.
-- Fixed (checker): a `match` on an open enum from another package of the same module was refused with XO0306 when `xo` ran in the module's root directory (`xo check .`), and accepted when it ran from outside it. Inside the module that declares the enum no `_` arm is needed (core 2.3).
 - Fixed (native backends): a loop over a constant range wider than `Int` (`for i in (-9223372036854775806)..9`) stopped the compiler with an integer overflow fault.
 - Fixed (native backends): a program whose inner loop pushes to a list that the outer loop shares again later could be built without inlining, with a warning; its output was right, but it ran slower.
 - Fixed (LLVM backend, `--race` on Linux): a program could hang when a signal (Ctrl-C, SIGTERM, a signal of `Proc.notify`) arrived while ThreadSanitizer held one of its locks; the runtime's signal handlers no longer call it.
