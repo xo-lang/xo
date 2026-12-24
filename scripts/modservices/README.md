@@ -16,7 +16,7 @@ owner runs every step below by hand.
   (the proxy bucket) and `--refresh=30m` (every module's `@v/list`
   rewritten from its tags, written only when it changed; each
   repository is fetched once a pass, however many modules it holds,
-  since v0.66.2), confined to
+  in releases after v0.66.2), confined to
   `/srv/xomod` (3 GB, one CPU). An upload to the proxy bucket that
   fails waits in `/srv/xomod/log/fill-pending` (one `path@version` per
   line) and is retried on each refresh and at the next start; a line
