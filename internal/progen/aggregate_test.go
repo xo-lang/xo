@@ -238,3 +238,11 @@ func TestEditsProperty(t *testing.T) {
 	t.Parallel()
 	modelProperty(t, "edits", "XO_EDT_", progen.Modules, func(i int64) int64 { return 1 + i/2 + i%2*progen.ModulesWork })
 }
+
+// TestCleanupProperty does the same with progen.Cleanup's programs of
+// closures and deferred code, whose blocks are left in every way
+// (XO_CLE_SEEDS, XO_CLE_FIRST, XO_CLE_BACKENDS; seeds from 1).
+func TestCleanupProperty(t *testing.T) {
+	t.Parallel()
+	modelProperty(t, "cleanup", "XO_CLE_", progen.Cleanup, func(i int64) int64 { return 1 + i })
+}
