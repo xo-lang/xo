@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+## v0.66.2 (2026-12-24)
+
 - Fixed (std, Windows, task #2602): round positive sub-millisecond timer waits up to 1 ms in `poll.xo` `wait_events` (instead of 0 ms) and back off Windows non-overlapped child pipe polls from 1 ms to 50 ms in `proc.xo`, eliminating ~100% single-CPU spinning while waiting in `Child.read` / `Child.read_err` / `Child.write` / `collect` on a quiet child.
 
 - Fixed (std, http, task #2599): a graceful server stop (`Stopper.stop` or `task.stopping`) now resumes idle parked HTTP/2 connections (`PC_KEEP`) instead of canceling the resumer and draining them closed without a `GOAWAY` frame; on Windows this also restores the post-`GOAWAY` linger so unread responses are not dropped by a TCP RST.
