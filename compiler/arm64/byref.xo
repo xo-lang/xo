@@ -10,7 +10,6 @@
 
 use github.com/xo-lang/xo/compiler/ssa
 
-
 /// Which parameters of function fi are passed by reference (empty: none).
 /// Functions called through function values, entries, functions used as
 /// values, and main keep the plain convention.
@@ -1318,7 +1317,20 @@ fn (var g: G) compute_held(mems: List[HMem]) {
       }
     }
   }
+  // a call that stores a field home's base first (fstore) reads all of
+  // that value, though only the field is its argument: a use of it for
+  // read_in_place, elem_in_place and the like
+  g.held_uses()
+  for ((v, i), _) in g.held.fstore {
+    g.held.us.update(g.fstore_base(v, i), [], fn(var l) { l.push(v) })
+  }
   g.find_mem_only()
+}
+
+/// The value that argument i of call v is a field of (fstore: the call
+/// stores it into its home first).
+fn (g: G) fstore_base(v: Int, i: Int) -> Int {
+  g.f.arg(g.f.values[g.f.arg(g.f.values[v].args, i)].args, 0)
 }
 
 fn (var g: G) set_edge(e: Int, st: List[HKey]) -> Bool {
@@ -1433,6 +1445,12 @@ fn (var g: G) find_mem_only() {
     }
   }
   var bad: Map[Int, Bool] = {}
+  // the base an fstore call stores is not in its home there (else it
+  // would not be stored): the home can hold a later value by then
+  // (`w = s.f  s.f.xs = ...  g(w)`, the store of s's old value)
+  for ((v, i), _) in g.held.fstore {
+    bad[g.fstore_base(v, i)] = true
+  }
   for b in 0..g.f.blocks.len() {
     for v in g.f.blocks[b].instrs {
       let x = g.f.values[v]

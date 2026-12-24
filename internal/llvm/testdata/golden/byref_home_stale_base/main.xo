@@ -1,0 +1,57 @@
+// A copy of a struct's field, taken before the field's list is replaced,
+// is passed to a `var` parameter: the call first stores the struct the
+// copy is a field of in that struct's home in the frame, which by then
+// holds the new one. The old struct was read from the home at the call
+// (nothing counted the call as a use of it), so the copy had the new list.
+
+struct Part {
+  a: Int
+  b: Int
+  c: Int
+  d: Int
+  xs: List[Int]
+  e: Int
+  f: Int
+  g: Int
+  h: Int
+  n: Int
+}
+
+struct Whole {
+  part: Part
+  k: Int
+}
+
+// recursive, so neither is inlined
+fn (var p: Part) add(n: Int) {
+  if n > 0 {
+    p.xs.push(n)
+    p.n = p.n + n * p.a
+    p.add(n - 1)
+  }
+}
+
+fn (var w: Whole) add(n: Int) {
+  if n > 0 {
+    w.k = w.k + n * w.part.b
+    w.add(n - 1)
+  }
+}
+
+fn main(os: Os) {
+  var w = Whole{part: Part{a: 1, b: 2, c: 3, d: 4, xs: [113], e: 5, f: 6, g: 7, h: 8, n: 9}, k: 76}
+  w.add(os.env.args().len() + 3)
+  var p = w.part
+  w.part.xs = w.part.xs + p.xs
+  p.add(2)
+  os.stdio.println("p ${p.xs} ${p.n}")
+  os.stdio.println("w ${w.part.xs} ${w.k}")
+  // a plain field, and the copy taken in a loop
+  for i in 0..3 {
+    var q = w.part
+    w.part.n = 100 * (i + 1)
+    q.add(1)
+    w.add(1)
+    os.stdio.println("q ${q.xs} ${q.n} w ${w.part.n} ${w.k}")
+  }
+}
