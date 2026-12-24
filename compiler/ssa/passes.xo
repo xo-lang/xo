@@ -1324,12 +1324,13 @@ fn cse_at(var f: Func, m: Module, unl: Bool) -> Bool {
     return false
   }
   let idom = dominators(f)
+  let outs = land_outs(f)
   var seen: List[Bool] = []
   for _ in 0..f.blocks.len() {
     seen.push(false)
   }
   var post: List[Int] = []
-  dom_walk(f, 0, seen, post)
+  land_walk(f, 0, outs, seen, post)
   var have: Map[Str, List[Int]] = {}
   var repl: Map[Int, Int] = {}
   var dead: Map[Int, Bool] = {}
@@ -1425,7 +1426,7 @@ fn cse_at(var f: Func, m: Module, unl: Bool) -> Bool {
       var hit = -1
       for u in prev {
         let ub = block_of(f.values[u].tb)
-        if (ub == b || dominates(idom, ub, b)) && !(moved && swap_between(f, u, v)) {
+        if (ub == b || (dominates(idom, ub, b) && !left_by_fault(f, outs, ub, u, b))) && !(moved && swap_between(f, u, v)) {
           hit = u
           break
         }

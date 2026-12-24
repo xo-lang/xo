@@ -1,0 +1,81 @@
+// A fault in an inlined callee leaves its body in the middle, and the
+// caller's deferred code runs with what was computed before the fault:
+// a register the body writes after it, or a register the deferred code
+// still reads that the body's fault path writes again, gave wrong values
+// on the native backends.
+use std/task
+
+// a call that stays a call, and may fault
+fn deep(xs: List[Int], i: Int) -> Int {
+  if i > 40 {
+    deep(xs, i - 50) + 1
+  } else {
+    xs[i]
+  }
+}
+
+// the deferred code repeats what body computes after its call
+fn body(a: Int, b: Int, xs: List[Int]) -> Int {
+  let p = deep(xs, b)
+  let q = (a & 255).wrapping_mul(77)
+  let r = Int(Int32(a.wrapping_mul(3)))
+  p + q + r
+}
+
+fn after_call(a: Int, b: Int, xs: List[Int], seen: Atomic[Int]) -> Int {
+  defer { seen.set(seen.get() + (a & 255).wrapping_mul(77)) }
+  body(a, b, xs)
+}
+
+// the inlined conversion's fault path never returns
+fn conversion(a: Int, b: Int, xs: List[Int], seen: Atomic[Int]) -> Int {
+  var h = 1
+  defer { seen.set(seen.get() + h) }
+  defer { h = h.wrapping_add(Int(Int8(a))) }
+  h = xs[b & 3]
+  h = h ^ Int(Int8(a))
+  h
+}
+
+// nor does a loop with no exit
+fn forever(xs: List[Int], from: Int) -> Never {
+  var i = from
+  var p = 1
+  var q = 2
+  var r = 3
+  while {
+    let k = deep(xs, i)
+    p = p.wrapping_mul(3) ^ q
+    q = q.wrapping_add(k) ^ r
+    r = r.wrapping_mul(7) ^ p
+    i += 1 + (r & 0)
+  }
+}
+
+fn endless(a: Int, b: Int, xs: List[Int], seen: Atomic[Int]) -> Int {
+  var h = 1
+  defer { seen.set(seen.get() + h + a * 10 + b * 100) }
+  h = deep(xs, b)
+  if a > 0 {
+    forever(xs, a)
+  }
+  h
+}
+
+fn run(name: Str, a: Int, b: Int, os: Os, f: fn(Int, Int, List[Int], Atomic[Int]) -> Int) {
+  let seen = Atomic[Int].new(1000)
+  let r = task.isolate(fn() { f(a, b, [4, 5, 6], seen) })
+  os.stdio.println("${name} ${a} ${b}: ${r is Ok(_)} ${seen.get()}")
+}
+
+fn main(os: Os) {
+  for (a, b) in [(1, 2), (300, 1), (300, 3), (300, 9), (5, 9), (4000000000, 9)] {
+    let seen = Atomic[Int].new(1000)
+    let r = task.isolate(fn() { after_call(a, b, [4, 5, 6], seen) })
+    os.stdio.println("after_call ${a} ${b}: ${r is Ok(_)} ${seen.get()}")
+    run("conversion", a, b, os, conversion)
+  }
+  for (a, b) in [(1, 2), (2, 1), (0, 1), (0, 9)] {
+    run("endless", a, b, os, endless)
+  }
+}

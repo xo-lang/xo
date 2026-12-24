@@ -186,7 +186,7 @@ fn version_find(f: ssa.Func, var done: List[Int]) -> VCand? {
 /// parameter of the one exit block instead; none when one cannot.
 fn version_outs(f: ssa.Func, c: VCand) -> (List[Int], Int)? {
   let rpo = rpo_of(f)
-  let idom = dominators_of(f, rpo)
+  let idom = dominators_of(f)
   let entry = rpo[0]
   var used: List[Int] = []
   for b in 0..f.blocks.len() {

@@ -281,7 +281,7 @@ fn (g: G) term_kind(b: Int) -> Int {
 }
 
 /// The targets of block b's terminator when it branches (jump, condbr,
-/// switch); else the landing pads of its calls: a call that does not
+/// switch); else the landing pads of its calls and fault exits: a call that does not
 /// return (a fault the operands prove, then a trap) still unwinds to its
 /// pad, which no rt.landing branch reaches once the branch to the call
 /// was decided (2026-10-23: `csv.parse(s, sep: '"')` in a test left the
@@ -300,7 +300,7 @@ fn (g: G) msuccs(b: Int) -> List[Int] {
   // amd64 builds of bench portable in shrink's liveness)
   var pads: List[Int] = []
   for inst in g.blocks[b].insts {
-    if inst.kind == K_CALL && inst.pad >= 0 {
+    if inst.pad >= 0 {
       let p = g.pad_of(inst.pad)
       if !pads.contains(p) {
         pads.push(p)

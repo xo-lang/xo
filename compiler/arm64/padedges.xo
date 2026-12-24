@@ -1,0 +1,136 @@
+// Edges to landing pads that no branch gives.
+//
+// A call that can fault is followed by its rt.landing check, whose jump
+// names the landing pad as a second target, for liveness and
+// reachability. The body of a callee inlined there lands on the same
+// check, and every way through it that returns comes to the check. One
+// that never returns does not: the message and the raise of a failed
+// conversion, or a loop with no exit. From there the pad looked
+// unreachable, so the registers it reads were free to be used again
+// (gotchas/arm64-pad-behind-inlined-no-return.md).
+
+/// Gives the pad of each instruction that no path from its block reaches
+/// an edge from that block, as the second target of its jump: taken by
+/// the unwinder only. The other blocks stay as they are.
+fn (var g: G) pad_edges() {
+  // (block, pad) where the block's own terminator does not name the pad
+  var pend: List[(Int, Int)] = []
+  // the pads of pend, each once, and where each one's blocks are
+  var pads: List[Int] = []
+  var by_pad: Map[Int, List[Int]] = {}
+  let blocks = g.hot + g.cold
+  for b in blocks {
+    var last = -1
+    for inst in g.blocks[b].insts {
+      let p = inst.pad
+      if p < 0 || p == last {
+        continue
+      }
+      last = p
+      if g.msuccs(b).contains(p) || pend.contains((b, p)) {
+        continue
+      }
+      pend.push((b, p))
+      if let Some(l) = by_pad.get(p) {
+        var l2 = l
+        l2.push(b)
+        by_pad[p] = l2
+      } else {
+        by_pad[p] = [b]
+        pads.push(p)
+      }
+    }
+  }
+  if pads.is_empty() {
+    return
+  }
+  var preds: List[List[Int]] = []
+  var seen: List[Int] = []
+  for _ in 0..g.blocks.len() {
+    preds.push([])
+    seen.push(-1)
+  }
+  for b in blocks {
+    for t in g.msuccs(b) {
+      preds[t].push(b)
+    }
+  }
+  for p in pads {
+    let bs = by_pad.get(p) ?? []
+    seen[p] = p
+    g.reach_back([p], p, preds, seen, bs)
+    // the last block first: the ones before it mostly reach it
+    for i in 0..bs.len() {
+      let b = bs[bs.len() - 1 - i]
+      if seen[b] == p {
+        continue
+      }
+      var from = g.pad_edge(b, p)
+      if from < 0 {
+        from = b
+      }
+      while preds.len() < g.blocks.len() {
+        preds.push([])
+        seen.push(-1)
+      }
+      if from != b {
+        preds[from].push(b)
+      }
+      preds[p].push(from)
+      seen[from] = p
+      seen[b] = p
+      g.reach_back([b], p, preds, seen, bs)
+    }
+  }
+}
+
+/// Marks with p the blocks that reach those of start, nearest first,
+/// until all of want are marked.
+fn (g: G) reach_back(start: List[Int], p: Int, preds: List[List[Int]], var seen: List[Int], want: List[Int]) {
+  var left: Set[Int] = #{}
+  for b in want {
+    if seen[b] != p {
+      left.add(b)
+    }
+  }
+  var work = start
+  var i = 0
+  while i < work.len() && !left.is_empty() {
+    let b = work[i]
+    i += 1
+    for q in preds[b] {
+      if seen[q] != p {
+        seen[q] = p
+        left.remove(q)
+        work.push(q)
+      }
+    }
+  }
+}
+
+/// The edge from block b to pad p: a second target of b's jump, or of a
+/// jump put on the first way out of b's branch. The block it leaves
+/// from, -1 when b ends in neither: msuccs has the pads of such a block.
+fn (var g: G) pad_edge(b: Int, p: Int) -> Int {
+  let n = g.blocks[b].insts.len()
+  let k = g.blocks[b].insts[n - 1].kind
+  if k == K_JUMP {
+    var ins = g.take_insts(b)
+    ins[n - 1].targets.push(p)
+    g.put_insts(b, ins)
+    return b
+  }
+  if k != K_CONDBR && k != K_SWITCH {
+    return -1
+  }
+  let save = g.cur
+  let nb = g.new_block(g.blocks[b].cold)
+  g.cur = nb
+  let to = g.blocks[b].insts[n - 1].targets[0]
+  let _j = g.add(Inst{kind: K_JUMP, targets: [to, p]})
+  g.cur = save
+  var ins = g.take_insts(b)
+  ins[n - 1].targets[0] = nb
+  g.put_insts(b, ins)
+  nb
+}

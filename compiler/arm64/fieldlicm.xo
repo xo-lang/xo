@@ -142,7 +142,7 @@ fn loop_sizes(f: ssa.Func) -> List[Int] {
     out.push(0)
   }
   let rpo = rpo_of(f)
-  for (_, body) in natural_loops(f, rpo, dominators_of(f, rpo), rpo[0]) {
+  for (_, body) in natural_loops(f, rpo, dominators_of(f), rpo[0]) {
     var size = 0
     for (b, inside) in body.indexed() {
       if inside {
@@ -409,8 +409,23 @@ fn fact_key(kind: Int, id: Int) -> Int {
   kind * FACT_SCALE + id
 }
 
+/// Whether some way leads into block b: an edge, or the check of a
+/// landing, which a fault passes when an inlined callee that never
+/// returns left it no edge.
+fn entered(f: ssa.Func, b: Int) -> Bool {
+  if !f.blocks[b].preds.is_empty() {
+    return true
+  }
+  for v in f.blocks[b].instrs {
+    if f.values[v].op == ssa.Op.Call && (f.name_of(f.values[v]) is "rt.landing" | "rt.unwinding") {
+      return true
+    }
+  }
+  false
+}
+
 fn new_proof(f: ssa.Func, rpo: List[Int]) -> Proof {
-  var pr = Proof{idom: dominators_of(f, rpo), entry: rpo[0]}
+  var pr = Proof{idom: dominators_of(f), entry: rpo[0]}
   pr.fidom = pr.idom
   for i in 0..f.values.len() {
     let x = f.values[i]
@@ -581,7 +596,7 @@ fn (var pr: Proof) join_facts(f: ssa.Func, rpo: List[Int]) {
       var bad = false
       for e in bl.preds {
         let fr = f.edges[e].from
-        if f.blocks[fr].preds.is_empty() && fr != pr.entry {
+        if fr != pr.entry && !entered(f, fr) {
           continue
         }
         let ea = f.edges[e].args
@@ -861,7 +876,7 @@ fn (pr: Proof) proven_at(f: ssa.Func, at: Int, idx: Int, l: Int, seen: List[Int]
   var any = false
   for e in bi.preds {
     let from = f.edges[e].from
-    if f.blocks[from].preds.is_empty() && from != pr.entry {
+    if from != pr.entry && !entered(f, from) {
       continue
     }
     let ea = f.edges[e].args
@@ -931,7 +946,7 @@ fn (pr: Proof) below_len(f: ssa.Func, v: Int, r: Int, seen: List[Int], d: Int) -
   var any = false
   for e in bi.preds {
     let from = f.edges[e].from
-    if f.blocks[from].preds.is_empty() && from != pr.entry {
+    if from != pr.entry && !entered(f, from) {
       continue
     }
     let ea = f.edges[e].args
@@ -1214,7 +1229,7 @@ fn (pr: Proof) small(f: ssa.Func, at: Int, v: Int, seen: List[Int], d: Int) -> B
   var any = false
   for e in bi.preds {
     let from = f.edges[e].from
-    if f.blocks[from].preds.is_empty() && from != pr.entry {
+    if from != pr.entry && !entered(f, from) {
       continue
     }
     let ea = f.edges[e].args
@@ -1363,7 +1378,7 @@ fn (pr: Proof) at_most(f: ssa.Func, v: Int, n: Int, at: Int, seen: List[Int], d:
   var any = false
   for e in bi.preds {
     let from = f.edges[e].from
-    if f.blocks[from].preds.is_empty() && from != pr.entry {
+    if from != pr.entry && !entered(f, from) {
       continue
     }
     let ea = f.edges[e].args

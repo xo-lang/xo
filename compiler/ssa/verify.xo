@@ -203,9 +203,22 @@ fn usable(idom: List[Int], def: Map[Int, Site], x: Int, at: Int, idx: Int) -> Bo
 
 /// The immediate dominator of every block reachable from the entry (the
 /// entry its own, -1 for the others), by Cooper, Harvey, and Kennedy
-/// (dominators).
-fn dominators(f: Func) -> List[Int] {
+/// (dominators). A fault goes to the pad of its landing from the middle
+/// of its own block, which after inlining need not be the block of the
+/// landing's check, nor one that reaches it: those ways into a pad count
+/// too (land_outs). What a block does past the fault did not run there:
+/// ask left_by_fault before using its values.
+pub fn dominators(f: Func) -> List[Int] {
   let n = f.blocks.len()
+  let outs = land_outs(f)
+  var ins: Map[Int, List[Int]] = {}
+  for (b, ps) in outs {
+    for p in ps {
+      var l = ins.get(p) ?? []
+      l.push(b)
+      ins[p] = l
+    }
+  }
   var seen: List[Bool] = []
   var idom: List[Int] = []
   var num: List[Int] = []
@@ -215,7 +228,7 @@ fn dominators(f: Func) -> List[Int] {
     num.push(-1)
   }
   var post: List[Int] = []
-  dom_walk(f, 0, seen, post)
+  land_walk(f, 0, outs, seen, post)
   var order: List[Int] = []
   var i = post.len() - 1
   while i >= 0 {
@@ -243,6 +256,13 @@ fn dominators(f: Func) -> List[Int] {
           nd = intersect(idom, num, fr, nd)
         }
       }
+      if let Some(l) = ins.get(b) {
+        for fr in l {
+          if idom[fr] >= 0 {
+            nd = if nd < 0 { fr } else { intersect(idom, num, fr, nd) }
+          }
+        }
+      }
       if nd >= 0 && idom[b] != nd {
         idom[b] = nd
         changed = true
@@ -250,6 +270,116 @@ fn dominators(f: Func) -> List[Int] {
     }
   }
   idom
+}
+
+/// The block a fault at a value with landing w enters: the first
+/// successor of the branch on w. -1 when no branch ends w's block.
+fn land_pad(f: Func, w: Int) -> Int {
+  let wb = block_of(f.values[w].tb)
+  let t = if wb >= 0 && wb < f.blocks.len() { f.term(wb) } else { -1 }
+  if t < 0 || f.values[t].op != Op.Branch { -1 } else { f.edges[succ(f.values[t], 0)].to }
+}
+
+/// The pads a fault in each block enters where the landing's check is in
+/// another block, for the blocks that have any.
+pub fn land_outs(f: Func) -> Map[Int, List[Int]] {
+  var outs: Map[Int, List[Int]] = {}
+  for (b, bl) in f.blocks.indexed() {
+    var ps: List[Int] = []
+    var last = -1
+    for v in bl.instrs {
+      let w = pad_of(f.values[v].pi)
+      if w < 0 || w == last {
+        continue
+      }
+      last = w
+      if block_of(f.values[w].tb) == b {
+        continue
+      }
+      let p = land_pad(f, w)
+      if p >= 0 && !ps.contains(p) {
+        ps.push(p)
+      }
+    }
+    if !ps.is_empty() {
+      outs[b] = ps
+    }
+  }
+  outs
+}
+
+/// dom_walk along the ways of outs (land_outs) too.
+fn land_walk(f: Func, b: Int, outs: Map[Int, List[Int]], var seen: List[Bool], var post: List[Int]) {
+  seen[b] = true
+  if let Some(ps) = outs.get(b) {
+    for p in ps {
+      if !seen[p] {
+        land_walk(f, p, outs, seen, post)
+      }
+    }
+  }
+  let t = f.term(b)
+  if t >= 0 {
+    for e in f.values[t].succs() {
+      let to = f.edges[e].to
+      if !seen[to] {
+        land_walk(f, to, outs, seen, post)
+      }
+    }
+  }
+  post.push(b)
+}
+
+/// Whether block b can be reached from the middle of block d, by a fault
+/// at u or a value before it (u -1: at any value), without going through
+/// d again: what d makes from u on need not exist in b then, though d
+/// dominates b. outs is f's land_outs.
+pub fn left_by_fault(f: Func, outs: Map[Int, List[Int]], d: Int, u: Int, b: Int) -> Bool {
+  if b == d {
+    return false
+  }
+  var last = -1
+  var pads: List[Int] = []
+  for v in f.blocks[d].instrs {
+    let w = pad_of(f.values[v].pi)
+    if w >= 0 && w != last {
+      last = w
+      let p = land_pad(f, w)
+      if p >= 0 && p != d && !pads.contains(p) {
+        pads.push(p)
+      }
+    }
+    if v == u {
+      break
+    }
+  }
+  if pads.is_empty() {
+    return false
+  }
+  var seen: Set[Int] = #{d}
+  var work = pads
+  var i = 0
+  while i < work.len() {
+    let x = work[i]
+    i += 1
+    if x == b {
+      return true
+    }
+    if seen.contains(x) {
+      continue
+    }
+    seen.add(x)
+    for p in outs.get(x) ?? [] {
+      work.push(p)
+    }
+    let t = f.term(x)
+    if t >= 0 {
+      for e in f.values[t].succs() {
+        work.push(f.edges[e].to)
+      }
+    }
+  }
+  false
 }
 
 fn dom_walk(f: Func, b: Int, var seen: List[Bool], var post: List[Int]) {

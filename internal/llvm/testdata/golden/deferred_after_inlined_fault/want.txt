@@ -1,0 +1,19 @@
+exit 0
+--- stdout
+after_call 1 2: true 1077
+conversion 1 2: true 1008
+after_call 300 1: true 4388
+conversion 300 1: false 1005
+after_call 300 3: false 4388
+conversion 300 3: false 1001
+after_call 300 9: false 4388
+conversion 300 9: false 1005
+after_call 5 9: false 1385
+conversion 5 9: true 1005
+after_call 4000000000 9: false 1000
+conversion 4000000000 9: false 1005
+endless 1 2: false 1216
+endless 2 1: false 1125
+endless 0 1: true 1105
+endless 0 9: false 1901
+--- stderr

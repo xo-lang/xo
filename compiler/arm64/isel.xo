@@ -46,6 +46,7 @@ fn (var g: G) function(fi: Int) {
     g.sret_out_max = SRET_OUT_MAX
   }
   g.isel()
+  g.pad_edges()
   // the optional passes (passes.xo) unless $XO_PASSES turns them off
   if g.on("mir_dce") {
     g.dce()
@@ -1142,6 +1143,7 @@ fn (var g: G) isel() {
       }
     }
   }
+  g.land_outs = ssa.land_outs(g.f)
   let blocks = rpo_of(g.f)
   // what only landing pads reach (the cleanup, the unwind exit) is laid
   // out with the cold code too
@@ -1178,7 +1180,7 @@ fn (var g: G) isel() {
   let ptrs = g.plan_held()
   g.plan_sret_slots()
   g.plan_sret_tmp()
-  let idom = dominators_of(g.f, blocks)
+  let idom = dominators_of(g.f)
   g.proof = new_proof(g.f, blocks)
   if g.on("lsr") {
     g.plan_lsr(blocks, idom)
@@ -5349,9 +5351,12 @@ fn (g: G) memo_from(b: Int, idom: List[Int]) -> Int {
 }
 
 /// Whether every way from block d to block b, which d dominates, leaves d
-/// at its end: d ends in no landing's branch, or its normal successor,
-/// entered from d alone, dominates b.
+/// at its end: no fault in d leads to b, and d ends in no landing's
+/// branch, or its normal successor, entered from d alone, dominates b.
 fn (g: G) past_landing(d: Int, b: Int, idom: List[Int]) -> Bool {
+  if ssa.left_by_fault(g.f, g.land_outs, d, -1, b) {
+    return false
+  }
   let t = g.f.term(d)
   if t < 0 || g.f.values[t].op != ssa.Op.Branch {
     return true
@@ -5364,56 +5369,12 @@ fn (g: G) past_landing(d: Int, b: Int, idom: List[Int]) -> Bool {
   g.f.blocks[n].preds.len() == 1 && dominates(idom, n, b)
 }
 
-/// The immediate dominator of each SSA block (blocks in reverse
-/// postorder; Cooper, Harvey, Kennedy 2001): -1 for the entry and the
-/// blocks not reached.
-fn dominators_of(f: ssa.Func, blocks: List[Int]) -> List[Int] {
-  let nb = f.blocks.len()
-  var num: List[Int] = []
-  var idom: List[Int] = []
-  for _ in 0..nb {
-    num.push(-1)
-    idom.push(-1)
-  }
-  for (i, b) in blocks.indexed() {
-    num[b] = i
-  }
-  idom[blocks[0]] = blocks[0]
-  var changed = true
-  while changed {
-    changed = false
-    for bi in 1..blocks.len() {
-      let b = blocks[bi]
-      var nd = -1
-      for e in f.blocks[b].preds {
-        let p = f.edges[e].from
-        if idom[p] < 0 {
-          continue
-        }
-        if nd < 0 {
-          nd = p
-        } else {
-          // intersect
-          var a = p
-          var c = nd
-          while a != c {
-            while num[a] > num[c] {
-              a = idom[a]
-            }
-            while num[c] > num[a] {
-              c = idom[c]
-            }
-          }
-          nd = a
-        }
-      }
-      if nd >= 0 && idom[b] != nd {
-        idom[b] = nd
-        changed = true
-      }
-    }
-  }
-  idom[blocks[0]] = -1
+/// The immediate dominator of each SSA block (ssa.dominators, with a
+/// fault's ways into its pad): -1 for the entry and the blocks not
+/// reached.
+fn dominators_of(f: ssa.Func) -> List[Int] {
+  var idom = ssa.dominators(f)
+  idom[0] = -1
   idom
 }
 
