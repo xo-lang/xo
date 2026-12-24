@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# progen-props.sh [--release] FIRST COUNT [KIND...]: internal/progen's generators with
+# progen-props.sh [--release] [--backend NAME] FIRST COUNT [KIND...]: internal/progen's generators with
 # their own model of the output (aggregate, checked, text, float, flow, tasks,
 # generics, collections, bytes, mixed, modules, edits, cleanup), COUNT seeds from
 # FIRST of each kind, and COUNT from 1000000+FIRST for the kinds
@@ -11,11 +11,21 @@
 # failed. Failing seeds are not reduced here (XO_PROP_TRIAGE=off).
 #
 # XO_PROPS_BACKEND names the backend; the default is Xo's own for the machine.
+# riscv64 (Xo's own) and llvm-riscv64 build linux/riscv64 programs and run them
+# under qemu, on an offload host with scripts/riscv64-toolchain.sh's directory
+# (XO_RISCV64_TOOLS, default /work/riscv64). --backend NAME sets it too, for a
+# host's script mode, which passes no environment.
 # --release (XO_PROP_RELEASE=1) builds the programs with --release.
 # The tests' own default (xotool.NativeBackend) is llvm on amd64, so without
 # it a run there tested no amd64 code (2026-12-23).
 set -u
-[ "${1:-}" = --release ] && { export XO_PROP_RELEASE=1; shift; }
+while :; do
+	case ${1:-} in
+	--release) export XO_PROP_RELEASE=1; shift ;;
+	--backend) XO_PROPS_BACKEND=${2:?--backend NAME}; shift 2 ;;
+	*) break ;;
+	esac
+done
 first=${1:?usage: progen-props.sh FIRST COUNT [KIND...]}
 count=${2:?usage: progen-props.sh FIRST COUNT [KIND...]}
 shift 2
@@ -29,6 +39,13 @@ x86_64) be=amd64 ;;
 esac
 be=${XO_PROPS_BACKEND:-$be}
 [ -n "$be" ] || { echo "progen-props: no backend for $(uname -m): set XO_PROPS_BACKEND"; exit 2; }
+case $be in
+*riscv64)
+	rv=${XO_RISCV64_TOOLS:-/work/riscv64}
+	[ -x "$rv/qemu/usr/bin/qemu-riscv64" ] && [ -d "$rv/sysroot" ] || { echo "progen-props: no riscv64 toolchain in $rv (scripts/riscv64-toolchain.sh)"; exit 2; }
+	export XO_LINUXSYSROOT=$rv/sysroot
+	;;
+esac
 logs=$(mktemp -d) || exit 2
 rc=0
 [ $# = 0 ] && set -- aggregate checked text float flow tasks generics collections bytes mixed modules edits cleanup

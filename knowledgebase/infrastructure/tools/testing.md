@@ -578,6 +578,10 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
   below on one machine, both seed ranges, for an offload host
   (`amd64-run.sh REV NAME script scripts/progen-props.sh 1 300`; the amd64
   lane takes at most 45 minutes: OFF_MAX_MIN=40). Last verified: 2026-12-23
+  `--backend riscv64` (or `llvm-riscv64`) builds linux/riscv64 programs and
+  runs them under qemu, on an offload host with `/work/riscv64`:
+  `OFFLOAD_ENV=offload-arm64c.env amd64-run.sh REV NAME script
+  scripts/progen-props.sh --release --backend riscv64 1 100 cleanup`.
 - `internal/progen` TestSharedCacheProperty: programs of all five
   generators built into one back-end cache, each run against its model and
   built again with XO_BACKEND_CACHE=verify. It finds a cache key that leaves

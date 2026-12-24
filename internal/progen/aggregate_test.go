@@ -34,7 +34,9 @@ func TestTextProperty(t *testing.T) {
 //	XO_AGG_SEEDS=N      the number of seeds (default 24, 6 in -short)
 //	XO_AGG_FIRST=S      the first seed; by default half the seeds are from 1
 //	                    and half from progen.AggregateWide
-//	XO_AGG_BACKENDS=... comma separated (default the host's native one)
+//	XO_AGG_BACKENDS=... comma separated (default the host's native one);
+//	                    riscv64 and llvm-riscv64 build for linux/riscv64 and
+//	                    run under qemu (riscv64Tools)
 //
 // A failing seed's program is kept and triaged (triage_test.go).
 func TestAggregateProperty(t *testing.T) {
@@ -104,6 +106,9 @@ func modelSeed(t *testing.T, kind string, gen func(int64) (map[string]string, st
 	if be == xotool.BackendWasm { // a wasip1 module under wasmtime
 		o.Backend, o.Targets, o.Out = "", "wasip1/wasm", o.Out+".wasm"
 	}
+	if be == "riscv64" || be == "llvm-riscv64" { // a linux/riscv64 program under qemu (runPropEnv)
+		o.Backend, o.Targets, o.Out = strings.TrimSuffix(be, "-riscv64"), "linux/riscv64", o.Out+rv64Suffix
+	}
 	if kind == "edits" { // build the program before the edit first
 		before, _, _ := progen.ModulesEdit(seed)
 		write(before)
@@ -119,6 +124,9 @@ func modelSeed(t *testing.T, kind string, gen func(int64) (map[string]string, st
 			triage(kind, seed, files, be, true))
 	}
 	bin := res.Binaries[xotool.Host()]
+	if strings.HasSuffix(o.Out, rv64Suffix) {
+		bin = o.Out
+	}
 	want = "exit 0\n" + want + "--- stderr\n"
 	got, under := runProp(t, bin, dir), ""
 	if be != xotool.BackendWasm { // which has one thread and no leak check

@@ -125,6 +125,19 @@ const (
 	compilePropFull  = 50
 )
 
+// rv64Suffix ends the name of a linux/riscv64 program, which runs under
+// qemu.
+const rv64Suffix = ".rv64"
+
+// riscv64Tools is the directory scripts/riscv64-toolchain.sh made:
+// XO_RISCV64_TOOLS, else /work/riscv64.
+func riscv64Tools() string {
+	if d := os.Getenv("XO_RISCV64_TOOLS"); d != "" {
+		return d
+	}
+	return "/work/riscv64"
+}
+
 // runProp runs a generated program and returns what every backend must
 // agree on: its exit status, all of its standard output, and all of its
 // standard error after normStderr.
@@ -144,6 +157,10 @@ func runPropEnv(t *testing.T, bin, dir string, env ...string) string {
 			t.Fatal(err)
 		}
 		cmd = testtmp.Guard(exec.CommandContext(ctx, "wasmtime", "run", bin))
+	}
+	if strings.HasSuffix(bin, rv64Suffix) {
+		tools := riscv64Tools()
+		cmd = testtmp.Guard(exec.CommandContext(ctx, filepath.Join(tools, "qemu/usr/bin/qemu-riscv64"), "-L", filepath.Join(tools, "sysroot"), bin))
 	}
 	cmd.Dir = dir
 	// crash bundles go to a directory the test removes, not $TMPDIR
