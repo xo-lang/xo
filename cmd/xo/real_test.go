@@ -539,3 +539,51 @@ func TestProcChildReadIdleLowCPU(t *testing.T) {
 			cpu, cmd.ProcessState.UserTime(), cmd.ProcessState.SystemTime())
 	}
 }
+
+// Regression test for task #2604: Child.write on a full pipe must not spin at
+// 100% CPU after the child's read deadline (CH_RDL) has passed.
+func TestProcChildWriteAfterReadDeadlineLowCPU(t *testing.T) {
+	t.Parallel()
+	var childCmd, childArgs string
+	if runtime.GOOS == "windows" {
+		childCmd = `"powershell.exe"`
+		childArgs = `["-NoProfile", "-Command", "Start-Sleep -Milliseconds 1500"]`
+	} else {
+		childCmd = `"sleep"`
+		childArgs = `["1.5"]`
+	}
+	dir := filepath.Join(t.TempDir(), "writedl")
+	modtest.WriteFiles(t, dir, map[string]string{
+		"xo.mod": "module example/writedl\n",
+		"main.xo": fmt.Sprintf(`fn main(os: Os) -> () ! ProcErr uses proc, clock, stdio {
+  let ch = os.proc.cmd(%s, %s).spawn()?
+  ch.set_read_deadline(os.clock, Some(os.clock.now() + 1ms))
+  ch.read(100).ignore_err("expected read timeout")
+  os.clock.sleep(10ms)
+  let payload = "0123456789abcdef".repeat(65536).bytes()
+  ch.write(payload).ignore_err("child exits without reading stdin")
+  ch.wait().ignore_err("child exit")
+  os.stdio.println("done")
+  Ok(())
+}
+`, childCmd, childArgs),
+	})
+	bin := filepath.Join(t.TempDir(), "writedl")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	xo(t, "build", "-o", bin, dir).want(0)
+	cmd := exec.Command(bin)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run failed: %v\n%s", err, out)
+	}
+	if strings.TrimSpace(string(out)) != "done" {
+		t.Fatalf("unexpected output: %q", out)
+	}
+	cpu := cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime()
+	if cpu > 400*time.Millisecond {
+		t.Fatalf("blocked Child.write after read deadline burned %v CPU time (user %v, sys %v); expected < 400ms",
+			cpu, cmd.ProcessState.UserTime(), cmd.ProcessState.SystemTime())
+	}
+}

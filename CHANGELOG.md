@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (std, proc, task #2604): `Child.write` on a full pipe no longer applies the child's read deadline (`CH_RDL`) inside `step_wait`, preventing 100% CPU spinning once a read deadline has passed.
+- Fixed (native backends): deferred code that runs after a fault inside an inlined function (a call, or a sized integer's failed conversion such as `Int8(a)`) could read a wrong value, one the fault had kept from being computed or one the fault's message had overwritten: wrong output, or a fault that did not happen (`defer { seen.set((a & 255) * 77) }` in a function whose inlined callee computes the same after a call that faults). Debug and release builds; seen in v0.65.2. LLVM and wasm were right.
 - Fixed (tools, task #2600): `xo mod sumdb serve --refresh` fetches each repository once a pass instead of once per module, so a new tag reaches `@v/list` within about one interval. With 1,731 modules in 4 repositories a pass took hours.
 - Fixed (native backends): deferred code that runs after a fault inside an inlined function (a call, or a sized integer's failed conversion such as `Int8(a)`) could read a wrong value, one the fault had kept from being computed or one the fault's message had overwritten: wrong output, or a fault that did not happen (`defer { seen.set((a & 255) * 77) }` in a function whose inlined callee computes the same after a call that faults). Debug and release builds; seen in v0.65.2. LLVM and wasm were right.
 

@@ -1933,11 +1933,12 @@ fn backoff_step(step: Int) -> Int {
 
 /// Waits a step of a child's operation that has nothing to do now:
 /// writes standard input data meanwhile; CANCELED, or READY (or CLOSED
-/// for the poller record pd, 0 none).
-fn step_wait(l: Int, ch: Int, pd: Int, step: Int) -> Int {
+/// for the poller record pd, 0 none). When use_rdl is false (writes),
+/// the child's read deadline (CH_RDL) is not applied (task #2604).
+fn step_wait(l: Int, ch: Int, pd: Int, step: Int, use_rdl: Bool) -> Int {
   stdio.flush()
   let feeding = feed(l, ch)
-  let rdl = ld(ch, CH_RDL)
+  let rdl = if use_rdl { ld(ch, CH_RDL) } else { 0 }
   if pd != 0 {
     var dl = if feeding { sysio.mono_ns() + 1000000 } else { 0 }
     if rdl != 0 {
@@ -1946,7 +1947,7 @@ fn step_wait(l: Int, ch: Int, pd: Int, step: Int) -> Int {
       dl = if feeding && fstep < rdl { fstep } else { rdl }
     }
     let w = poll.pd_wait(pd, false, dl)
-    if w == poll.TIMEOUT && rdl_passed(ch) {
+    if w == poll.TIMEOUT && use_rdl && rdl_passed(ch) {
       return poll.TIMEOUT
     }
     return if w == poll.TIMEOUT { poll.READY } else { w }
@@ -1958,7 +1959,7 @@ fn step_wait(l: Int, ch: Int, pd: Int, step: Int) -> Int {
   if poll.sleep_until(dl) == poll.CANCELED {
     return poll.CANCELED
   }
-  if rdl_passed(ch) { poll.TIMEOUT } else { poll.READY }
+  if use_rdl && rdl_passed(ch) { poll.TIMEOUT } else { poll.READY }
 }
 
 /// Whether ch's read deadline has passed (netconn.passed).
@@ -2013,7 +2014,7 @@ pub fn child_write(h: rt.ProcChild, data: Bytes) -> List[Str] {
       continue
     }
     if w == -eagain(l) {
-      if step_wait(l, ch, 0, step) == poll.CANCELED {
+      if step_wait(l, ch, 0, step, false) == poll.CANCELED {
         return ["3", ""]
       }
       step = backoff_step(step)
@@ -2055,7 +2056,7 @@ fn ch_read(l: Int, ch: Int, i: Int, b: Int, n: Int) -> Int {
     if r != -eagain(l) {
       return -2 + r
     }
-    let w = step_wait(l, ch, ld(ch, CH_PD + 8 * i), step)
+    let w = step_wait(l, ch, ld(ch, CH_PD + 8 * i), step, true)
     if w == poll.CANCELED {
       return -1
     }
