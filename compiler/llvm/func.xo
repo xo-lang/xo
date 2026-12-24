@@ -1077,17 +1077,78 @@ fn op_char(o: ssa.Op) -> Int {
   }
 }
 
-/// Whether v is a constant 0.0 or -0.0, also as a Float32 or negated.
+/// Whether v is 0.0 or -0.0 whatever the program reads: a constant, or
+/// arithmetic on constants (float_known).
 fn (g: Gen) float_zero(v: Int) -> Bool {
+  match g.float_known(v, 8) {
+    Some(k) => k == 0.0
+    None => false
+  }
+}
+
+/// The value of the Float v when it is a constant or arithmetic on
+/// constants at most depth operations deep. The SSA passes fold no Float
+/// arithmetic, but clang does, before it makes a min or max of a compare
+/// and a select: `x.max(0.0 * 0.0)` and `x.max(Float(0))` are an
+/// `x.max(0.0)` to it. A Float32's
+/// value is the rounded double its `rt.f32_round` gives.
+fn (g: Gen) float_known(v: Int, depth: Int) -> Float? {
+  if depth == 0 {
+    return None
+  }
   let x = g.f.values[v]
   match x.op {
     Const => match g.f.aux(x) {
-      F(k) => k == 0.0
-      _ => false
+      F(k) => Some(k)
+      _ => None
     }
-    Neg => g.float_zero(g.f.arg(x.args, 0))
-    Call => g.f.name_of(x) == "rt.f32_round" && g.float_zero(g.f.arg(x.args, 0))
-    _ => false
+    Neg => Some(-(g.float_known(g.f.arg(x.args, 0), depth - 1)?))
+    Add | Sub | Mul | Div => {
+      let a = g.float_known(g.f.arg(x.args, 0), depth - 1)?
+      let b = g.float_known(g.f.arg(x.args, 1), depth - 1)?
+      match x.op {
+        Add => Some(a + b)
+        Sub => Some(a - b)
+        Mul => Some(a * b)
+        _ => Some(a / b)
+      }
+    }
+    IntToFloat => Some(Float(g.int_const(g.f.arg(x.args, 0))?))
+    Call => {
+      let n = g.f.name_of(x)
+      if n == "rt.i64_to_f32" {
+        return Some(Float(Float32(g.int_const(g.f.arg(x.args, 0))?)))
+      }
+      if !(n is "rt.f32_round" | "Float.sqrt" | "Float.abs" | "Float.floor" | "Float.ceil" | "Float.trunc" | "Float.round" | "Float.fma" | "Float.min" | "Float.max") {
+        return None
+      }
+      let a = g.float_known(g.f.arg(x.args, 0), depth - 1)?
+      match n {
+        "rt.f32_round" => Some(Float(Float32(a)))
+        "Float.sqrt" => Some(a.sqrt())
+        "Float.abs" => Some(a.abs())
+        "Float.floor" => Some(a.floor())
+        "Float.ceil" => Some(a.ceil())
+        "Float.trunc" => Some(a.trunc())
+        "Float.round" => Some(a.round())
+        "Float.fma" => Some(a.fma(g.float_known(g.f.arg(x.args, 1), depth - 1)?, g.float_known(g.f.arg(x.args, 2), depth - 1)?))
+        "Float.min" => Some(a.min(g.float_known(g.f.arg(x.args, 1), depth - 1)?))
+        _ => Some(a.max(g.float_known(g.f.arg(x.args, 1), depth - 1)?))
+      }
+    }
+    _ => None
+  }
+}
+
+/// The value of the Int v when it is a constant.
+fn (g: Gen) int_const(v: Int) -> Int? {
+  let x = g.f.values[v]
+  match x.op {
+    Const => match g.f.aux(x) {
+      I(k) => Some(k)
+      _ => None
+    }
+    _ => None
   }
 }
 
@@ -1101,35 +1162,18 @@ fn (g: Gen) float_zero(v: Int) -> Bool {
 /// is folded late, where clang gets a max with it wrong.
 fn (var g: Gen) unfused(v: Int) -> Str {
   let a = g.op(v)
-  if !g.fma || g.is_float_const(v) {
+  if !g.fma || g.float_known(v, 8) is Some(..) {
     return a
   }
   g.def("call double @llvm.arithmetic.fence.f64(double ${a})")
 }
 
-/// Whether value v is a constant, negated or rounded or not.
-fn (g: Gen) is_float_const(v: Int) -> Bool {
-  let x = g.f.values[v]
-  match x.op {
-    Const => true
-    Neg => g.is_float_const(g.f.arg(x.args, 0))
-    Call => g.f.name_of(x) == "rt.f32_round" && g.is_float_const(g.f.arg(x.args, 0))
-    _ => false
-  }
-}
-
-/// Whether value v is the constant c, bit for bit (`-1.0` is a Neg of 1.0,
-/// and a Float32's constant is rounded).
+/// Whether value v is the constant c, bit for bit, as clang sees it: also a
+/// `-1.0` that is `5e-324 + -1.0` (float_known).
 fn (g: Gen) float_bits_are(v: Int, c: Float) -> Bool {
-  let x = g.f.values[v]
-  match x.op {
-    Const => match g.f.aux(x) {
-      F(k) => k.to_bits() == c.to_bits()
-      _ => false
-    }
-    Neg => g.float_bits_are(g.f.arg(x.args, 0), -c)
-    Call => g.f.name_of(x) == "rt.f32_round" && g.float_bits_are(g.f.arg(x.args, 0), c)
-    _ => false
+  match g.float_known(v, 8) {
+    Some(k) => k.to_bits() == c.to_bits()
+    None => false
   }
 }
 

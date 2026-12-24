@@ -40,6 +40,41 @@ fn relu_all(xs: List[Float32]) -> List[Float32] {
   d
 }
 
+// zeros that clang computes before it folds the compare and the select
+fn root_max(x: Float32) -> Float { Float(x).max(((-0.0) * (-0.0)).sqrt()) }
+fn prod_max(x: Float) -> Float { x.max(0.0 * 0.0) }
+
+fn int_max(x: Float32) -> Float { Float(x).max(Float(0)) }
+fn int32_max(x: Float32) -> Float32 { (x + x).max(Float32(0)) }
+fn round_max(x: Float32) -> Float { Float(x).max((0.25).round()) }
+fn floor_max(x: Float32) -> Float { Float(x).max((0.25).floor()) }
+fn ceil_max(x: Float32) -> Float { Float(x).max((0.0).ceil()) }
+fn trunc_max(x: Float32) -> Float { Float(x).max((0.25).trunc()) }
+fn min_max(x: Float32) -> Float { Float(x).max((0.0).min(3.0)) }
+fn max_max(x: Float32) -> Float { Float(x).max((0.0).max(-3.0)) }
+
+fn fma_max(x: Float32) -> Float { Float(x).max((-1.0).fma(-0.0, -0.0)) }
+
+// a -1.0 that clang computes
+fn mul_sum_fma(x: Float, y: Float) -> Float { (y).fma(0.0, x) * (5e-324 + -1.0) }
+fn div_prod_fma(x: Float, y: Float) -> Float { (y).fma(0.0, x) / (0.5 * -2.0) }
+
+fn int_max_all(xs: List[Float32]) -> List[Float32] {
+  var d = xs
+  for i in 0..xs.len() {
+    d[i] = (xs[i] + xs[i]).max(Float32(0))
+  }
+  d
+}
+
+fn sum_max_all(xs: List[Float32]) -> List[Float32] {
+  var d = xs
+  for i in 0..xs.len() {
+    d[i] = (xs[i] + xs[i]).max(Float32(0.0) + Float32(0.0))
+  }
+  d
+}
+
 fn main(os: Os) {
   let m = arg("-1")
   let nz = arg("-0")
@@ -51,4 +86,10 @@ fn main(os: Os) {
   os.stdio.println("${sq_max(Float32(nz))} ${sq_max(Float32(z))} ${max0(Float32(nz))} ${max0(Float32(z))} ${max0d(nz)} ${max0d(z)} ${min0d(nz)} ${min0d(z)}")
   os.stdio.println("${below(nz)} ${below(z)} ${below(m)} ${above(nz)} ${above(z)} ${above(-m)} ${below(Float.from_bits(-9223372036854775807))} ${above(Float.from_bits(1))}")
   os.stdio.println("${relu_all([Float32(nz), Float32(z), Float32(m), Float32(nz), Float32(nz), Float32(nz), Float32(nz), Float32(nz), Float32(nz)])}")
+  os.stdio.println("${root_max(Float32(nz))} ${root_max(Float32(z))} ${prod_max(nz)} ${prod_max(z)}")
+  os.stdio.println("${sum_max_all([Float32(nz), Float32(z), Float32(m), Float32(nz), Float32(nz)])}")
+  let n = Float32(nz)
+  os.stdio.println("${int_max(n)} ${int32_max(n)} ${round_max(n)} ${floor_max(n)} ${ceil_max(n)} ${trunc_max(n)} ${min_max(n)} ${max_max(n)}")
+  os.stdio.println("${int_max_all([n, Float32(z), Float32(m), n, n])}")
+  os.stdio.println("${fma_max(n)} ${mul_sum_fma(nz, m)} ${div_prod_fma(nz, m)} ${mul_sum_fma(z, m)}")
 }

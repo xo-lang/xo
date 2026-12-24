@@ -41,12 +41,19 @@ Float32 is compared as a `float`: LLVM does not narrow a compare with a
 subnormal value, and a loop over a List[Float32] took half the lanes and
 twice the instructions. Golden `float_zero_folds`.
 
+A zero that clang computes from constants counts too (`float_known`, since
+2026-12-24: arithmetic, `Float(0)`, rounding, `min` and `max`): the SSA
+passes fold none of them, clang does, and then folds the compare as above.
+`x.max(Float(0))` was wrong with Apple clang. The `-1.0` of a negation is
+found the same way: `(y).fma(0.0, x) * (5e-324 + -1.0)` was wrong with both
+(seed 1790050). `x.max(Float32(0.0) + Float32(0.0))` over a
+list was wrong with both clangs, and `Float(x).max(((-0.0) *
+(-0.0)).sqrt())` with Apple clang (seeds 1370156, 1370268, 1500332, 1780616
+and 1780958).
+
 Not covered: a zero that reaches the compare only when clang inlines a
 call or propagates a constant. `fn low(c: Float, x: Float) -> Float {
 c.min(x) }` called with `c` 0.0 and `x` -0.0 still gives `-0.0` with
-Apple clang 21.0.0, and `0.0` with clang 23.1.7. 5 to 8 of 400
-zero-heavy progen.Float programs (seeds from 1370000) met it with Apple
-clang. A Float32 zero that clang computes (`Float32(0.0) *
-Float32(0.0)`) in a max over a list is wrong with clang 23 too (seed
-1500332, 1 of 3,500). A `clamp(x, 0.0, 1.0)` called in a loop is right with
-both.
+Apple clang 21.0.0, and `0.0` with clang 23.1.7.
+`x.max(Float.from_bits(0))` with an x of `-0.0` gives `0.0` with Apple
+clang too. A `clamp(x, 0.0, 1.0)` called in a loop is right with both.
