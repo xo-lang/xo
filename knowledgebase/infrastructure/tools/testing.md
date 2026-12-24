@@ -603,6 +603,9 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
   stored, returned, composed and passed on. Seeds from 1000000
   (CleanupFaults) fault too, in bodies, closures and deferred code, under
   `task.isolate`; a call that faults leaves its `var` argument as it was.
+  Seeds from 2000000 (CleanupRepeats) also fault in sized integers and in
+  small inlined functions, and often repeat an expression in the deferred
+  code.
   XO_CLE_SEEDS, XO_CLE_FIRST and XO_CLE_BACKENDS as below. No compiler
   bug in its first 7,500 seeds without faults (arm64, amd64, wasm). Last
   verified: 2026-12-24

@@ -2,7 +2,10 @@ package progen
 
 import (
 	"fmt"
+	"math"
 	"math/rand"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -22,9 +25,14 @@ import (
 // leaves, one in deferred code replaces it and the rest still runs (core
 // 3.5), and a call that faults leaves the variable it was given by `var` as
 // it was. An atomic the functions share records what ran.
+//
+// From seed CleanupRepeats on they also fault in sized integers and in
+// small functions the compiler inlines, and an expression often repeats
+// one written before, so that deferred code computes again what faulted
+// or what the fault kept from being computed.
 func Cleanup(seed int64) (files map[string]string, want string) {
 	for try := int64(0); ; try++ {
-		g := &cleanup{flt: seed >= CleanupFaults, r: rand.New(rand.NewSource(seed*5003 + try))}
+		g := &cleanup{flt: seed >= CleanupFaults, rep: seed >= CleanupRepeats, r: rand.New(rand.NewSource(seed*5003 + try))}
 		if src, out, ok := g.program(seed); ok {
 			return map[string]string{"xo.mod": "module example.com/cleanup\n", "main.xo": src}, out
 		}
@@ -33,6 +41,102 @@ func Cleanup(seed int64) (files map[string]string, want string) {
 
 // CleanupFaults is the first seed of the programs that fault.
 const CleanupFaults = 1000000
+
+// CleanupRepeats is the first seed of those that repeat expressions.
+const CleanupRepeats = 2000000
+
+const cleanupRepeatFuncs = `fn deep(xs: List[Int], i: Int) -> Int {
+  if i > 40 {
+    deep(xs, i - 50) + 1
+  } else {
+    xs[i]
+  }
+}
+
+fn narrow(a: Int, b: Int) -> Int {
+  Int(Int8(a & 255)) ^ (b & 255).wrapping_mul(77)
+}
+
+fn after(xs: List[Int], a: Int, b: Int) -> Int {
+  let p = deep(xs, a & 3)
+  let q = (b & 255).wrapping_mul(77)
+  p ^ q ^ Int(Int8(b & 255))
+}
+
+`
+
+// cleNames are the variables an expression reads, or binds itself.
+var cleNames = regexp.MustCompile(`\b(?:[a-z]+[0-9]+|k|h|out)\b`)
+
+func cleSized(x, lo, hi int64) int64 {
+	if x < lo || x > hi {
+		panic(cleFault{})
+	}
+	return x
+}
+
+// again is an expression written before whose variables are all in scope.
+func (g *cleanup) again() (cleE, bool) {
+	if len(g.past) == 0 {
+		return cleE{}, false
+	}
+	e := g.past[g.r.Intn(len(g.past))]
+	for _, n := range cleNames.FindAllString(e.text, -1) {
+		if !slices.ContainsFunc(g.vars, func(v cleVar) bool { return v.name == n }) {
+			return cleE{}, false
+		}
+	}
+	return e, true
+}
+
+// repeated is an Int expression that faults often and is written again
+// often.
+func (g *cleanup) repeated(d int) cleE {
+	if e, ok := g.again(); ok && !g.one(3) {
+		return e
+	}
+	a, b := g.expr("I", d-1), g.expr("I", d-1)
+	num := func(e cleE, f *cleFrame) int64 { return e.ev(f).(int64) }
+	narrow := func(x, y int64) int64 { return cleSized(x&255, -128, 127) ^ (y&255)*77 }
+	var e cleE
+	switch k := g.r.Intn(7); k {
+	case 0:
+		e = cleE{"Int(Int8(" + a.text + " & 255))", func(f *cleFrame) any { return cleSized(num(a, f)&255, -128, 127) }}
+	case 1:
+		e = cleE{"Int(Int32(" + a.text + "))", func(f *cleFrame) any { return cleSized(num(a, f), math.MinInt32, math.MaxInt32) }}
+	case 2:
+		e = cleE{"Int(UInt8(" + a.text + " & 15) - UInt8(" + b.text + " & 15))", func(f *cleFrame) any {
+			x := num(a, f) & 15
+			return cleSized(x-num(b, f)&15, 0, 255)
+		}}
+	case 3:
+		e = cleE{"Int(Int8(" + a.text + " & 31) * Int8(" + b.text + " & 7))", func(f *cleFrame) any {
+			x := num(a, f) & 31
+			return cleSized(x*(num(b, f)&7), -128, 127)
+		}}
+	case 4:
+		e = cleE{"narrow(" + a.text + ", " + b.text + ")", func(f *cleFrame) any {
+			x := num(a, f)
+			return narrow(x, num(b, f))
+		}}
+	case 5:
+		e = cleE{"(" + a.text + " & 255).wrapping_mul(77)", func(f *cleFrame) any { return (num(a, f) & 255) * 77 }}
+	default:
+		l := g.expr("L", 0)
+		e = cleE{"after(" + l.text + ", " + a.text + ", " + b.text + ")", func(f *cleFrame) any {
+			xs := l.ev(f).([]int64)
+			i, y := num(a, f)&3, num(b, f)
+			if i >= int64(len(xs)) {
+				panic(cleFault{})
+			}
+			return xs[i] ^ narrow(y, y)
+		}}
+	}
+	if len(e.text) < 120 {
+		g.past = append(g.past, e)
+	}
+	return e
+}
 
 const cleanupTypes = `enum Bad {
   Low(n: Int)
@@ -162,6 +266,8 @@ type (
 		clo    int      // closures around this place
 		labels map[string]bool
 		flt    bool // the program faults
+		rep    bool // from CleanupRepeats on
+		past   []cleE
 		quiet  bool // in a fn(Int) -> Int, which may not use the shared atomic
 	}
 )
@@ -299,6 +405,9 @@ func (g *cleanup) expr(typ string, d int) cleE {
 		k := int64(g.r.Intn(12))
 		if d <= 0 {
 			return cleE{fmt.Sprint(k), func(*cleFrame) any { return k }}
+		}
+		if g.rep && g.flt && g.one(5) {
+			return g.repeated(d)
 		}
 		if g.flt && g.one(12) {
 			a, b := sub("I"), sub("I")
@@ -498,7 +607,7 @@ func (g *cleanup) enter() cleanup {
 }
 
 func (g *cleanup) leave(s cleanup) {
-	g.quiet = s.quiet
+	g.quiet = s.quiet // past stays: again checks the scope
 	g.vars, g.loops, g.ret, g.fails, g.acc, g.clo = s.vars, s.loops, s.ret, s.fails, s.acc, s.clo
 }
 
@@ -1208,6 +1317,9 @@ func (g *cleanup) program(seed int64) (src, want string, ok bool) {
 		b.WriteString("use std/task\n\n")
 	}
 	b.WriteString(cleanupTypes)
+	if g.rep {
+		b.WriteString(cleanupRepeatFuncs)
+	}
 	main.WriteString("fn main(os: Os) {\n")
 	for n := 2 + g.r.Intn(3); n > 0; n-- {
 		g.function(&b)
