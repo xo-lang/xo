@@ -1,0 +1,16 @@
+exit 0
+--- stdout
+twice 0: ok 30; seen 10
+both 0: ok 30; seen 101
+twice 2: fault: index 3 out of range for List of length 3; seen 30
+both 2: fault: index 2 out of range for List of length 2; seen 100
+twice 3: fault: index 3 out of range for List of length 3; seen 0
+both 3: fault: index 3 out of range for List of length 2; seen 100
+twice 1000: fault: index 1000 out of range for List of length 3; seen 0
+both 1000: fault: index 1000 out of range for List of length 2; seen 100
+twice -1: fault: index -1 out of range for List of length 3; seen 0
+both -1: fault: index -1 out of range for List of length 2; seen 100
+change 0: ok 200; seen 0
+change 1: fault: index 1 out of range for List of length 1; seen 0
+change 2: ok 202; seen 0
+--- stderr

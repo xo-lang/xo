@@ -1,0 +1,62 @@
+// Deferred code that repeats an index whose check failed must fault too. A
+// block that two faults lead to took over the facts of the block both came
+// from, "k is below the length" among them, and read past the list's end.
+use std/task
+
+fn twice(xs: List[Int], k: Int, seen: Atomic[Int]) -> Int {
+  defer { seen.set(xs[k]) }
+  let a = xs[k]
+  let b = xs[k + 1]
+  a + b
+}
+
+fn both(xs: List[Int], ys: List[Int], k: Int, seen: Atomic[Int]) -> Int {
+  defer {
+    seen.add(100)
+    seen.add(ys[k])
+  }
+  var sum = 0
+  for i in 0..2 {
+    sum += ys[k] * xs[k + i]
+  }
+  sum
+}
+
+fn change(var out: List[Int], k: Int) -> Int {
+  var h = k
+  defer { out.push(h) }
+  out = out.filter(fn(x) { x > 100 })
+  defer {
+    h += 1
+    out.push(out[k & 1])
+  }
+  h += out[k & 1]
+  out.push(h)
+  h
+}
+
+fn tell(os: Os, what: Str, seen: Atomic[Int], f: fn() -> Int uses sync) {
+  let r = match task.isolate(f) {
+    Ok(n) => "ok ${n}"
+    Err(Faulted(e)) => "fault: ${e.msg}"
+    Err(Failed(_)) => "failed"
+  }
+  os.stdio.println("${what}: ${r}; seen ${seen.get()}")
+}
+
+fn main(os: Os) {
+  let xs = [10, 20, 30]
+  for k in [0, 2, 3, 1000, -1] {
+    let a = Atomic[Int].new(0)
+    tell(os, "twice ${k}", a, fn() { twice(xs, k, a) })
+    let b = Atomic[Int].new(0)
+    tell(os, "both ${k}", b, fn() { both(xs, [1, 2], k, b) })
+  }
+  for k in 0..3 {
+    let c = Atomic[Int].new(0)
+    tell(os, "change ${k}", c, fn() {
+      var o = [k, 200]
+      change(o, k)
+    })
+  }
+}

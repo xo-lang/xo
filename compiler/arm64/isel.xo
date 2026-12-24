@@ -1293,10 +1293,7 @@ fn (var g: G) isel() {
       // predecessor made reached fault_continue's return through the
       // landing, "all reads virtual register N before it is written";
       // gotchas/arm64-landing-block-memo-dominance.md)
-      var d = idom[b]
-      for s in g.land_srcs[b] {
-        d = if d < 0 { -1 } else { dom_nca(idom, d, idom[s]) }
-      }
+      let d = g.memo_from(b, idom)
       if d >= 0 && g.end_memo[d] >= 0 {
         g.inherit(g.end_memo[d])
         g.clobber()
@@ -1312,8 +1309,9 @@ fn (var g: G) isel() {
         // jp does not dominate b, so the registers it computed come only
         // from b's dominator, as below
         // (gotchas/arm64-vreg-read-before-write-break-flag.md)
-        if idom[b] >= 0 && g.end_memo[idom[b]] >= 0 {
-          g.inherit(g.end_memo[idom[b]])
+        let d = g.memo_from(b, idom)
+        if d >= 0 && g.end_memo[d] >= 0 {
+          g.inherit(g.end_memo[d])
           g.clobber()
         }
         g.join_facts(g.end_memo[jp])
@@ -1322,11 +1320,15 @@ fn (var g: G) isel() {
         // the only predecessor dominates b: what it computed holds
         g.inherit(g.end_memo[g.f.edges[preds[0]].from])
         g.branch_facts(b)
-      } else if idom[b] >= 0 && g.end_memo[idom[b]] >= 0 {
+      } else {
         // so do the facts of the immediate dominator, except what memory
-        // held (a path from it may have stored)
-        g.inherit(g.end_memo[idom[b]])
-        g.clobber()
+        // held (a path from it may have stored), and unless a fault in it
+        // leads here too
+        let d = g.memo_from(b, idom)
+        if d >= 0 && g.end_memo[d] >= 0 {
+          g.inherit(g.end_memo[d])
+          g.clobber()
+        }
       }
     }
     if i > 0 {
@@ -5313,6 +5315,53 @@ fn dom_nca(idom: List[Int], a: Int, b: Int) -> Int {
     n += 1
   }
   -1
+}
+
+/// The nearest dominator of block b whose end memo holds at b's start on
+/// every way in, or -1. A block that ends in a landing's branch is also
+/// left in its middle, by the fault that lands there: past its pad only
+/// what held before the block does, not the bounds check that failed nor
+/// a register computed after it. Deferred code two faults share is such a
+/// place, a join of two pads (gotchas/arm64-landing-block-memo-dominance.md).
+fn (g: G) memo_from(b: Int, idom: List[Int]) -> Int {
+  var starts = [b] + g.land_srcs[b]
+  var d = idom[b]
+  while d >= 0 {
+    for s in starts {
+      if s != b {
+        d = dom_nca(idom, d, idom[s])
+      }
+    }
+    if d < 0 {
+      return -1
+    }
+    var holds = true
+    for s in starts {
+      holds = holds && g.past_landing(d, s, idom)
+    }
+    if holds {
+      return d
+    }
+    starts = [d] + g.land_srcs[d]
+    d = idom[d]
+  }
+  -1
+}
+
+/// Whether every way from block d to block b, which d dominates, leaves d
+/// at its end: d ends in no landing's branch, or its normal successor,
+/// entered from d alone, dominates b.
+fn (g: G) past_landing(d: Int, b: Int, idom: List[Int]) -> Bool {
+  let t = g.f.term(d)
+  if t < 0 || g.f.values[t].op != ssa.Op.Branch {
+    return true
+  }
+  let c = g.f.values[g.f.arg(g.f.values[t].args, 0)]
+  if c.op != ssa.Op.Call || !g.f.name_is(c, "rt.landing") {
+    return true
+  }
+  let n = g.f.edges[ssa.succ(g.f.values[t], 1)].to
+  g.f.blocks[n].preds.len() == 1 && dominates(idom, n, b)
 }
 
 /// The immediate dominator of each SSA block (blocks in reverse
