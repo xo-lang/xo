@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+## v0.66.1 (2026-12-23)
+
 - Fixed (std, proc): serialize `Cmd.stdin(data)` pipe feeding in `std/native/llrt/proc.xo` with an atomic ownership flag so concurrent `child.read` and `child.read_err` tasks never duplicate stdin chunks or double-close/free the feed descriptor and buffer.
 
 - Fixed (std, Linux, since v0.65.3): `FileInfo.inode` held the file's access time and `FileInfo.device` a part of its device number; two files read in the same second seemed to be one.
