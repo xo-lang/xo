@@ -241,8 +241,9 @@ func TestEditsProperty(t *testing.T) {
 
 // TestCleanupProperty does the same with progen.Cleanup's programs of
 // closures and deferred code, whose blocks are left in every way
-// (XO_CLE_SEEDS, XO_CLE_FIRST, XO_CLE_BACKENDS; seeds from 1).
+// (XO_CLE_SEEDS, XO_CLE_FIRST, XO_CLE_BACKENDS; by default half the seeds
+// from 1 and half from progen.CleanupFaults).
 func TestCleanupProperty(t *testing.T) {
 	t.Parallel()
-	modelProperty(t, "cleanup", "XO_CLE_", progen.Cleanup, func(i int64) int64 { return 1 + i })
+	modelProperty(t, "cleanup", "XO_CLE_", progen.Cleanup, func(i int64) int64 { return 1 + i/2 + i%2*progen.CleanupFaults })
 }

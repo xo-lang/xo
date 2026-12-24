@@ -15,14 +15,24 @@ import (
 // made (core 3.3), deferred code runs when its block is left, last first,
 // and reads its values then (core 3.5), and a returned value is computed
 // before the deferred code runs.
+//
+// From seed CleanupFaults on the programs fault too: by `fault`, an index
+// out of range and a division by zero, also in closures and deferred code.
+// The model's rules there: a fault runs the deferred code of every block it
+// leaves, one in deferred code replaces it and the rest still runs (core
+// 3.5), and a call that faults leaves the variable it was given by `var` as
+// it was. An atomic the functions share records what ran.
 func Cleanup(seed int64) (files map[string]string, want string) {
 	for try := int64(0); ; try++ {
-		g := &cleanup{r: rand.New(rand.NewSource(seed*5003 + try))}
+		g := &cleanup{flt: seed >= CleanupFaults, r: rand.New(rand.NewSource(seed*5003 + try))}
 		if src, out, ok := g.program(seed); ok {
 			return map[string]string{"xo.mod": "module example.com/cleanup\n", "main.xo": src}, out
 		}
 	}
 }
+
+// CleanupFaults is the first seed of the programs that fault.
+const CleanupFaults = 1000000
 
 const cleanupTypes = `enum Bad {
   Low(n: Int)
@@ -109,9 +119,11 @@ type (
 	}
 	cleFn    func(int64) int64
 	cleLong  struct{}
+	cleFault struct{ msg string } // a panic of the model: empty unless fault("...")
 	cleFrame struct {
 		v     map[string]any
 		steps *int
+		log   *int64
 	}
 	cleOut struct { // how a statement or block was left
 		how   byte // 0, 'b', 'c', 'r' or 'e' (an error, val its code)
@@ -136,7 +148,7 @@ type (
 		params []string
 		ret    string
 		fails  bool
-		call   func(out *[]int64, args []any, steps *int) cleOut
+		call   func(out *[]int64, args []any, steps *int, log *int64) cleOut
 	}
 	cleanup struct {
 		r      *rand.Rand
@@ -149,6 +161,8 @@ type (
 		loops  []string // labels of the loops a break may leave
 		clo    int      // closures around this place
 		labels map[string]bool
+		flt    bool // the program faults
+		quiet  bool // in a fn(Int) -> Int, which may not use the shared atomic
 	}
 )
 
@@ -177,7 +191,7 @@ func (f *cleFrame) set(name string, v any) {
 }
 
 func (f *cleFrame) capture() *cleFrame {
-	c := &cleFrame{make(map[string]any, len(f.v)), f.steps}
+	c := &cleFrame{make(map[string]any, len(f.v)), f.steps, f.log}
 	for k, v := range f.v {
 		c.v[k] = v
 	}
@@ -286,6 +300,25 @@ func (g *cleanup) expr(typ string, d int) cleE {
 		if d <= 0 {
 			return cleE{fmt.Sprint(k), func(*cleFrame) any { return k }}
 		}
+		if g.flt && g.one(12) {
+			a, b := sub("I"), sub("I")
+			if v, ok := g.pick("L", false); ok && g.one(2) {
+				return cleE{fmt.Sprintf("%s[%s & 1]", v.name, a.text), func(f *cleFrame) any {
+					i, xs := num(a)(f)&1, f.v[v.name].([]int64)
+					if i >= int64(len(xs)) {
+						panic(cleFault{})
+					}
+					return xs[i]
+				}}
+			}
+			return cleE{fmt.Sprintf("(%s / (%s & 7))", a.text, b.text), func(f *cleFrame) any {
+				x, y := num(a)(f), num(b)(f)&7
+				if y == 0 {
+					panic(cleFault{})
+				}
+				return x / y
+			}}
+		}
 		switch g.r.Intn(9) {
 		case 0, 1:
 			a, b := sub("I"), sub("I")
@@ -316,9 +349,9 @@ func (g *cleanup) expr(typ string, d int) cleE {
 			if v, ok := g.pick("L", false); ok {
 				b, acc, x := sub("I"), g.name("q"), g.name("x")
 				return cleE{fmt.Sprintf("%s.fold(%d, fn(%s, %s) { %s.wrapping_mul(3).wrapping_add(%s ^ %s) })", v.name, k, acc, x, acc, x, b.text), func(f *cleFrame) any {
-					h, y := k, num(b)(f)
+					h := k
 					for _, x := range f.v[v.name].([]int64) {
-						h = h*3 + (x ^ y)
+						h = h*3 + (x ^ num(b)(f))
 					}
 					return h
 				}}
@@ -352,9 +385,9 @@ func (g *cleanup) expr(typ string, d int) cleE {
 			b, x := sub("I"), g.name("x")
 			if g.one(2) {
 				return cleE{fmt.Sprintf("%s.filter(fn(%s) { ((%s ^ %s) & 3) != 1 })", v.name, x, x, b.text), func(f *cleFrame) any {
-					out, y := []int64{}, num(b)(f)
+					out := []int64{}
 					for _, x := range f.v[v.name].([]int64) {
-						if (x^y)&3 != 1 {
+						if (x^num(b)(f))&3 != 1 {
 							out = append(out, x)
 						}
 					}
@@ -362,9 +395,9 @@ func (g *cleanup) expr(typ string, d int) cleE {
 				}}
 			}
 			return cleE{fmt.Sprintf("%s.map(fn(%s) { %s.wrapping_add(%s) })", v.name, x, x, b.text), func(f *cleFrame) any {
-				out, y := []int64{}, num(b)(f)
+				out := []int64{}
 				for _, x := range f.v[v.name].([]int64) {
-					out = append(out, x+y)
+					out = append(out, x+num(b)(f))
 				}
 				return out
 			}}
@@ -465,6 +498,7 @@ func (g *cleanup) enter() cleanup {
 }
 
 func (g *cleanup) leave(s cleanup) {
+	g.quiet = s.quiet
 	g.vars, g.loops, g.ret, g.fails, g.acc, g.clo = s.vars, s.loops, s.ret, s.fails, s.acc, s.clo
 }
 
@@ -486,26 +520,55 @@ func cleIndent(ss []cleStmt) []string {
 // code; the block's result is that value when it ends normally.
 func cleRun(ss []cleStmt, tail func(*cleFrame) any, f *cleFrame) (o cleOut) {
 	var later []func(*cleFrame)
-	for _, s := range ss {
-		if s.later != nil {
-			f.step()
-			later = append(later, s.later)
-			continue
-		}
-		if o = s.do(f); o.how != 0 {
-			break
-		}
+	var fault *cleFault
+	try := func(do func()) {
+		defer func() {
+			switch e := recover().(type) {
+			case nil:
+			case cleFault:
+				fault = &e
+			default:
+				panic(e)
+			}
+		}()
+		do()
 	}
-	if o.how == 0 && tail != nil {
-		o.val = tail(f)
-	}
+	try(func() {
+		for _, s := range ss {
+			if s.later != nil {
+				f.step()
+				later = append(later, s.later)
+				continue
+			}
+			if o = s.do(f); o.how != 0 {
+				return
+			}
+		}
+		if tail != nil {
+			o.val = tail(f)
+		}
+	})
 	for i := len(later) - 1; i >= 0; i-- {
-		later[i](f)
+		try(func() { later[i](f) })
+	}
+	if fault != nil {
+		panic(*fault)
 	}
 	return o
 }
 
+// note records a value in the atomic the program's functions share.
+func (g *cleanup) note(e cleE) cleStmt {
+	return cleLine("log.set(log.get().wrapping_mul(31).wrapping_add("+e.text+"))", func(f *cleFrame) {
+		x := e.ev(f).(int64)
+		*f.log = *f.log*31 + x
+	})
+}
+
 func (g *cleanup) mix(e cleE) cleStmt {
+	if g.flt && !g.quiet && g.one(3) {
+		return g.note(e)
+	}
 	acc := g.acc
 	return cleLine(fmt.Sprintf("%s = %s.wrapping_mul(31).wrapping_add(%s)", acc, acc, e.text), func(f *cleFrame) {
 		x := e.ev(f).(int64)
@@ -622,6 +685,13 @@ func (g *cleanup) exit() (cleStmt, bool) {
 	}
 	if len(g.loops) > 0 {
 		can = append(can, 'b', 'c')
+	}
+	if g.flt && g.one(3) || g.flt && len(can) == 0 {
+		i := g.expr("I", 1)
+		return cleStmt{text: func() []string { return []string{"fault(\"m${" + i.text + "}\")"} }, do: func(f *cleFrame) cleOut {
+			f.step()
+			panic(cleFault{fmt.Sprint("m", i.ev(f))})
+		}}, true
 	}
 	if len(can) == 0 {
 		return cleStmt{}, false
@@ -838,6 +908,9 @@ func (g *cleanup) call() []cleStmt {
 		}
 	}
 	args, text := make([]cleE, len(fn.params)), []string{out.name}
+	if g.flt {
+		text = []string{"log", out.name}
+	}
 	for i, p := range fn.params {
 		args[i] = g.expr(p, 1)
 		text = append(text, args[i].text)
@@ -849,7 +922,7 @@ func (g *cleanup) call() []cleStmt {
 		for i, a := range args {
 			vs[i] = a.ev(f)
 		}
-		o := fn.call(&xs, vs, f.steps)
+		o := fn.call(&xs, vs, f.steps, f.log)
 		f.set(out.name, xs)
 		return o
 	}
@@ -892,7 +965,7 @@ func (g *cleanup) closure(d int) []cleStmt {
 	if what == 2 {
 		g.vars = append(g.vars, cleVar{l, "L", new(bool)})
 	}
-	g.acc, g.ret, g.fails = acc, "I", what == 1
+	g.acc, g.ret, g.fails, g.quiet = acc, "I", what == 1, what == 0 || saved.quiet
 	body := g.block(1+g.r.Intn(3), d-1)
 	g.leave(saved)
 	run := func(at *cleFrame, x int64, xs *[]int64) cleOut {
@@ -982,7 +1055,7 @@ func (g *cleanup) stmt(d int) []cleStmt {
 		}
 	case k < 14 && d > 0 || k == 10:
 		return []cleStmt{g.deferred(d)}
-	case k == 15 && len(g.funcs) > 0:
+	case k == 15 && len(g.funcs) > 0 && !(g.flt && g.quiet):
 		return g.call()
 	case k < 16:
 	case k < 19: // leave the block, sometimes after other statements
@@ -1006,7 +1079,7 @@ func (g *cleanup) stmt(d int) []cleStmt {
 		return g.valued(d)
 	case k < 28 && g.clo < 2:
 		return g.closure(d)
-	case k < 30 && len(g.funcs) > 0:
+	case k < 30 && len(g.funcs) > 0 && !(g.flt && g.quiet):
 		return g.call()
 	}
 	return []cleStmt{g.mix(g.expr("I", 2))}
@@ -1038,6 +1111,9 @@ func (g *cleanup) function(b *strings.Builder) {
 	g.acc, g.ret, g.fails = "h", fn.ret, fn.fails
 	params := []string{"var out: List[Int]", "k: Int"}
 	names := []string{"k"}
+	if g.flt {
+		params = append([]string{"log: Atomic[Int]"}, params...)
+	}
 	fn.params = []string{"I"}
 	g.vars = append(g.vars, cleVar{"k", "I", nil})
 	for n := g.r.Intn(3); n > 0; n-- {
@@ -1059,8 +1135,8 @@ func (g *cleanup) function(b *strings.Builder) {
 	}
 	body = append(body, cleLine("out.push(h)", func(f *cleFrame) { f.set("out", clePush(f.v["out"].([]int64), f.v["h"].(int64))) }))
 	tail := g.expr(fn.ret, 1)
-	fn.call = func(out *[]int64, args []any, steps *int) cleOut {
-		f := &cleFrame{map[string]any{"out": *out}, steps}
+	fn.call = func(out *[]int64, args []any, steps *int, log *int64) cleOut {
+		f := &cleFrame{map[string]any{"out": *out}, steps, log}
 		for i, a := range args {
 			f.v[names[i]] = a
 		}
@@ -1077,6 +1153,45 @@ func (g *cleanup) function(b *strings.Builder) {
 	g.funcs = append(g.funcs, fn)
 }
 
+// isolated writes a call whose fault main catches.
+func (g *cleanup) isolated(main, out *strings.Builder, fn cleFunc, c int, text []string, args []any, f *cleFrame) {
+	try, log, xs, r := "", g.name("log"), text[0], g.name("r")
+	if fn.fails {
+		try = "?"
+	}
+	fmt.Fprintf(main, `  let %s = Atomic[Int].new(%d)
+  let %s = task.isolate(fn() -> Int ! Bad {
+    var %s = [%d]
+    defer { %s.set(%s.get().wrapping_mul(31).wrapping_add(hl(%s))) }
+    let v = %s(%s, %s)%s
+    %s
+  })
+  let %sc = match %s {
+    Ok(v) => v
+    Err(Faulted(info)) => if info.msg.starts_with("m") { hs(info.msg) } else { 1 }
+    Err(Failed(e)) => code(e)
+  }
+  os.stdio.println("${%sc} ${%s.get()}")
+`, log, c, r, xs, c, log, log, xs, fn.name, log, strings.Join(text, ", "), try, cleHashText(fn.ret, "v"), r, r, r, log)
+	list, val := []int64{int64(c)}, int64(1)
+	func() {
+		defer func() {
+			switch e := recover().(type) {
+			case nil:
+			case cleFault:
+				if e.msg != "" {
+					val = cleStr(e.msg)
+				}
+			default:
+				panic(e)
+			}
+			*f.log = *f.log*31 + cleList(list)
+		}()
+		val = cleHash(fn.call(&list, args, f.steps, f.log).val)
+	}()
+	fmt.Fprintf(out, "%d %d\n", val, *f.log)
+}
+
 func (g *cleanup) program(seed int64) (src, want string, ok bool) {
 	defer func() {
 		if e := recover(); e != nil {
@@ -1089,6 +1204,9 @@ func (g *cleanup) program(seed int64) (src, want string, ok bool) {
 	g.labels = map[string]bool{}
 	var b, main, out strings.Builder
 	fmt.Fprintf(&b, "// generated by progen.Cleanup, seed %d\n\n", seed)
+	if g.flt {
+		b.WriteString("use std/task\n\n")
+	}
 	b.WriteString(cleanupTypes)
 	main.WriteString("fn main(os: Os) {\n")
 	for n := 2 + g.r.Intn(3); n > 0; n-- {
@@ -1098,15 +1216,23 @@ func (g *cleanup) program(seed int64) (src, want string, ok bool) {
 		for c := 0; c < 3; c++ {
 			g.vars, g.loops, g.ret, g.fails = nil, nil, "", false
 			steps := 0
-			f := &cleFrame{map[string]any{}, &steps}
+			log := int64(c)
+			f := &cleFrame{map[string]any{}, &steps, &log}
 			xs, r := g.name("o"), g.name("r")
 			text, args := []string{xs}, make([]any, len(fn.params))
 			for i, p := range fn.params {
+				flt := g.flt
+				g.flt = false // main makes the arguments, outside the isolated call
 				e := g.expr(p, 1)
+				g.flt = flt
 				text, args[i] = append(text, e.text), e.ev(f)
 			}
 			list := []int64{int64(c)}
-			o := fn.call(&list, args, &steps)
+			if g.flt {
+				g.isolated(&main, &out, fn, c, text, args, f)
+				continue
+			}
+			o := fn.call(&list, args, &steps, &log)
 			call := fn.name + "(" + strings.Join(text, ", ") + ")"
 			fmt.Fprintf(&main, "  var %s = [%d]\n", xs, c)
 			if fn.fails {
