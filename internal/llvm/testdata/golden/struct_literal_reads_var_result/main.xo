@@ -1,0 +1,52 @@
+// A variable updated by a method with a `var` receiver, then replaced by
+// a struct literal that reads its old fields. The wasm backend built the
+// literal in the variable's own memory, so p1 read the new v.a (7) in
+// place of the old one (212) (since v0.49.0; progen.Aggregate seed
+// 1520159).
+
+struct In {
+  f0: Float
+  b: Int
+  c: Int
+  d: Int
+  e: Int
+  s: Str
+  g: Float
+  h: Int
+  i: Int
+  j: Int
+  k: Int
+  l: Int
+  m: Int
+  a: Int
+}
+
+struct Out {
+  n: Int
+  v: In
+  p0: Int
+  p1: Int
+}
+
+fn inner(x: Int) -> In {
+  In{f0: 1.5, b: x, c: 2, d: 3, e: 4, s: "s", g: 2.5, h: 5, i: 6, j: 7, k: 8, l: 9, m: 10, a: x * 2}
+}
+
+fn (var o: Out) put(v: In) {
+  o.v = v
+  o.n = o.n + 1
+}
+
+fn turn(n: Int) -> Out {
+  var w = Out{n: n, v: inner(n), p0: 1, p1: 3}
+  w.put(inner(n + 100))
+  if w.p1 > 2 {
+    w = Out{n: w.p1, v: In{f0: w.v.f0, b: 1, c: 2, d: 3, e: 4, s: "t", g: 2.5, h: 5, i: 6, j: 7, k: 8, l: 9, m: 10, a: w.n}, p0: w.p0, p1: w.v.a}
+  }
+  w
+}
+
+fn main(os: Os) {
+  let w = turn(6)
+  os.stdio.println("${w.n} ${w.v.a} ${w.p0} ${w.p1} ${w.v.s}")
+}

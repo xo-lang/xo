@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+3 7 1 212 t
+--- stderr

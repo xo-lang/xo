@@ -471,8 +471,7 @@ fn (var g: Gen) add_local_homes() {
       var alias = false
       for (i, a) in f.args_indexed(x.args) {
         if (ci < 0 || g.homes[ci].contains(i)) && a >= 0 {
-          let ba = g.field_base(a)
-          if ba >= 0 && ssa.ty_of(f.values[ba].tb) == t {
+          if g.reads_part_of(a, t) {
             alias = true
           }
         }
@@ -587,13 +586,22 @@ fn (var g: Gen) local_home_struct(v: Int, h: Int) {
   g.take_snaps(v)
 }
 
-/// The value v is a field (at any depth) of: following field reads down.
-fn (g: Gen) field_base(v: Int) -> Int {
-  var a = v
-  while a >= 0 && g.f.values[a].op == ssa.Op.Field && g.f.values[a].args.len() > 0 {
-    a = g.f.arg(g.f.values[a].args, 0)
+/// Whether a is a value of type t, or a field (at any depth) of one: any
+/// value the field reads pass through counts, not only the last, since the
+/// `var` result of a call is itself a field of the call's tuple.
+fn (g: Gen) reads_part_of(a: Int, t: Int) -> Bool {
+  var v = a
+  while v >= 0 {
+    let x = g.f.values[v]
+    if ssa.ty_of(x.tb) == t {
+      return true
+    }
+    if x.op != ssa.Op.Field || x.args.len() == 0 {
+      return false
+    }
+    v = g.f.arg(x.args, 0)
   }
-  a
+  false
 }
 
 /// Frees the blocks of the local homes made (a function's exit).
