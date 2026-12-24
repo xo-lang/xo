@@ -34,5 +34,5 @@ for p in coll spawn; do
 done
 IN
 chmod +x "$O/inside.sh"
-XO_DOCKER_ROOT=1 "$root/scripts/docker-linux.sh" arm64 "$O" -- ./inside.sh
+XO_VISOR_IMAGE=xo-linux-build XO_VISOR_NET=nat "$root/scripts/visor-linux.sh" "$O" -- ./inside.sh
 cd "$root" && go run ./scripts/xolayout compiler/xo.layout "$O"/cg.*

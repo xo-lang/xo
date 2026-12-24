@@ -51,12 +51,11 @@ full) ;;
 	;;
 esac
 if [ "$arch" = amd64 ]; then
-	backends=${*:-"amd64 llvm"}
-	xobe=go
-else
-	backends=${*:-"arm64 llvm"}
-	xobe=arm64
+	echo "callgrind-docker.sh: Docker is retired on the Mac (task #2596); run amd64 callgrind on offload-amd64.env instead" >&2
+	exit 2
 fi
+backends=${*:-"arm64 llvm"}
+xobe=arm64
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 mkdir -p "$out/xo/bin" "$out/srv"
 # decision 0264: refuse a darwin xo that is not this checkout's build;
@@ -95,8 +94,8 @@ valgrind --version
 PRELOAD=${PRELOAD:-8} ANN=${ANN:-0} KEEP=${KEEP:-0} CGFLAGS='${CGFLAGS:-}' N=${N:-100} REPS=${REPS:-2} SCENARIOS="${SCENARIOS:-plain plain-newconn tls tls-newconn h2}" sh /work/callgrind.sh /work/run /work/loadgen \$servers
 INSIDE
 chmod +x "$out/inside.sh"
-# not through a pipe: its status is the container's
+# not through a pipe: its status is the sandbox's
 st=0
-XO_DOCKER_ROOT=1 "$root/scripts/docker-linux.sh" "$arch" "$out" -- ./inside.sh > "$out/results.txt" || st=$?
+XO_VISOR_IMAGE=xo-linux-build XO_VISOR_NET=nat "$root/scripts/visor-linux.sh" "$out" -- ./inside.sh > "$out/results.txt" || st=$?
 cat "$out/results.txt"
 exit $st

@@ -645,23 +645,11 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
   copies, release runs, constant addresses); a split link's `_ptext` is
   not in it (sizebreak counts both);
   bench/results/xo-code-size-2026-10-18.md.
-- `scripts/docker-newest-go.sh DARWIN_XO ARCH WORK` (decision 0393):
-  `use go` against the newest Go (go.dev/VERSION) in its golang image,
-  with a release-layout Linux xo: internal/gen's go_* goldens and binds
-  of strings, strconv, encoding/json; exit 1 on any failure.
-  `XO_ROOT=DIR` tests another checkout. Run: `~/xo-lead/agents/docker-up.sh
-  && HEAVY_CLASS=bulk ~/xo-lead/agents/heavy.sh NAME
-  scripts/docker-newest-go.sh bin/xo arm64 WORK;
-  ~/xo-lead/agents/docker-up.sh stop` (needs network). Last verified:
-  2026-10-27.
-- Docker: `~/xo-lead/agents/docker-up.sh` to start, `docker-up.sh stop`
-  after; never `open -a Docker` (`docker info` can hang). It force
-  restarts once if the daemon is silent for 90 s, then exits 1 for the
-  lead.
-- `scripts/arm64-identity.sh`, `scripts/docker-goldens.sh`,
-  `scripts/intel-goldens.sh XO HOST REMOTE_DIR WORK` (Intel laptop: one
-  new directory, nothing deleted), `scripts/macho-link-compare.sh`
-  (`scripts/macho-symview.py code|data EXE` prints code or data by
-  symbol).
+- Linux checks on the Mac run in Visor (`scripts/visor-linux.sh`), not
+  Docker Desktop (retired, task #2596).
+- `scripts/arm64-identity.sh`, `scripts/intel-goldens.sh XO HOST
+  REMOTE_DIR WORK` (Intel laptop: one new directory, nothing deleted),
+  `scripts/macho-link-compare.sh` (`scripts/macho-symview.py code|data
+  EXE` prints code or data by symbol).
 - `scripts/gate-http.sh OUTDIR [STEP...]`, `scripts/fuzz-http.sh OUTDIR
   [SECONDS]`.

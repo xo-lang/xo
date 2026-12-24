@@ -235,33 +235,13 @@ func run(bin, want string) string {
 	return "ok"
 }
 
-// dockerRun runs every amd64 binary in one linux/amd64 container and
-// sets the rows' statuses from the outputs.
+// dockerRun previously ran amd64 binaries in Docker Desktop; Docker is
+// retired on the Mac (#2596), so amd64 runs belong on offload-amd64.env.
 func dockerRun(outDir string, dirs []string, rows []row) {
-	var sh strings.Builder
-	for _, d := range dirs {
-		fmt.Fprintf(&sh, "if ./%s/prog-amd64 > %s/got-amd64.txt 2>&1 && cmp -s %s/got-amd64.txt %s/want.txt; then echo '%s ok'; else echo '%s differs'; fi; ", d, d, d, d, d, d)
-	}
-	repo, err := os.Getwd()
-	check(err)
-	cmd := exec.Command(filepath.Join(repo, "scripts/docker-linux.sh"), "amd64", outDir, "--", sh.String())
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		fmt.Printf("docker: %v\n%s", err, out)
-	}
-	res := map[string]string{}
-	for _, line := range strings.Split(string(out), "\n") {
-		if f := strings.Fields(line); len(f) == 2 && (f[1] == "ok" || f[1] == "differs") {
-			res[f[0]] = f[1]
-		}
-	}
+	fmt.Println("scale: amd64 execution in Docker is retired (#2596); run amd64 binaries on offload-amd64.env")
 	for i := range rows {
 		if rows[i].backend == "amd64" && rows[i].status == "built" {
-			if s, ok := res[fmt.Sprintf("%s-%d", rows[i].knob, rows[i].n)]; ok {
-				rows[i].status = s
-			} else {
-				rows[i].status = "run-failed"
-			}
+			rows[i].status = "run-skipped"
 		}
 	}
 }

@@ -11,7 +11,7 @@ export DEBIAN_FRONTEND=noninteractive
 sed -i 's/bookworm/trixie/g' /etc/apt/sources.list $(ls /etc/apt/sources.list.d/* 2>/dev/null)
 apt-get update -qq
 apt-get full-upgrade -y -qq --no-install-recommends
-apt-get install -y -qq --no-install-recommends clang lld llvm libclang-rt-dev make file binutils ca-certificates procps yara time \
+apt-get install -y -qq --no-install-recommends clang lld llvm libclang-rt-dev make file binutils ca-certificates procps yara time valgrind \
   cmake ninja-build python3 xz-utils curl g++-mingw-w64-x86-64 libc6-dev libc6-dev-amd64-cross
 apt-get clean
 rm -rf /var/lib/apt/lists/*

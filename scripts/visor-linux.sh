@@ -43,6 +43,7 @@ work=$(cd "$work" && pwd)
 image=${XO_VISOR_IMAGE:-xo-linux-test}
 ram_mb=${XO_VISOR_RAM_MB:-4096}
 cpus=${XO_VISOR_CPUS:-4}
+net=${XO_VISOR_NET:-none}
 
 if [ "$image" = xo-linux-build ] && ! "$VISOR" sandbox images 2>/dev/null | grep -q "[[:space:]]${image}[[:space:]]"; then
   echo "visor-linux.sh: building Visor image $image (one-time, about 3 minutes)..." >&2
@@ -62,7 +63,7 @@ cmd="$*"
 exec "$VISOR" sandbox \
   --image "$image" \
   --dir "$work" \
-  --net none \
+  --net "$net" \
   --ram-mb "$ram_mb" \
   --cpus "$cpus" \
   -- /bin/bash -c "mkdir -p /work && mount --bind /workspace /work && { [ ! -d /work/xo ] || { mkdir -p /xo && mount --bind /work/xo /xo; }; } && mkdir -p /work/home && export HOME=/work/home && cd /work && $cmd"
