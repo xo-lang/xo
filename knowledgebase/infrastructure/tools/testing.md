@@ -574,7 +574,7 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
 ## Guards, fuzzers and other scripts
 
 - `scripts/progen-batches.sh`, the amd64 progen runner, TestArithOracle.
-- `scripts/progen-props.sh FIRST COUNT [KIND...]`: the ten generators
+- `scripts/progen-props.sh FIRST COUNT [KIND...]`: the thirteen generators
   below on one machine, both seed ranges, for an offload host
   (`amd64-run.sh REV NAME script scripts/progen-props.sh 1 300`; the amd64
   lane takes at most 45 minutes: OFF_MAX_MIN=40). Last verified: 2026-12-23
@@ -596,6 +596,16 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
   XO_CHK_FIRST and XO_CHK_BACKENDS as for TestAggregateProperty below. Found three missing
   checks and a compiler fault in its first 3,000 seeds. Last verified:
   2026-12-22
+- `internal/progen` TestCleanupProperty (progen.Cleanup): closures and
+  deferred code. Blocks defer changes of Int, Str, List and struct
+  variables and are left by their end, `break`, `continue` (labeled too),
+  `return`, `?` and errors; closures capture those variables and are
+  stored, returned, composed and passed on. Seeds from 1000000
+  (CleanupFaults) fault too, in bodies, closures and deferred code, under
+  `task.isolate`; a call that faults leaves its `var` argument as it was.
+  XO_CLE_SEEDS, XO_CLE_FIRST and XO_CLE_BACKENDS as below. No compiler
+  bug in its first 7,500 seeds without faults (arm64, amd64, wasm). Last
+  verified: 2026-12-24
 - `internal/progen` TestFlowProperty (progen.Flow): interface values with
   `var self` methods that are copied, nested, stored, passed as `var`,
   captured by closures and tasks and sent on channels, with contracts,

@@ -60,7 +60,7 @@ for kind in "$@"; do
 	mixed) run mixed TestMixedProperty XO_MIX_ "$first" ;;
 	modules) run modules TestModulesProperty XO_MOD_ "$first"; run modules TestModulesProperty XO_MOD_ $((1000000 + first)) ;;
 	edits) run edits TestEditsProperty XO_EDT_ "$first"; run edits TestEditsProperty XO_EDT_ $((1000000 + first)) ;;
-	cleanup) run cleanup TestCleanupProperty XO_CLE_ "$first" ;;
+	cleanup) run cleanup TestCleanupProperty XO_CLE_ "$first"; run cleanup TestCleanupProperty XO_CLE_ $((1000000 + first)) ;;
 	*) echo "progen-props: no kind $kind"; exit 2 ;;
 	esac
 done
