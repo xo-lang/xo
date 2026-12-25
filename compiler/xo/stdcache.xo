@@ -341,7 +341,7 @@ fn std_variant(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bo
   }
   let store = "${dir}/std/${key}.store"
   let facts = "${dir}/std/${key}.stdf"
-  let have = (os.fs.exists(store).ok() ?? false) && (os.fs.exists(facts).ok() ?? false)
+  let have = (os.fs.exists(store).ok() ?? false) && (os.fs.exists(facts).ok() ?? false) && std_parts_whole(os, tgoos, store)
   if have {
     prune.mark_used_within(os.fs, os.clock, store, BACKEND_TOUCH)
     prune.mark_used_within(os.fs, os.clock, facts, BACKEND_TOUCH)
@@ -410,6 +410,12 @@ fn std_variant(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bo
       // directory renamed into place whole, each object's DWARF
       // pointers first made what lldb reads (macho debug_map_object)
       debug_map_parts(os, "${tmp}/obj")
+      os.fs.write("${tmp}/obj/${STD_PARTS_COUNT}", "${std_parts_objects(os, "${tmp}/obj")}\n".bytes()).ignore_err("the next build makes the store again")
+      // a set the prune took files from: a directory in the way would
+      // stop the rename (std_parts_whole found it incomplete)
+      if !std_parts_whole(os, tgoos, store) {
+        os.fs.remove_all("${store}.parts").ignore_err("none was there, or the rename reports it")
+      }
       os.fs.rename("${tmp}/obj", "${store}.parts").ignore_err("another build placed them, or the debug map falls back to std's embedded DWARF")
     }
   }
@@ -525,7 +531,7 @@ fn std_variant_peek(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmod
   }
   let store = "${dir}/std/${key}.store"
   let facts = "${dir}/std/${key}.stdf"
-  if (os.fs.exists(store).ok() ?? false) && (os.fs.exists(facts).ok() ?? false) {
+  if (os.fs.exists(store).ok() ?? false) && (os.fs.exists(facts).ok() ?? false) && std_parts_whole(os, tgoos, store) {
     prune.mark_used_within(os.fs, os.clock, store, BACKEND_TOUCH)
     prune.mark_used_within(os.fs, os.clock, facts, BACKEND_TOUCH)
     // xo:allow XO0903 only a windows store has its PDB parts
@@ -656,6 +662,39 @@ fn std_released(os: Os, std: Str, tgoos: Str, tgoarch: Str, conc: Bool, tmode: B
   let pdb = tgoos != "windows" || (os.fs.exists("${base}.store.pdb").ok() ?? false)
   let have = pdb && (os.fs.exists("${base}.store").ok() ?? false) && (os.fs.exists("${base}.stdf").ok() ?? false)
   if have { Some(("${base}.store", "${base}.stdf")) } else { None }
+}
+
+/// The file in a store's part directory that holds how many part objects
+/// it was made with.
+const STD_PARTS_COUNT = "parts.count"
+
+/// How many part objects dir holds now.
+fn std_parts_objects(os: Os, dir: Str) -> Int {
+  var n = 0
+  for f in os.fs.read_dir(dir).ok() ?? [] {
+    if !f.is_dir && f.name.ends_with(".o") {
+      n += 1
+    }
+  }
+  n
+}
+
+/// Whether a darwin store still has every part object it was made with
+/// (another target's has none). The prune takes files one at a time, so a
+/// cache past its size can lose some of a store's parts and keep the
+/// store: its programs then link with no debug map, or with one that
+/// names objects that are gone, until the key changes. Such a store
+/// counts as missing and is built again.
+fn std_parts_whole(os: Os, tgoos: Str, store: Str) -> Bool {
+  if tgoos != "darwin" {
+    return true
+  }
+  let dir = "${store}.parts"
+  let want = match os.fs.read_text("${dir}/${STD_PARTS_COUNT}") {
+    Ok(t) => Int.parse(t.trim()) ?? -1
+    Err(_) => -1
+  }
+  want >= 0 && std_parts_objects(os, dir) == want
 }
 
 /// Marks each of a store's part objects used (decision 0401: they go
@@ -843,7 +882,7 @@ fn std_variant_near(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmod
     }
     let store = "${dir}/std/${key}.store"
     let facts = "${dir}/std/${key}.stdf"
-    if (os.fs.exists(store).ok() ?? false) && (os.fs.exists(facts).ok() ?? false) {
+    if (os.fs.exists(store).ok() ?? false) && (os.fs.exists(facts).ok() ?? false) && std_parts_whole(os, tgoos, store) {
       prune.mark_used_within(os.fs, os.clock, store, BACKEND_TOUCH)
       prune.mark_used_within(os.fs, os.clock, facts, BACKEND_TOUCH)
       std_parts_used(os, "${store}.parts")

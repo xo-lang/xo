@@ -239,6 +239,7 @@
 1 TestStdDebugMap
 1 TestStdHalfCache
 1 TestStdHalfTools
+1 TestStdPartsEvicted
 1 TestStdRunKeepsStderr
 1 TestStdTestModulesDisambiguates
 1 TestSymbolAt

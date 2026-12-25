@@ -16,6 +16,7 @@ the text of every entry is unchanged).
 - Fixed (runtime, all native platforms): a program with `spawn_pinned` tasks could stop with `XO-F001: deadlock: every task is blocked` although a task had just been woken: the check counted the blocked tasks and the idle threads at different moments. Rare (about 1 run in 450 of one program on emulated riscv64).
 - Fixed (riscv64): a store of an `Atomic`, or of the runtime's own atomic words, could be passed by a later atomic load of another word on the same thread, which sequentially consistent atomics forbid.
 - Fixed (native backends, since v0.36.0): a program with deferred code that calls a function that can fault, after its last use of a struct or tuple of 8 or more lists, strings or maps, could be built without inlining, with the warning `the inlined native module does not verify`: its output was right, but it ran slower.
+- Fixed (macOS): a debugger could lose the line and variable information of the standard library, or of the program too, in every default build after the build cache reached its size limit. The cache had dropped some of the standard library's debug objects and kept using the rest; it now builds the set again.
 
 ## v0.66.3 (2026-12-24)
 
