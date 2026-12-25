@@ -869,7 +869,7 @@ fn rv_line(var x: RT, m: Str, ops: List[Str], next: Str) -> Bool {
     "and" => rv_arith(x, ops, "and", "andi", w, false)
     "orr" => rv_arith(x, ops, "or", "ori", w, false)
     "eor" => rv_arith(x, ops, "xor", "xori", w, false)
-    "bic" | "eon" => {
+    "bic" | "orn" | "eon" => {
       if n < 3 {
         return false
       }
@@ -880,7 +880,12 @@ fn rv_line(var x: RT, m: Str, ops: List[Str], next: Str) -> Bool {
         return false
       }
       x.lines.push("not ${RV_T6}, ${b}")
-      x.lines.push("${if m == "bic" { "and" } else { "xor" }} ${d}, ${a}, ${RV_T6}")
+      let op = match m {
+        "bic" => "and"
+        "orn" => "or"
+        _ => "xor"
+      }
+      x.lines.push("${op} ${d}, ${a}, ${RV_T6}")
       if w {
         x.lines = x.lines + rv_zext32(d)
       }

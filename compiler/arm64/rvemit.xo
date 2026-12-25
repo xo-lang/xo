@@ -331,7 +331,32 @@ fn (g: G) rv_scratch_reg(fp: Bool, taken: List[Int]) -> Int {
       return r
     }
   }
+  // then a callee saved register the prologue saves, in a block that runs
+  // with the frame (as arm64's scratch_reg)
+  if !(g.shrink && g.fl[g.cur]) {
+    for r in g.saved {
+      if (r >= FP_BASE) != fp || taken.contains(r) || r >= g.occ_regs.len() {
+        continue
+      }
+      if !overlaps_sorted(g.occ_regs[r], span) {
+        return r
+      }
+    }
+  }
   -1
+}
+
+/// Whether a template names its result $d0 only in its last line: every
+/// operand is read by then, so the result may take a register that a
+/// spilled operand was loaded into.
+fn rv_def_last(text: Str) -> Bool {
+  let ls = text.trim().split("\n")
+  for ln in ls[0..ls.len() - 1] {
+    if ln.contains("$d0") {
+      return false
+    }
+  }
+  true
 }
 
 /// Expands an RV template: its operands' registers, a spilled use loaded
@@ -339,6 +364,7 @@ fn (g: G) rv_scratch_reg(fp: Bool, taken: List[Int]) -> Int {
 fn (var g: G) rv_emit_plain(var b: List[Str], inst: Inst) {
   var uregs: Map[Int, Int] = {}
   var taken: List[Int] = []
+  var loaded: List[Int] = []  // the registers spilled operands are loaded into
   for d in inst.defs {
     let (l, ok) = g.vloc(d)
     if ok && l.reg >= 0 {
@@ -369,6 +395,7 @@ fn (var g: G) rv_emit_plain(var b: List[Str], inst: Inst) {
     b.push(rv_mem_at(if g.fp[v] { "fld" } else { "ld" }, rv_reg(r), l))
     uregs[k] = r
     taken.push(r)
+    loaded.push(r)
   }
   var dregs: List[Int] = []
   var stores: List[Str] = []
@@ -378,7 +405,17 @@ fn (var g: G) rv_emit_plain(var b: List[Str], inst: Inst) {
       dregs.push(l.reg)
       continue
     }
-    let r = g.rv_scratch_reg(g.fp[d], taken)
+    var r = g.rv_scratch_reg(g.fp[d], taken)
+    if r < 0 && inst.defs.len() == 1 && rv_def_last(inst.text) {
+      // a multiply-add with two spilled operands and a spilled result,
+      // where every other register holds a value
+      for q in loaded {
+        if (q >= FP_BASE) == g.fp[d] {
+          r = q
+          break
+        }
+      }
+    }
     if r < 0 {
       g.fail("internal: riscv64: no free register for a spilled result in ${g.f.name}")
       return

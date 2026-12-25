@@ -1,0 +1,8 @@
+exit 0
+--- stdout
+both in range: 98, log 117
+inner index faults: index 1 out of range for List of length 1, log 22
+inner index faults, other list: index 1 out of range for List of length 1, log 28
+outer index faults: index 1 out of range for List of length 1, log 17
+empty lists: index 0 out of range for List of length 0, log 13
+--- stderr

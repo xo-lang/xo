@@ -2989,8 +2989,25 @@ fn x86_tok_rename(text: Str, j: Int, i: Int) -> Str {
 /// movzbl, movzwl) passes instructions that neither write memory nor
 /// define its base or index, and stores through the same base and index
 /// to bytes it does not read; it stops at anything else (a call, a
-/// store elsewhere, a load or store that may fault is not one).
+/// store elsewhere, a load or store that may fault is not one). A load
+/// that another block reads stops at a check too: the check's fault may
+/// leave for a landing pad from the middle of a block x86_merge_blocks
+/// joined, and the pad's deferred code read a captured list from a
+/// register not loaded yet (gotcha amd64-load-sunk-past-fault.md).
 fn (var g: G) x86_sink_loads() {
+  // the one block that reads each register (-2 for several)
+  var reader: Map[Int, Int] = {}
+  for b in 0..g.blocks.len() {
+    for inst in g.blocks[b].insts {
+      for u in inst.us {
+        if (reader.get(u) ?? b) != b {
+          reader[u] = -2
+        } else {
+          reader[u] = b
+        }
+      }
+    }
+  }
   for b in 0..g.blocks.len() {
     var ins = g.take_insts(b)
     // last to first: a load moves down once, past instructions already
@@ -3022,6 +3039,9 @@ fn (var g: G) x86_sink_loads() {
           redef = redef || c.defs.contains(u)
         }
         if redef || c.defs.contains(d) {
+          break
+        }
+        if c.has(IF_HAS_FAULT) && reader.get(d) != Some(b) {
           break
         }
         if x86_may_write_mem(c) && !x86_store_apart(c, lm, lw, ins[k]) {

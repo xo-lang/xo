@@ -1,0 +1,55 @@
+// A captured list that only deferred code reads after the first index
+// check: when that check faults, the deferred code must find the list
+// already loaded (amd64 moved the load below the check).
+
+use std/task
+
+fn sum(xs: List[Int]) -> Int {
+  var h = 0
+  for x in xs {
+    h += x
+  }
+  h
+}
+
+struct Rec {
+  n: Int
+  xs: List[Int]
+}
+
+fn pick(log: Atomic[Int], out: List[Int], at: List[Int], r: Rec, k: Int) -> fn(Int) -> Int uses sync {
+  fn(a: Int) -> Int {
+    var h = a
+    defer {
+      let v = if (r.n & 3) != 0 { out } else { r.xs }
+      log.set(log.get() * 10 + sum(v) + h)
+    }
+    h = h * 31 + out[at[k & 1] & 1]
+    h
+  }
+}
+
+fn call(fs: List[fn(Int) -> Int uses sync], i: Int) -> Int {
+  if i > 40 {
+    return call(fs, i - 50)
+  }
+  fs[i](3)
+}
+
+fn run(name: Str, os: Os, out: List[Int], at: List[Int], n: Int, k: Int) {
+  let log = Atomic[Int].new(1)
+  let r = task.isolate(fn() -> Int { call([pick(log, out, at, Rec{n: n, xs: [7, 8]}, k)], n / 9) })
+  let s = match r {
+    Ok(v) => "${v}"
+    Err(Faulted(info)) => info.msg
+  }
+  os.stdio.println("${name}: ${s}, log ${log.get()}")
+}
+
+fn main(os: Os) {
+  run("both in range", os, [4, 5], [0, 1], 1, 1)
+  run("inner index faults", os, [4, 5], [0], 1, 1)
+  run("inner index faults, other list", os, [4, 5], [0], 4, 1)
+  run("outer index faults", os, [4], [0, 1], 1, 1)
+  run("empty lists", os, [], [], 2, 0)
+}

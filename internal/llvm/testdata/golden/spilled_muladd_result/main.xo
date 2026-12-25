@@ -1,0 +1,108 @@
+// Forty values multiplied and added in a loop: a multiply-add whose
+// operands and result are all spilled, with every other register in use
+// (riscv64: "no free register for a spilled result"), and `a | (b ^ -1)`,
+// one arm64 orn (riscv64 had no translation for it).
+
+fn or_not(xs: List[Int], b: Int) -> Int {
+  var h = 0
+  for x in xs {
+    h += x | (b ^ -1)
+    h = h ^ (b | (x ^ -1))
+  }
+  h
+}
+
+fn mix(a: List[Int], rounds: Int) -> Int {
+  var v0 = a[0]
+  var v1 = a[1]
+  var v2 = a[2]
+  var v3 = a[3]
+  var v4 = a[4]
+  var v5 = a[5]
+  var v6 = a[6]
+  var v7 = a[7]
+  var v8 = a[8]
+  var v9 = a[9]
+  var v10 = a[10]
+  var v11 = a[11]
+  var v12 = a[12]
+  var v13 = a[13]
+  var v14 = a[14]
+  var v15 = a[15]
+  var v16 = a[16]
+  var v17 = a[17]
+  var v18 = a[18]
+  var v19 = a[19]
+  var v20 = a[20]
+  var v21 = a[21]
+  var v22 = a[22]
+  var v23 = a[23]
+  var v24 = a[24]
+  var v25 = a[25]
+  var v26 = a[26]
+  var v27 = a[27]
+  var v28 = a[28]
+  var v29 = a[29]
+  var v30 = a[30]
+  var v31 = a[31]
+  var v32 = a[32]
+  var v33 = a[33]
+  var v34 = a[34]
+  var v35 = a[35]
+  var v36 = a[36]
+  var v37 = a[37]
+  var v38 = a[38]
+  var v39 = a[39]
+  for r in 0..rounds {
+    v0 = v13.wrapping_mul(v27).wrapping_add(v0)
+    v1 = v14.wrapping_mul(v28).wrapping_add(v1)
+    v2 = v15.wrapping_mul(v29).wrapping_add(v2)
+    v3 = v16.wrapping_mul(v30).wrapping_add(v3)
+    v4 = v17.wrapping_mul(v31).wrapping_add(v4)
+    v5 = v18.wrapping_mul(v32).wrapping_add(v5)
+    v6 = v19.wrapping_mul(v33).wrapping_add(v6)
+    v7 = v20.wrapping_mul(v34).wrapping_add(v7)
+    v8 = v21.wrapping_mul(v35).wrapping_add(v8)
+    v9 = v22.wrapping_mul(v36).wrapping_add(v9)
+    v10 = v23.wrapping_mul(v37).wrapping_add(v10)
+    v11 = v24.wrapping_mul(v38).wrapping_add(v11)
+    v12 = v25.wrapping_mul(v39).wrapping_add(v12)
+    v13 = v26.wrapping_mul(v0).wrapping_add(v13)
+    v14 = v27.wrapping_mul(v1).wrapping_add(v14)
+    v15 = v28.wrapping_mul(v2).wrapping_add(v15)
+    v16 = v29.wrapping_mul(v3).wrapping_add(v16)
+    v17 = v30.wrapping_mul(v4).wrapping_add(v17)
+    v18 = v31.wrapping_mul(v5).wrapping_add(v18)
+    v19 = v32.wrapping_mul(v6).wrapping_add(v19)
+    v20 = v33.wrapping_mul(v7).wrapping_add(v20)
+    v21 = v34.wrapping_mul(v8).wrapping_add(v21)
+    v22 = v35.wrapping_mul(v9).wrapping_add(v22)
+    v23 = v36.wrapping_mul(v10).wrapping_add(v23)
+    v24 = v37.wrapping_mul(v11).wrapping_add(v24)
+    v25 = v38.wrapping_mul(v12).wrapping_add(v25)
+    v26 = v39.wrapping_mul(v13).wrapping_add(v26)
+    v27 = v0.wrapping_mul(v14).wrapping_add(v27)
+    v28 = v1.wrapping_mul(v15).wrapping_add(v28)
+    v29 = v2.wrapping_mul(v16).wrapping_add(v29)
+    v30 = v3.wrapping_mul(v17).wrapping_add(v30)
+    v31 = v4.wrapping_mul(v18).wrapping_add(v31)
+    v32 = v5.wrapping_mul(v19).wrapping_add(v32)
+    v33 = v6.wrapping_mul(v20).wrapping_add(v33)
+    v34 = v7.wrapping_mul(v21).wrapping_add(v34)
+    v35 = v8.wrapping_mul(v22).wrapping_add(v35)
+    v36 = v9.wrapping_mul(v23).wrapping_add(v36)
+    v37 = v10.wrapping_mul(v24).wrapping_add(v37)
+    v38 = v11.wrapping_mul(v25).wrapping_add(v38)
+    v39 = v12.wrapping_mul(v26).wrapping_add(v39)
+    v0 = v0 ^ r
+  }
+  v0 ^ v1 ^ v2 ^ v3 ^ v4 ^ v5 ^ v6 ^ v7 ^ v8 ^ v9 ^ v10 ^ v11 ^ v12 ^ v13 ^ v14 ^ v15 ^ v16 ^ v17 ^ v18 ^ v19 ^ v20 ^ v21 ^ v22 ^ v23 ^ v24 ^ v25 ^ v26 ^ v27 ^ v28 ^ v29 ^ v30 ^ v31 ^ v32 ^ v33 ^ v34 ^ v35 ^ v36 ^ v37 ^ v38 ^ v39
+}
+
+fn main(os: Os) {
+  var a: List[Int] = []
+  for i in 0..40 {
+    a.push(i * 7 + 3)
+  }
+  os.stdio.println("${mix(a, 5)} ${mix(a, 6)} ${or_not(a, 77)}")
+}
