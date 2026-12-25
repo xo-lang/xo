@@ -346,6 +346,24 @@ fn (g: G) rv_scratch_reg(fp: Bool, taken: List[Int]) -> Int {
   -1
 }
 
+/// rv_scratch_reg, or when it has none a register the emitter keeps for
+/// templates that text does not name: t5 for an integer (not t6, which
+/// rv_mem_at takes for a far slot's address), ft10 or ft11 for a Float.
+/// A multiply-add with three spilled operands needs it when every other
+/// register holds a value.
+fn (g: G) rv_spill_reg(fp: Bool, taken: List[Int], text: Str) -> Int {
+  let r = g.rv_scratch_reg(fp, taken)
+  if r >= 0 {
+    return r
+  }
+  for q in if fp { [RV_FT10, RV_FT11] } else { [RV_T5_REG] } {
+    if !taken.contains(q) && !text.contains(rv_reg(q)) {
+      return q
+    }
+  }
+  -1
+}
+
 /// Whether a template names its result $d0 only in its last line: every
 /// operand is read by then, so the result may take a register that a
 /// spilled operand was loaded into.
@@ -362,6 +380,8 @@ fn rv_def_last(text: Str) -> Bool {
 /// Expands an RV template: its operands' registers, a spilled use loaded
 /// before, a spilled definition stored after.
 fn (var g: G) rv_emit_plain(var b: List[Str], inst: Inst) {
+  // with the $OUT slot written in: a far one names t5
+  let tpl = rv_out_slot(inst.text, g.fr.out_off)
   var uregs: Map[Int, Int] = {}
   var taken: List[Int] = []
   var loaded: List[Int] = []  // the registers spilled operands are loaded into
@@ -386,7 +406,7 @@ fn (var g: G) rv_emit_plain(var b: List[Str], inst: Inst) {
     if uregs.contains(k) || !inst.text.contains("$u${k}") {
       continue
     }
-    let r = g.rv_scratch_reg(g.fp[v], taken)
+    let r = g.rv_spill_reg(g.fp[v], taken, tpl)
     if r < 0 {
       g.fail("internal: riscv64: no free register for a spilled operand in ${g.f.name}")
       return
@@ -405,7 +425,7 @@ fn (var g: G) rv_emit_plain(var b: List[Str], inst: Inst) {
       dregs.push(l.reg)
       continue
     }
-    var r = g.rv_scratch_reg(g.fp[d], taken)
+    var r = g.rv_spill_reg(g.fp[d], taken, tpl)
     if r < 0 && inst.defs.len() == 1 && rv_def_last(inst.text) {
       // a multiply-add with two spilled operands and a spilled result,
       // where every other register holds a value
@@ -426,7 +446,7 @@ fn (var g: G) rv_emit_plain(var b: List[Str], inst: Inst) {
       stores.push(rv_mem_at(if g.fp[d] { "fsd" } else { "sd" }, rv_reg(r), l))
     }
   }
-  let text = rv_subst(rv_out_slot(inst.text, g.fr.out_off), uregs, dregs)
+  let text = rv_subst(tpl, uregs, dregs)
   if inst.has(IF_HAS_FAULT) {
     // the branch to the fault stub: its label, and the stub (the fault
     // call's arguments moved, the call, which does not return)

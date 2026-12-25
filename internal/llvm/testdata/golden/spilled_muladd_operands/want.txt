@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+e0.acc 28491036576
+--- stderr

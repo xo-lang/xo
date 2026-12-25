@@ -40,3 +40,4 @@ bitcount_swar
 float_zero_folds
 spilled_muladd_result
 deferred_fault_after_release
+spilled_muladd_operands

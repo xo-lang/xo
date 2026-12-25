@@ -2052,6 +2052,9 @@ fn rv_cset_csel(cmp: Str, cset: Str, d: Str, nops: List[Str]) -> RT? {
 // t5 and t6 (the templates'), ft10 and ft11 (the emitter's float
 // scratch).
 
+/// t5, one of the templates' own two integer registers.
+const RV_T5_REG = 30
+
 /// The float registers the emitter keeps for itself (spill reloads,
 /// parallel move cycles).
 const RV_FT10 = 62

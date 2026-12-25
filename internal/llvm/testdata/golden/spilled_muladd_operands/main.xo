@@ -1,0 +1,106 @@
+// Three spilled operands in one multiply-add, with every other register
+// holding a value: linux/riscv64 had no register to load the third into
+// and the build failed ("no free register for a spilled operand"). From
+// progen.Aggregate seed 957437, a debug build; the sizes and the order of
+// the values matter, so keep the text as it is.
+
+struct Box[T] {
+  pub n: Int
+  pub v: T
+  pub xs: List[T]
+  pub p0: Int
+  pub p1: Int
+  pub p2: Int
+}
+interface Agg {
+  fn bump(var self, n: Int)
+  fn total(self) -> Int
+}
+
+fn drive[T: Agg](var t: T, n: Int) -> Int {
+  t.bump(n)
+  t.total()
+}
+
+fn fold(xs: List[Int]) -> Int {
+  var h = 0
+  for x in xs {
+    h = h.wrapping_mul(31).wrapping_add(x)
+  }
+  h
+}
+enum E0 {
+  Nil0
+  V0a(p0: Int, p1: Str, p2: List[Int])
+}
+
+fn weigh_e0(e: E0) -> Int {
+  match e {
+    Nil0 => 0
+    V0a(p0, p1, p2) => (((1).wrapping_mul(31).wrapping_add(p0)).wrapping_mul(31).wrapping_add(p1.len())).wrapping_mul(31).wrapping_add(fold(p2))
+  }
+}
+pub struct S0 {
+  pub f1: E0
+  pub f0: Int
+  pub a: Int
+  pub f2: E0
+}
+pub fn (s: S0) total() -> Int {
+  ((((0).wrapping_mul(31).wrapping_add(weigh_e0(s.f1))).wrapping_mul(31).wrapping_add(s.f0)).wrapping_mul(31).wrapping_add(s.a)).wrapping_mul(31).wrapping_add(weigh_e0(s.f2))
+}
+pub fn (var s: S0) bump(n: Int) {
+  var acc = n
+  if (((s.f0).wrapping_sub(n)) & 3) > 1 {
+  }
+  s.a = s.a.wrapping_add(acc)
+}
+
+fn u2(var q0: S0, var q1: S0) -> Int {
+  var acc = 0
+  var v14 = q1
+  if ((q0.f0) & 3) > 1 {
+    q1.bump(v14.total())
+  }
+  acc = acc.wrapping_mul(31).wrapping_add(v14.total())
+  acc
+}
+
+fn e0(os: Os) {
+  var acc = 0
+  var w0 = S0{f1: E0.Nil0, f0: (38).wrapping_sub(31), a: (50).wrapping_mul(18), f2: E0.V0a(p0: (42).wrapping_sub(62), p1: "s30", p2: [])}
+  var w1 = S0{f1: E0.V0a(p0: (74).wrapping_sub(32), p1: "s29", p2: [(36).wrapping_mul(0), 66]), f0: 32, a: 87, f2: E0.Nil0}
+  var w2 = S0{f1: E0.Nil0, f0: 84, a: (93).wrapping_add(40), f2: E0.Nil0}
+  var w3 = S0{f1: E0.V0a(p0: (27).wrapping_mul(0), p1: "s66", p2: []), f0: (1).wrapping_mul(23), a: (87).wrapping_mul(17), f2: E0.Nil0}
+  var w4: Box[Str] = Box{n: 67, v: "s25", xs: [], p0: 77, p1: 14, p2: (40).wrapping_mul(20)}
+  acc = acc.wrapping_mul(31).wrapping_add(drive(w3, w1.a))
+  for _ in 0..1 {
+    if ((w4.n) & 3) > 2 {
+      if ((w0.f0) & 3) > 2 {
+        if ((w3.a) & 3) > 0 {
+          w0 = w2
+          acc = acc.wrapping_mul(31).wrapping_add(u2(w0, w3))
+        }
+        if ((w3.total()) & 3) > 2 {
+        }
+      }
+    }
+  }
+  os.stdio.println("e0.acc ${acc:?}")
+}
+
+fn e1(os: Os) {
+  var acc = 0
+  var w0 = S0{f1: E0.Nil0, f0: 59, a: 87, f2: E0.V0a(p0: (17).wrapping_add(63), p1: "s74", p2: [42, 35])}
+  var w1 = S0{f1: E0.Nil0, f0: 49, a: 74, f2: E0.Nil0}
+  var w2 = S0{f1: E0.Nil0, f0: (18).wrapping_mul(41), a: 18, f2: E0.V0a(p0: 48, p1: "s39", p2: [])}
+  var w3 = S0{f1: E0.Nil0, f0: 13, a: 94, f2: E0.Nil0}
+  acc = acc.wrapping_mul(31).wrapping_add(u2(w3, w2))
+  acc = acc.wrapping_mul(31).wrapping_add(drive(w2, w3.a))
+  w0.bump(w1.total())
+}
+
+fn main(os: Os) {
+  e0(os)
+  e1(os)
+}
