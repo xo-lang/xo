@@ -1087,7 +1087,11 @@ fn rv_line(var x: RT, m: Str, ops: List[Str], next: Str) -> Bool {
       true
     }
     "stlr" | "stlrb" | "stlrh" => {
-      // store release: a fence that orders every earlier access first
+      // store release: a fence that orders every earlier access first. A
+      // word's also has a full fence after it: arm64 keeps an ldar behind
+      // an earlier stlr, which the seq_cst slot stores rely on (amd64's
+      // is an xchg, x86.xo x86_mem), and the acquire load above has no
+      // fence before it
       if n != 2 {
         return false
       }
@@ -1103,6 +1107,9 @@ fn rv_line(var x: RT, m: Str, ops: List[Str], next: Str) -> Bool {
       }
       x.lines.push("fence rw, w")
       x.lines.push("${op} ${r}, ${a}")
+      if m == "stlr" {
+        x.lines.push("fence rw, rw")
+      }
       true
     }
     "smulh" | "umulh" => rv_arith(x, ops, if m == "smulh" { "mulh" } else { "mulhu" }, "", false, false)
