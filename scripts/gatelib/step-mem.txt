@@ -25,7 +25,7 @@ cross 2500
 targetbr 2000
 pubtree 2000
 stdfast 5900
-clihelp 100
+clihelp 500
 after 6600
 sepcomp 4500
 riscv64 2800
@@ -37,7 +37,7 @@ devllvm 19600
 llvm 30300
 corpora 10700 since 20261214-1740 test 1300 base 1400
 staleref 7800 since 20261214-2025 test 2000 base 400
-goldenasm 1200
+goldenasm 1300
 evidence 600
 tsanmaps 9200
 checkall 3900
@@ -54,4 +54,4 @@ testheavy 300
 cmdtests 16600
 vettests 7500
 evalstages 2800
-xounit 2500
+xounit 2600
