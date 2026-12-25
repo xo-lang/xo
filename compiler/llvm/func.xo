@@ -1177,6 +1177,22 @@ fn (g: Gen) float_bits_are(v: Int, c: Float) -> Bool {
   }
 }
 
+/// The Float v as an operand of an ordering compare. On riscv64 it goes
+/// through a fence, so that the compare and a select of v do not share an
+/// operand: LLVM's riscv64 backend makes one fmin.d or fmax.d of them,
+/// which takes -0.0 as less than 0.0 where they tie, also for a zero it
+/// finds only after inlining (`x < 0.0 ? x : 0.0`), and it drops the `+ 0.0`
+/// of `(x + 0.0).min(1.5)`, O0 too (gotcha clang-signed-zero-folds.md).
+/// Not on the other targets: a loop of such compares would not vectorize,
+/// and riscv64's baseline (rv64gc, rva22u64) has no vectors.
+fn (var g: Gen) ordered(v: Int) -> Str {
+  let a = g.op(v)
+  if g.arch() != "riscv64" || g.float_known(v, 8) is Some(..) {
+    return a
+  }
+  g.def("call double @llvm.arithmetic.fence.f64(double ${a})")
+}
+
 /// The parts of an ordering compare of the Floats va and vb; returns the
 /// instruction (without its result name) that combines them
 /// (floatOrder): the total order of decision 0053.
@@ -1186,8 +1202,8 @@ fn (g: Gen) float_bits_are(v: Int, c: Float) -> Bool {
 /// of the same values, and gives the wrong zero when one of them is a zero
 /// constant (gotcha clang-signed-zero-folds.md).
 fn (var g: Gen) float_order(o: ssa.Op, va: Int, vb: Int) -> Str {
-  let a = g.op(va)
-  let b = g.op(vb)
+  let a = g.ordered(va)
+  let b = g.ordered(vb)
   let za = g.float_zero(va)
   if za || g.float_zero(vb) {
     // with the zero on the left the compare is the opposite one of b

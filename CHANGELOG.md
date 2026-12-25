@@ -14,6 +14,7 @@ the text of every entry is unchanged).
 - Fixed (native backends): deferred code that runs after a fault inside an inlined function (a call, or a sized integer's failed conversion such as `Int8(a)`) could read a wrong value, one the fault had kept from being computed or one the fault's message had overwritten: wrong output, or a fault that did not happen (`defer { seen.set((a & 255) * 77) }` in a function whose inlined callee computes the same after a call that faults). Debug and release builds; seen in v0.65.2. LLVM and wasm were right.
 - Fixed (LLVM backend): `min` and `max` with a zero computed from constants, such as `x.max(Float(0))` or `x.max(Float32(0.0) + Float32(0.0))`, could give `0.0` where the value is `-0.0`. So could a `Float.fma` result times a computed `-1.0`.
 - Fixed (amd64): deferred code in a closure or function could crash, or read a wrong value, after a list index check that failed (`fn(a: Int) -> Int { defer { use(out) }  out[at[k]] }`): a captured value or a field it needed was loaded only after the check.
+- Fixed (LLVM backend, riscv64): `min`, `max` and a choice by `<` could give `-0.0` where the value is `0.0`, such as `(x + 0.0).min(1.5)` for an x of `-0.0`.
 - Fixed (riscv64): a function with many live integers could fail to build ("no free register for a spilled result"), and so could `a | (b ^ -1)` ("untranslated templates").
 
 ## v0.66.2 (2026-12-24)

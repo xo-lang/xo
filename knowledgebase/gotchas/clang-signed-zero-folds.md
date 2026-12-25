@@ -51,7 +51,16 @@ list was wrong with both clangs, and `Float(x).max(((-0.0) *
 (-0.0)).sqrt())` with Apple clang (seeds 1370156, 1370268, 1500332, 1780616
 and 1780958).
 
-Not covered: a zero that reaches the compare only when clang inlines a
+riscv64 (clang 23.1.3 and 23.1.7, `-O0` too, 2026-12-24, seeds 1907509 and
+1909510): the backend makes any such compare and select one `fmin.d` or
+`fmax.d`, which take `-0.0` as less than `0.0` where Xo keeps the first of a
+tie, and it then drops the `+ 0.0` of `(x + 0.0).min(1.5)` as if the sign of
+a zero did not matter there. `ordered` puts each operand of an ordering
+compare that is no constant behind a fence on riscv64 only, so the select
+reads another value than the compare. That also covers a zero found after
+inlining, and costs no vectorized loop: rv64gc and rva22u64 have no vectors.
+
+Not covered on the other targets: a zero that reaches the compare only when clang inlines a
 call or propagates a constant. `fn low(c: Float, x: Float) -> Float {
 c.min(x) }` called with `c` 0.0 and `x` -0.0 still gives `-0.0` with
 Apple clang 21.0.0, and `0.0` with clang 23.1.7.

@@ -37,4 +37,5 @@ stdin_read
 term_stdio
 u64_to_float32
 bitcount_swar
+float_zero_folds
 spilled_muladd_result

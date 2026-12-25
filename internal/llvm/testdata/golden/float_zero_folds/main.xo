@@ -75,6 +75,23 @@ fn sum_max_all(xs: List[Float32]) -> List[Float32] {
   d
 }
 
+// a sum whose + 0.0 makes a -0.0 a 0.0, read by one min or max only
+fn plus_min_all(xs: List[Float]) -> List[Float] {
+  var d = xs
+  for i in 0..xs.len() {
+    d[i] = (xs[i] + 0.0).min(1.5)
+  }
+  d
+}
+
+fn plus_max_all(xs: List[Float]) -> List[Float] {
+  var d = xs
+  for i in 0..xs.len() {
+    d[i] = (xs[i] + 0.0).max(-1.5)
+  }
+  d
+}
+
 fn main(os: Os) {
   let m = arg("-1")
   let nz = arg("-0")
@@ -92,4 +109,5 @@ fn main(os: Os) {
   os.stdio.println("${int_max(n)} ${int32_max(n)} ${round_max(n)} ${floor_max(n)} ${ceil_max(n)} ${trunc_max(n)} ${min_max(n)} ${max_max(n)}")
   os.stdio.println("${int_max_all([n, Float32(z), Float32(m), n, n])}")
   os.stdio.println("${fma_max(n)} ${mul_sum_fma(nz, m)} ${div_prod_fma(nz, m)} ${mul_sum_fma(z, m)}")
+  os.stdio.println("${plus_min_all([nz, z, m, y])} ${plus_max_all([nz, z, m, y])}")
 }
