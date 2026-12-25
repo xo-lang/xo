@@ -72,3 +72,13 @@ which is not held") and on a join left with different counts per
 edge; a frame size measurement read it as frames tripled and __text
 +18% with 2,573 functions that inlining had removed. A size or frame
 measurement builds with XO_INLINE_STRICT=1, so the fallback fails it.
+
+Observed again (2026-12-25, progen.Aggregate seeds 1913054 and 1915029):
+the fallback on programs whose SSA was wrong before any inlining. Turning
+the inliner off (`XO_PASSES=-inline`) gave the same error, which is the
+quick way to tell. group_pads (compiler/ssa grouppads.xo) took every block
+that jumps to the unwind exit for a plain landing pad and gathered its
+releases at its end; a block that runs deferred code is not one, and its
+releases moved past a call that can fault. It now gathers only the run of
+field reads and releases at the block's end, as chain_pads and
+order_pad_releases already required. Golden `deferred_fault_after_release`.

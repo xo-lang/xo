@@ -39,3 +39,4 @@ u64_to_float32
 bitcount_swar
 float_zero_folds
 spilled_muladd_result
+deferred_fault_after_release

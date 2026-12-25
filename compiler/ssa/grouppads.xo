@@ -15,7 +15,12 @@
 const PAD_GROUP_MIN = 8
 
 /// Regroups the releases of each pad (a block that jumps to the unwind
-/// exit) by subtree of their root.
+/// exit) by subtree of their root: those in the run of field reads and
+/// releases at its end. A pad that runs deferred code has calls before
+/// that run, and a release before a call that can fault stays there:
+/// moved past it, the value was still held when the call faulted
+/// (progen.Aggregate seeds 1913054 and 1915029, 2026-12-25: the module
+/// did not verify and was built without inlining).
 fn (var r: Rc) group_pads(var f: Func) {
   let exit = f.unwind_exit
   if exit < 0 {
@@ -31,6 +36,13 @@ fn (var r: Rc) group_pads(var f: Func) {
     if f.values[t].op != Op.Jump || f.edges[succ(f.values[t], 0)].to != exit || !f.edges[succ(f.values[t], 0)].args.is_empty() {
       continue
     }
+    var from = ins.len() - 1
+    while from > 0 && (f.values[ins[from - 1]].op is Op.Field | Op.Release) {
+      from -= 1
+    }
+    if ins.len() - from < PAD_GROUP_MIN {
+      continue
+    }
     // the leaves each group's releases release, and how many times
     var keys: Map[Int, Set[Int]] = {}
     var count: Map[Int, Int] = {}
@@ -39,7 +51,7 @@ fn (var r: Rc) group_pads(var f: Func) {
     var groups: List[Int] = []
     var bad: Set[Int] = #{}
     var group_of: Map[Int, Int] = {}
-    for v in ins {
+    for v in ins[from..] {
       if f.values[v].op != Op.Release {
         continue
       }

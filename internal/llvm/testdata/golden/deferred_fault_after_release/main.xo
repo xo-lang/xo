@@ -1,0 +1,51 @@
+// Deferred code whose last call can fault, on the way out of another fault:
+// a wide value it read is released before that call. ssa grouppads.xo moved
+// the releases past it, so the module did not verify and was built without
+// inlining (an error under XO_INLINE_STRICT=1, which the tests set).
+
+use std/task
+
+struct Item {
+  xs: List[Int]
+  a: Int
+}
+struct Wide {
+  a: List[Int]
+  b: List[Int]
+  c: List[Int]
+  d: List[Int]
+  n: Int
+}
+fn (w: Wide) total() -> Int {
+  w.a.len().wrapping_add(w.b.len()).wrapping_add(w.c.len()).wrapping_add(w.d.len()).wrapping_add(w.n)
+}
+struct Cells {
+  items: List[Item]
+  n: Int
+}
+fn (var i: Item) bump(n: Int) {
+}
+fn (var c: Cells) bump(n: Int) {
+  c.items[1].bump(n)
+  c.n = c.n.wrapping_add(n)
+}
+fn run(k: Int, items: Int, at: List[Int], os: Os) {
+  let w = Wide{a: [k], b: [k, 1], c: [k, 2, 3], d: [], n: k}
+  var cells = Cells{items: [], n: k}
+  for i in 0..items {
+    cells.items.push(Item{xs: [i], a: i})
+  }
+  let pair = (w, w)
+  defer {
+    cells.bump(pair.0.total().wrapping_mul(31).wrapping_add(pair.1.total()))
+  }
+  os.stdio.println("k ${k}, at ${at[k]}")
+}
+fn main(os: Os) {
+  for (k, items, at) in [(1, 2, [5, 6]), (2, 1, [5, 6, 7]), (3, 2, [5]), (4, 1, [])] {
+    match task.isolate(fn() { run(k, items, at, os) }) {
+      Ok(_) => os.stdio.println("${k}: ok")
+      Err(Faulted(info)) => os.stdio.println("${k}: ${info.msg}")
+    }
+  }
+}
