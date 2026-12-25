@@ -16,6 +16,7 @@ the text of every entry is unchanged).
 - Fixed (amd64): deferred code in a closure or function could crash, or read a wrong value, after a list index check that failed (`fn(a: Int) -> Int { defer { use(out) }  out[at[k]] }`): a captured value or a field it needed was loaded only after the check.
 - Fixed (LLVM backend, riscv64): `min`, `max` and a choice by `<` could give `-0.0` where the value is `0.0`, such as `(x + 0.0).min(1.5)` for an x of `-0.0`.
 - Fixed (riscv64): a function with many live integers could fail to build ("no free register for a spilled result"), and so could `a | (b ^ -1)` ("untranslated templates").
+- Fixed (runtime, all native platforms): a program with `spawn_pinned` tasks could stop with `XO-F001: deadlock: every task is blocked` although a task had just been woken: the check counted the blocked tasks and the idle threads at different moments. Rare (about 1 run in 450 of one program on emulated riscv64).
 - Fixed (riscv64): a store of an `Atomic`, or of the runtime's own atomic words, could be passed by a later atomic load of another word on the same thread, which sequentially consistent atomics forbid.
 
 ## v0.66.2 (2026-12-24)

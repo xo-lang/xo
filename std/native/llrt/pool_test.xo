@@ -46,3 +46,16 @@ test "a worker that left the poller after the counts stops the verdict (task #80
   expect(e2) == 1
   expect(dl_quiet(p, d, e2)) == true
 }
+
+test "a root woken before the workers were counted stops the verdict" {
+  // the check read every root blocked; a worker still running signaled one
+  // (its thread not yet awake) and went to the poller, where the check
+  // then counted it: no deadlock, the woken root is about to run
+  let (p, d) = dl_fake()
+  let e = dl_counts(p, d)
+  expect(e) == 0
+  rt.slot_add(d, DLK_BLOCKED, -1, SEQ_CST)
+  expect(dl_quiet(p, d, e)) == false
+  rt.slot_add(d, DLK_BLOCKED, 1, SEQ_CST)
+  expect(dl_quiet(p, d, e)) == true
+}

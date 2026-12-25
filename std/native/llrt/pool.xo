@@ -3298,7 +3298,20 @@ fn dl_counts(p: Int, dlk: Int) -> Int {
 /// is blocked' with that worker running the fiber: std/grpc's fuzz on
 /// amd64, 1 to 5 runs in 1536, task #805). That worker checks again when
 /// it idles.
+///
+/// The roots are counted again here, after the workers: dl_counts reads
+/// them first, and a worker still running then could wake a root and go to
+/// the poller (np_block raises its count without the pool's lock) before
+/// the workers were read, so every root looked blocked and every worker
+/// idle, each at its own moment, with the woken thread not yet running
+/// (XO-F001 with pinned tasks, 2026-12-25). Read between the two reads of
+/// the exit count, with no worker running, all blocked is one moment. The
+/// roots before the blocked: a root that ends wakes its waiter first.
 fn dl_quiet(p: Int, dlk: Int, e: Int) -> Bool {
+  let roots = rt.slot_load(dlk, DLK_ROOTS, SEQ_CST)
+  if rt.slot_load(dlk, DLK_BLOCKED, SEQ_CST) != roots {
+    return false
+  }
   if rt.slot_load(dlk, DLK_UNCOUNTED, SEQ_CST) != 0 || any_work(p) != 0 {
     return false
   }
