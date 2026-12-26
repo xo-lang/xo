@@ -14,6 +14,7 @@ the text of every entry is unchanged).
 - Fixed (`xo test --race`): tasks of a test that share the test's files, file locks, fake HTTP handlers or recorded requests could be reported as a data race inside `std/testing` or `std/http` that was not one.
 - Fixed (macOS): after an edit of the standard library, the next builds could fail to catch a fault such as an integer overflow: `task.isolate` did not catch it and the traceback was empty.
 - Fixed (LLVM backend, `--race`): a program whose tasks call `var self` methods on copies of one interface value was reported as a data race.
+- Fixed (native and LLVM backends, since v0.51.0): a fault in a `var self` method called through an interface value, such as an overflow or an index out of range, crashed the program with a segmentation fault when the value holds a list, a string or a map. `task.isolate` now catches it, and an uncaught one is reported as any other.
 
 ## v0.66.5 (2026-12-26)
 

@@ -1835,7 +1835,14 @@ fn (var g: Gen) instr_body(v: Int) {
       let p = g.def("getelementptr ${el}, ptr ${env}, i32 0, i32 ${aux_int(g.f.aux(x)) + ENV_FIELDS}")
       let l = g.ll(vt)
       let r = g.def("load ${l}, ptr ${p}")
-      g.emit("store ${l} zeroinitializer, ptr ${p}")
+      if g.heap(vt) {
+        // a fault before CapPut releases the environment: until then its
+        // drop function frees it alone, and the slot keeps its own
+        let dp = g.def("getelementptr i8, ptr ${env}, i64 8")
+        let d = g.def("load ptr, ptr ${dp}")
+        g.emit("store ptr ${d}, ptr ${p}")
+        g.emit("store ptr @xo_x_obj_rc_free, ptr ${dp}")
+      }
       g.alias(v, r)
     }
     CapPut => {
@@ -1843,6 +1850,11 @@ fn (var g: Gen) instr_body(v: Int) {
       let env = g.def("extractvalue { ptr, ptr } ${a0}, 1")
       let el = g.env_ll(g.fi)
       let p = g.def("getelementptr ${el}, ptr ${env}, i32 0, i32 ${aux_int(g.f.aux(x)) + ENV_FIELDS}")
+      if g.heap(g.vty(args[1])) {
+        let dp = g.def("getelementptr i8, ptr ${env}, i64 8")
+        let d = g.def("load ptr, ptr ${p}")
+        g.emit("store ptr ${d}, ptr ${dp}")
+      }
       g.store_value(args[1], p)
     }
     Bind => {

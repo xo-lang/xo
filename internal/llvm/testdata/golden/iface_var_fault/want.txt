@@ -1,0 +1,17 @@
+exit 0
+--- stdout
+ok 12
+ok 12
+ok 20
+ok 12
+ok 12
+ok 20
+ok 24
+division by zero: 10 / 0
+division by zero: 10 / 0
+division by zero: 10 / 0
+division by zero: 10 / 0
+division by zero: 10 / 0
+division by zero: 10 / 0
+division by zero: 10 / 0
+--- stderr

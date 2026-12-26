@@ -1,0 +1,95 @@
+// A `var self` method called through an interface that faults: the value
+// is out of the interface's environment while the method runs, and the
+// fault's unwinding releases that environment. It released the value too
+// and crashed on its list (SIGSEGV), for every type that holds a list, a
+// string or a map.
+use std/task
+
+enum Load {
+  Empty
+  Words(ws: List[Str])
+}
+
+interface Step {
+  fn go(var self, a: Int) -> Int
+}
+
+struct Box {
+  n: Int
+  names: List[Str]
+}
+
+struct Nested {
+  box: Box
+  load: Load
+  seen: Map[Str, Int]
+}
+
+struct Flat {
+  names: List[Str]
+}
+
+struct Plain {
+  n: Int
+}
+
+fn (var s: Nested) go(a: Int) -> Int {
+  s.box.names.push("n${a}")
+  s.seen["k${a}"] = a
+  s.box.names.len() + 10 / a
+}
+
+fn (var s: Flat) go(a: Int) -> Int {
+  s.names.push("f${a}")
+  s.names.len() + 10 / a
+}
+
+fn (var s: Plain) go(a: Int) -> Int {
+  s.n += 1
+  s.n + 10 / a
+}
+
+fn nested(a: Int) -> Step { Nested{box: Box{n: 1, names: ["x${a}"]}, load: Load.Words(ws: ["w${a}"]), seen: {"a": 1}} }
+
+fn flat(a: Int) -> Step { Flat{names: ["y${a}"]} }
+
+fn plain(a: Int) -> Step { Plain{n: a} }
+
+fn once(k: Int, a: Int) -> Int {
+  var step = if k == 0 {
+    nested(a)
+  } else if k == 1 {
+    flat(a)
+  } else {
+    plain(a)
+  }
+  step.go(2) + step.go(a)
+}
+
+// the deferred call holds the value too, so the method runs on a copy
+fn twice(s: Step, a: Int) -> Int {
+  var step = s
+  defer { let _n = step.go(1) }
+  step.go(2) + step.go(a)
+}
+
+fn show(r: Result[Int, task.Isolated[()]]) -> Str {
+  match r {
+    Ok(v) => "ok ${v}"
+    Err(Faulted(info)) => info.msg
+    Err(Failed(_)) => "failed"
+  }
+}
+
+fn main(os: Os) {
+  for a in [5, 0] {
+    for k in 0..3 {
+      os.stdio.println(show(task.isolate(fn() -> Int ! () { once(k, a) })))
+    }
+    os.stdio.println(show(task.isolate(fn() -> Int ! () { twice(nested(a), a) })))
+    os.stdio.println(show(task.isolate(fn() -> Int ! () { twice(flat(a), a) })))
+    os.stdio.println(show(task.isolate(fn() -> Int ! () { twice(plain(a), a) })))
+    let s = nested(a)
+    os.stdio.println(show(task.isolate(fn() -> Int ! () { twice(s, a) + twice(s, a) })))
+  }
+}

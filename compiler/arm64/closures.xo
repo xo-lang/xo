@@ -310,8 +310,11 @@ fn (var g: G) env_unique_op(v: Int) {
   g.set(v, [g.def1(false, "cmp $u0, #1\ncset $d0, eq", [rc])])
 }
 
-/// CapTake: capture aux of the function's own environment, its slot then
-/// zero, so a later release of the environment releases nothing there.
+/// CapTake: capture aux of the function's own environment moved out. A
+/// fault before CapPut releases the environment, whose drop function would
+/// release the capture again, so for a type that holds something counted
+/// its drop word is xo_x_obj_rc_free until then, and the drop word is kept
+/// in the slot's first word.
 fn (var g: G) cap_take_op(v: Int) {
   let x = g.f.values[v]
   let env = g.real(g.words(g.f.arg(x.args, 0))[1])
@@ -321,20 +324,26 @@ fn (var g: G) cap_take_op(v: Int) {
     let (base, o) = g.mem_at(env, ENV_HDR + 8 * (off + k))
     ws.push(g.def1(fp, "ldr $d0, [$u0, #${o}]", [base]))
   }
-  let z = g.cimm(0)
-  for k in 0..ws.len() {
-    let (base, o) = g.mem_at(env, ENV_HDR + 8 * (off + k))
-    g.store("str $u0, [$u1, #${o}]", [z, base])
+  if g.m.heap(ssa.ty_of(x.tb)) {
+    let d = g.def1(false, "ldr $d0, [$u0, #8]", [env])
+    let (base, o) = g.mem_at(env, ENV_HDR + 8 * off)
+    g.store("str $u0, [$u1, #${o}]", [d, base])
+    g.store("str $u0, [$u1, #8]", [g.sym_addr(g.sym("xo_x_obj_rc_free")), env])
   }
   g.set(v, ws)
 }
 
 /// CapPut: the value stored into capture aux of the function's own
-/// environment (the slot CapTake emptied).
+/// environment (the slot CapTake emptied), the drop word first.
 fn (var g: G) cap_put_op(v: Int) {
   let x = g.f.values[v]
   let env = g.real(g.words(g.f.arg(x.args, 0))[1])
   let (off, _) = g.capture_words(g.fi, ssa.auxw_int(x.aux))
+  if g.m.heap(g.vty(g.f.arg(x.args, 1))) {
+    let (base, o) = g.mem_at(env, ENV_HDR + 8 * off)
+    let d = g.def1(false, "ldr $d0, [$u0, #${o}]", [base])
+    g.store("str $u0, [$u1, #8]", [d, env])
+  }
   var k = 0
   for w in g.store_words(g.f.arg(x.args, 1)) {
     let (base, o) = g.mem_at(env, ENV_HDR + 8 * (off + k))

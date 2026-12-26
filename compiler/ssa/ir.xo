@@ -124,7 +124,8 @@ pub enum Op {
   // in place then (decision 0613 step 5 stage 4)
   EnvUnique
   // CapTake(f): capture aux of f's environment moved out, owned, the slot
-  // left zero (a released zero is a no-op); only on a unique environment
+  // then not a value: a release of f before CapPut frees the environment
+  // without the capture; only on a unique environment
   CapTake
   // CapPut(f, v): v stored into capture aux of f's environment, consumed;
   // the slot was CapTake's (no release of what it held)
