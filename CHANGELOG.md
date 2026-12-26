@@ -18,6 +18,7 @@ the text of every entry is unchanged).
 - Fixed (native backends, since v0.36.0): a program with deferred code that calls a function that can fault, after its last use of a struct or tuple of 8 or more lists, strings or maps, could be built without inlining, with the warning `the inlined native module does not verify`: its output was right, but it ran slower.
 - Fixed (macOS): a debugger could lose the line and variable information of the standard library, or of the program too, in every default build after the build cache reached its size limit. The cache had dropped some of the standard library's debug objects and kept using the rest; it now builds the set again.
 - Fixed (LLVM backend, macOS on arm64): a choice between two Floats by `<`, `<=`, `>` or `>=`, and `min` and `max`, could give `-0.0` where the value is `0.0`, or the reverse, when one of them is a zero that comes through a call, a field, a variable or a loop (`fn low(c: Float, x: Float) -> Float { if x < c { x } else { c } }` called with 0.0 and -0.0). It happened with Apple's clang.
+- Fixed (LLVM backend, since v0.11.0): a function that returns a changed copy of its `var` parameter (`fn zeroed(var w: Whole) -> Whole { w with {a: 0} }`) could return it unchanged, when the parameter is a large struct.
 
 ## v0.66.3 (2026-12-24)
 

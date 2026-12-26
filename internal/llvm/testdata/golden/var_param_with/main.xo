@@ -1,0 +1,41 @@
+// A value made from a `var` parameter passed by reference (`q with {a: 0}`)
+// is held in the parameter's own memory, and is read before the parameter is
+// written back there at the return (decision 0148).
+
+struct Part { m: Map[Int, List[Int]], s: Str, k: Map[Int, List[Int]], a: Int }
+
+struct Whole { p: Part, q: Part, n: Int, a: Int, xs: List[Int] }
+
+fn zeroed(var w: Whole) -> Whole { w with {a: 0} }
+
+fn moved(var w: Whole, var n: Int) -> (Whole, Int) {
+  n += 1
+  (w with {a: n, xs: []}, w.a)
+}
+
+fn kept(var w: Whole) -> Whole {
+  let old = w
+  w.a += 1
+  old with {n: 9}
+}
+
+fn whole(n: Int) -> Whole {
+  Whole{
+    p: Part{m: {1: [n]}, s: "p${n}", k: {}, a: n},
+    q: Part{m: {}, s: "q${n}", k: {2: [n, n]}, a: n},
+    n: n,
+    a: n,
+    xs: [n],
+  }
+}
+
+fn main(os: Os) {
+  var w = whole(420)
+  let z = zeroed(w)
+  os.stdio.println("${z.a} ${z.p.s} ${w.a}")
+  var n = 6
+  let (m, a) = moved(w, n)
+  os.stdio.println("${m.a} ${m.xs} ${a} ${n} ${w.a} ${w.xs}")
+  let k = kept(w)
+  os.stdio.println("${k.a} ${k.n} ${w.a} ${w.n}")
+}

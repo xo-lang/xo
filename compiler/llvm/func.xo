@@ -2155,6 +2155,8 @@ fn (var g: Gen) ret(v: Int) {
   let rt = g.res_ll(g.fi)
   // the `var` parameters passed by reference are written back
   let br = g.by_ref_of(g.fi)
+  let kept = g.kept_results(g.fi)
+  var rs: List[Str] = []
   if !br.is_empty() {
     // every value is read before any is stored: one held in a memory is
     // loaded before another write back overwrites it
@@ -2174,6 +2176,13 @@ fn (var g: Gen) ret(v: Int) {
         ts.push(g.vty(params[vi]))
       }
     }
+    if !xs.is_empty() {
+      // the results too: `q with {a: 0}` of a `var` parameter q is held in
+      // q's memory, where q itself is written back
+      for k in kept {
+        rs.push(g.typed(args[k]))
+      }
+    }
     for i in 0..xs.len() {
       g.store_ref(ts[i], xs[i], ptrs[i])
     }
@@ -2185,15 +2194,14 @@ fn (var g: Gen) ret(v: Int) {
     g.cont_call = ""
     g.raise("", c)
   }
-  let kept = g.kept_results(g.fi)
   if kept.len() == 1 {
-    let t = g.typed(args[kept[0]])
+    let t = if rs.is_empty() { g.typed(args[kept[0]]) } else { rs[0] }
     g.emit("ret ${t}")
     return
   }
   var cur = "undef"
   for (i, k) in kept.indexed() {
-    let t = g.typed(args[k])
+    let t = if rs.is_empty() { g.typed(args[k]) } else { rs[i] }
     cur = g.def("insertvalue ${rt} ${cur}, ${t}, ${i}")
   }
   g.emit("ret ${rt} ${cur}")
