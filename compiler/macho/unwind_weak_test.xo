@@ -1,0 +1,109 @@
+// A weak function replaced by another object's strong one keeps its code
+// in the link, and each copy has an unwind record: every record has to name
+// its own object's copy. The Mach-O linker had both name the strong one, and
+// a fault found the replaced copy's rules (80e869300b, fde_dup_test.xo). On
+// ELF and PE a record names its section or a local label, so no two records
+// of a link may start at one address.
+
+/// The start addresses in ELF executable b's .eh_frame_hdr table.
+fn uw_elf_starts(b: Bytes) -> List[Int] {
+  let phoff = rd64(b, 32)
+  var out: List[Int] = []
+  for i in 0..rd16(b, 56) {
+    let ph = phoff + 56 * i
+    if rd32(b, ph) == 0x6474e550 {
+      let off = rd64(b, ph + 8)
+      let va = rd64(b, ph + 16)
+      for k in 0..rd32(b, off + 8) {
+        out.push(va + sext32(rd32(b, off + 12 + 8 * k)))
+      }
+    }
+  }
+  out
+}
+
+/// The start addresses in PE image b's exception directory, whose entries
+/// are size bytes each.
+fn uw_pe_starts(b: Bytes, size: Int) -> List[Int] {
+  let pe = rd32(b, 0x3c)
+  let opt = pe + 24
+  // data directory 3, after PE32+'s 112 bytes
+  let rva = rd32(b, opt + 112 + 24)
+  let len = rd32(b, opt + 112 + 28)
+  let sects = opt + rd16(b, pe + 20)
+  var out: List[Int] = []
+  for i in 0..rd16(b, pe + 6) {
+    let s = sects + 40 * i
+    let va = rd32(b, s + 12)
+    if rva >= va && rva < va + rd32(b, s + 16) {
+      let off = rd32(b, s + 20) + rva - va
+      for k in 0..(len / size) {
+        out.push(rd32(b, off + size * k))
+      }
+    }
+  }
+  out
+}
+
+fn uw_ok[T](r: Result[T, Str]) -> T {
+  match r {
+    Ok(x) => x
+    Err(e) => fault(e)
+  }
+}
+
+fn uw_distinct(l: List[Int]) -> Int {
+  var seen: Map[Int, Bool] = {}
+  for x in l {
+    seen[x] = true
+  }
+  seen.len()
+}
+
+/// Two ELF objects: weak h with a small frame and the entry, strong h with
+/// a larger frame.
+fn uw_elf(call: Str, ret: Str, frame: fn(Int) -> Str, asm: fn(Bytes) -> Result[Bytes, Str]) -> List[Int] {
+  let func = fn(name: Str, bind: Str, body: Str) -> Str { "\t.${bind}\t${name}\n\t.p2align\t2\n\t.type\t${name},@function\n${name}:\n\t.cfi_startproc\n${body}\t${ret}\n\t.size\t${name}, .-${name}\n\t.cfi_endproc\n" }
+  let a = "\t.text\n" + func("h", "weak", frame(16)) + func("_start", "globl", "\t${call}\n")
+  let b = "\t.text\n" + func("h", "globl", frame(64))
+  let exe = uw_ok(link_elf([LinkInput{path: "a.o", data: uw_ok(asm(a.bytes()))}, LinkInput{path: "b.o", data: uw_ok(asm(b.bytes()))}], ElfLinkOpts{static: true}))
+  uw_elf_starts(exe)
+}
+
+test "riscv64 ELF: a replaced weak function's unwind record keeps its own code's address" {
+  let s = uw_elf("call\th", "ret", fn(n: Int) -> Str { "\taddi\tsp, sp, -${n}\n\t.cfi_def_cfa_offset ${n}\n\taddi\tsp, sp, ${n}\n" }, assemble_elf_rv64)
+  expect(s.len()) == 3
+  expect(uw_distinct(s)) == 3
+}
+
+test "amd64 ELF: a replaced weak function's unwind record keeps its own code's address" {
+  let s = uw_elf("callq\th", "retq", fn(n: Int) -> Str { "\tsubq\t$${n}, %rsp\n\t.cfi_def_cfa_offset ${n + 8}\n\taddq\t$${n}, %rsp\n" }, assemble_elf_amd64)
+  expect(s.len()) == 3
+  expect(uw_distinct(s)) == 3
+}
+
+test "arm64 ELF: a replaced weak function's unwind record keeps its own code's address" {
+  let s = uw_elf("bl\th", "ret", fn(n: Int) -> Str { "\tsub\tsp, sp, #${n}\n\t.cfi_def_cfa_offset ${n}\n\tadd\tsp, sp, #${n}\n" }, assemble_elf)
+  expect(s.len()) == 3
+  expect(uw_distinct(s)) == 3
+}
+
+/// Two COFF objects linked: weak h and the entry, then strong h.
+fn uw_pe(body: fn(Str, Int) -> Str, asm: fn(Bytes) -> Result[Bytes, Str], size: Int) -> List[Int] {
+  let a = "\t.text\n\t.globl\th\n\t.weak_definition\th\n" + body("h", 32) + "\t.globl\tstart\n" + body("start", 48)
+  let b = "\t.text\n\t.globl\th\n" + body("h", 64)
+  let objs = [uw_ok(read_coff("a.obj", uw_ok(asm(a.bytes())))), uw_ok(read_coff("b.obj", uw_ok(asm(b.bytes()))))]
+  uw_pe_starts(uw_ok(link_pe(objs, PEOpts{entry: "start", imports: {}})), size)
+}
+
+test "windows/amd64: a replaced weak function's unwind record keeps its own code's address" {
+  let s = uw_pe(fn(f: Str, n: Int) -> Str { "\t.p2align\t4\n${f}:\n\t.seh_proc\t${f}\n\tsubq\t$${n}, %rsp\n\t.seh_stackalloc\t${n}\n\t.seh_endprologue\n\tcallq\th\n\taddq\t$${n}, %rsp\n\tretq\n\t.seh_endproc\n" }, assemble_coff_amd64, 12)
+  expect(s.len()) == 3
+  expect(uw_distinct(s)) == 3
+}
+
+test "windows/arm64: a replaced weak function's unwind record keeps its own code's address" {
+  let s = uw_pe(fn(f: Str, n: Int) -> Str { "\t.p2align\t2\n${f}:\n\t.seh_proc\t${f}\n\tstp\tx29, x30, [sp, #-${n}]!\n\t.seh_save_fplr_x\t${n}\n\t.seh_endprologue\n\tbl\th\n\t.seh_startepilogue\n\tldp\tx29, x30, [sp], #${n}\n\t.seh_save_fplr_x\t${n}\n\t.seh_endepilogue\n\tret\n\t.seh_endproc\n" }, assemble_coff_arm64, 8)
+  expect(s.len()) == 3
+  expect(uw_distinct(s)) == 3
+}
