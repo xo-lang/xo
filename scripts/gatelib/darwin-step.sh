@@ -12,7 +12,10 @@
 #      build. #2163: after f1537a0c10's heapos.xo edit every Mac build of
 #      main failed there ("_xo_thread_exit is named in cabi_c.xo_init but
 #      no function of the program defines it") while every linux gate
-#      passed; a private cache with no variant never takes the near build;
+#      passed; a private cache with no variant never takes the near build.
+#      The step also makes fault.raise_overflow longer, so it is a near build
+#      for every push, and the program catches an overflow (the linker took
+#      the stored copy's unwind record until 80e869300b);
 #   3. cmd/xo's darwin memory and peak tests (scripts/lead/
 #      darwin-cmd-tests.txt; #2161: TestGunzipPeakMemory peaked at 371 MB
 #      for a 256 MB max_size on darwin only, from 8479eb1c73).
@@ -58,7 +61,17 @@ xo=$wt/bin/xo
 
 echo "darwin-step: 2. near build smoke against $(git rev-parse --short "$base")'s std"
 mkdir -p "$work/p" "$work/home" || exit 2
-printf 'fn main(os: Os) { os.stdio.println("near smoke") }\n' > "$work/p/main.xo"
+cat > "$work/p/main.xo" <<'XO'
+use std/task
+
+fn main(os: Os) {
+  let l = [9223372036854775807]
+  match task.isolate(fn() -> Int ! () { l[0] + 1 }) {
+    Err(Faulted(info)) => os.stdio.println("near smoke: ${info.msg}")
+    _ => os.stdio.println("near smoke: no fault")
+  }
+}
+XO
 git archive "$base" std | tar -x -C "$work" || fail "near: git archive $base"
 near_env=(XO_STD="$work/std" XO_CACHE_HOME="$work/home" XO_BACKEND_CACHE=on XO_BACKEND_CACHE_DIR="$work/cache" XO_BIN_CACHE="$work/bin" XO_SEPCOMP_BG=0)
 for c in 0 1; do
@@ -69,12 +82,23 @@ for c in 0 1; do
 done
 rm -rf "$work/std"
 cp -R "$wt/std" "$work/std" || exit 2
+# an edit that makes raise_overflow longer than the stored one, so that the
+# build is a near build when the push changes no std too, and the caught fault
+# needs the unwind record of the code that was linked (2026-12-26)
+awk '/^pub fn raise_overflow\(/ { sub(/ \{ /, " {\n  rt.spin_hint()\n  rt.spin_hint()\n  rt.spin_hint()\n  rt.spin_hint()\n  rt.spin_hint()\n  rt.spin_hint()\n  rt.spin_hint()\n  rt.spin_hint()\n  "); n++ } { print } END { exit n != 1 }' \
+  "$wt/std/native/llrt/fault.xo" > "$work/std/native/llrt/fault.xo" || fail "near: raise_overflow is not in fault.xo as this step edits it"
 if ! (cd "$work/p" && env "${near_env[@]}" "$xo" build --backend=arm64 --phase-times -o "$work/near" .) > "$work/near.txt" 2>&1; then
   grep -E '^xo:|near code' "$work/near.txt" | head -10
   fail "near build"
 fi
 grep -E 'near code: [0-9]+ of|near code: the full code set|module\(s\) from source' "$work/near.txt" | head -3
-[ "$("$work/near")" = "near smoke" ] || fail "near build: the program's output"
+if ! grep -q 'module(s) from source' "$work/near.txt"; then
+  grep 'std variant' "$work/near.txt" | head -3 | cut -c1-250
+  # an edit of a module the prelude imports is built whole by design
+  grep -q 'std variant: no near variant' "$work/near.txt" || fail "near build: std's stored parts were not used"
+fi
+out=$("$work/near" 2>&1)
+[ "$out" = "near smoke: integer overflow: 9223372036854775807 + 1 does not fit Int" ] || { echo "$out" | head -5; fail "near build: the program's output"; }
 
 echo "darwin-step: 3. cmd/xo darwin memory tests"
 pat=$(grep -vE '^\s*(#|$)' "$list" | paste -sd'|' -)

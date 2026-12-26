@@ -42,6 +42,9 @@ type Options struct {
 	// removed, decision 0746 stage 4)
 	Backend string
 	NoGC    bool
+	// StdAsIs: std's stored parts are not built first (stdVariants), so a
+	// build after a std edit links a nearby std's (decision 0780)
+	StdAsIs bool
 	// Out is the binary's path; "" is a fresh file in a temporary
 	// directory (the caller's to remove: Result.Dir).
 	Out string
@@ -142,8 +145,10 @@ func Build(dirs []string, o Options) (*Result, error) {
 	// separate compilation serves only a native build for the host
 	// (compiler/xo sepenv.xo sepcomp_default)
 	if mode == ModeBuild && (o.Backend == BackendArm64 || o.Backend == "amd64") && o.Targets == "" && !o.Release && !o.Race {
-		if err := stdVariants(cli); err != nil {
-			return &Result{Binaries: map[string]string{}}, err
+		if !o.StdAsIs {
+			if err := stdVariants(cli); err != nil {
+				return &Result{Binaries: map[string]string{}}, err
+			}
 		}
 		if len(dirs) > 0 && wholeSample()[filepath.Base(filepath.Clean(dirs[0]))] && !hasEnv(o.Env, "XO_SEPCOMP") {
 			o.Env = append(append([]string{}, o.Env...), "XO_SEPCOMP=0")

@@ -99,7 +99,10 @@ func modelSeed(t *testing.T, kind string, gen func(int64) (map[string]string, st
 		}
 	}
 	write(files)
-	o := xotool.Options{NoGC: true, Backend: be, Out: filepath.Join(dir, "prog"), Release: os.Getenv("XO_PROP_RELEASE") == "1"}
+	// as `xo build` does by default: linked with std's stored parts when the
+	// cache holds them. --no-gc builds the whole program.
+	o := xotool.Options{NoGC: os.Getenv("XO_PROP_WHOLE") == "1", StdAsIs: os.Getenv("XO_PROP_NEAR") == "1", Backend: be, Out: filepath.Join(dir, "prog"), Release: os.Getenv("XO_PROP_RELEASE") == "1",
+		Race: os.Getenv("XO_PROP_RACE") == "1"} // no program has a data race: a report is a bug of Xo's
 	if files["xo.work"] != "" { // which a release build refuses (XO1308)
 		o.Release = false
 	}
@@ -129,7 +132,7 @@ func modelSeed(t *testing.T, kind string, gen func(int64) (map[string]string, st
 	}
 	want = "exit 0\n" + want + "--- stderr\n"
 	got, under := runProp(t, bin, dir), ""
-	if be != xotool.BackendWasm { // which has one thread and no leak check
+	if be != xotool.BackendWasm && !o.Race { // which has one thread and no leak check
 		envs := [][]string{{"XO_LEAKCHECK=1"}}
 		if kind == "tasks" || kind == "mixed" {
 			envs = tasksEnvs
@@ -142,6 +145,11 @@ func modelSeed(t *testing.T, kind string, gen func(int64) (map[string]string, st
 			if got == out {
 				got += "(no clean leak check)\n"
 			}
+		}
+	}
+	if o.Race {
+		for i := 1; i < 5 && got == want; i++ {
+			got = runProp(t, bin, dir)
 		}
 	}
 	if got != want {
@@ -245,6 +253,14 @@ func TestModulesProperty(t *testing.T) {
 func TestEditsProperty(t *testing.T) {
 	t.Parallel()
 	modelProperty(t, "edits", "XO_EDT_", progen.Modules, func(i int64) int64 { return 1 + i/2 + i%2*progen.ModulesWork })
+}
+
+// TestFaultsProperty does the same with progen.Faults's programs, which
+// catch every kind of runtime fault and print its message (XO_FAU_SEEDS,
+// XO_FAU_FIRST, XO_FAU_BACKENDS; seeds from 1).
+func TestFaultsProperty(t *testing.T) {
+	t.Parallel()
+	modelProperty(t, "faults", "XO_FAU_", progen.Faults, func(i int64) int64 { return 1 + i })
 }
 
 // TestCleanupProperty does the same with progen.Cleanup's programs of
