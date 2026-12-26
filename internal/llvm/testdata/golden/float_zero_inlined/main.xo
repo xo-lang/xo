@@ -1,0 +1,66 @@
+// clang gives the wrong sign of zero for a compare and a choice of the same
+// two Floats when it finds one to be a constant zero only after inlining a
+// call or propagating a constant (gotcha clang-signed-zero-folds.md): a
+// helper's argument, a result, a field, a capture, a branch, a loop's start.
+
+fn arg(s: Str) -> Float { Float.parse(s) ?? 99.5 }
+
+struct Lim { lo: Float, hi: Float }
+
+fn low(c: Float, x: Float) -> Float { c.min(x) }
+fn low2(c: Float, x: Float) -> Float { x.min(c) }
+fn high2(c: Float, x: Float) -> Float { x.max(c) }
+fn pick_lt(c: Float, x: Float) -> Float { if x < c { x } else { c } }
+fn pick_gt(c: Float, x: Float) -> Float { if x > c { x } else { c } }
+fn pick_le(c: Float, x: Float) -> Float { if c <= x { c } else { x } }
+fn pick_ge(c: Float, x: Float) -> Float { if c >= x { c } else { x } }
+fn low32(c: Float32, x: Float32) -> Float32 { if x < c { x } else { c } }
+fn deep(c: Float, x: Float) -> Float { pick_lt(c, x) }
+fn zero() -> Float { 0.0 }
+fn by_ret(x: Float) -> Float {
+  let z = zero()
+  if x < z { x } else { z }
+}
+fn by_bits(x: Float) -> Float {
+  let z = Float.from_bits(0)
+  if x < z { x } else { z }
+}
+fn by_field(l: Lim, x: Float) -> Float { if x < l.lo { x } else { l.lo } }
+fn by_phi(k: Int, x: Float) -> Float {
+  let z = if k > 0 { 0.0 } else { 7.0 }
+  if x < z { x } else { z }
+}
+fn by_neg(c: Float, x: Float) -> Float {
+  let z = -c
+  if x < z { x } else { z }
+}
+fn by_mul(c: Float, x: Float) -> Float {
+  let z = c * 2.0
+  if x < z { x } else { z }
+}
+fn run_min(xs: List[Float]) -> Float {
+  var m = 0.0
+  for x in xs { if x < m { m = x } }
+  m
+}
+fn by_clos(x: Float) -> Float {
+  let c = 0.0
+  let f = fn(y: Float) -> Float { if y < c { y } else { c } }
+  f(x)
+}
+fn clamp_all(xs: List[Float]) -> List[Float] {
+  var d = xs
+  for i in 0..xs.len() { d[i] = pick_lt(0.0, xs[i]) }
+  d
+}
+
+fn main(os: Os) {
+  let n = arg("-0")
+  let p = arg("0")
+  os.stdio.println("low ${low(0.0, n)} low2 ${low2(0.0, n)} high2 ${high2(-0.0, p)}")
+  os.stdio.println("lt ${pick_lt(0.0, n)} gt ${pick_gt(-0.0, p)} le ${pick_le(0.0, n)} ge ${pick_ge(-0.0, p)}")
+  os.stdio.println("lt- ${pick_lt(-0.0, p)} gt+ ${pick_gt(0.0, n)} le- ${pick_le(-0.0, p)} ge+ ${pick_ge(0.0, n)}")
+  os.stdio.println("low32 ${low32(Float32(0.0), Float32(n))} deep ${deep(0.0, n)}")
+  os.stdio.println("ret ${by_ret(n)} bits ${by_bits(n)} field ${by_field(Lim{lo: 0.0, hi: 1.0}, n)} phi ${by_phi(1, n)} neg ${by_neg(-0.0, n)} mul ${by_mul(0.0, n)}")
+  os.stdio.println("run ${run_min([n, n])} clos ${by_clos(n)} all ${clamp_all([n, p, n, n, 1.0, n, n, n])}")
+}

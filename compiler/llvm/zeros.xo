@@ -1,0 +1,172 @@
+// Which Floats clang may find to be a constant zero (gotcha
+// clang-signed-zero-folds.md): Apple clang's arm64 backend makes one
+// fminnm or fmaxnm of a compare and a select that share a zero constant,
+// which takes -0.0 as less than 0.0 where Xo keeps the one the compare
+// chose. float_order handles a zero it sees; this finds those clang sees
+// only after inlining a call or propagating a constant, so that ordered
+// puts them behind a fence in the compare.
+
+use github.com/xo-lang/xo/compiler/ssa
+
+/// The value may be a constant once clang has inlined and propagated.
+const MAY_CONST = 1
+/// And that constant may be a zero.
+const MAY_ZERO = 2
+
+/// Marks each function's values (g.zeros). A value read from memory, a
+/// list's element, or a runtime call's result is no constant: a loop that
+/// compares only those keeps its compares without a fence, and
+/// vectorizes. A fence on a value that does not change in a loop is moved
+/// out of it. Nothing is marked in a module that orders no Floats.
+fn (var g: Gen) find_zeros() {
+  let nf = g.m.funcs.len()
+  var orders = false
+  for f in g.m.funcs {
+    for x in f.values {
+      if x.op is ssa.Op.Lt | ssa.Op.Le | ssa.Op.Gt | ssa.Op.Ge && g.kind(ssa.ty_of(f.values[f.arg(x.args, 0)].tb)) == ssa.Kind.Float {
+        orders = true
+        break
+      }
+    }
+    if orders {
+      break
+    }
+  }
+  if !orders {
+    return
+  }
+  var callers: List[List[Int]] = []
+  var rets: List[Int] = []
+  var dirty: List[Bool] = []
+  for f in g.m.funcs {
+    var none: List[Int] = []
+    for _ in 0..f.values.len() {
+      none.push(0)
+    }
+    g.zeros.push(none)
+    callers.push([])
+    rets.push(0)
+    dirty.push(true)
+  }
+  for fi in 0..nf {
+    let f = g.m.funcs[fi]
+    for x in f.values {
+      if x.op == ssa.Op.Call {
+        if let Some(k) = g.by_name.get(f.name_of(x)) {
+          callers[k].push(fi)
+        }
+      }
+    }
+  }
+  var again = true
+  while again {
+    again = false
+    for fi in 0..nf {
+      if !dirty[fi] {
+        continue
+      }
+      dirty[fi] = false
+      let ret = g.zeros_in(fi, rets)
+      if ret != rets[fi] {
+        rets[fi] = ret
+        for k in callers[fi] {
+          dirty[k] = true
+        }
+        again = true
+      }
+      // the arguments of its calls are the callees' parameters
+      let f = g.m.funcs[fi]
+      for x in f.values {
+        if x.op != ssa.Op.Call {
+          continue
+        }
+        let k = g.by_name.get(f.name_of(x)) ?? continue
+        let ps = g.m.funcs[k].blocks[0].params
+        for (i, a) in f.args_indexed(x.args) {
+          if i < ps.len() && a >= 0 && g.zeros[k][ps[i]] | g.zeros[fi][a] != g.zeros[k][ps[i]] {
+            g.zeros[k][ps[i]] = g.zeros[k][ps[i]] | g.zeros[fi][a]
+            dirty[k] = true
+            again = true
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Marks the values of function fi from its parameters' marks and its
+/// callees' results (rets), and returns the mark of its own result.
+fn (var g: Gen) zeros_in(fi: Int, rets: List[Int]) -> Int {
+  let f = g.m.funcs[fi]
+  var ret = 0
+  var changed = true
+  while changed {
+    changed = false
+    for bl in f.blocks {
+      for v in bl.instrs {
+        let x = f.values[v]
+        var all = MAY_CONST
+        var any = 0
+        for a in f.args_iter(x.args) {
+          let m = if a >= 0 { g.zeros[fi][a] } else { 0 }
+          all = all & m
+          any = any | m
+        }
+        let m = match x.op {
+          Const => match f.aux(x) {
+            F(k) => if k == 0.0 { MAY_CONST | MAY_ZERO } else { MAY_CONST }
+            I(k) => if k == 0 { MAY_CONST | MAY_ZERO } else { MAY_CONST }
+            _ => 0
+          }
+          // the sign and the rounding of a value keep it zero or not
+          Neg => any
+          // a result clang computes may be a zero whatever its operands
+          Add | Sub | Mul | Div | Rem | And | Or | Xor | Shl | Shr | IntToFloat | FloatToInt | IntConv => if all != 0 { MAY_CONST | MAY_ZERO } else { 0 }
+          // a part of a value made of parts: any of them
+          Struct | Tuple | Variant | Field | SetField | Payload | Rebind | Box | Unbox => any
+          Closure => any
+          // the closure's maker is another function: any capture may be
+          // one, and none changes while the closure runs
+          Capture => MAY_CONST | MAY_ZERO
+          Call => {
+            let n = f.name_of(x)
+            if let Some(k) = g.by_name.get(n) {
+              rets[k]
+            } else if n.starts_with("Float.") || n.starts_with("rt.f32_") || n == "rt.float_from_bits" || n == "rt.i64_to_f32" {
+              if all != 0 { MAY_CONST | MAY_ZERO } else { 0 }
+            } else {
+              0
+            }
+          }
+          Return => {
+            ret = ret | any
+            0
+          }
+          _ => 0
+        }
+        if g.zeros[fi][v] | m != g.zeros[fi][v] {
+          g.zeros[fi][v] = g.zeros[fi][v] | m
+          changed = true
+        }
+      }
+    }
+    for bl in f.blocks {
+      for (i, p) in bl.params.indexed() {
+        for e in bl.preds {
+          let a = f.edges[e].args[i]
+          if a >= 0 && g.zeros[fi][p] | g.zeros[fi][a] != g.zeros[fi][p] {
+            g.zeros[fi][p] = g.zeros[fi][p] | g.zeros[fi][a]
+            changed = true
+          }
+        }
+      }
+    }
+  }
+  ret
+}
+
+/// Whether clang may find the value v of the function being lowered to be
+/// a constant zero.
+fn (g: Gen) may_be_zero(v: Int) -> Bool {
+  g.fi >= 0 && g.fi < g.zeros.len() && g.zeros[g.fi][v] & MAY_ZERO != 0
+}

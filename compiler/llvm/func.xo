@@ -1183,11 +1183,23 @@ fn (g: Gen) float_bits_are(v: Int, c: Float) -> Bool {
 /// which takes -0.0 as less than 0.0 where they tie, also for a zero it
 /// finds only after inlining (`x < 0.0 ? x : 0.0`), and it drops the `+ 0.0`
 /// of `(x + 0.0).min(1.5)`, O0 too (gotcha clang-signed-zero-folds.md).
-/// Not on the other targets: a loop of such compares would not vectorize,
-/// and riscv64's baseline (rv64gc, rva22u64) has no vectors.
-fn (var g: Gen) ordered(v: Int) -> Str {
+/// riscv64's baseline (rv64gc, rva22u64) has no vectors to lose. On arm64,
+/// where Apple clang does this to a zero constant only, a loop of such
+/// compares would not vectorize: only a value that may turn out to be a
+/// constant zero (may_be_zero) gets a fence, and only when the other
+/// operand is no constant, which float_order or clang's own folding of two
+/// constants handles.
+fn (var g: Gen) ordered(v: Int, other: Int) -> Str {
   let a = g.op(v)
-  if g.arch() != "riscv64" || g.float_known(v, 8) is Some(..) {
+  if g.float_known(v, 8) is Some(..) {
+    return a
+  }
+  let fence = match g.arch() {
+    "riscv64" => true
+    "arm64" => g.may_be_zero(v) && g.float_known(other, 8) is None
+    _ => false
+  }
+  if !fence {
     return a
   }
   g.def("call double @llvm.arithmetic.fence.f64(double ${a})")
@@ -1202,8 +1214,8 @@ fn (var g: Gen) ordered(v: Int) -> Str {
 /// of the same values, and gives the wrong zero when one of them is a zero
 /// constant (gotcha clang-signed-zero-folds.md).
 fn (var g: Gen) float_order(o: ssa.Op, va: Int, vb: Int) -> Str {
-  let a = g.ordered(va)
-  let b = g.ordered(vb)
+  let a = g.ordered(va, vb)
+  let b = g.ordered(vb, va)
   let za = g.float_zero(va)
   if za || g.float_zero(vb) {
     // with the zero on the left the compare is the opposite one of b
@@ -1230,29 +1242,33 @@ fn (var g: Gen) float_order(o: ssa.Op, va: Int, vb: Int) -> Str {
       }
     }
   }
+  // the check for a NaN reads the value without arm64's fence: clang drops
+  // it for a constant
+  let na = if g.arch() == "arm64" { g.op(va) } else { a }
+  let nb = if g.arch() == "arm64" { g.op(vb) } else { b }
   match o {
     Lt => {
       // a < b, or b is NaN and a is not
       let x = g.def("fcmp ult double ${a}, ${b}")
-      let y = g.def("fcmp ord double ${a}, ${a}")
+      let y = g.def("fcmp ord double ${na}, ${na}")
       return "and i1 ${x}, ${y}"
     }
     Gt => {
       // a > b, or a is NaN and b is not
       let x = g.def("fcmp ugt double ${a}, ${b}")
-      let y = g.def("fcmp ord double ${b}, ${b}")
+      let y = g.def("fcmp ord double ${nb}, ${nb}")
       return "and i1 ${x}, ${y}"
     }
     Le => {
       // a <= b, or b is NaN
       let x = g.def("fcmp ole double ${a}, ${b}")
-      let y = g.def("fcmp uno double ${b}, ${b}")
+      let y = g.def("fcmp uno double ${nb}, ${nb}")
       return "or i1 ${x}, ${y}"
     }
     Ge => {
       // a >= b, or a is NaN
       let x = g.def("fcmp oge double ${a}, ${b}")
-      let y = g.def("fcmp uno double ${a}, ${a}")
+      let y = g.def("fcmp uno double ${na}, ${na}")
       return "or i1 ${x}, ${y}"
     }
     _ => {}

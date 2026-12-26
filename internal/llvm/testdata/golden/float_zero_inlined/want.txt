@@ -1,0 +1,9 @@
+exit 0
+--- stdout
+low 0.0 low2 -0.0 high2 0.0
+lt 0.0 gt -0.0 le 0.0 ge -0.0
+lt- -0.0 gt+ 0.0 le- -0.0 ge+ 0.0
+low32 0.0 deep 0.0
+ret 0.0 bits 0.0 field 0.0 phi 0.0 neg 0.0 mul 0.0
+run 0.0 clos 0.0 all [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+--- stderr

@@ -60,9 +60,25 @@ compare that is no constant behind a fence on riscv64 only, so the select
 reads another value than the compare. That also covers a zero found after
 inlining, and costs no vectorized loop: rv64gc and rva22u64 have no vectors.
 
-Not covered on the other targets: a zero that reaches the compare only when clang inlines a
-call or propagates a constant. `fn low(c: Float, x: Float) -> Float {
-c.min(x) }` called with `c` 0.0 and `x` -0.0 still gives `-0.0` with
-Apple clang 21.0.0, and `0.0` with clang 23.1.7.
-`x.max(Float.from_bits(0))` with an x of `-0.0` gives `0.0` with Apple
-clang too. A `clamp(x, 0.0, 1.0)` called in a loop is right with both.
+arm64 (Apple clang 21.0.0, 2026-12-25, seeds 1409809 and 1413803): the
+`fminnm` comes from instruction selection, so a zero that clang finds only by
+inlining a call or propagating a constant counts too: `if x < c { x } else {
+c }` in a helper called with 0.0, a struct field, a result, a capture, or the
+start of a running minimum gave `-0.0` for an x of `-0.0`. `compiler/llvm/
+zeros.xo` marks, over the whole module, the values clang may find to be a
+constant zero, and `ordered` puts a fence on those in the compare, not in the
+select. A fence on a value that does not change in a loop is moved out of it,
+and the loop still vectorizes. The half of the compare that looks for a NaN
+reads the value without the fence, so clang drops it for a constant. Forms
+that did not help: an integer select, a mask, `freeze`, the compare turned
+around, a compare of the difference with zero. Handling equal values first is
+right but took twice the time in a running minimum. Golden
+`float_zero_inlined`.
+
+Not covered: on arm64, a zero that clang finds by reading a list's element
+(marking those would keep every loop over lists from vectorizing), or in a
+closure's parameter, which only its indirect calls set. `x.max(c)` in a loop
+where x is a value that may be a zero and changes in the loop
+(`xs[i].max(0.0).min(ys[i])` through a helper) has the fence inside the loop,
+which does not vectorize. amd64 has no such fence: its min and max keep the
+second operand of a tie, and no generated program was wrong there.

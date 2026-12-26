@@ -19,6 +19,9 @@ pub struct Gen {
   pub m: ssa.Module
   /// Whether the module calls Float.fma (unfused).
   fma: Bool = false
+  /// arm64: per function and value, whether clang may find it to be a
+  /// constant (zeros.xo); empty when no Float is ordered.
+  zeros: List[List[Int]] = []
   /// Decision 0318 stage 4: each function's mark (apreempt.xo), empty
   /// when the program polls
   apre: List[Int] = []
@@ -423,6 +426,9 @@ pub fn (var g: Gen) generate() -> Str {
   }
   g.inlinable_set()
   g.summarize()
+  if g.arch() == "arm64" {
+    g.find_zeros()
+  }
   g.debug_unit()
   for fi in 0..nf {
     // a std function of a separately compiled program (decision 0738):
