@@ -9,9 +9,6 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
-- Fixed (std, proc, task #2604): `Child.write` on a full pipe no longer applies the child's read deadline (`CH_RDL`) inside `step_wait`, preventing 100% CPU spinning once a read deadline has passed.
-- Fixed (tools, task #2600): `xo mod sumdb serve --refresh` fetches each repository once a pass instead of once per module, so a new tag reaches `@v/list` within about one interval. With 1,731 modules in 4 repositories a pass took hours.
-- Fixed (native backends): deferred code that runs after a fault inside an inlined function (a call, or a sized integer's failed conversion such as `Int8(a)`) could read a wrong value, one the fault had kept from being computed or one the fault's message had overwritten: wrong output, or a fault that did not happen (`defer { seen.set((a & 255) * 77) }` in a function whose inlined callee computes the same after a call that faults). Debug and release builds; seen in v0.65.2. LLVM and wasm were right.
 - Fixed (LLVM backend): `min` and `max` with a zero computed from constants, such as `x.max(Float(0))` or `x.max(Float32(0.0) + Float32(0.0))`, could give `0.0` where the value is `-0.0`. So could a `Float.fma` result times a computed `-1.0`.
 - Fixed (amd64): deferred code in a closure or function could crash, or read a wrong value, after a list index check that failed (`fn(a: Int) -> Int { defer { use(out) }  out[at[k]] }`): a captured value or a field it needed was loaded only after the check.
 - Fixed (LLVM backend, riscv64): `min`, `max` and a choice by `<` could give `-0.0` where the value is `0.0`, such as `(x + 0.0).min(1.5)` for an x of `-0.0`.
@@ -19,6 +16,12 @@ the text of every entry is unchanged).
 - Fixed (runtime, all native platforms): a program with `spawn_pinned` tasks could stop with `XO-F001: deadlock: every task is blocked` although a task had just been woken: the check counted the blocked tasks and the idle threads at different moments. Rare (about 1 run in 450 of one program on emulated riscv64).
 - Fixed (riscv64): a store of an `Atomic`, or of the runtime's own atomic words, could be passed by a later atomic load of another word on the same thread, which sequentially consistent atomics forbid.
 - Fixed (native backends, since v0.36.0): a program with deferred code that calls a function that can fault, after its last use of a struct or tuple of 8 or more lists, strings or maps, could be built without inlining, with the warning `the inlined native module does not verify`: its output was right, but it ran slower.
+
+## v0.66.3 (2026-12-24)
+
+- Fixed (std, proc, task #2604): `Child.write` on a full pipe no longer applies the child's read deadline (`CH_RDL`) inside `step_wait`, preventing 100% CPU spinning once a read deadline has passed.
+- Fixed (tools, task #2600): `xo mod sumdb serve --refresh` fetches each repository once a pass instead of once per module, so a new tag reaches `@v/list` within about one interval. With 1,731 modules in 4 repositories a pass took hours.
+- Fixed (native backends): deferred code that runs after a fault inside an inlined function (a call, or a sized integer's failed conversion such as `Int8(a)`) could read a wrong value, one the fault had kept from being computed or one the fault's message had overwritten: wrong output, or a fault that did not happen (`defer { seen.set((a & 255) * 77) }` in a function whose inlined callee computes the same after a call that faults). Debug and release builds; seen in v0.65.2. LLVM and wasm were right.
 
 ## v0.66.2 (2026-12-24)
 
