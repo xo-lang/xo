@@ -14,7 +14,9 @@ import (
 // slices, contracts, or_fault, fault), and a log of the deferred code that
 // ran on its way out. A fault is raised under a few frames of different
 // kinds (a call, a closure, a mutex, a loop, a task, a method by an
-// interface, recursion, an inner isolate), each holding heap values and
+// interface, recursion, an inner isolate, a closure std calls, deferred
+// code, a channel's sender and receiver, an update of a value deferred code
+// reads, a mutex that is reset), each holding heap values and
 // deferred code of its own. The same calls also run with operands that do
 // not fault. Cleanup's programs fault too, but count any message of the
 // runtime as the same.
@@ -27,6 +29,8 @@ type faults struct {
 	r   *rand.Rand
 	out strings.Builder
 	n   int
+	// a frame of the call being built waits for a scope to cancel it
+	cancels bool
 }
 
 // fltCall is a function of the program: its value, or the message of its
@@ -45,6 +49,21 @@ struct Box {
 }
 
 fn note(log: Atomic[Int], tag: Int) { log.set(log.get().wrapping_mul(31).wrapping_add(tag)) }
+
+fn same(n: Int) -> Int { n }
+
+fn once(first: Atomic[Int]) -> Bool {
+  if first.get() == 1 {
+    first.set(0)
+    true
+  } else {
+    false
+  }
+}
+
+fn pack(l: List[Int], s: Str, n: Int, m: Map[Str, List[Int]]) -> Int {
+  n.wrapping_add(l.len() + s.len() + m.len())
+}
 
 fn mk(n: Int) -> List[Int] {
   var l: List[Int] = []
@@ -282,7 +301,7 @@ func (g *faults) frame(b *strings.Builder, text string, next fltCall) (string, f
 	}
 	do := next
 	body := ""
-	switch g.r.Intn(10) {
+	switch g.r.Intn(18) {
 	case 0:
 		body = fmt.Sprintf("  let call = fn(x: Int) -> Int { %s }\n  let r = call(b)\n", strings.NewReplacer("log, a, b", "log, a, x").Replace(text))
 		if !strings.Contains(text, "log, a, b") {
@@ -331,8 +350,10 @@ func (g *faults) frame(b *strings.Builder, text string, next fltCall) (string, f
 		}
 	case 7:
 		body = fmt.Sprintf("  let r = [a].map(fn(a) { %s })[0]\n", text)
-	default:
+	case 8, 9:
 		body = fmt.Sprintf("  let r = %s\n", fltParen(text))
+	default:
+		body, do = g.more(text, tag, next)
 	}
 	fmt.Fprintf(b, "fn %s(log: Atomic[Int], a: Int, b: Int) -> Int {\n%s%s%s  r.wrapping_mul(3).wrapping_add(extra)\n}\n\n", name, pre, body, post)
 	return name, func(a, b int64, log *int64) (int64, string) {
@@ -359,6 +380,7 @@ func (g *faults) program(seed int64) string {
 	log := int64(0)
 	for i := 0; i < 5; i++ {
 		text, do, args := g.raise()
+		g.cancels = false
 		call := fltCall(func(a, b int64, _ *int64) (int64, string) { return do(a, b) })
 		for n := 1 + g.r.Intn(4); n > 0; n-- {
 			var name string
