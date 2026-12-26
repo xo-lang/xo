@@ -18,6 +18,15 @@ mem_end releases it and mem_drain acquires it, so what a handler did comes
 before the end of serve. Golden `test_serve_race` reported it in every run
 before the fix.
 
+The same gap was in the rest of the test world (found 2026-12-26 by running
+every std test module and test golden under `--race`): the MemFs state
+(`memfs_load` against `memfs_store`), its file locks (`memlock_*`), a
+FakeNet handler set by one task and used by another, and `requests()` read
+while requests arrive. testworld.xo's lock_at and unlock_at, and testing.xo's
+memlock_in and memlock_out, now acquire and release the lock's word; a wait
+that gives the lock up needs the pair around it too. Goldens
+`test_world_race` and `test_fs_files` (8 of 8 runs reported before).
+
 How to avoid: a runtime lock orders nothing for ThreadSanitizer. A value
 that one task gives another through a runtime record needs
 `sanhook.release` and `sanhook.acquire` on it (also

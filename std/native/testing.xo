@@ -17,6 +17,7 @@ use native/llrt/peerport
 use native/llrt/pool
 use native/llrt/process
 use native/llrt/report
+use native/llrt/sanhook
 use native/llrt/tasks
 use native/llrt/testworld
 use native/llrt/userfs
@@ -217,30 +218,57 @@ fn hostile_lengths(width: Int) -> List[Int] {
 
 fn hostile_digits() -> List[Str] {
   [
-    "9".repeat(19), "9".repeat(20), "9".repeat(40),
-    "1" + "0".repeat(19), "1" + "0".repeat(40),
-    "9223372036854775807", "9223372036854775808", "-9223372036854775808",
-    "-9223372036854775809", "18446744073709551615", "18446744073709551616",
-    "-" + "9".repeat(20), "+" + "9".repeat(20),
-    "0".repeat(40) + "1", "0".repeat(400) + "65",
+    "9".repeat(19),
+    "9".repeat(20),
+    "9".repeat(40),
+    "1" + "0".repeat(19),
+    "1" + "0".repeat(40),
+    "9223372036854775807",
+    "9223372036854775808",
+    "-9223372036854775808",
+    "-9223372036854775809",
+    "18446744073709551615",
+    "18446744073709551616",
+    "-" + "9".repeat(20),
+    "+" + "9".repeat(20),
+    "0".repeat(40) + "1",
+    "0".repeat(400) + "65",
   ]
 }
 
 fn hostile_hex() -> List[Str] {
   [
-    "F".repeat(16), "f".repeat(17), "F".repeat(32),
-    "7FFFFFFFFFFFFFFF", "8000000000000000", "10000000000000000",
-    "0".repeat(40) + "41", "1" + "0".repeat(16),
+    "F".repeat(16),
+    "f".repeat(17),
+    "F".repeat(32),
+    "7FFFFFFFFFFFFFFF",
+    "8000000000000000",
+    "10000000000000000",
+    "0".repeat(40) + "41",
+    "1" + "0".repeat(16),
   ]
 }
 
 fn hostile_utf8() -> List[Bytes] {
   [
-    b"\xc3", b"\x80", b"\xbf", b"\xe6\x97", b"\xf0\x9f\x98",
-    b"\xc0\x80", b"\xc0\xaf", b"\xe0\x80\xaf", b"\xf0\x80\x80\xaf",
-    b"\xed\xa0\x80", b"\xed\xbf\xbf", b"\xed\xa0\xbd\xed\xb8\x80",
-    b"\xf4\x90\x80\x80", b"\xf8\x88\x80\x80\x80",
-    b"\xc1", b"\xf5", b"\xfe", b"\xff",
+    b"\xc3",
+    b"\x80",
+    b"\xbf",
+    b"\xe6\x97",
+    b"\xf0\x9f\x98",
+    b"\xc0\x80",
+    b"\xc0\xaf",
+    b"\xe0\x80\xaf",
+    b"\xf0\x80\x80\xaf",
+    b"\xed\xa0\x80",
+    b"\xed\xbf\xbf",
+    b"\xed\xa0\xbd\xed\xb8\x80",
+    b"\xf4\x90\x80\x80",
+    b"\xf8\x88\x80\x80\x80",
+    b"\xc1",
+    b"\xf5",
+    b"\xfe",
+    b"\xff",
   ]
 }
 
@@ -1632,40 +1660,56 @@ fn memlock_new() -> Int {
   a
 }
 
+// The record's lock. ThreadSanitizer does not see the runtime's locks: it
+// is told that one holder's work comes before the next one's.
+fn memlock_in(a: Int) {
+  pool.lock(a)
+  sanhook.acquire(a)
+}
+
+fn memlock_out(a: Int) {
+  sanhook.release(a)
+  pool.unlock(a)
+}
+
 // memlock_take takes the record a: free only when nothing holds it and no
 // one waits (try), else waiting in line (a cancellation point: false when
 // the task was canceled).
 fn memlock_take(a: Int, wait: Bool) -> Bool {
-  pool.lock(a)
+  memlock_in(a)
   if !wait {
     let free = rt.mem_load(a, ML_HELD, 8) == 0 && rt.mem_load(a, ML_WAIT, 8) == 0
     if free {
       rt.mem_store(a, ML_HELD, 1, 8)
     }
-    pool.unlock(a)
+    memlock_out(a)
     return free
   }
   let c = ctx.cur()
   while rt.mem_load(a, ML_HELD, 8) != 0 {
-    if !tasks.wl_wait_as(c, a, a + ML_WAIT, true, 1) {
-      pool.unlock(a)
+    // the wait gives the lock up and takes it again
+    sanhook.release(a)
+    let woken = tasks.wl_wait_as(c, a, a + ML_WAIT, true, 1)
+    sanhook.acquire(a)
+    if !woken {
+      memlock_out(a)
       return false
     }
   }
   rt.mem_store(a, ML_HELD, 1, 8)
-  pool.unlock(a)
+  memlock_out(a)
   true
 }
 
 fn memlock_give(a: Int) {
-  pool.lock(a)
+  memlock_in(a)
   rt.mem_store(a, ML_HELD, 0, 8)
   let e = rt.mem_load(a, ML_WAIT, 8)
   if e != 0 {
     // the oldest waiter (its park is the entry's first word)
     tasks.park_signal(rt.mem_load(e, 0, 8))
   }
-  pool.unlock(a)
+  memlock_out(a)
 }
 
 // memfs_lock_file is std/rt's lockFile: the file is created if missing.

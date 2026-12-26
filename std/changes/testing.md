@@ -1,5 +1,15 @@
 # std/testing changes
 
+## 2026-12-26: fix: false data race reports for what a test's tasks share
+
+- Kind: fix
+- Commit: this commit
+- Found by: every std test module and test golden run under `xo test --race`
+- Go reference: none
+- Change: tasks of one test that share its files, file locks, fake HTTP handlers or recorded requests are no longer reported as a data race inside `std/testing` or `std/http`; no change without `--race`
+- Test: goldens test_world_race and test_fs_files in TestGoldenRace
+- Shipped in: not yet released
+
 ## 2026-12-17: feature: FakeNet.dial_opts and FakeNet.listen_opts (task #2348, decision #945)
 
 - Kind: feature

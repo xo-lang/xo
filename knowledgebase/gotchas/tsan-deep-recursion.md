@@ -18,3 +18,7 @@ four threads without TSan (still with the leak check); every other
 golden program that exits normally runs under TSan. A new golden with
 deep recursion that fails the same way belongs in that list; check
 first that it fails on one thread (`-DXO_RT_TEST_THREADS=1`) too.
+
+Also seen 2026-12-26: `xo test --race --std-module=std/ui`, whose test of
+views nested 100,000 deep recurses that far (the only std test module that
+fails this way).

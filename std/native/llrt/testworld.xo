@@ -31,6 +31,7 @@ use native/llrt/linux
 use native/llrt/pool
 use native/llrt/raw
 use native/llrt/rc
+use native/llrt/sanhook
 use native/llrt/sysio
 use native/llrt/twflags
 use native/llrt/windows
@@ -238,14 +239,19 @@ fn st() -> Int {
   rt.slot_load(w, 0, ACQUIRE)
 }
 
+/// Takes the lock at l. ThreadSanitizer does not see the runtime's locks:
+/// it is told that what a task put here (a handler, a request, the MemFs)
+/// comes before what the next task does with it.
 fn lock_at(l: Int) {
   if !rt.slot_cas(l, 0, 0, 1, ACQUIRE) {
     pool.lock_slow(l)
   }
   pool.held(1)
+  sanhook.acquire(l)
 }
 
 fn unlock_at(l: Int) {
+  sanhook.release(l)
   pool.held(-1)
   if rt.slot_swap(l, 0, 0, RELEASE) == 2 {
     pool.futex_wake(l)

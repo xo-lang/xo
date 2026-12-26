@@ -1,0 +1,92 @@
+use std/http
+
+// Tasks that share the test world: under --race each of these reported a race
+// in std/testing or std/http, which had none (ThreadSanitizer was not told of
+// the test world's locks: gotchas/race-test-listener-false-report.md).
+
+fn burn(n: Int) -> Int {
+  var x = n
+  for i in 0..n {
+    x = x.wrapping_mul(31).wrapping_add(i) ^ (x >> 7)
+  }
+  x
+}
+
+test "fs from many tasks" {
+  let sink = Atomic[Int].new(0)
+  scope s {
+    for i in 0..40 {
+      s.spawn(fn() {
+        for k in 0..10 {
+          sink.add(burn(500 + i * 37) & 1)
+          let p = "f${(i + k) % 7}.txt"
+          os.fs.write(p, "v".repeat(i + 1).bytes()).ignore_err("x")
+          os.fs.read_text(p).ignore_err("x")
+          os.fs.read_dir(".").ignore_err("x")
+        }
+      })
+    }
+  }
+}
+
+test "a fake handler set by another task" {
+  let sink = Atomic[Int].new(0)
+  let hits = Atomic[Int].new(0)
+  scope s {
+    for i in 0..60 {
+      s.spawn(fn() {
+        sink.add(burn(20000) & 1)
+        let body = "b".repeat(i + 40)
+        os.net.handle("GET http://h${i}.test/a", fn(_req) { http.text(200, body) })
+      })
+      s.spawn(fn() {
+        for _k in 0..2000 {
+          sink.add(burn(3000) & 1)
+          if http.client(os.net).get("http://h${i}.test/a") is Ok(_) {
+            hits.add(1)
+            break
+          }
+        }
+      })
+    }
+  }
+  expect(hits.get()) == 60
+}
+
+test "requests read while they arrive" {
+  let sink = Atomic[Int].new(0)
+  os.net.handle("GET http://h.test/a", fn(_req) { http.text(200, "x") })
+  scope s {
+    for i in 0..20 {
+      s.spawn(fn() {
+        sink.add(burn(5000 + i * 900) & 1)
+        http.client(os.net).get("http://h.test/a?q=${"z".repeat(i + 30)}").ignore_err("x")
+      })
+      s.spawn(fn() {
+        for _k in 0..10 {
+          sink.add(burn(3000) & 1)
+          var n = 0
+          for r in os.net.requests() {
+            n += r.url.path.len()
+          }
+          sink.add(burn(n % 50) & 1)
+        }
+      })
+    }
+  }
+}
+
+test "env, output and log" {
+  scope s {
+    for i in 0..30 {
+      s.spawn(fn() {
+        for k in 0..10 {
+          os.env.set("K${k}", "v".repeat(i + 20))
+          let _g = os.env.get("K${(k + 1) % 10}")
+          os.stdio.println("line ${i} ${k}")
+          let _o = os.stdio.output()
+        }
+      })
+    }
+  }
+}
