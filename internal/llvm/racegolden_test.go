@@ -17,7 +17,7 @@ import (
 // raceGolden are the concurrent golden programs TestGoldenRace builds
 // with --race: testdata/golden NAME, or testdata/testgolden NAME (an
 // `xo test` program) for the test_ ones.
-var raceGolden = []string{"scope_tasks", "scope_failure", "channels", "mutex_atomic", "task_std", "cancellation", "map_value_semantics", "list_value_semantics", "arena_escape", "arena_holes", "test_shutdown", "test_signal_after", "chan_loops", "test_once", "test_map_until", "test_explore", "test_deadlock", "deadlock_real", "mutex_read", "test_mutex_read", "http_real", "http_router"}
+var raceGolden = []string{"scope_tasks", "scope_failure", "channels", "mutex_atomic", "task_std", "cancellation", "map_value_semantics", "list_value_semantics", "arena_escape", "arena_holes", "test_shutdown", "test_serve_race", "test_signal_after", "chan_loops", "test_once", "test_map_until", "test_explore", "test_deadlock", "deadlock_real", "mutex_read", "test_mutex_read", "http_real", "http_router"}
 
 // TestGoldenRace runs the concurrent golden programs built with --race
 // (ThreadSanitizer, decision 0273) on the arm64 backend and expects the

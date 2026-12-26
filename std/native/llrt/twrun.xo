@@ -29,6 +29,7 @@ use native/llrt/pool
 use native/llrt/process
 use native/llrt/raw
 use native/llrt/rc
+use native/llrt/sanhook
 use native/llrt/stop
 use native/llrt/stdio
 use native/llrt/sysio
@@ -977,6 +978,9 @@ pub fn mem_serve(l: Listener, r: rt.Any) {
   let old = ld(ml, ML_ROUTER)
   st(ml, ML_ROUTER, a)
   st(ml, ML_SERVED, 1)
+  // the lock is not instrumented: ThreadSanitizer is told that a request
+  // comes after the router was made (mem_begin)
+  sanhook.release(ml)
   wake(ml)
   unlock()
   if old != 0 {
@@ -1007,6 +1011,8 @@ pub fn mem_drain(l: Listener) {
       break
     }
   }
+  // what the requests did comes before the end of serve (mem_end)
+  sanhook.acquire(ml)
   unlock()
 }
 
@@ -1054,6 +1060,7 @@ pub fn mem_begin(hp: Str) -> List[rt.Any] {
   if ml != 0 && ld(ml, ML_ROUTER) != 0 {
     st(ml, ML_INFLIGHT, ld(ml, ML_INFLIGHT) + 1)
     let r = ld(ml, ML_ROUTER)
+    sanhook.acquire(ml)
     // counted once more for the list (rt.obj_at)
     let out = [rt.obj_at[rt.Any](r)]
     unlock()
@@ -1082,6 +1089,7 @@ pub fn mem_end(hp: Str) {
   }
   if ml != 0 && ld(ml, ML_INFLIGHT) > 0 {
     st(ml, ML_INFLIGHT, ld(ml, ML_INFLIGHT) - 1)
+    sanhook.release(ml)
     if ld(ml, ML_INFLIGHT) == 0 {
       wake(ml)
     }

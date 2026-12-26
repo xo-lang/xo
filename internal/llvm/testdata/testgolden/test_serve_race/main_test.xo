@@ -1,0 +1,37 @@
+use std/http
+
+fn burn(n: Int) -> Int {
+  var x = n
+  for i in 0..n {
+    x = x.wrapping_mul(31).wrapping_add(i) ^ (x >> 7)
+  }
+  x
+}
+
+// Under --race this reported a race in std/http itself: ThreadSanitizer was
+// not told that a request to an in memory listener comes after serve put the
+// router there (gotchas/race-test-listener-false-report.md).
+test "a client that comes just after serve started" {
+  scope s {
+    var got: List[Task[Int, Never]] = []
+    for i in 0..60 {
+      let l = os.net.listen("127.0.0.1:${9000 + i}")?
+      s.spawn_background(fn() {
+        let _b = burn(20000)
+        var r = http.router()
+        r.handle("GET /a", fn(_req) { http.text(200, "a") })
+        http.server(l, r).serve().ignore_err("ends at the cancel")
+      })
+      got.push(s.spawn(fn() {
+        let _b = burn(20000 + i * 4000)
+        match http.client(os.net).get("http://127.0.0.1:${9000 + i}/a") {
+          Ok(r) => r.status
+          Err(_) => 0
+        }
+      }))
+    }
+    for t in got {
+      expect(t.await) == 200
+    }
+  }
+}
