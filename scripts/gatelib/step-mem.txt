@@ -40,7 +40,7 @@ staleref 7800 since 20261214-2025 test 2000 base 400
 goldenasm 1300
 evidence 600
 tsanmaps 9200
-checkall 3900
+checkall 4000
 vetcost 3500
 tracebacks 2500
 inputs 100
