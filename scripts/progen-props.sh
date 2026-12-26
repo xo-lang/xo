@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # progen-props.sh [--release] [--race] [--whole] [--near FILE[+],...] [--backend NAME] FIRST COUNT [KIND...]: internal/progen's generators with
 # their own model of the output (aggregate, checked, text, float, flow, tasks,
-# generics, collections, bytes, mixed, modules, edits, cleanup, faults), COUNT seeds from
+# generics, collections, bytes, mixed, modules, edits, cleanup, faults, ifaces), COUNT seeds from
 # FIRST of each kind, and COUNT from 1000000+FIRST for the kinds
 # that have a second program shape there. For an offload host's script mode:
 #
@@ -115,7 +115,7 @@ if [ "${XO_PROP_WHOLE:-}" != 1 ]; then
 		[ -z "$near" ] || exit 2
 	fi
 fi
-[ $# = 0 ] && set -- aggregate checked text float flow tasks generics collections bytes mixed modules edits cleanup faults
+[ $# = 0 ] && set -- aggregate checked text float flow tasks generics collections bytes mixed modules edits cleanup faults ifaces
 echo "progen-props: $(uname -s) $(uname -m), $("$XO_CLI" version)"
 go test -c -o "$logs/progen.test" ./internal/progen || exit 2
 # run KIND TEST ENV FIRST
@@ -146,6 +146,7 @@ for kind in "$@"; do
 	edits) run edits TestEditsProperty XO_EDT_ "$first"; run edits TestEditsProperty XO_EDT_ $((1000000 + first)) ;;
 	cleanup) run cleanup TestCleanupProperty XO_CLE_ "$first"; run cleanup TestCleanupProperty XO_CLE_ $((1000000 + first)); run cleanup TestCleanupProperty XO_CLE_ $((2000000 + first)) ;;
 	faults) run faults TestFaultsProperty XO_FAU_ "$first" ;;
+	ifaces) run ifaces TestIfacesProperty XO_IFC_ "$first" ;;
 	*) echo "progen-props: no kind $kind"; exit 2 ;;
 	esac
 done

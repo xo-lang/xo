@@ -263,6 +263,15 @@ func TestFaultsProperty(t *testing.T) {
 	modelProperty(t, "faults", "XO_FAU_", progen.Faults, func(i int64) int64 { return 1 + i })
 }
 
+// TestIfacesProperty does the same with progen.Ifaces's programs, which
+// keep interface values in maps, Options, tuples, enums, a Mutex and
+// generic types, and fault in their methods (XO_IFC_SEEDS, XO_IFC_FIRST,
+// XO_IFC_BACKENDS; seeds from 1).
+func TestIfacesProperty(t *testing.T) {
+	t.Parallel()
+	modelProperty(t, "ifaces", "XO_IFC_", progen.Ifaces, func(i int64) int64 { return 1 + i })
+}
+
 // TestCleanupProperty does the same with progen.Cleanup's programs of
 // closures and deferred code, whose blocks are left in every way
 // (XO_CLE_SEEDS, XO_CLE_FIRST, XO_CLE_BACKENDS; by default half the seeds
