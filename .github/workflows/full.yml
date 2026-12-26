@@ -28,7 +28,7 @@ on:
         default: ""
       seed:
         description: the release tag the seed xo comes from
-        default: v0.66.4
+        default: v0.66.5
 permissions:
   contents: read
 concurrency:
