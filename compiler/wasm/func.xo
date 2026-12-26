@@ -2166,8 +2166,25 @@ fn (var g: Gen) instr(v: Int, bi: Int) {
       let env = g.loc(g.f.arg(x.args, 0)) + 1
       if x.op == ssa.Op.CapTake {
         g.load_leaves(env, 8 + off, g.loc(v), g.leaves(t))
+        if g.heap(t) {
+          // a fault before CapPut releases the environment: until then
+          // its drop function frees it alone, and the slot keeps its own
+          g.get(env)
+          g.get(env)
+          g.e("i32.load offset=4")
+          g.e("i32.store offset=${8 + off}")
+          g.get(env)
+          g.e("i32.const ${g.table_index("$free")}")
+          g.e("i32.store offset=4")
+        }
       } else {
         let ls = g.leaves(g.vty(g.f.arg(x.args, 1)))
+        if g.heap(g.vty(g.f.arg(x.args, 1))) {
+          g.get(env)
+          g.get(env)
+          g.e("i32.load offset=${8 + off}")
+          g.e("i32.store offset=4")
+        }
         if !ls.is_empty() {
           g.store_leaves(env, 8 + off, g.loc(g.f.arg(x.args, 1)), ls)
         }

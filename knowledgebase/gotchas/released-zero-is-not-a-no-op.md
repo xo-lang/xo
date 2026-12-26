@@ -9,7 +9,8 @@ A program ended with SIGSEGV at address 0 in `drop List[...]`, under
 faulted (an overflow, an index, a contract, `fault`) and the value held a
 list, a string or a map. `task.isolate` did not catch the fault, and an
 uncaught one was reported with a crash of its own. arm64, amd64 and riscv64
-(one backend) and LLVM, debug and release.
+(one backend) and LLVM, debug and release. On wasm it was a trap in `rc_dec`:
+the slot was not even zeroed there, so the value was released twice.
 
 ## Cause
 
@@ -25,7 +26,8 @@ pointer to a static object, not zero.)
 
 `CapTake` makes the environment's drop word `xo_x_obj_rc_free`, which frees
 the environment alone, and keeps the drop word in the slot; `CapPut` puts it
-back. The release needs no check of its own. Golden iface_var_fault.
+back (wasm: `$free`'s table index in the environment's second word). The
+release needs no check of its own. Golden iface_var_fault.
 
 ## How it was missed
 
