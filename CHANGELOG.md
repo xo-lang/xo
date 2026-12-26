@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+## v0.66.4 (2026-12-25)
+
 - Fixed (LLVM backend): `min` and `max` with a zero computed from constants, such as `x.max(Float(0))` or `x.max(Float32(0.0) + Float32(0.0))`, could give `0.0` where the value is `-0.0`. So could a `Float.fma` result times a computed `-1.0`.
 - Fixed (amd64): deferred code in a closure or function could crash, or read a wrong value, after a list index check that failed (`fn(a: Int) -> Int { defer { use(out) }  out[at[k]] }`): a captured value or a field it needed was loaded only after the check.
 - Fixed (LLVM backend, riscv64): `min`, `max` and a choice by `<` could give `-0.0` where the value is `0.0`, such as `(x + 0.0).min(1.5)` for an x of `-0.0`.
