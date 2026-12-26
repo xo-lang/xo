@@ -52,3 +52,26 @@ points into its atom" in compiler/macho/fde_dup_test.xo (two FDEs in the
 output before, one after). The `own < 0` skip in `fde_offsets` stays for
 x86_64 objects, whose `__eh_frame` is never rewritten (dead functions'
 FDEs point to 0); two differing FDEs of live code still fail the link.
+
+## Equal rules are not enough (2026-12-26)
+
+Symptom: after a std edit (a comment was enough), `task.isolate` under
+`xo test` did not catch an integer overflow, and the fault's traceback was
+empty; golden test_mutex_overflow failed every run until the background
+build of std's store finished, then passed. An index fault was caught.
+
+Cause: `fde_offsets` compared the two FDEs' rules and kept the first when
+they were equal. An FDE also has its function's length and its LSDA. For
+`fault.raise_overflow` the store copy's FDE ended before the raise's return
+address in the longer copy built from source, so the unwinder found no
+frame there and took it for the end of the stack. In that binary 332
+functions had two FDEs and 91 of them got one with the wrong end; a wrong
+LSDA would run the wrong cleanup.
+
+Fix: the FDE of the object whose code is at the address is taken always.
+Test: "two FDEs of one function with equal rules: the one from the object
+of the code, too" in fde_dup_test.xo.
+
+To see it again: a private `XO_BACKEND_CACHE_DIR`, `xo dev stdcache
+--conc=0 --test` with a copy of std, edit the copy, then `xo test` with
+`XO_SEPCOMP_BG=0`. A cache with no variant of std never shows it.

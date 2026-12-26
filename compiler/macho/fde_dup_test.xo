@@ -84,11 +84,15 @@ test "two FDEs of one function with different rules: std's code keeps std's FDE 
   expect(m.get(0x1000)) == Some(20)
 }
 
-test "two FDEs of one function with equal rules take the first, as before (task #2145)" {
+test "two FDEs of one function with equal rules: the one from the object of the code, too" {
+  // the first was kept: its length and its LSDA were the replaced copy's,
+  // so a fault raised past that length found no frame and was not caught
   var l = fd_linker(0x2000, 16, 16, 0x2040, 48)
   let m = l.fde_offsets()
   expect(l.err) == ""
-  expect(m.get(0x2000)) == Some(20)
+  expect(m.get(0x2000)) == Some(40)
+  var k = fd_linker(0x1000, 16, 16, 0x2040, 48)
+  expect(k.fde_offsets().get(0x1000)) == Some(20)
 }
 
 test "two FDEs with different rules, neither from the object of the code, fail the link (task #2145)" {
