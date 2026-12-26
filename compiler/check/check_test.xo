@@ -1489,3 +1489,73 @@ test "Atomic[T] rejects types other than Int and Bool (XO0404)" {
     expect(out.contains("XO0404")) == false
   }
 }
+
+test "View[T], NumBuf[T], Range[T], and List[T] Eq/Ord method constraints (XO0404)" {
+  let extra = """
+interface Eq {}
+interface Ord {}
+interface Packed {}
+struct Float32 {}
+struct Rune {}
+struct View[T: Packed] {}
+struct NumBuf[T: Packed] {}
+struct Range[T] {}
+struct Mutex[T] {}
+fn (static: Mutex[T]) new(v: T) -> Mutex[T]
+fn (static: NumBuf[T]) zeroed(n: Int) -> NumBuf[T]
+fn (b: NumBuf[T]) len() -> Int
+fn (v: View[T]) at(i: Int) -> T
+fn (xs: List[T]) contains(x: T) -> Bool
+fn (xs: List[T]) index_of(x: T) -> Int?
+fn (xs: List[T]) dedup() -> List[T]
+fn (xs: List[T]) sort() -> List[T]
+fn (var xs: List[T]) sort_in_place()
+fn (xs: List[T]) binary_search(x: T) -> (Int, Bool)
+fn (xs: List[T]) max() -> T?
+fn (xs: List[T]) min() -> T?
+fn (xs: List[T]) is_sorted() -> Bool
+fn (var xs: List[T]) heap_push(x: T)
+"""
+  let prelude = "${PRELUDE}\n${extra}"
+  os.fs.create_dir_all("std")?
+  os.fs.write("std/prelude.xo", prelude.bytes())?
+  os.fs.write("std/testing.xo", b"")?
+  os.fs.create_dir_all("a")?
+  for (src, want) in [
+    ("fn f() {\n  let _b = NumBuf[Str].zeroed(4)\n}\n", "`NumBuf` only supports `Packed` numeric types, not `Str`"),
+    ("fn f(_b: NumBuf[Bool]) {}\n", "`NumBuf` only supports `Packed` numeric types, not `Bool`"),
+    ("fn f(_v: View[Str]) {}\n", "`View` only supports `Packed` numeric types, not `Str`"),
+    ("fn f[T](_v: View[T]) {}\n", "`View` only supports `Packed` numeric types, not `T`"),
+    ("fn f[T](n: Int) -> NumBuf[T] {\n  NumBuf[T].zeroed(n)\n}\n", "`NumBuf` only supports `Packed` numeric types, not `T`"),
+    ("fn f(_r: Range[Str]) {}\n", "`Range` only supports integer types and `Rune`, not `Str`"),
+    ("fn f[T](_r: Range[T]) {}\n", "`Range` only supports integer types and `Rune`, not `T`"),
+    ("fn f() {\n  let m = Mutex[Int].new(1)\n  let _ = [m].contains(m)\n}\n", "does not implement `Eq`, required by `List.contains`"),
+    ("fn f() {\n  let g = fn(n: Int) -> Int { n }\n  let _ = [g].index_of(g)\n}\n", "does not implement `Eq`, required by `List.index_of`"),
+    ("fn f() {\n  let m = Mutex[Int].new(1)\n  let _ = [m].dedup()\n}\n", "does not implement `Eq`, required by `List.dedup`"),
+    ("struct S { x: Int }\nfn f() {\n  let _ = [S{x: 1}].sort()\n}\n", "does not implement `Ord`, required by `List.sort`"),
+    ("struct S { x: Int }\nfn f() {\n  let _ = [S{x: 1}].max()\n}\n", "does not implement `Ord`, required by `List.max`"),
+    ("fn f[T](xs: List[T]) -> List[T] {\n  xs.sort()\n}\n", "does not implement `Ord`, required by `List.sort`"),
+    ("fn f() {\n  var xs = [Mutex[Int].new(1)]\n  xs.heap_push(Mutex[Int].new(2))\n}\n", "does not implement `Ord`, required by `List.heap_push`"),
+  ] {
+    os.fs.write("a/main.xo", src.bytes())?
+    var c = new_checker(os.fs, "std")
+    c.check_dirs(["a"])?
+    let out = c.dump(false, false, false, false, true)
+    let has_err = lines(out).any(fn(l) { l.contains("\"XO0404\"") && l.contains(want) })
+    expect(has_err) == true
+  }
+  for src in [
+    "fn f() -> Int {\n  let b = NumBuf[Int].zeroed(4)\n  b.len()\n}\n",
+    "fn f(_v: View[Float32], _b: NumBuf[UInt8]) {}\n",
+    "fn f[T: Packed](n: Int) -> NumBuf[T] {\n  NumBuf[T].zeroed(n)\n}\n",
+    "fn f(_r: Range[Int], _u: Range[UInt8], _c: Range[Rune]) {}\n",
+    "fn f[T: Ord](xs: List[T]) -> List[T] {\n  xs.sort()\n}\n",
+    "struct S { x: Int } derive Ord\nfn f() {\n  let _ = [S{x: 1}].sort()\n}\n",
+  ] {
+    os.fs.write("a/main.xo", src.bytes())?
+    var c = new_checker(os.fs, "std")
+    c.check_dirs(["a"])?
+    let out = c.dump(true, true, false, true, false)
+    expect(out.contains("XO0404")) == false
+  }
+}

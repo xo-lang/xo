@@ -162,21 +162,23 @@ struct KeyCand {
 }
 
 /// Looks at the type of every checked expression for Map and Set types
-/// whose keys are not comparable, and Atomic[T] types whose element is
-/// not Int or Bool, and reports each at its first expression in a file
-/// (comparable.go checkKeyTypes).
+/// whose keys are not comparable, Atomic[T] types whose element is not
+/// Int or Bool, View[T]/NumBuf[T] types whose element is not Packed, and
+/// Range[T] types whose element is not an integer type or Rune, and
+/// reports each at its first expression in a file (comparable.go
+/// checkKeyTypes).
 fn (var c: Checker) check_key_types() {
   var cands: List[Str] = []
   var found: List[KeyCand] = []
   for (ri, r) in c.types.indexed() {
-    if r.ty < 0 || c.mods[c.files[r.file].module].is_std {
+    if r.ty < 0 || c.mods[c.files[r.file].module].is_std || c.mods[c.files[r.file].module].native {
       continue
     }
     var named: List[Int] = []
     c.walk_named(r.ty, named, 0)
     for n in named {
       let o = c.tys[n].obj
-      if c.objs[o].module == c.prelude && (c.objs[o].name == b"Map" || c.objs[o].name == b"Set" || c.objs[o].name == b"Atomic") {
+      if c.objs[o].module == c.prelude && (c.objs[o].name == b"Map" || c.objs[o].name == b"Set" || c.objs[o].name == b"Atomic" || c.objs[o].name == b"View" || c.objs[o].name == b"NumBuf" || c.objs[o].name == b"Range") {
         cands.push("${c.files[r.file].path}\x00${pad(r.start)}${pad(r.end)}${pad(found.len())}\t${found.len()}")
         found.push(KeyCand{t: n, file: r.file, rec: ri})
       }
@@ -189,10 +191,64 @@ fn (var c: Checker) check_key_types() {
     let o = c.tys[c.resolve(x.t)].obj
     if c.objs[o].name == b"Atomic" {
       c.check_atomic_type(x.t, c.files[x.file].path, sp)
+    } else if c.objs[o].name == b"View" || c.objs[o].name == b"NumBuf" {
+      c.check_packed_type(x.t, c.files[x.file].path, sp)
+    } else if c.objs[o].name == b"Range" {
+      c.check_range_type(x.t, c.files[x.file].path, sp)
     } else {
       c.check_key_type(x.t, c.files[x.file].path, sp)
     }
   }
+}
+
+/// Reports a View[T] or NumBuf[T] whose element type does not implement
+/// Packed, once per type and file.
+fn (var c: Checker) check_packed_type(t: Int, path: Str, sp: Span) {
+  let n = c.tys[c.resolve(t)]
+  if n.kind != TyKind.Named || c.objs[n.obj].module != c.prelude || (c.objs[n.obj].name != b"View" && c.objs[n.obj].name != b"NumBuf") || n.args.is_empty() {
+    return
+  }
+  let elem = c.resolve(n.args[0])
+  let ex = c.tys[elem]
+  if ex.kind == TyKind.Var || ex.kind == TyKind.Bad {
+    return
+  }
+  if c.implements(elem, c.named("Packed"), sp) {
+    return
+  }
+  let key = "${path}\x00${c.show(t)}"
+  if c.key_reported.contains(key) {
+    return
+  }
+  c.key_reported[key] = true
+  let cname = text(c.objs[n.obj].name)
+  let shown = c.show(elem)
+  let d = c.report(path, "XO0404", sp, "`${cname}` only supports `Packed` numeric types, not `${shown}`")
+  c.note(d, "`Packed` types are `Int`, `Int8`..`Int64`, `UInt8`..`UInt64`, `Float`, `Float32`, `Float16`, and `BFloat16`")
+}
+
+/// Reports a Range[T] whose element type is not an integer type or Rune,
+/// once per type and file.
+fn (var c: Checker) check_range_type(t: Int, path: Str, sp: Span) {
+  let n = c.tys[c.resolve(t)]
+  if n.kind != TyKind.Named || c.objs[n.obj].module != c.prelude || c.objs[n.obj].name != b"Range" || n.args.is_empty() {
+    return
+  }
+  let elem = c.resolve(n.args[0])
+  let ex = c.tys[elem]
+  if ex.kind == TyKind.Var || ex.kind == TyKind.Bad {
+    return
+  }
+  if c.is_int(elem) || c.is_prelude(elem, "Rune") {
+    return
+  }
+  let key = "${path}\x00${c.show(t)}"
+  if c.key_reported.contains(key) {
+    return
+  }
+  c.key_reported[key] = true
+  let shown = c.show(elem)
+  c.report(path, "XO0404", sp, "`Range` only supports integer types and `Rune`, not `${shown}`")
 }
 
 /// Reports an Atomic[T] whose element type is not Int or Bool (spec/std.md),

@@ -84,8 +84,8 @@ struct Range[T] {}
 /// A read-only window of numbers over bytes that are not copied (a
 /// mapped file, a Bytes): count elements of a Packed type T, little
 /// endian, at any alignment.
-struct View[T] {}
-struct NumBuf[T] {}
+struct View[T: Packed] {}
+struct NumBuf[T: Packed] {}
 /// A writable window over memory the program does not own: an address
 /// and a length that a `use c` binding hands out (a C function returning
 /// by value a struct of a non-const pointer then an integer, core 4.5;

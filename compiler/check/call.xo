@@ -1574,6 +1574,32 @@ fn (var c: Checker) call_func0(fo: Int, pre: Subst, targs: List[Int], has_targs:
       }
     }
   }
+  // Prelude List[T] methods whose native implementations require Eq or Ord
+  // on the receiver's element type (std/prelude.xo receiver type params
+  // cannot carry per-method bounds).
+  if c.objs[fo].module == c.prelude && c.objs[fo].recv >= 0 && c.objs[c.objs[fo].recv].name == b"List" && !c.objs[fo].tparams.is_empty() && (c.cur_mod < 0 || (!c.mods[c.cur_mod].is_std && !c.mods[c.cur_mod].native)) {
+    let fname = text(c.objs[fo].name)
+    let et = c.resolve(sm.get(c.objs[fo].tparams[0]) ?? c.bad_ty)
+    if !c.is_open_var(et) && !c.is_bad(et) {
+      if fname is "contains" | "index_of" | "dedup" {
+        if !c.comparable(et, []) {
+          let d = c.error("XO0404", span, "`${c.show(et)}` does not implement `Eq`, required by `List.${fname}`")
+          c.note_incomparable(d, c.incomparable(et))
+        }
+      } else if fname is "sort" | "sort_in_place" | "binary_search" | "max" | "min" | "is_sorted" | "heap_push" | "heap_pop" | "heap_remove" | "heap_fix" | "heapify" {
+        if !c.is_ord(et) {
+          let d = c.error("XO0404", span, "`${c.show(et)}` does not implement `Ord`, required by `List.${fname}`")
+          if !c.comparable(et, []) {
+            c.note_incomparable(d, c.incomparable(et))
+          } else if c.tys[et].kind == TyKind.Param {
+            c.note(d, "constrain the type parameter with `Ord` (for example `[${c.show(et)}: Ord]`)")
+          } else {
+            c.note(d, "add `derive Ord` to the type declaration (core 2.9)")
+          }
+        }
+      }
+    }
+  }
   for p in c.objs[fo].tparams {
     if c.objs[p].flags.effect() || c.objs[p].flags.implicit() {
       continue

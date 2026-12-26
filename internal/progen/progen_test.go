@@ -13,6 +13,10 @@ func TestProgramDeterministic(t *testing.T) {
 				t.Fatalf("seed %d: two different programs", seed)
 			}
 		}
+		wantP := TypePerturb(seed)
+		if got := TypePerturb(seed); got != wantP {
+			t.Fatalf("seed %d: TypePerturb not deterministic", seed)
+		}
 	}
 }
 

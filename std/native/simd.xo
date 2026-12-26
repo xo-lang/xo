@@ -15,7 +15,7 @@ fn vec4_splat[T](v: T) -> simd.Vec4[T] { simd.Vec4[T]{x0: v, x1: v, x2: v, x3: v
 
 fn vec4_new[T](x0: T, x1: T, x2: T, x3: T) -> simd.Vec4[T] { simd.Vec4[T]{x0: x0, x1: x1, x2: x2, x3: x3} }
 
-fn vec4_load[T](src: View[T], offset: Int) -> simd.Vec4[T] {
+fn vec4_load[T: Packed](src: View[T], offset: Int) -> simd.Vec4[T] {
   if offset < 0 || offset + 4 > src.len() {
     simd_fault("Vec4.load offset ${offset} out of range for length ${src.len()}")
   }
@@ -42,7 +42,7 @@ fn vec4_with_lane[T](v: simd.Vec4[T], i: Int, x: T) -> simd.Vec4[T] {
   }
 }
 
-fn vec4_store[T](v: simd.Vec4[T], var dst: NumBuf[T], offset: Int) {
+fn vec4_store[T: Packed](v: simd.Vec4[T], var dst: NumBuf[T], offset: Int) {
   if offset < 0 || offset + 4 > dst.len() {
     simd_fault("Vec4.store offset ${offset} out of range for length ${dst.len()}")
   }
@@ -61,7 +61,7 @@ fn vec8_splat[T](v: T) -> simd.Vec8[T] {
 
 fn vec8_from_halves[T](lo: simd.Vec4[T], hi: simd.Vec4[T]) -> simd.Vec8[T] { simd.Vec8[T]{lo: lo, hi: hi} }
 
-fn vec8_load[T](src: View[T], offset: Int) -> simd.Vec8[T] {
+fn vec8_load[T: Packed](src: View[T], offset: Int) -> simd.Vec8[T] {
   if offset < 0 || offset + 8 > src.len() {
     simd_fault("Vec8.load offset ${offset} out of range for length ${src.len()}")
   }
@@ -75,7 +75,7 @@ fn vec8_lane[T](v: simd.Vec8[T], i: Int) -> T {
   if i < 4 { vec4_lane(v.lo, i) } else { vec4_lane(v.hi, i - 4) }
 }
 
-fn vec8_store[T](v: simd.Vec8[T], var dst: NumBuf[T], offset: Int) {
+fn vec8_store[T: Packed](v: simd.Vec8[T], var dst: NumBuf[T], offset: Int) {
   if offset < 0 || offset + 8 > dst.len() {
     simd_fault("Vec8.store offset ${offset} out of range for length ${dst.len()}")
   }
@@ -92,7 +92,7 @@ fn vec16_splat[T](v: T) -> simd.Vec16[T] {
 
 fn vec16_from_halves[T](lo: simd.Vec8[T], hi: simd.Vec8[T]) -> simd.Vec16[T] { simd.Vec16[T]{lo: lo, hi: hi} }
 
-fn vec16_load[T](src: View[T], offset: Int) -> simd.Vec16[T] {
+fn vec16_load[T: Packed](src: View[T], offset: Int) -> simd.Vec16[T] {
   if offset < 0 || offset + 16 > src.len() {
     simd_fault("Vec16.load offset ${offset} out of range for length ${src.len()}")
   }
@@ -106,7 +106,7 @@ fn vec16_lane[T](v: simd.Vec16[T], i: Int) -> T {
   if i < 8 { vec8_lane(v.lo, i) } else { vec8_lane(v.hi, i - 8) }
 }
 
-fn vec16_store[T](v: simd.Vec16[T], var dst: NumBuf[T], offset: Int) {
+fn vec16_store[T: Packed](v: simd.Vec16[T], var dst: NumBuf[T], offset: Int) {
   if offset < 0 || offset + 16 > dst.len() {
     simd_fault("Vec16.store offset ${offset} out of range for length ${dst.len()}")
   }

@@ -644,6 +644,14 @@ Part of the agent tool index, [agent-tools.md](../agent-tools.md).
   `?`; the test takes half its seeds from there. After a change to the
   generator, or to how the native backends pass structs, run some
   thousand seeds of each kind. Last verified: 2026-12-22.
+- `internal/progen` TestTypePerturbProperty (`progen.TypePerturb`,
+  `XO_TYPEPERTURB_PROPS=N`, `XO_TYPEPERTURB_SEED=S`) and `cmd/xo`
+  `TestPreludeGenericsCheckToBackendMatrix`: enforce the invariant
+  `xo check == ok ==> xo build (native + llvm) != ICE` across prelude
+  generic types and methods. Any future intrinsic or lowering in
+  `compiler/ssa/` or `std/native/` that restricts element types must add
+  the checker constraint (or interface bound) and a negative `xo check`
+  test in the same commit (`gotchas/ssa-generic-element-constraints.md`).
 - `scripts/lead/objverify.sh XO OUT [NAME...]` (object and debug info
   guard): goldens built with --dsym (darwin, whole program and
   XO_SEPCOMP=1) or --debug-info=split (linux), then `dwarfdump --verify`

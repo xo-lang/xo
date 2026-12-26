@@ -1462,11 +1462,15 @@ fn (var c: Checker) resolve_named_type(span: Span, path: List[Ident], args: List
     }
   }
   let n = c.mk_named(obj, targs)
-  if env.mod >= 0 && !c.mods[env.mod].is_std && c.objs[obj].module == c.prelude {
+  if env.mod >= 0 && !c.mods[env.mod].is_std && !c.mods[env.mod].native && c.objs[obj].module == c.prelude {
     if c.objs[obj].name == b"Map" || c.objs[obj].name == b"Set" {
       c.check_key_type(n, c.path, span)
     } else if c.objs[obj].name == b"Atomic" {
       c.check_atomic_type(n, c.path, span)
+    } else if c.objs[obj].name == b"View" || c.objs[obj].name == b"NumBuf" {
+      c.check_packed_type(n, c.path, span)
+    } else if c.objs[obj].name == b"Range" {
+      c.check_range_type(n, c.path, span)
     }
   }
   n
