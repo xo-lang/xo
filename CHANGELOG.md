@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+## v0.66.6 (2026-12-26)
+
 - Fixed (`xo check`): `View[T]` and `NumBuf[T]` with non-`Packed` element types (such as `NumBuf[Str].zeroed(4)` or `View[Bool]`), `Range[T]` with non-integer/non-`Rune` types, and `List[T]` equality/order methods (`contains`, `index_of`, `dedup`, `sort`, `sort_in_place`, `binary_search`, `max`, `min`, `is_sorted`, `heap_*`) on types without `Eq` or `Ord` are now rejected with `XO0404` instead of leaking into backend `XO1201` errors.
 - Fixed (`xo check`): `Atomic[T]` with a type other than `Int` or `Bool` (such as `Atomic[Str]`, `Atomic[Float]`, or `Atomic[Int?]`) is now rejected with `XO0404` and a note pointing to `Mutex[T]`, instead of passing `xo check` and failing later in the backend.
 - Fixed (`xo test --race`): tasks of a test that share the test's files, file locks, fake HTTP handlers or recorded requests could be reported as a data race inside `std/testing` or `std/http` that was not one.
