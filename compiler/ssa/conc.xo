@@ -1441,6 +1441,10 @@ fn (var b: Builder) isolate(x: Expr) -> Int {
   }
   let bt = b.bool_t()
   let st = b.str_t()
+  // in deferred code a fault may unwind already, which is not f's: the
+  // deferred code's shield put it aside, but for a program without tasks
+  // (a shield around f there; WebAssembly's are part of its task runtime)
+  let hid = if b.conc { -1 } else { b.rt(if b.wasm { "fault_hide" } else { "shield_begin" }, b.int_t(), []) }
   let r = b.s.f.add(b.s.cur, Op.CallValue, rt, Aux.None, vs)
   let u = b.s.f.add(b.s.cur, Op.Call, bt, Aux.S(s: "rt.unwinding"), [])
   b.s.f.values[r].pi = with_pad(b.s.f.values[r].pi, u)
@@ -1454,18 +1458,21 @@ fn (var b: Builder) isolate(x: Expr) -> Int {
   let caught = b.rt("fault_take", bt, [])
   let (yes, no) = b.branch(caught)
   b.s.cur = no
+  b.fault_unhide(hid)
   b.unwind()
   b.s.cur = yes
   let fi = b.m.variant_index(iso, "Faulted")
   let ft = b.m.types[iso].variants[fi].fields[0].ty
   let msg = b.rt("fault_msg", st, [])
   let floc = b.rt("fault_loc", st, [])
+  b.fault_unhide(hid)
   let frames = b.call("list.new", b.m.types[ft].fields[2].ty, "", [])
   let info = b.add(Op.Struct, ft, Aux.None, [msg, floc, frames])
   let fv = b.add(Op.Variant, iso, Aux.I(n: fi), [info])
   b.jump(join, [b.add(Op.Variant, nt, Aux.I(n: err_i), [fv])])
   // it returned
   b.s.cur = normal
+  b.fault_unhide(hid)
   let ok_t = b.m.types[nt].variants[ok_i].fields[0].ty
   if err_t < 0 {
     let c = b.coerce_at(r, ok_t, Some(x))
@@ -1488,6 +1495,13 @@ fn (var b: Builder) isolate(x: Expr) -> Int {
   b.seal(join)
   b.s.cur = join
   res
+}
+
+/// Puts back the fault isolate put aside, hid its token (-1: none).
+fn (var b: Builder) fault_unhide(hid: Int) {
+  if hid >= 0 {
+    b.rt(if b.wasm { "fault_unhide" } else { "shield_abort" }, -1, [hid])
+  }
 }
 
 /// The operands of isolate's call when its argument is a closure literal

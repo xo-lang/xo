@@ -635,7 +635,7 @@ pub fn unlock_put(m: Int, l: Int) {
   let c = ctx.cur()
   // Only poison when a fault unwound out of this `with` closure itself
   // (both C_FAULTING and C_UNWINDING set). Inside a `defer` running during
-  // an outer fault unwind, shield_begin clears C_UNWINDING to 0, so a
+  // an outer fault unwind, shield_begin clears both, so a
   // `with` that completes normally there must not poison the mutex.
   let poison = if c != 0 && ld4(c, ctx.C_FAULTING) != 0 && ld4(c, ctx.C_UNWINDING) != 0 { 1 } else { 0 }
   unlock_body(m, l, poison)

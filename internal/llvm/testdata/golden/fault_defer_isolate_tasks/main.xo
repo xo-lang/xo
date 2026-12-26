@@ -1,0 +1,78 @@
+// fault_defer_isolate in a program with tasks, where the shield of the
+// deferred code puts the outer fault aside: a task.isolate, a scope and a
+// Mutex in deferred code see faults of their own only. And a fault of a
+// scope's task, raised in deferred code of a function whose own defer
+// makes a runtime call: on WebAssembly that defer ended early and the
+// fault was lost.
+use std/task
+
+fn note(log: Atomic[Int], tag: Int) {
+  log.set(log.get().wrapping_mul(31).wrapping_add(tag))
+}
+
+fn attempt(n: Int) -> Str {
+  match task.isolate(fn() -> Int ! () { 10 / n }) {
+    Ok(v) => "ok ${v}"
+    Err(Faulted(info)) => "caught ${info.msg}"
+    Err(Failed(_)) => "failed"
+  }
+}
+
+fn in_task(n: Int) -> Int {
+  var r = 0
+  scope s {
+    let t = s.spawn(fn() -> Int { 20 / n })
+    r = t.await
+  }
+  r
+}
+
+fn work(os: Os, n: Int) -> Int {
+  let m = Mutex[Int].new(1)
+  defer { os.stdio.println("  the mutex holds ${m.with(fn(var v) { v })}") }
+  defer { os.stdio.println("  the scope gave ${in_task(4)}") }
+  defer { m.with(fn(var v) { v += 1 }) }
+  defer { os.stdio.println("  cleanup: ${attempt(n)}") }
+  fault("the original fault")
+}
+
+fn noted(log: Atomic[Int], n: Int) -> Int {
+  defer { note(log, 1) }
+  in_task(n)
+}
+
+fn scoped(log: Atomic[Int], a: Int, b: Int) -> Int {
+  defer { note(log, 2) }
+  var r = 0
+  scope s {
+    let t = s.spawn(fn() -> Int { a.abs().wrapping_add(b) })
+    r = t.await
+  }
+  r.wrapping_mul(3)
+}
+
+fn deferred(log: Atomic[Int], a: Int, b: Int) -> Int {
+  let r = a.wrapping_add(b)
+  defer { note(log, scoped(log, a, b)) }
+  defer { note(log, noted(log, 5)) }
+  r.wrapping_mul(3)
+}
+
+fn show(os: Os, name: Str, r: Result[Int, task.Isolated[()]]) {
+  match r {
+    Ok(v) => os.stdio.println("${name}: ok ${v}")
+    Err(Faulted(info)) => os.stdio.println("${name}: ${info.msg}")
+    Err(Failed(_)) => os.stdio.println("${name}: failed")
+  }
+}
+
+fn main(os: Os) {
+  let log = Atomic[Int].new(0)
+  show(os, "isolate succeeds", task.isolate(fn() -> Int ! () { work(os, 5) }))
+  show(os, "isolate catches", task.isolate(fn() -> Int ! () { work(os, 0) }))
+  show(os, "no fault", task.isolate(fn() -> Int ! () { deferred(log, -6, 1) }))
+  os.stdio.println("log ${log.get()}")
+  log.set(0)
+  show(os, "a task's fault in a defer", task.isolate(fn() -> Int ! () { deferred(log, Int.min, -1) }))
+  os.stdio.println("log ${log.get()}")
+}

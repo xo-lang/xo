@@ -15,6 +15,8 @@ the text of every entry is unchanged).
 - Fixed (macOS): after an edit of the standard library, the next builds could fail to catch a fault such as an integer overflow: `task.isolate` did not catch it and the traceback was empty.
 - Fixed (LLVM backend, `--race`): a program whose tasks call `var self` methods on copies of one interface value was reported as a data race.
 - Fixed (native, LLVM and WebAssembly backends, since v0.51.0): a fault in a `var self` method called through an interface value, such as an overflow or an index out of range, crashed the program with a segmentation fault when the value holds a list, a string or a map. `task.isolate` now catches it, and an uncaught one is reported as any other.
+- Fixed (all backends): `task.isolate` in deferred code, while a fault unwinds, took that fault: it reported it as its own (even when the isolated code succeeded), the function returned as if nothing had happened, and a program that should have ended with the fault exited with 0. The first read of a constant whose initializer runs code did the same. Deferred code now sees its own faults only, and the first fault goes on after it.
+- Fixed (WebAssembly): a fault of a scope's task, in a function called from deferred code, was lost when that function has deferred code of its own that makes a runtime call, such as an `Atomic` operation; the program went on, or ended with a false `XO-F001: deadlock`.
 
 ## v0.66.5 (2026-12-26)
 

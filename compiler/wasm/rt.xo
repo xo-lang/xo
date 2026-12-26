@@ -50,6 +50,10 @@ fn rt_imports() -> Str {
     (global $dqcap (mut i32) (i32.const 0))
     (global $ddepth (mut i32) (i32.const 0))
     (global $fdetn (mut i32) (i32.const 0))
+    ;; 1 when the fault unwinding was raised while the running context's
+    ;; node was canceled ($fault_mark; native C_FAULT_AFTER_CANCEL, task
+    ;; #2144)
+    (global $fafter (mut i32) (i32.const 0))
     (global $ff_msg (mut i32) (i32.const 0))
     (global $ff_msgn (mut i32) (i32.const 0))
     (global $ff_loc (mut i32) (i32.const 0))
@@ -1835,6 +1839,243 @@ fn rt_text(var g: Gen) -> Str {
         global.set $ff_detn
       end
       i32.const 1)
+
+    (func $free0 (param $p i32)
+      local.get $p
+      if
+        local.get $p
+        call $free
+      end)
+
+    ;; the fault that unwinds put aside while code runs that may catch one
+    ;; of its own (llrt fault.hide): a block with its globals, 0 for none;
+    ;; the first word (i64) is $shield_begin's
+    (func $fault_hide (result i64) (local $r i32)
+      global.get $faulting
+      i32.eqz
+      if
+        i64.const 0
+        return
+      end
+      i32.const 68
+      call $alloc
+      local.set $r
+      local.get $r
+      global.get $fmsg
+      i32.store offset=8
+      i32.const 0
+      global.set $fmsg
+      local.get $r
+      global.get $fmsgn
+      i32.store offset=12
+      i32.const 0
+      global.set $fmsgn
+      local.get $r
+      global.get $floc
+      i32.store offset=16
+      i32.const 0
+      global.set $floc
+      local.get $r
+      global.get $flocn
+      i32.store offset=20
+      i32.const 0
+      global.set $flocn
+      local.get $r
+      global.get $fdet
+      i32.store offset=24
+      i32.const 0
+      global.set $fdet
+      local.get $r
+      global.get $fdetn
+      i32.store offset=28
+      i32.const 0
+      global.set $fdetn
+      local.get $r
+      global.get $flocobj
+      i32.store offset=32
+      i32.const 0
+      global.set $flocobj
+      local.get $r
+      global.get $fafter
+      i32.store offset=36
+      i32.const 0
+      global.set $fafter
+      local.get $r
+      global.get $ff_msg
+      i32.store offset=40
+      i32.const 0
+      global.set $ff_msg
+      local.get $r
+      global.get $ff_msgn
+      i32.store offset=44
+      i32.const 0
+      global.set $ff_msgn
+      local.get $r
+      global.get $ff_loc
+      i32.store offset=48
+      i32.const 0
+      global.set $ff_loc
+      local.get $r
+      global.get $ff_locn
+      i32.store offset=52
+      i32.const 0
+      global.set $ff_locn
+      local.get $r
+      global.get $ff_locobj
+      i32.store offset=56
+      i32.const 0
+      global.set $ff_locobj
+      local.get $r
+      global.get $ff_det
+      i32.store offset=60
+      i32.const 0
+      global.set $ff_det
+      local.get $r
+      global.get $ff_detn
+      i32.store offset=64
+      i32.const 0
+      global.set $ff_detn
+      i32.const 0
+      global.set $faulting
+      i32.const 0
+      global.set $unw
+      local.get $r
+      i64.extend_i32_u)
+
+    ;; put back, to unwind again; when the code faulted since, its fault
+    ;; replaces it, and it is only the report's first
+    (func $fault_unhide (param $h i64) (local $r i32)
+      local.get $h
+      i64.eqz
+      if
+        return
+      end
+      local.get $h
+      i32.wrap_i64
+      local.set $r
+      global.get $ff_msg
+      call $free0
+      global.get $ff_locobj
+      call $free0
+      global.get $ff_det
+      call $free0
+      global.get $faulting
+      if
+        local.get $r
+        i32.load offset=40
+        if
+          local.get $r
+          i32.load offset=40
+          global.set $ff_msg
+          local.get $r
+          i32.load offset=44
+          global.set $ff_msgn
+          local.get $r
+          i32.load offset=48
+          global.set $ff_loc
+          local.get $r
+          i32.load offset=52
+          global.set $ff_locn
+          local.get $r
+          i32.load offset=56
+          global.set $ff_locobj
+          local.get $r
+          i32.load offset=60
+          global.set $ff_det
+          local.get $r
+          i32.load offset=64
+          global.set $ff_detn
+          local.get $r
+          i32.load offset=8
+          call $free0
+          local.get $r
+          i32.load offset=32
+          call $free0
+          local.get $r
+          i32.load offset=24
+          call $free0
+        else
+          local.get $r
+          i32.load offset=8
+          global.set $ff_msg
+          local.get $r
+          i32.load offset=12
+          global.set $ff_msgn
+          local.get $r
+          i32.load offset=16
+          global.set $ff_loc
+          local.get $r
+          i32.load offset=20
+          global.set $ff_locn
+          local.get $r
+          i32.load offset=32
+          global.set $ff_locobj
+          local.get $r
+          i32.load offset=24
+          global.set $ff_det
+          local.get $r
+          i32.load offset=28
+          global.set $ff_detn
+        end
+      else
+        global.get $fmsg
+        call $free0
+        global.get $flocobj
+        call $free0
+        global.get $fdet
+        call $free0
+        local.get $r
+        i32.load offset=8
+        global.set $fmsg
+        local.get $r
+        i32.load offset=12
+        global.set $fmsgn
+        local.get $r
+        i32.load offset=16
+        global.set $floc
+        local.get $r
+        i32.load offset=20
+        global.set $flocn
+        local.get $r
+        i32.load offset=24
+        global.set $fdet
+        local.get $r
+        i32.load offset=28
+        global.set $fdetn
+        local.get $r
+        i32.load offset=32
+        global.set $flocobj
+        local.get $r
+        i32.load offset=36
+        global.set $fafter
+        local.get $r
+        i32.load offset=40
+        global.set $ff_msg
+        local.get $r
+        i32.load offset=44
+        global.set $ff_msgn
+        local.get $r
+        i32.load offset=48
+        global.set $ff_loc
+        local.get $r
+        i32.load offset=52
+        global.set $ff_locn
+        local.get $r
+        i32.load offset=56
+        global.set $ff_locobj
+        local.get $r
+        i32.load offset=60
+        global.set $ff_det
+        local.get $r
+        i32.load offset=64
+        global.set $ff_detn
+        i32.const 1
+        global.set $faulting
+      end
+      i32.const 1
+      global.set $unw
+      local.get $r
+      call $free)
 
     (func $fault_msg (result i32 i32)
       global.get $fmsg

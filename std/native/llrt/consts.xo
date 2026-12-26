@@ -163,6 +163,9 @@ fn slow0(t: Int, f: Int, drop: Int, id: Int) -> Int {
   st(t, RUNNERS + id, c)
   rt.slot_store[Int](t, id, RUNNING, RELEASE)
   pool.unlock(mu)
+  // the first read may be in deferred code, a fault unwinding: that one is
+  // not the initializer's (it was stored as the constant's, and lost)
+  let hid = if c == 0 { 0 } else { fault.hide(c, 0) }
   let l = rt.call_c2(f, 0, 0)
   pool.lock_k(mu, pool.ST_LOCK_TASK)
   st(t, RUNNERS + id, 0)
@@ -173,6 +176,7 @@ fn slow0(t: Int, f: Int, drop: Int, id: Int) -> Int {
     rt.slot_store[Int](t, id, l, RELEASE)
     tasks.wl_wake(t + 8 * WAIT)
     pool.unlock(mu)
+    let _at = fault.unhide(c, hid)
     return l
   }
   // l is the immortal empty list (rt.rl_empty), not dropped
@@ -181,12 +185,14 @@ fn slow0(t: Int, f: Int, drop: Int, id: Int) -> Int {
     rt.slot_store[Int](t, id, EMPTY, RELEASE)
     tasks.wl_wake(t + 8 * WAIT)
     pool.unlock(mu)
+    let _at = fault.unhide(c, hid)
     return tasks.empty_list()
   }
   fault.move_out(c, t + 8 * (MSGS + id), t + 8 * (LOCS + id))
   rt.slot_store[Int](t, id, FAULTED, RELEASE)
   tasks.wl_wake(t + 8 * WAIT)
   pool.unlock(mu)
+  let _at = fault.unhide(c, hid)
   raise_stored(t, id)
   tasks.empty_list()
 }

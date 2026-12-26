@@ -978,7 +978,7 @@ fn rt4_text(var g: Gen, tz: List[tzsel.TZSel]) -> Str {
     ;; immortal until exit (xo_const_once); entries {list, drop}, the
     ;; list word 1 while it is built and 2 with {message, location} in
     ;; place of drop once its initializer faulted (decision 0332)
-    (func $const_once (param $f i64) (param $d i64) (param $id i64) (result i32) (local $i i32) (local $p i32) (local $n i32) (local $l i32) (local $r i32) (local $ms i32) (local $mn i32) (local $ls i32) (local $ln i32)
+    (func $const_once (param $f i64) (param $d i64) (param $id i64) (result i32) (local $h i64) (local $i i32) (local $p i32) (local $n i32) (local $l i32) (local $r i32) (local $ms i32) (local $mn i32) (local $ls i32) (local $ln i32)
       local.get $id
       i32.wrap_i64
       local.tee $i
@@ -1067,6 +1067,10 @@ fn rt4_text(var g: Gen, tz: List[tzsel.TZSel]) -> Str {
       local.get $p
       i32.const 1
       i32.store
+      ;; a fault that unwinds already (a first read in deferred code) is
+      ;; not the initializer's (llrt consts.xo)
+      call $fault_hide
+      local.set $h
       local.get $f
       i32.wrap_i64
       call_indirect (type ${thunk})
@@ -1090,6 +1094,8 @@ fn rt4_text(var g: Gen, tz: List[tzsel.TZSel]) -> Str {
           local.get $p
           i32.const 0
           i32.store
+          local.get $h
+          call $fault_unhide
           i32.const ${empty}
           return
         end
@@ -1119,6 +1125,8 @@ fn rt4_text(var g: Gen, tz: List[tzsel.TZSel]) -> Str {
         local.get $p
         local.get $r
         i32.store offset=4
+        local.get $h
+        call $fault_unhide
         local.get $ms
         local.get $mn
         local.get $ls
@@ -1137,6 +1145,8 @@ fn rt4_text(var g: Gen, tz: List[tzsel.TZSel]) -> Str {
       local.get $d
       i32.wrap_i64
       i32.store offset=4
+      local.get $h
+      call $fault_unhide
       local.get $l)
 
     ;; releases the constants built during the run (xo_consts_free)

@@ -89,10 +89,6 @@ fn rt3_globals() -> Str {
     (global $ssn (mut i32) (i32.const 0))
     (global $sscap (mut i32) (i32.const 0))
     (global $node (mut i32) (i32.const 0))
-    ;; 1 when the fault unwinding was raised while the running context's
-    ;; node was canceled ($fault_mark; native C_FAULT_AFTER_CANCEL, task
-    ;; #2144)
-    (global $fafter (mut i32) (i32.const 0))
     (global $shield (mut i32) (i32.const 0))
     (global $events (mut i32) (i32.const 0))
     (global $act (mut i32) (i32.const 0))
@@ -303,30 +299,43 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       i32.store
       call $wake)
 
-    ;; a shield's token: the start time ($mono ns) times 4, plus the
-    ;; faulting flag (bit 1) and unwinding flag (bit 0) it hides while the
-    ;; deferred body runs (so a completed Mutex.with inside a defer during
-    ;; fault unwinding sees $faulting == 0 and does not poison the mutex)
-    (func $shield_begin (result i64) (local $t i64)
+    ;; a shield's token: the start time ($mono ns) times 4 and the
+    ;; unwinding flag (bit 0). A fault that unwinds is put aside while the
+    ;; deferred code runs, in a block that holds the start time and the
+    ;; fault's globals, and the token is the block's address times 4 with
+    ;; bit 1 set: a Mutex, a scope or a task.isolate in the deferred code
+    ;; sees its own faults only (llrt fault.hide)
+    (func $shield_begin (result i64) (local $t i64) (local $r i32)
       call $mono_real
       i64.const 2
       i64.shl
-      global.get $faulting
-      i32.const 1
-      i32.and
-      i32.const 1
-      i32.shl
       global.get $unw
       i32.const 1
       i32.and
-      i32.or
       i64.extend_i32_u
       i64.or
       local.set $t
+      call $fault_hide
+      i32.wrap_i64
+      local.tee $r
+      if
+        local.get $r
+        local.get $t
+        i64.store
+        local.get $r
+        i64.extend_i32_u
+        i64.const 2
+        i64.shl
+        local.get $t
+        i64.const 1
+        i64.and
+        i64.or
+        i64.const 2
+        i64.or
+        local.set $t
+      end
       i32.const 0
       global.set $unw
-      i32.const 0
-      global.set $faulting
       global.get $shield
       i32.const 1
       i32.add
@@ -334,9 +343,10 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       call $timers
       local.get $t)
 
-    ;; deferred code that ran longer than 5 s faults (XO-F005) at the ln
-    ;; bytes of the Str lo, as llrt's shield_end
-    (func $shield_end (param $t i64) (param $lo i32) (param $ln i32) (local $el i64)
+    ;; the end of the deferred code of token t: the flag, and the fault put
+    ;; aside, which unwinds again, or is only the first of the report's
+    ;; when the deferred code faulted; the token with the start time
+    (func $shield_over (param $t i64) (result i64) (local $r i32)
       global.get $shield
       i32.const 1
       i32.sub
@@ -346,15 +356,37 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       i32.const 1
       i32.and
       global.set $unw
-      global.get $faulting
+      local.get $t
+      i64.const 2
+      i64.and
+      i64.eqz
+      if
+        local.get $t
+        return
+      end
+      local.get $t
+      i64.const 2
+      i64.shr_u
+      i32.wrap_i64
+      local.set $r
+      local.get $r
+      i64.load
+      local.get $r
+      i64.extend_i32_u
+      call $fault_unhide
+      ;; ($unw is the token's, below $fault_unhide's)
       local.get $t
       i32.wrap_i64
       i32.const 1
-      i32.shr_u
-      i32.const 1
       i32.and
-      i32.or
-      global.set $faulting
+      global.set $unw)
+
+    ;; deferred code that ran longer than 5 s faults (XO-F005) at the ln
+    ;; bytes of the Str lo, as llrt's shield_end
+    (func $shield_end (param $t i64) (param $lo i32) (param $ln i32) (local $el i64)
+      local.get $t
+      call $shield_over
+      local.set $t
       call $mono_real
       local.get $t
       i64.const 2
@@ -381,24 +413,9 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       end)
 
     (func $shield_abort (param $t i64)
-      global.get $shield
-      i32.const 1
-      i32.sub
-      global.set $shield
       local.get $t
-      i32.wrap_i64
-      i32.const 1
-      i32.and
-      global.set $unw
-      global.get $faulting
-      local.get $t
-      i32.wrap_i64
-      i32.const 1
-      i32.shr_u
-      i32.const 1
-      i32.and
-      i32.or
-      global.set $faulting)
+      call $shield_over
+      drop)
 
     ;; ------------------------------------------------------------------
     ;; suspending: the current task waits; the code above it saves its
@@ -1670,6 +1687,11 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
             call $fault_rethrow
             i32.const 0
             global.set $fafter
+            ;; the caller is in its cleanup code already and does not test
+            ;; $prop here; left set, the first call in a defer returned at
+            ;; once and the fault was lost (2026-12-26)
+            i32.const 0
+            global.set $prop
           end
         end
         i64.const 0

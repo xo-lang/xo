@@ -1,0 +1,21 @@
+exit 70
+--- stdout
+  cleanup: ok 1
+  after the cleanup
+returns: ok 9
+  cleanup: ok 2
+  after the cleanup
+isolate succeeds: the original fault
+  cleanup: caught division by zero: 10 / 0
+  after the cleanup
+isolate catches: the original fault
+  table [20, 100, 50, 33, 25]
+constant: index 3 out of range for List of length 1
+  after the read
+constant faults: division by zero: 100 / 0
+  after the read
+constant faults again: division by zero: 100 / 0
+  cleanup: caught division by zero: 10 / 0
+  after the cleanup
+--- stderr
+fault: the original fault at main.xo:31:5

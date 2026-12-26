@@ -371,6 +371,61 @@ pub fn clear(c: Int) {
   drop_trace(c)
 }
 
+/// Puts the fault unwinding the context c aside while deferred code runs
+/// (ctx.xo shield_begin; in a program without tasks, whose deferred code
+/// has no shield, task.isolate's call has one), or a constant's
+/// initializer (consts.xo), with the word
+/// at: task.isolate, a scope's close and a Mutex in that code look at c for
+/// a fault of their own, and took this one (2026-12-26: it was lost, and
+/// the function returned). The result is a block of c's layout as far as
+/// the record goes, so clear takes it, with at in its first word; 0 when no
+/// fault unwinds c.
+pub fn hide(c: Int, at: Int) -> Int {
+  if rt.mem_load(c, C_FAULTING, 4) == 0 {
+    return 0
+  }
+  let h = rt.heap_large(C_FAULT_TRACE + 8)
+  rt.mem_set(h, 0, C_FAULT_TRACE + 8)
+  rt.mem_store(h, 0, at, 8)
+  move_record(c, h)
+  rt.mem_store(c, C_UNWINDING, 0, 4)
+  h
+}
+
+/// The end of deferred code hide(c) = h was called for: its fault unwinds
+/// c again, or is dropped when the deferred code faulted, whose fault
+/// replaces it (core 3.5). Returns hide's word at.
+pub fn unhide(c: Int, h: Int) -> Int {
+  if h == 0 {
+    return 0
+  }
+  let at = rt.mem_load(h, 0, 8)
+  if rt.mem_load(c, C_FAULTING, 4) == 0 {
+    clear(c)
+    move_record(h, c)
+  } else {
+    // the process's log keeps it as the first fault
+    log_transfer(h, c)
+    clear(h)
+  }
+  heapblk.release(h)
+  rt.mem_store(c, C_UNWINDING, 1, 4)
+  at
+}
+
+/// Moves the record of the fault of a to b, whose own is clear.
+fn move_record(a: Int, b: Int) {
+  log_transfer(a, b)
+  rt.mem_store(b, C_FAULTING, rt.mem_load(a, C_FAULTING, 4), 4)
+  rt.mem_store(b, layout.C_FAULT_AFTER_CANCEL, rt.mem_load(a, layout.C_FAULT_AFTER_CANCEL, 4), 4)
+  rt.mem_store(a, C_FAULTING, 0, 4)
+  rt.mem_store(a, layout.C_FAULT_AFTER_CANCEL, 0, 4)
+  for off in [C_FAULT_MSG, C_LOC, C_DETAIL, C_FAULT_TRACE] {
+    rt.mem_store(b, off, rt.mem_load(a, off, 8), 8)
+    rt.mem_store(a, off, 0, 8)
+  }
+}
+
 /// Frees the context c's trace block and the report text it holds: both
 /// from rt.heap_large, which heap_release takes by its prefix (b - 8).
 /// drop's heap_release(b) freed nothing, so each fault caught under

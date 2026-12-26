@@ -1,0 +1,15 @@
+exit 0
+--- stdout
+  cleanup: ok 2
+  the scope gave 5
+  the mutex holds 2
+isolate succeeds: the original fault
+  cleanup: caught division by zero: 10 / 0
+  the scope gave 5
+  the mutex holds 2
+isolate catches: the original fault
+no fault: ok -15
+log 33718
+a task's fault in a defer: integer overflow: abs(-9223372036854775808) does not fit Int
+log 1087
+--- stderr

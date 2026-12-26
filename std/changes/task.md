@@ -1,5 +1,15 @@
 # std/task changes
 
+## 2026-12-26: fix: isolate in deferred code catches its own faults only
+
+- Kind: fix
+- Commit: this commit
+- Found by: internal/progen's faults programs
+- Change: `task.isolate` in deferred code that runs because of a fault no
+  longer reports, and swallows, that fault
+- Test: goldens fault_defer_isolate and fault_defer_isolate_tasks (arm64,
+  llvm, wasm)
+
 ## 2026-12-14: feature: Group.spawn_pinned (decision 0816's addendum)
 
 - Kind: feature

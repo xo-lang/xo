@@ -298,9 +298,17 @@ pub fn roots() -> Int {
 /// the two mono_ns calls were 90% of std/task's Semaphore.with on the Mac
 /// (bench/perf/task sem 2.85 of Go, Lang 2's #88 levers, 2026-11-16) and
 /// three quarters of it on linux/amd64 (97 to 24 ms, task #419).
+///
+/// A fault that unwinds c is put aside too (fault.hide): deferred code that
+/// catches faults or closes a scope sees its own only. The token is then
+/// the record's address, which holds the start time, with bit 1 set.
 pub fn shield_begin() -> Int {
   let c = cur()
-  let tok = cpu.coarse_ticks().wrapping_shl(1) | (rt.mem_load(c, C_UNWINDING, 4) & 1)
+  let unw = rt.mem_load(c, C_UNWINDING, 4) & 1
+  var tok = cpu.coarse_ticks().wrapping_shl(2) | unw
+  if unw != 0 && rt.mem_load(c, C_FAULTING, 4) != 0 {
+    tok = fault.hide(c, tok) | 3
+  }
   rt.mem_store(c, C_UNWINDING, 0, 4)
   rt.mem_store(c, C_SHIELD, rt.mem_load(c, C_SHIELD, 4) + 1, 4)
   tok
@@ -313,8 +321,7 @@ pub fn shield_begin() -> Int {
 pub fn shield_end(tok: Int, lp: Int, ln: Int) {
   let c = cur()
   rt.mem_store(c, C_SHIELD, rt.mem_load(c, C_SHIELD, 4) - 1, 4)
-  rt.mem_store(c, C_UNWINDING, tok & 1, 4)
-  let el = cpu.coarse_ticks() - tok / 2
+  let el = cpu.coarse_ticks() - shield_over(c, tok) / 4
   if el > 5 * cpu.ticks_hz() {
     let m = text.append_duration("XO-F005: a shielded defer ran for ", cpu.ticks_ns(el)) + ", longer than 5s"
     fault.raise_str_at(m, lp, ln)
@@ -327,7 +334,14 @@ pub fn shield_end(tok: Int, lp: Int, ln: Int) {
 pub fn shield_abort(tok: Int) {
   let c = cur()
   rt.mem_store(c, C_SHIELD, rt.mem_load(c, C_SHIELD, 4) - 1, 4)
+  let _t = shield_over(c, tok)
+}
+
+/// Puts back what shield_begin put aside for token tok, and returns the
+/// token with the start time (its bits 2 up).
+fn shield_over(c: Int, tok: Int) -> Int {
   rt.mem_store(c, C_UNWINDING, tok & 1, 4)
+  if tok & 2 != 0 { fault.unhide(c, tok & -4) } else { tok }
 }
 
 /// Whether the current context unwinds (xo_unwinding: generated code
