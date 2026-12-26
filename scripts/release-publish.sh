@@ -29,16 +29,22 @@ set -euo pipefail
 die() { echo "release-publish.sh: $*" >&2; exit 1; }
 
 draft=()
-if [ "${1:-}" = --draft ]; then
-	draft=(--draft)
-	shift
-fi
-[ $# -eq 3 ] || die "usage: scripts/release-publish.sh [--draft] TAG DIST NOTES.md"
+yes=0
+while [ $# -gt 0 ]; do
+	case $1 in
+	--draft) draft=(--draft); shift ;;
+	--yes) yes=1; shift ;;
+	*) break ;;
+	esac
+done
+[ $# -eq 3 ] || die "usage: scripts/release-publish.sh [--draft] [--yes] TAG DIST NOTES.md"
 tag=$1
 dist=$2
 notes=$3
 repo=${XO_RELEASE_REPO:-xo-lang/xo}
-[ -t 0 ] && [ -t 1 ] || die "runs only from the owner's terminal"
+if [ "$yes" != 1 ]; then
+	[ -t 0 ] && [ -t 1 ] || die "runs only from the owner's terminal (or pass --yes)"
+fi
 [ -d scripts/lead ] && die "this is the private checkout; run it in the published tree"
 [ -f "$notes" ] || die "no notes file $notes"
 command -v gh >/dev/null || die "gh is not installed"
@@ -102,8 +108,12 @@ done
 echo "Notes ($notes):"
 sed 's/^/  | /' "$notes"
 echo
-read -r -p "Type 'release' to publish: " ok
-[ "$ok" = release ] || die "not confirmed"
+if [ "$yes" != 1 ]; then
+	read -r -p "Type 'release' to publish: " ok
+	[ "$ok" = release ] || die "not confirmed"
+else
+	echo "release-publish.sh: confirmed (--yes)"
+fi
 gh release create "$tag" --repo "$repo" --verify-tag --title "Xo $tag" --notes-file "$notes" \
 	${draft[@]+"${draft[@]}"} "${archives[@]}" "$dist/SHA256SUMS"
 echo "release-publish.sh: published; https://github.com/$repo/releases/tag/$tag"
