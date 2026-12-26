@@ -1,0 +1,161 @@
+// Apple clang never ended on this program (gotcha
+// clang-insertvalue-cycle-hang.md): a struct carried by a loop that clang
+// proves unreachable was left as two insertvalue instructions that insert
+// into each other. Reduced from a generated program (progen.Aggregate seed
+// 402811); most of it is there to keep clang's inlining as it was.
+
+struct Box[T] {
+  pub n: Int
+  pub v: T
+  pub xs: List[T]
+  pub p0: Int
+  pub p1: Int
+  pub p2: Int
+  pub p3: Int
+}
+pub fn (var b: Box[T]) put(v: T) {
+}
+fn fold(xs: List[Int]) -> Int {
+  var h = 0
+  h
+}
+fn keep[T](_: T) {}
+enum E0 {
+  Nil0
+  V0a(p0: Int, p1: Str, p2: Int)
+}
+pub struct S0 {
+  pub f0: Int
+  pub a: Int
+  pub f1: E0
+}
+pub struct S1 {
+  pub f1: List[Int]
+  pub f0: List[Int]
+  pub a: Int
+}
+
+pub fn (s: S1) total() -> Int {
+  (((0).wrapping_mul(31).wrapping_add(fold(s.f1))).wrapping_mul(31).wrapping_add(fold(s.f0))).wrapping_mul(31).wrapping_add(s.a)
+}
+
+pub fn (var s: S1) bump(n: Int) {
+  var acc = n
+  s.f0 = s.f1
+  if ((n) & 3) > 2 {
+  }
+  s.a = s.a.wrapping_add(acc)
+}
+
+fn u2(var q0: S1) -> Int {
+  var acc = 0
+  q0.f1 = []
+  var v5 = q0
+  let v6 = q0
+  keep(v5)
+  acc = acc.wrapping_mul(31).wrapping_add(v5.total())
+  acc = acc.wrapping_mul(31).wrapping_add(v6.total())
+  q0 = q0
+  acc
+}
+fn e0(os: Os) {
+  var acc = 0
+  var w0 = S1{f1: [72], f0: [(81).wrapping_sub(61)], a: (48).wrapping_sub(80)}
+  var w1 = S1{f1: [(24).wrapping_add(37), 83], f0: [53, 73], a: (33).wrapping_sub(8)}
+  var w2 = S1{f1: [], f0: [16], a: 90}
+  var w3 = S1{f1: [], f0: [89, (84).wrapping_mul(2)], a: (6).wrapping_add(3)}
+  os.stdio.println("e0.w0 ${w0:?}")
+  keep(w0)
+  os.stdio.println("e0.w1 ${w1:?}")
+  keep(w1)
+  os.stdio.println("e0.w2 ${w2:?}")
+  keep(w2)
+  os.stdio.println("e0.w3 ${w3:?}")
+  keep(w3)
+  os.stdio.println("e0.acc ${acc:?}")
+  keep(acc)
+}
+
+fn e1(os: Os) {
+  var acc = 0
+  var w0 = S1{f1: [], f0: [(59).wrapping_sub(71), 47], a: 94}
+  var w1 = S1{f1: [54, (88).wrapping_mul(94)], f0: [(58).wrapping_mul(22), 99], a: 70}
+  var w2 = S1{f1: [], f0: [], a: (47).wrapping_add(58)}
+  var w3: Box[Str] = Box{n: (81).wrapping_add(87), v: "s77", xs: ["s85", "s58"], p0: 71, p1: (63).wrapping_mul(18), p2: 14, p3: 72}
+  w1 = w0
+  w3.put(w3.v)
+  if ((fold(w0.f0)) & 3) > 2 {
+    w2.f0.push(w3.p1)
+  } else {
+    var v11 = w3
+    if ((v11.p3) & 3) > 1 {
+      for _ in 0..2 {
+        acc = acc.wrapping_mul(31).wrapping_add(u2(w2))
+        v11 = w3
+      }
+    } else {
+      w2 = w0 with {f1: [w2.a]}
+    }
+    keep(v11)
+    acc = acc.wrapping_mul(31).wrapping_add(v11.n.wrapping_mul(31).wrapping_add(v11.v.len()).wrapping_mul(31).wrapping_add(v11.xs.len()))
+  }
+  w1.a = w3.p0
+  let v12 = w0
+  if ((w3.p1) & 3) > 2 {
+    w1.a = w0.a
+  }
+  var v13 = w3.v
+  acc = acc.wrapping_mul(31).wrapping_add(v12.total())
+  keep(v13)
+  acc = acc.wrapping_mul(31).wrapping_add(v13.len())
+  os.stdio.println("e1.w0 ${w0:?}")
+  keep(w0)
+  os.stdio.println("e1.w1 ${w1:?}")
+  keep(w1)
+  keep(w3)
+  os.stdio.println("e1.acc ${acc:?}")
+  keep(acc)
+}
+
+fn e2(os: Os) {
+  var acc = 0
+  var w0 = S1{f1: [], f0: [], a: (56).wrapping_mul(63)}
+  var w1 = S1{f1: [75], f0: [60], a: (17).wrapping_mul(65)}
+  var w2 = S1{f1: [], f0: [], a: 74}
+  var w3 = S1{f1: [27], f0: [(35).wrapping_add(84), 49], a: 97}
+  os.stdio.println("e2.w0 ${w0:?}")
+  keep(w0)
+  os.stdio.println("e2.w1 ${w1:?}")
+  keep(w1)
+  os.stdio.println("e2.w2 ${w2:?}")
+  keep(w2)
+  os.stdio.println("e2.w3 ${w3:?}")
+  keep(w3)
+  os.stdio.println("e2.acc ${acc:?}")
+  keep(acc)
+}
+
+fn e3(os: Os) {
+  var acc = 0
+  var w0 = S0{f0: 40, a: (5).wrapping_add(42), f1: E0.V0a(p0: 47, p1: "s66", p2: (43).wrapping_add(99))}
+  var w1 = S0{f0: (31).wrapping_add(85), a: (0).wrapping_mul(12), f1: E0.Nil0}
+  var w2 = S0{f0: (15).wrapping_add(97), a: 90, f1: E0.Nil0}
+  var w3: Box[S1] = Box{n: 46, v: S1{f1: [], f0: [93], a: (33).wrapping_sub(22)}, xs: [], p0: (21).wrapping_add(10), p1: (39).wrapping_add(94), p2: (10).wrapping_sub(99), p3: 90}
+  os.stdio.println("e3.w0 ${w0:?}")
+  keep(w0)
+  os.stdio.println("e3.w1 ${w1:?}")
+  keep(w1)
+  os.stdio.println("e3.w2 ${w2:?}")
+  keep(w2)
+  os.stdio.println("e3.w3 ${w3:?}")
+  keep(w3)
+  os.stdio.println("e3.acc ${acc:?}")
+  keep(acc)
+}
+
+fn main(os: Os) {
+  e0(os)
+  e1(os)
+  e2(os)
+  e3(os)
+}

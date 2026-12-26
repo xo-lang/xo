@@ -19,6 +19,7 @@ the text of every entry is unchanged).
 - Fixed (macOS): a debugger could lose the line and variable information of the standard library, or of the program too, in every default build after the build cache reached its size limit. The cache had dropped some of the standard library's debug objects and kept using the rest; it now builds the set again.
 - Fixed (LLVM backend, macOS on arm64): a choice between two Floats by `<`, `<=`, `>` or `>=`, and `min` and `max`, could give `-0.0` where the value is `0.0`, or the reverse, when one of them is a zero that comes through a call, a field, a variable or a loop (`fn low(c: Float, x: Float) -> Float { if x < c { x } else { c } }` called with 0.0 and -0.0). It happened with Apple's clang.
 - Fixed (LLVM backend, since v0.11.0): a function that returns a changed copy of its `var` parameter (`fn zeroed(var w: Whole) -> Whole { w with {a: 0} }`) could return it unchanged, when the parameter is a large struct.
+- Fixed (LLVM backend, a clang before LLVM 23, such as Apple's): a build could hang when a struct is changed in a loop that clang finds is never entered.
 
 ## v0.66.3 (2026-12-24)
 

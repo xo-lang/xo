@@ -22,6 +22,17 @@ pub struct Gen {
   /// arm64: per function and value, whether clang may find it to be a
   /// constant (zeros.xo); empty when no Float is ordered.
   zeros: List[List[Int]] = []
+  /// Structs and tuples as their scalar parts (scalars.xo): per type the
+  /// parts; per value of the function the operands of its parts, when it
+  /// is only that (comp) or also one LLVM value (taken), and whether its
+  /// parts are used; the block parameters passed as parts, and by block
+  /// and parameter what each jump passes.
+  part_memo: Map[Int, List[ScalarPart]] = {}
+  comp: Map[Int, List[Str]] = {}
+  taken: Map[Int, List[Str]] = {}
+  part_read: List[Bool] = []
+  split: Map[Int, Bool] = {}
+  phi_in: Map[(Int, Int), List[Str]] = {}
   /// Decision 0318 stage 4: each function's mark (apreempt.xo), empty
   /// when the program polls
   apre: List[Int] = []

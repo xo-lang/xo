@@ -1,0 +1,230 @@
+// Structs and tuples as their scalar parts (gotcha
+// clang-insertvalue-cycle-hang.md). A chain of insertvalue read by an
+// extractvalue is what a clang before LLVM 23 follows for ever once it has
+// proved a loop unreachable, so none is written: a struct built, changed,
+// read by field or passed to a block is the list of its parts, and becomes
+// one LLVM value only where a store, a call or a return takes it whole. A
+// value that arrives whole (a call's result, a load, a parameter) is taken
+// apart where it is defined.
+
+use github.com/xo-lang/xo/compiler/ssa
+
+/// The most scalar parts of a value kept as parts: a larger one stays one
+/// LLVM value.
+const PARTS_MAX = 64
+
+/// One scalar part of a type: the index path to it (`, 1, 0`) and its LLVM
+/// type.
+struct ScalarPart {
+  path: Str
+  lt: Str
+}
+
+/// The scalar parts of type t, or none when its values are kept whole: not
+/// a struct or tuple, empty, or too large.
+fn (var g: Gen) scalar_parts(t: Int) -> List[ScalarPart] {
+  if !(g.kind(t) is ssa.Kind.Struct | ssa.Kind.Tuple) || g.is_void(t) {
+    return []
+  }
+  if let Some(ps) = g.part_memo.get(t) {
+    return ps
+  }
+  var ps: List[ScalarPart] = []
+  if g.size(t) < WIDE_STORE_MIN {
+    g.add_parts(t, "", ps)
+    if ps.len() > PARTS_MAX {
+      ps = []
+    }
+  }
+  g.part_memo[t] = ps
+  ps
+}
+
+/// Appends the scalar parts of type t, reached by path, to ps.
+fn (var g: Gen) add_parts(t: Int, path: Str, var ps: List[ScalarPart]) {
+  if ps.len() > PARTS_MAX || g.is_void(t) {
+    return
+  }
+  match g.kind(t) {
+    Struct => {
+      for (i, f) in g.m.types[t].fields.indexed() {
+        g.add_parts(f.ty, "${path}, ${i}", ps)
+      }
+    }
+    Tuple => {
+      for (i, e) in g.m.types[t].elems.indexed() {
+        g.add_parts(e, "${path}, ${i}", ps)
+      }
+    }
+    _ => ps.push(ScalarPart{path: path, lt: g.ll(t)})
+  }
+}
+
+/// The type of field i of the struct or tuple type t.
+fn (var g: Gen) member_ty(t: Int, i: Int) -> Int {
+  if g.kind(t) == ssa.Kind.Struct { g.m.types[t].fields[i].ty } else { g.m.types[t].elems[i] }
+}
+
+/// The number of scalar parts a member of type t adds to its struct's.
+fn (var g: Gen) part_count(t: Int) -> Int {
+  if g.is_void(t) {
+    return 0
+  }
+  if g.kind(t) is ssa.Kind.Struct | ssa.Kind.Tuple { g.scalar_parts(t).len() } else { 1 }
+}
+
+/// Where field i's parts start among those of type t.
+fn (var g: Gen) part_start(t: Int, i: Int) -> Int {
+  var n = 0
+  for j in 0..i {
+    n += g.part_count(g.member_ty(t, j))
+  }
+  n
+}
+
+/// The operands of value v's scalar parts (of a type with scalar_parts).
+fn (var g: Gen) parts(v: Int) -> List[Str] {
+  if let Some(xs) = g.comp.get(v) {
+    return xs
+  }
+  if let Some(xs) = g.taken.get(v) {
+    return xs
+  }
+  g.take_apart(v)
+}
+
+/// Emits the parts of value v, which is one LLVM value.
+fn (var g: Gen) take_apart(v: Int) -> List[Str] {
+  let t = g.vty(v)
+  let ps = g.scalar_parts(t)
+  let lt = g.ll(t)
+  let o = g.op(v)
+  var xs: List[Str] = []
+  for p in ps {
+    xs.push(g.def("extractvalue ${lt} ${o}${p.path}"))
+  }
+  xs
+}
+
+/// The operands a member of value a adds to its struct's parts.
+fn (var g: Gen) member_parts(a: Int) -> List[Str] {
+  let t = g.vty(a)
+  if g.is_void(t) {
+    return []
+  }
+  if g.kind(t) is ssa.Kind.Struct | ssa.Kind.Tuple {
+    return g.parts(a)
+  }
+  [g.op(a)]
+}
+
+/// Takes the value v apart where it is defined, when a field read or
+/// update, a struct or a jump uses its parts: later, in another block, the
+/// whole value would cross blocks.
+fn (var g: Gen) take_defined(v: Int) {
+  if g.lazy[v] >= 0 || !g.addr[v].is_empty() || g.comp.contains(v) || !g.part_read[v] || g.scalar_parts(g.vty(v)).is_empty() {
+    return
+  }
+  g.taken[v] = g.take_apart(v)
+}
+
+/// Marks the values whose parts are used (part_read).
+fn (var g: Gen) find_part_reads() {
+  g.comp = {}
+  g.taken = {}
+  g.part_read = []
+  for _ in 0..g.f.values.len() {
+    g.part_read.push(false)
+  }
+  for bl in g.f.blocks {
+    for v in bl.instrs {
+      let x = g.f.values[v]
+      if x.op is ssa.Op.Field | ssa.Op.SetField | ssa.Op.Struct | ssa.Op.Tuple {
+        for a in g.f.args_iter(x.args) {
+          g.part_read[a] = true
+        }
+      }
+    }
+    for e in bl.preds {
+      for a in g.f.edges[e].args {
+        if a >= 0 {
+          g.part_read[a] = true
+        }
+      }
+    }
+  }
+}
+
+/// Builds the value v kept as parts, whole, for the instruction that takes
+/// it.
+fn (var g: Gen) build_whole(v: Int, xs: List[Str]) -> Str {
+  let t = g.vty(v)
+  let lt = g.ll(t)
+  var cur = "poison"
+  for (i, p) in g.scalar_parts(t).indexed() {
+    cur = g.def("insertvalue ${lt} ${cur}, ${p.lt} ${xs[i]}${p.path}")
+  }
+  cur
+}
+
+/// Finds the block parameters passed as parts (split): those of the blocks
+/// that only jumps and branches enter.
+fn (var g: Gen) find_split_phis() {
+  g.split = {}
+  g.phi_in = {}
+  for b in 1..g.f.blocks.len() {
+    var jumps = true
+    for e in g.f.blocks[b].preds {
+      let last = g.f.blocks[g.f.edges[e].from].instrs.last() ?? -1
+      jumps = jumps && last >= 0 && g.f.values[last].op is ssa.Op.Jump | ssa.Op.Branch
+    }
+    if !jumps {
+      continue
+    }
+    for p in g.f.blocks[b].params {
+      if g.held_param(b, p) >= 0 {
+        continue
+      }
+      let n = g.scalar_parts(g.vty(p)).len()
+      if n == 0 {
+        continue
+      }
+      g.split[p] = true
+      var xs: List[Str] = []
+      for i in 0..n {
+        xs.push("${vname(p)}.${i}")
+      }
+      g.comp[p] = xs
+    }
+  }
+}
+
+/// Takes the parts of what edge e passes to split parameters, before the
+/// jump along it.
+fn (var g: Gen) split_edge(e: Int) {
+  let from = g.f.edges[e].from
+  for (i, p) in g.f.blocks[g.f.edges[e].to].params.indexed() {
+    if g.split.contains(p) {
+      // a branch with both edges to one block passes the same values
+      let key = (from, p)
+      if !g.phi_in.contains(key) {
+        g.phi_in[key] = g.parts(g.f.edges[e].args[i])
+      }
+    }
+  }
+}
+
+/// The phis of the split parameter p of block b.
+fn (var g: Gen) split_phis(b: Int, p: Int) -> Str {
+  var out: List[Str] = []
+  for (i, q) in g.scalar_parts(g.vty(p)).indexed() {
+    var ins: List[Str] = []
+    for e in g.f.blocks[b].preds {
+      let from = g.f.edges[e].from
+      let xs = g.phi_in.get((from, p)) ?? []
+      ins.push("[ ${xs[i]}, %${g.ends[from]} ]")
+    }
+    out.push("  ${vname(p)}.${i} = phi ${q.lt} ${ins.join(", ")}\n")
+  }
+  out.join("")
+}

@@ -141,6 +141,9 @@ fn (var g: Gen) op(v: Int) -> Str {
   if !n.is_empty() {
     return n
   }
+  if let Some(xs) = g.comp.get(v) {
+    return g.build_whole(v, xs)
+  }
   if g.f.values[v].op == ssa.Op.Const {
     match g.f.aux(g.f.values[v]) {
       I(k) => return "${k}"
@@ -898,6 +901,8 @@ fn (var g: Gen) lower_func(fi: Int) {
       g.alias(p, r)
     }
   }
+  g.find_part_reads()
+  g.find_split_phis()
   let loads = g.body.join("")
   let rpo = g.reverse_postorder()
   g.compute_ranges(rpo)
@@ -925,9 +930,13 @@ fn (var g: Gen) lower_func(fi: Int) {
     for p in g.f.blocks[b].params {
       g.debug_bind(p)
     }
+    for p in g.f.blocks[b].params {
+      g.take_defined(p)
+    }
     for v in g.f.blocks[b].instrs {
       g.instr(v)
       g.debug_bind(v)
+      g.take_defined(v)
       if g.rng_mid[v] {
         // a binary search's midpoint (ranges.xo)
         let o = g.op(v)
@@ -1006,6 +1015,10 @@ fn (var g: Gen) lower_func(fi: Int) {
       let params = g.f.blocks[b].params
       for (i, p) in params.indexed() {
         if g.is_void(g.vty(p)) || g.held_param(b, p) >= 0 {
+          continue
+        }
+        if g.split.contains(p) {
+          out.push(g.split_phis(b, p))
           continue
         }
         var ins: List[Str] = []
@@ -1645,6 +1658,16 @@ fn (var g: Gen) instr_body(v: Int) {
       if g.kind(vt) == ssa.Kind.Unit {
         return
       }
+      if !g.scalar_parts(vt).is_empty() {
+        var xs: List[Str] = []
+        for a in args {
+          for o in g.member_parts(a) {
+            xs.push(o)
+          }
+        }
+        g.comp[v] = xs
+        return
+      }
       let lt = g.ll(vt)
       var cur = "undef"
       if args.is_empty() {
@@ -1986,12 +2009,15 @@ fn (var g: Gen) instr_body(v: Int) {
       g.set(v, "phi ptr [ ${c0}, %${from} ], [ ${cp}, %${slow} ]")
     }
     Jump => {
+      g.split_edge(ssa.succ(x, 0))
       let md = g.loop_md(g.blk[v])
       g.emit("br label %${bname(g.edge_to(ssa.succ(x, 0)))}${md}")
       g.ends[g.blk[v]] = g.label
     }
     Branch => {
       let a0 = g.op(args[0])
+      g.split_edge(ssa.succ(x, 0))
+      g.split_edge(ssa.succ(x, 1))
       let md = g.loop_md(g.blk[v])
       g.emit("br i1 ${a0}, label %${bname(g.edge_to(ssa.succ(x, 0)))}, label %${bname(g.edge_to(ssa.succ(x, 1)))}${md}")
       g.ends[g.blk[v]] = g.label
@@ -2060,7 +2086,18 @@ fn (var g: Gen) field(v: Int) {
     g.set(v, "load ${lv}, ptr ${fp}")
     return
   }
-  let l = g.ll(g.vty(a))
+  let t = g.vty(a)
+  if !g.scalar_parts(t).is_empty() {
+    let xs = g.parts(a)
+    let at = g.part_start(t, fi)
+    if g.kind(vt) is ssa.Kind.Struct | ssa.Kind.Tuple {
+      g.comp[v] = xs[at..at + g.part_count(vt)]
+    } else {
+      g.alias(v, xs[at])
+    }
+    return
+  }
+  let l = g.ll(t)
   let a0 = g.op(a)
   g.set(v, "extractvalue ${l} ${a0}, ${fi}")
 }
@@ -2088,7 +2125,22 @@ fn (var g: Gen) set_field(v: Int) {
       return
     }
   }
-  let l = g.ll(ssa.ty_of(x.tb))
+  let t = ssa.ty_of(x.tb)
+  if !g.scalar_parts(t).is_empty() {
+    let xs = g.parts(g.f.arg(x.args, 0))
+    let ys = g.member_parts(g.f.arg(x.args, 1))
+    let at = g.part_start(t, ssa.auxw_int(x.aux))
+    var zs = xs[0..at]
+    for o in ys {
+      zs.push(o)
+    }
+    for o in xs[at + ys.len()..] {
+      zs.push(o)
+    }
+    g.comp[v] = zs
+    return
+  }
+  let l = g.ll(t)
   let a0 = g.op(g.f.arg(x.args, 0))
   let t1 = g.typed(g.f.arg(x.args, 1))
   g.set(v, "insertvalue ${l} ${a0}, ${t1}, ${ssa.auxw_int(x.aux)}")
