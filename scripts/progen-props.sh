@@ -63,6 +63,9 @@ case $be in
 	rv=${XO_RISCV64_TOOLS:-/work/riscv64}
 	[ -x "$rv/qemu/usr/bin/qemu-riscv64" ] && [ -d "$rv/sysroot" ] || { echo "progen-props: no riscv64 toolchain in $rv (scripts/riscv64-toolchain.sh)"; exit 2; }
 	export XO_LINUXSYSROOT=$rv/sysroot
+	# a cross build is whole: std's stored parts serve the host alone
+	[ -z "$near" ] || { echo "progen-props: --near: a riscv64 build does not link std's stored parts"; exit 2; }
+	export XO_PROP_WHOLE=1
 	;;
 esac
 logs=$(mktemp -d) || exit 2
@@ -82,7 +85,6 @@ if [ "${XO_PROP_WHOLE:-}" != 1 ]; then
 	export XO_SEPCOMP_BG=0
 	flags=()
 	case $be in llvm*) flags+=(--llvm) ;; esac
-	case $be in *riscv64) flags+=(--target=linux/riscv64) ;; esac
 	for c in 0 1; do
 		"$XO_CLI" dev stdcache --conc=$c ${flags[@]+"${flags[@]}"} >"$nd/stdcache.txt" 2>&1 || { echo "progen-props: xo dev stdcache --conc=$c failed"; tail -3 "$nd/stdcache.txt" | cut -c1-300; [ -z "$near" ] || exit 2; }
 	done
@@ -101,8 +103,7 @@ if [ "${XO_PROP_WHOLE:-}" != 1 ]; then
 		fi
 	done
 	printf 'fn main(os: Os) { os.stdio.println("near") }\n' >"$nd/p/main.xo"
-	flags=(--backend="${be%-riscv64}")
-	case $be in *riscv64) flags+=(--targets=linux/riscv64) ;; esac
+	flags=(--backend="$be")
 	[ "${XO_PROP_RELEASE:-}" != 1 ] || flags+=(--release)
 	[ "${XO_PROP_RACE:-}" != 1 ] || flags+=(--race)
 	XO_BIN_CACHE=off "$XO_CLI" build "${flags[@]}" --phase-times -o "$nd/near" "$nd/p" >"$nd/near.txt" 2>&1
