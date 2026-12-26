@@ -1823,7 +1823,9 @@ fn (var g: Gen) instr_body(v: Int) {
     EnvUnique => {
       let a0 = g.op(args[0])
       let env = g.def("extractvalue { ptr, ptr } ${a0}, 1")
-      let rc = g.def("load i64, ptr ${env}")
+      // atomic, as the lists' count tests: another task's share or drop
+      // may write the count
+      let rc = g.def("load atomic i64, ptr ${env} unordered, align 8${TBAA_RC}")
       g.set(v, "icmp eq i64 ${rc}, 1")
     }
     CapTake => {

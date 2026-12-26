@@ -17,7 +17,7 @@ import (
 // raceGolden are the concurrent golden programs TestGoldenRace builds
 // with --race: testdata/golden NAME, or testdata/testgolden NAME (an
 // `xo test` program) for the test_ ones.
-var raceGolden = []string{"scope_tasks", "scope_failure", "channels", "mutex_atomic", "task_std", "cancellation", "map_value_semantics", "list_value_semantics", "arena_escape", "arena_holes", "test_shutdown", "test_serve_race", "test_signal_after", "chan_loops", "test_once", "test_map_until", "test_explore", "test_deadlock", "deadlock_real", "mutex_read", "test_mutex_read", "http_real", "http_router"}
+var raceGolden = []string{"scope_tasks", "scope_failure", "channels", "mutex_atomic", "task_std", "cancellation", "map_value_semantics", "list_value_semantics", "arena_escape", "arena_holes", "test_shutdown", "test_serve_race", "test_signal_after", "chan_loops", "test_once", "test_map_until", "test_explore", "test_deadlock", "deadlock_real", "mutex_read", "test_mutex_read", "http_real", "http_router", "iface_var_tasks"}
 
 // TestGoldenRace runs the concurrent golden programs built with --race
 // (ThreadSanitizer, decision 0273) on the arm64 backend and expects the
@@ -97,6 +97,19 @@ func TestGoldenRace(t *testing.T) {
 				t.Errorf("stdout differs under --race:\n%s\nwant.txt:\n%s", stdout.String(), want)
 			}
 		})
+	}
+}
+
+// TestRaceIfaceVarLLVM runs golden iface_var_tasks built with --race on
+// the LLVM backend, whose test of an interface value's count (EnvUnique)
+// was a plain load, a report for a program with no race.
+func TestRaceIfaceVarLLVM(t *testing.T) {
+	cmd := testtmp.Guard(exec.Command(raceBuild(t, filepath.Join("golden", "iface_var_tasks"), xotool.BackendLLVM)))
+	cmd.Env = append(os.Environ(), tsanOptions())
+	testtmp.Lifeline(t, cmd, 2*time.Minute)
+	out, err := cmd.CombinedOutput()
+	if err != nil || strings.Contains(string(out), "ThreadSanitizer") {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }
 

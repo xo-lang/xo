@@ -16,6 +16,7 @@ the text of every entry is unchanged).
 - Fixed (LLVM backend, a clang before LLVM 23, such as Apple's): a build could hang when a struct is changed in a loop that clang finds is never entered.
 - Fixed (`xo test --race`): a test that sends requests to its own `http.server` could report a data race inside `std/http` that was not one.
 - Fixed (macOS): after an edit of the standard library, the next builds could fail to catch a fault such as an integer overflow: `task.isolate` did not catch it and the traceback was empty.
+- Fixed (LLVM backend, `--race`): a program whose tasks call `var self` methods on copies of one interface value was reported as a data race.
 
 ## v0.66.4 (2026-12-25)
 

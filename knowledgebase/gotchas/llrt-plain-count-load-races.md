@@ -23,3 +23,15 @@ How to spot it: any new llrt fast path that reads word 0 of a list, a
 string, or a boxed object. Run the llvm gate (TestRuntimeThreads builds
 with ThreadSanitizer); the arm64 tests and the fixed point do not catch
 it.
+
+## The LLVM backend's EnvUnique (Observed and fixed 2026-12-26)
+
+The same mistake in generated code: `EnvUnique` (a `var self` slot of an
+interface value asks whether its environment is held once,
+compiler/llvm/func.xo) loaded the count plainly, where the list and
+object count tests load it `atomic unordered`. A `--race` build on the
+LLVM backend reported every program whose tasks changed copies of one
+interface value (51 of 80 generated `flow` programs). Test:
+TestRaceIfaceVarLLVM on golden iface_var_tasks. The arm64 backend's
+`--race` does not report it. A new op that reads a count takes the atomic
+load, with `TBAA_RC`.

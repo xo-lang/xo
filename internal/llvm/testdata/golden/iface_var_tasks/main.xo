@@ -1,0 +1,45 @@
+// An interface value two tasks hold, each changing its own copy through
+// a `var self` method: the method asks whether the value is held once (a
+// read of its count) while the other task shares or drops it. Under
+// --race on the LLVM backend that read was reported as a data race.
+
+interface Counter {
+  fn bump(var self, k: Int) -> Int
+  fn total(self) -> Int
+}
+
+struct Log {
+  n: Int
+  log: List[Int]
+}
+
+fn (var x: Log) bump(k: Int) -> Int {
+  x.n += k
+  x.log.push(k)
+  x.n
+}
+
+fn (x: Log) total() -> Int {
+  x.log.fold(x.n, fn(h, v) { h * 3 + v })
+}
+
+fn work(c: Counter, k: Int) -> Int {
+  var sum = 0
+  for i in 0..200 {
+    var mine: Counter = c
+    sum += mine.bump(k + i)
+    sum += mine.total()
+  }
+  sum
+}
+
+fn main(os: Os) {
+  let c: Counter = Log{n: 1, log: [2, 3]}
+  scope s {
+    let a = s.spawn(fn() -> Int { work(c, 1) })
+    let b = s.spawn(fn() -> Int { work(c, 2) })
+    let d = work(c, 3)
+    os.stdio.println("${a.await} ${b.await} ${d}")
+  }
+  os.stdio.println("${c.total()}")
+}
