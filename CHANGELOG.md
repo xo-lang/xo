@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (`xo check`): `Atomic[T]` with a type other than `Int` or `Bool` (such as `Atomic[Str]`, `Atomic[Float]`, or `Atomic[Int?]`) is now rejected with `XO0404` and a note pointing to `Mutex[T]`, instead of passing `xo check` and failing later in the backend.
 - Fixed (LLVM backend, macOS on arm64): a choice between two Floats by `<`, `<=`, `>` or `>=`, and `min` and `max`, could give `-0.0` where the value is `0.0`, or the reverse, when one of them is a zero that comes through a call, a field, a variable or a loop (`fn low(c: Float, x: Float) -> Float { if x < c { x } else { c } }` called with 0.0 and -0.0). It happened with Apple's clang.
 - Fixed (LLVM backend, since v0.11.0): a function that returns a changed copy of its `var` parameter (`fn zeroed(var w: Whole) -> Whole { w with {a: 0} }`) could return it unchanged, when the parameter is a large struct.
 - Fixed (LLVM backend, a clang before LLVM 23, such as Apple's): a build could hang when a struct is changed in a loop that clang finds is never entered.

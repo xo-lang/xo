@@ -162,8 +162,9 @@ struct KeyCand {
 }
 
 /// Looks at the type of every checked expression for Map and Set types
-/// whose keys are not comparable, and reports each at its first
-/// expression in a file (comparable.go checkKeyTypes).
+/// whose keys are not comparable, and Atomic[T] types whose element is
+/// not Int or Bool, and reports each at its first expression in a file
+/// (comparable.go checkKeyTypes).
 fn (var c: Checker) check_key_types() {
   var cands: List[Str] = []
   var found: List[KeyCand] = []
@@ -175,7 +176,7 @@ fn (var c: Checker) check_key_types() {
     c.walk_named(r.ty, named, 0)
     for n in named {
       let o = c.tys[n].obj
-      if c.objs[o].module == c.prelude && (c.objs[o].name == b"Map" || c.objs[o].name == b"Set") {
+      if c.objs[o].module == c.prelude && (c.objs[o].name == b"Map" || c.objs[o].name == b"Set" || c.objs[o].name == b"Atomic") {
         cands.push("${c.files[r.file].path}\x00${pad(r.start)}${pad(r.end)}${pad(found.len())}\t${found.len()}")
         found.push(KeyCand{t: n, file: r.file, rec: ri})
       }
@@ -185,8 +186,39 @@ fn (var c: Checker) check_key_types() {
     let x = found[Int.parse(after_tab(k)) ?? 0]
     let r = c.types[x.rec]
     let sp = Span{start: parser.Pos{offset: r.start, line: r.sline, col: r.scol}, end: parser.Pos{offset: r.end, line: r.eline, col: r.ecol}}
-    c.check_key_type(x.t, c.files[x.file].path, sp)
+    let o = c.tys[c.resolve(x.t)].obj
+    if c.objs[o].name == b"Atomic" {
+      c.check_atomic_type(x.t, c.files[x.file].path, sp)
+    } else {
+      c.check_key_type(x.t, c.files[x.file].path, sp)
+    }
   }
+}
+
+/// Reports an Atomic[T] whose element type is not Int or Bool (spec/std.md),
+/// once per type and file.
+fn (var c: Checker) check_atomic_type(t: Int, path: Str, sp: Span) {
+  let n = c.tys[c.resolve(t)]
+  if n.kind != TyKind.Named || c.objs[n.obj].module != c.prelude || c.objs[n.obj].name != b"Atomic" || n.args.is_empty() {
+    return
+  }
+  let elem = c.resolve(n.args[0])
+  let ex = c.tys[elem]
+  if ex.kind == TyKind.Var || ex.kind == TyKind.Bad {
+    return
+  }
+  if ex.kind == TyKind.Named && c.objs[ex.obj].module == c.prelude && (c.objs[ex.obj].name == b"Int" || c.objs[ex.obj].name == b"Bool") {
+    return
+  }
+  let key = "${path}\x00${c.show(t)}"
+  if c.key_reported.contains(key) {
+    return
+  }
+  c.key_reported[key] = true
+  let shown = c.show(elem)
+  let d = c.report(path, "XO0404", sp, "`Atomic` only supports `Int` and `Bool`, not `${shown}`")
+  let mut_ty = if c.has_open_vars(elem) { "Mutex[T]" } else { "Mutex[${shown}]" }
+  c.note(d, "use `${mut_ty}` to share mutable values of other types across tasks")
 }
 
 /// Reports a Map whose key type, or a Set whose element type, is not

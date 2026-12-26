@@ -1393,7 +1393,6 @@ test "an error type a closure got from a `?` inside it is noted there when the c
   expect(inner("XO0401")) == [23]
 }
 
-
 // A program's main takes one Os (or nothing) and returns (), failing or
 // not; nothing reads another result, so `-> Int` compiled and the process
 // exited 0 (task #2310). XO0610.
@@ -1447,5 +1446,46 @@ test "ExitCode of a constant outside 0..255 is XO0611" {
   ] {
     let out = check_files(os, "s", [("s/main.xo", src)])?
     expect(out.contains("XO0611")) == false
+  }
+}
+
+test "Atomic[T] rejects types other than Int and Bool (XO0404)" {
+  let prelude = PRELUDE.replace(
+    "struct Atomic {}\nfn (a: Atomic) add(n: Int) -> Int",
+    "struct Atomic[T] {}\nfn (static: Atomic[T]) new(v: T) -> Atomic[T]\nfn (a: Atomic[T]) get() -> T\nstruct Mutex[T] {}",
+  )
+  os.fs.create_dir_all("std")?
+  os.fs.write("std/prelude.xo", prelude.bytes())?
+  os.fs.write("std/testing.xo", b"")?
+  os.fs.create_dir_all("a")?
+  for (src, want_ty, want_note) in [
+    ("fn f() -> Str {\n  let a = Atomic[Str].new(\"a\")\n  a.get()\n}\n", "`Atomic` only supports `Int` and `Bool`, not `Str`", "Mutex[Str]"),
+    ("fn f() -> Str {\n  let a = Atomic.new(\"a\")\n  a.get()\n}\n", "`Atomic` only supports `Int` and `Bool`, not `Str`", "Mutex[Str]"),
+    ("fn f() -> Float {\n  let a = Atomic[Float].new(1.0)\n  a.get()\n}\n", "`Atomic` only supports `Int` and `Bool`, not `Float`", "Mutex[Float]"),
+    ("fn f() -> Str? {\n  let a = Atomic[Str?].new(None)\n  a.get()\n}\n", "`Atomic` only supports `Int` and `Bool`, not `Str?`", "Mutex[Str?]"),
+    ("fn f() -> Int? {\n  let a = Atomic[Int?].new(None)\n  a.get()\n}\n", "`Atomic` only supports `Int` and `Bool`, not `Int?`", "Mutex[Int?]"),
+    ("fn f() {\n  let _a = Atomic.new(None)\n}\n", "`Atomic` only supports `Int` and `Bool`, not", "Mutex[T]"),
+    ("fn f(_a: Atomic[Str]) {\n}\n", "`Atomic` only supports `Int` and `Bool`, not `Str`", "Mutex[Str]"),
+    ("fn f[T](x: T) {\n  let _a = Atomic[T].new(x)\n}\n", "`Atomic` only supports `Int` and `Bool`, not `T`", "Mutex[T]"),
+  ] {
+    os.fs.write("a/main.xo", src.bytes())?
+    var c = new_checker(os.fs, "std")
+    c.check_dirs(["a"])?
+    let out = c.dump(false, false, false, false, true)
+    let has_err = lines(out).any(fn(l) { l.contains("\"XO0404\"") && l.contains(want_ty) && l.contains(want_note) })
+    expect(has_err) == true
+  }
+  for src in [
+    "fn f() -> Int {\n  let a = Atomic[Int].new(1)\n  a.get()\n}\n",
+    "fn f() -> Bool {\n  let a = Atomic[Bool].new(false)\n  a.get()\n}\n",
+    "fn f() -> Int {\n  let a = Atomic.new(1)\n  a.get()\n}\n",
+    "fn f() -> Bool {\n  let a = Atomic.new(true)\n  a.get()\n}\n",
+    "type Count = Int\nfn f() -> Int {\n  let a: Atomic[Count] = Atomic.new(1)\n  a.get()\n}\n",
+  ] {
+    os.fs.write("a/main.xo", src.bytes())?
+    var c = new_checker(os.fs, "std")
+    c.check_dirs(["a"])?
+    let out = c.dump(true, true, false, true, false)
+    expect(out.contains("XO0404")) == false
   }
 }
