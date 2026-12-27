@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+sub fault integer overflow: 0 - -9223372036854775808 does not fit Int
+sub in range 2957157892066905435
+add fault integer overflow: 1 + 9223372036854775807 does not fit Int
+add in range 2957157892066905435
+--- stderr

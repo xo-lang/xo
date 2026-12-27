@@ -1,0 +1,56 @@
+// The message of a failed `v -= xs[v]` names the old v. On amd64 the sum is
+// made in a copy of v, so v's register was free for the word loaded from
+// xs, and the fault stub, which rebuilds v only where the sum had taken
+// its place, reported `m - m` (progen.Checked seed 174896, 2026-12-27).
+
+use std/task
+
+fn arg(s: Str) -> Int { Int.parse(s) ?? 0 }
+
+// v goes round the loop, as an index and as the left operand
+fn sub_loop(c: Int, xs: List[Int]) -> Int {
+  var h = 0
+  var v = c - 5
+  for i in 7..(xs.len() - 2) {
+    h = h.wrapping_mul(31).wrapping_add(i)
+    v -= xs[v]
+    if i >= 1 && i < xs.len() {
+      h = h.wrapping_mul(31).wrapping_add(xs[i])
+      h = h.wrapping_mul(31).wrapping_add(xs[i + 1])
+    }
+  }
+  h = h.wrapping_mul(31).wrapping_add(v)
+  h.wrapping_mul(31).wrapping_add(4 - c)
+}
+
+fn add_loop(c: Int, xs: List[Int]) -> Int {
+  var h = 0
+  var v = c - 5
+  for i in 7..(xs.len() - 2) {
+    h = h.wrapping_mul(31).wrapping_add(i)
+    v += xs[v]
+    if i >= 1 && i < xs.len() {
+      h = h.wrapping_mul(31).wrapping_add(xs[i])
+      h = h.wrapping_mul(31).wrapping_add(xs[i + 1])
+    }
+  }
+  h = h.wrapping_mul(31).wrapping_add(v)
+  h.wrapping_mul(31).wrapping_add(4 - c)
+}
+
+fn show(os: Os, name: Str, f: fn() -> Int) {
+  match task.isolate(f) {
+    Ok(v) => os.stdio.println("${name} ${v}")
+    Err(Faulted(i)) => os.stdio.println("${name} fault ${i.msg}")
+    Err(e) => os.stdio.println("${name} other ${e}")
+  }
+}
+
+fn main(os: Os) {
+  let low = [arg("-9223372036854775808"), 1, 2, 1, 7, -1, -1, 7, 0, -4, 7, 5, 1, 0, -2]
+  let high = [0, arg("9223372036854775807"), 2, 1, 7, -1, -1, 7, 0, -4, 7, 5, 1, 0, -2]
+  show(os, "sub", fn() { sub_loop(arg("5"), low) })
+  show(os, "sub in range", fn() { sub_loop(arg("5"), high) })
+  show(os, "add", fn() { add_loop(arg("6"), high) })
+  show(os, "add in range", fn() { add_loop(arg("5"), high) })
+}

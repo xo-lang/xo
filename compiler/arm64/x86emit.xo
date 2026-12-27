@@ -1542,7 +1542,12 @@ fn (g: G) x86_recover_operand(var b: List[Str], inst: Inst, var ms: List[Move]) 
   }
   let tr = x86_reg(tmp, 8)
   for k in [0, 2] {
-    if !g.x86_clobbered(args, k, dl) {
+    // an operand the instruction no longer reads (x86_untie_recovered) died
+    // at the copy into the result: when that copy stayed, its register may
+    // hold a later value (2026-12-27: `v -= xs[v]`, progen.Checked seed
+    // 174896)
+    let died = k < args.len() && args[k].kind == S_REG && args[k].v != 0 && !inst.us.contains(args[k].v)
+    if !died && !g.x86_clobbered(args, k, dl) {
       continue
     }
     if inst.recover() == "neg" {
@@ -1577,10 +1582,14 @@ fn (g: G) x86_clobbered(args: List[Src], k: Int, dl: MLoc) -> Bool {
   l.reg < 0 && l.off == dl.off
 }
 
-/// Puts fault argument k in a register (or the scratch register).
+/// Fault argument k as a source operand: its register (or the scratch
+/// register), or an immediate of 32 bits.
 fn (g: G) x86_other_reg(var b: List[Str], args: List[Src], k: Int) -> Str {
   let a = args[k]
   if a.kind == S_IMM {
+    if a.imm >= -2147483648 && a.imm <= 2147483647 {
+      return "$${a.imm}"
+    }
     b.push(x86_const_reg(a.imm, XR_SCRATCH))
     return "%r11"
   }
