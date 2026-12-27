@@ -53,5 +53,21 @@ test "Windows completion port timeout rounds positive sub-millisecond waits up t
   expect(win_wait_ms(1000000)) == 1
   expect(win_wait_ms(1000001)) == 2
   expect(win_wait_ms(50000000)) == 50
-  expect(win_wait_ms(1099511627777)) == 1073741824
+  expect(win_wait_ms(1800000000000)) == 1800000
+}
+
+test "a wait longer than 18.3 minutes ends on time, not after 12.4 days" {
+  // 2^40 ns (18.3 min) was taken for the limit of 2^30 ms: an idle
+  // program's 30 minute sleep became a poll of 2^30 ms
+  expect(wait_ms(0)) == 0
+  expect(wait_ms(1)) == 1
+  expect(wait_ms(1000001)) == 2
+  expect(wait_ms(1099511627776)) == 1099512
+  expect(wait_ms(1099511627777)) == 1099512
+  expect(wait_ms(1800000000000)) == 1800000
+  expect(wait_ms(86400000000000)) == 86400000
+  // the limit is the calls' 32 bits
+  expect(wait_ms(1073741824000000)) == 1073741824
+  expect(wait_ms(1073741824000001)) == 1073741824
+  expect(wait_ms(9223372036854775807)) == 1073741824
 }

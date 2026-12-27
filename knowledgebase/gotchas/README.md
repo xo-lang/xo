@@ -3,6 +3,7 @@
 One file per gotcha: symptom, cause, fix or workaround. Mark each as
 `Observed` (it actually happened) or `Anticipated` (known in advance, not yet hit).
 
+- [long-wait-clamped-to-12-days.md](long-wait-clamped-to-12-days.md): Observed 2026-12-27, fixed: on Linux and Windows an idle program's wait over 18.3 minutes became one of 12.4 days (a limit in ms compared with ns)
 - [mv-onto-dir-symlink-moves-into.md](mv-onto-dir-symlink-moves-into.md): Observed 2026-12-18, fixed (task #2490): `mv -f new current` with current a link to a directory moved new into the old install, so lspxo.sh's current never switched; rename over a link with `mv -fh` (BSD) or `mv -fT` (GNU).
 - [poll-wait-first-pipe-starves-others.md](poll-wait-first-pipe-starves-others.md): Observed 2026-12-16, fixed (task #2378): collect waited on the first open pipe (a quiet stderr) with a 10 ms step, so a busy stdout paid up to 10 ms a refill (1.2 MB in 180 ms); waiting on every pipe at once gives 5 ms and keeps exit readiness for proc
 - [changed-golden-or-std-test-skips-pushq-wasm.md](changed-golden-or-std-test-skips-pushq-wasm.md): pushq runs only new goldens and new std test modules on wasm, so a changed golden or a new test in an existing module can fail wasm on main (Observed, task #2372).

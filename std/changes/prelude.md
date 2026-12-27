@@ -1,5 +1,18 @@
 # prelude changes
 
+## 2026-12-27: fix: a wait over 18.3 minutes ends on time in an idle program
+
+- Kind: fix
+- Commit: this commit
+- Found by: the module host (v0.66.6): `xo mod sumdb serve --refresh=30m` made 2 passes in 5 h 40 min
+- Go reference: runtime netpoll_epoll.go's netpoll (delay to waitms)
+- Test: native/llrt/poll "a wait longer than 18.3 minutes ends on time, not after 12.4 days"
+- Shipped in: not yet released (wrong since v0.12.0)
+
+On Linux and Windows the event loop took 2^40 ns for the limit of 2^30 ms,
+so `clock.sleep`, a timeout or a deadline further off than 18.3 minutes
+ended only with another event, or after 12.4 days.
+
 ## 2026-12-23: fix: FileInfo.inode and FileInfo.device on Linux
 
 - Kind: fix

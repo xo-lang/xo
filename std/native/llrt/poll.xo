@@ -2770,7 +2770,7 @@ fn wait_events(poll: Int, evs: Int, ts: Int, wait: Int) -> Int {
       if r == -38 {
         var ms = -1
         if wait >= 0 {
-          ms = if wait > 1099511627776 { 1073741824 } else { addw(wait, 999999) / 1000000 }
+          ms = wait_ms(wait)
         }
         r = sock.epoll_wait(poll, evs, NEVENTS, ms)
       }
@@ -2808,11 +2808,19 @@ fn win_wait_ms(wait: Int) -> Int {
   if wait == 0 {
     return 0
   }
-  if wait > 1099511627776 {
-    return 1073741824
-  }
-  addw(wait, 999999) / 1000000
+  wait_ms(wait)
 }
+
+/// A wait of wait ns (0 or more) in the milliseconds epoll_wait, poll and
+/// the completion port take: rounded up, so a timer is due when the wait
+/// ends, and at most MAX_WAIT_MS (they take 32 bits), after which the
+/// loop looks at the timers again.
+fn wait_ms(wait: Int) -> Int {
+  if wait > MAX_WAIT_MS * 1000000 { MAX_WAIT_MS } else { addw(wait, 999999) / 1000000 }
+}
+
+/// wait_ms's limit, 2^30 ms (12.4 days).
+const MAX_WAIT_MS = 1073741824
 
 /// Event i of evs: its descriptor (0: the self pipe) and its readiness (1
 /// read, 2 write, 3 both).
@@ -3036,10 +3044,7 @@ pub fn poll_main_win(iocp: Int, mu: Int, dead: Int, sigs: Int) {
     let first = timer_first()
     let wait = if first == 0 { -1 } else { timer_wait(first, now) }
     unlk(mu)
-    var ms = if wait < 0 { INFINITE } else { addw(wait, 999999) / 1000000 }
-    if wait > 1099511627776 {
-      ms = 1073741824
-    }
+    let ms = if wait < 0 { INFINITE } else { wait_ms(wait) }
     rt.mem_store(got, 0, 0, 8)
     var n = 0
     if Int(sys_windows.GetQueuedCompletionStatusEx(iocp, es, 64, got, ms, 0)) != 0 {
@@ -3268,10 +3273,7 @@ fn poll_main_wsa(e: Int) {
     }
     let first = timer_first()
     let wait = if first == 0 { -1 } else { timer_wait(first, now) }
-    var ms = if wait < 0 { -1 } else { addw(wait, 999999) / 1000000 }
-    if wait > 1099511627776 {
-      ms = 1073741824
-    }
+    let ms = if wait < 0 { -1 } else { wait_ms(wait) }
     let nreg = rt.mem_load(e, EV_NREG, 8)
     if cap < addw(nreg, 1) {
       if fds != 0 {
