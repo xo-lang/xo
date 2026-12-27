@@ -9,14 +9,17 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (all backends): `task.isolate` in deferred code, while a fault unwinds, took that fault: it reported it as its own (even when the isolated code succeeded), the function returned as if nothing had happened, and a program that should have ended with the fault exited with 0. The first read of a constant whose initializer runs code did the same. Deferred code now sees its own faults only, and the first fault goes on after it.
+- Fixed (WebAssembly): a fault of a scope's task, in a function called from deferred code, was lost when that function has deferred code of its own that makes a runtime call, such as an `Atomic` operation; the program went on, or ended with a false `XO-F001: deadlock`.
+
+## v0.66.6 (2026-12-26)
+
 - Fixed (`xo check`): `View[T]` and `NumBuf[T]` with non-`Packed` element types (such as `NumBuf[Str].zeroed(4)` or `View[Bool]`), `Range[T]` with non-integer/non-`Rune` types, and `List[T]` equality/order methods (`contains`, `index_of`, `dedup`, `sort`, `sort_in_place`, `binary_search`, `max`, `min`, `is_sorted`, `heap_*`) on types without `Eq` or `Ord` are now rejected with `XO0404` instead of leaking into backend `XO1201` errors.
 - Fixed (`xo check`): `Atomic[T]` with a type other than `Int` or `Bool` (such as `Atomic[Str]`, `Atomic[Float]`, or `Atomic[Int?]`) is now rejected with `XO0404` and a note pointing to `Mutex[T]`, instead of passing `xo check` and failing later in the backend.
 - Fixed (`xo test --race`): tasks of a test that share the test's files, file locks, fake HTTP handlers or recorded requests could be reported as a data race inside `std/testing` or `std/http` that was not one.
 - Fixed (macOS): after an edit of the standard library, the next builds could fail to catch a fault such as an integer overflow: `task.isolate` did not catch it and the traceback was empty.
 - Fixed (LLVM backend, `--race`): a program whose tasks call `var self` methods on copies of one interface value was reported as a data race.
 - Fixed (native, LLVM and WebAssembly backends, since v0.51.0): a fault in a `var self` method called through an interface value, such as an overflow or an index out of range, crashed the program with a segmentation fault when the value holds a list, a string or a map. `task.isolate` now catches it, and an uncaught one is reported as any other.
-- Fixed (all backends): `task.isolate` in deferred code, while a fault unwinds, took that fault: it reported it as its own (even when the isolated code succeeded), the function returned as if nothing had happened, and a program that should have ended with the fault exited with 0. The first read of a constant whose initializer runs code did the same. Deferred code now sees its own faults only, and the first fault goes on after it.
-- Fixed (WebAssembly): a fault of a scope's task, in a function called from deferred code, was lost when that function has deferred code of its own that makes a runtime call, such as an `Atomic` operation; the program went on, or ended with a false `XO-F001: deadlock`.
 
 ## v0.66.5 (2026-12-26)
 
