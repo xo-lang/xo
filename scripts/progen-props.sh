@@ -68,6 +68,8 @@ case $be in
 	export XO_PROP_WHOLE=1
 	;;
 esac
+[ $# = 0 ] && set -- aggregate checked text float flow tasks generics collections bytes mixed modules edits cleanup faults ifaces
+kinds=("$@")
 logs=$(mktemp -d) || exit 2
 rc=0
 nd=$logs/near
@@ -85,9 +87,21 @@ if [ "${XO_PROP_WHOLE:-}" != 1 ]; then
 	export XO_SEPCOMP_BG=0
 	flags=()
 	case $be in llvm*) flags+=(--llvm) ;; esac
+	own=
+	# over 500 programs: a back end cache of the run's own, capped, that goes
+	# with it. In the shared one each program leaves its functions and, on
+	# linux and windows, 11 MB of std's half for a next link that never comes
+	# (2026-12-27: 126,000 programs filled the amd64 host's disk)
+	[ -n "$near" ] || [ "${XO_PROPS_SHARED_CACHE:-}" = 1 ] || [ $((count * ${#kinds[@]})) -le 500 ] || own=$nd/cache
 	for c in 0 1; do
 		"$XO_CLI" dev stdcache --conc=$c ${flags[@]+"${flags[@]}"} >"$nd/stdcache.txt" 2>&1 || { echo "progen-props: xo dev stdcache --conc=$c failed"; tail -3 "$nd/stdcache.txt" | cut -c1-300; [ -z "$near" ] || exit 2; }
+		if [ -n "$own" ]; then
+			# std's stored parts, the files named by the key it prints
+			k=$(grep -oE '[^ ]*[/\\]std[/\\][0-9a-f]{64}' "$nd/stdcache.txt" | tail -1)
+			mkdir -p "$own/std" && [ -n "$k" ] && cp -R "$k"* "$own/std/" || { echo "progen-props: std's stored parts not copied: this run uses the shared cache"; own=; }
+		fi
 	done
+	[ -z "$own" ] || export XO_BACKEND_CACHE_DIR=$own XO_BACKEND_CACHE_MAX=4294967296
 	for f in ${near//,/ }; do
 		if [ "${f%+}" != "$f" ]; then
 			# 1 to 16 calls, another number for the next function
@@ -115,7 +129,6 @@ if [ "${XO_PROP_WHOLE:-}" != 1 ]; then
 		[ -z "$near" ] || exit 2
 	fi
 fi
-[ $# = 0 ] && set -- aggregate checked text float flow tasks generics collections bytes mixed modules edits cleanup faults ifaces
 echo "progen-props: $(uname -s) $(uname -m), $("$XO_CLI" version)"
 go test -c -o "$logs/progen.test" ./internal/progen || exit 2
 # run KIND TEST ENV FIRST

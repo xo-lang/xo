@@ -13,6 +13,7 @@ the text of every entry is unchanged).
 - Fixed (WebAssembly): a fault of a scope's task, in a function called from deferred code, was lost when that function has deferred code of its own that makes a runtime call, such as an `Atomic` operation; the program went on, or ended with a false `XO-F001: deadlock`.
 - Fixed (runtime, Linux and Windows, since v0.12.0): a program with nothing else to do overslept a wait longer than 18.3 minutes, by up to 12.4 days or until another event such as a request woke it: a `clock.sleep(30m)` loop beside an idle server, a long timeout or deadline. `xo mod sumdb serve --refresh=30m` on a quiet host started its passes hours late.
 - Fixed (amd64): the message of an integer overflow could name a wrong operand, such as `m - m` for `0 - m` in a loop with `v -= xs[v]`. The fault itself was right.
+- Fixed: the build cache could grow far past its size cap when many different programs were built, because an interrupted cleanup lost its progress and blocked the next one for 10 minutes.
 
 ## v0.66.6 (2026-12-26)
 

@@ -52,6 +52,12 @@ pub const GB: Int = 1024 * 1024 * 1024
 /// back-end cache grew to 62 GB under a 16 GiB cap).
 pub const LOCK_STALE: Duration = 10m
 
+/// The same for a sliced run, which marks its lock every LOCK_BEAT: a
+/// killed run held off the next for LOCK_STALE (2026-12-27: jobs that end
+/// every 8 minutes, and their prunes with them).
+pub const LOCK_DEAD: Duration = 2m
+const LOCK_BEAT: Duration = 10s
+
 /// What a prune removes.
 pub struct Policy {
   /// Entries unused for longer go; zero keeps entries of any age.
@@ -89,7 +95,8 @@ pub struct Policy {
   /// the sum of those, each walked shard evicting its least recently
   /// used entries down to its share of the cap (run_sliced). A whole
   /// walk of a busy cache took 45 s (2026-10-21, 500,000 files), and a
-  /// build that fell on it stalled.
+  /// build that fell on it stalled. The top level directories holding
+  /// files of their own are walked by every run, before the slice.
   pub walk_budget: Duration = 0s
   /// Over zero: a sliced run walks at most this many shards (as
   /// walk_budget, by count; both may be set).
@@ -315,13 +322,14 @@ pub fn run(fs: Fs, clock: Clock, dir: Str, p: Policy) -> Stats uses (fs.read, fs
 /// without the walk): its stamp is older than p.every, or the bytes
 /// stored since reach p.burst (not while a run that left the cache over
 /// its cap could remove nothing more, until p.keep passed), and no run
-/// holds the lock (one younger than LOCK_STALE).
+/// holds the lock (one younger than LOCK_STALE, or LOCK_DEAD for a
+/// sliced cache).
 pub fn due(fs: Fs, clock: Clock, dir: Str, p: Policy) -> Bool uses (fs.read, clock) {
   if p.max_age.nanos() <= 0 && p.max_bytes <= 0 {
     return false
   }
   if let Ok(Some(fi)) = fs.stat("${dir}/prune-lock") {
-    if clock.since(fi.modified) < LOCK_STALE {
+    if clock.since(fi.modified) < (if sliced(p) { LOCK_DEAD } else { LOCK_STALE }) {
       return false
     }
   }
@@ -390,8 +398,6 @@ fn dir_of(path: Str) -> Str {
 /// run with p.walk_budget: one slice of the shards, the cap applied to
 /// the sizes ledger (Policy.walk_budget).
 fn run_sliced(fs: Fs, clock: Clock, dir: Str, p: Policy) -> Stats uses (fs.read, fs.write, clock) {
-  var st = Stats{ran: true}
-  let stamp = "${dir}/prune-stamp"
   let lock = "${dir}/prune-lock"
   match fs.write(lock, b"") {
     Ok(_) => fs.set_modified(lock, clock.now()).ignore_err("the lock only limits prunes")
@@ -404,27 +410,71 @@ fn run_sliced(fs: Fs, clock: Clock, dir: Str, p: Policy) -> Stats uses (fs.read,
   // killed, a fault) still leaves its start (2026-10-21: 25 GB went with
   // no line, from runs that faulted before their end line)
   fs.append("${dir}/prune-log", "${clock.now().unix()} start cap ${p.max_bytes} age ${p.max_age} at ${clock.now().unix_millis()} ms\n".bytes()).ignore_err("only the log")
-  let shards = shard_list(fs, dir)
+  evict_slice(fs, clock, dir, p, walk_slice(fs, clock, dir, p))
+}
+
+/// What a sliced run walked.
+struct Slice {
+  /// the shards of the cache, in the order this run takes them
+  shards: List[Str]
+  /// how many of them, from the first, are top level directories
+  flat: Int
+  walked: List[(Str, List[Entry])]
+  /// each shard's bytes (the ledger's for one not walked)
+  sizes: Map[Str, Int]
+  /// the cursor before the walk
+  cursor: Str
+  walk_ms: Int
+  /// the lock was marked last
+  beat: Time
+}
+
+/// Marks the lock of a run still at work, every LOCK_BEAT.
+fn beat(fs: Fs, clock: Clock, dir: Str, var last: Time) uses (fs.write, clock) {
+  if clock.since(last) >= LOCK_BEAT {
+    last = clock.now()
+    fs.set_modified("${dir}/prune-lock", last).ignore_err("the lock only limits prunes")
+  }
+}
+
+/// Walks a sliced run's shards and stores their sizes and the cursor: a
+/// run killed while it removes leaves the next one its progress
+/// (2026-12-27: on a cold disk each run measured 1% of the shards, was
+/// killed in its removals, and the next started at the same shard; the
+/// cache grew to 540 GB under a 16 GiB cap). The top level directories
+/// holding files of their own come first, whatever the budget: they are
+/// few, one listing each, and hold the largest files (454 of those
+/// 540 GB were stdhalf's, for which the ledger still said 16).
+fn walk_slice(fs: Fs, clock: Clock, dir: Str, p: Policy) -> Slice uses (fs.read, fs.write, clock) {
+  let listed = shard_list(fs, dir)
   // the walk budget is the shards' walk, not their listing
   let t0 = clock.now()
+  var last_beat = t0
   var sizes = read_sizes(fs, dir)
   // the shards from the cursor on, until the walk budget (at least one)
   let cursor = (fs.read_text("${dir}/prune-cursor").ok() ?? "").trim()
+  let nested = listed.filter(fn(s) { s.contains("/") })
+  var shards = listed.filter(fn(s) { !s.contains("/") })
+  let flat = shards.len()
   var first = 0
-  for (k, s) in shards.indexed() {
+  for (k, s) in nested.indexed() {
     if s > cursor {
       first = k
       break
     }
   }
+  for k in 0..nested.len() {
+    shards.push(nested[(first + k) % nested.len()])
+  }
   var walked: List[(Str, List[Entry])] = []
   var k = 0
   var last = cursor
-  while k < shards.len() && (k == 0 || ((p.walk_budget.nanos() <= 0 || clock.since(t0) < p.walk_budget) && (p.slice_shards <= 0 || k < p.slice_shards))) {
-    let s = shards[(first + k) % shards.len()]
+  while k < shards.len() && (k <= flat || ((p.walk_budget.nanos() <= 0 || clock.since(t0) < p.walk_budget) && (p.slice_shards <= 0 || k - flat < p.slice_shards))) {
+    let s = shards[k]
     var fis: List[FileInfo] = []
-    if s.contains("/") {
+    if k >= flat {
       walk_into(fs, "${dir}/${s}", fis)
+      last = s
     } else if let Ok(l) = fs.read_dir("${dir}/${s}") {
       // a top level directory's own files (its directories are shards)
       for fi in l {
@@ -437,7 +487,7 @@ fn run_sliced(fs: Fs, clock: Clock, dir: Str, p: Policy) -> Stats uses (fs.read,
     }
     var es: List[Entry] = []
     var bytes = 0
-    if p.empty_idle.nanos() > 0 && s.contains("/") {
+    if p.empty_idle.nanos() > 0 && k >= flat {
       remove_empty_dirs(fs, clock, "${dir}/${s}", fis, p)
     }
     for fi in fis {
@@ -455,7 +505,7 @@ fn run_sliced(fs: Fs, clock: Clock, dir: Str, p: Policy) -> Stats uses (fs.read,
     }
     sizes[s] = bytes
     walked.push((s, es))
-    last = s
+    beat(fs, clock, dir, last_beat)
     k += 1
   }
   let walk_ms = clock.since(t0).millis()
@@ -464,13 +514,30 @@ fn run_sliced(fs: Fs, clock: Clock, dir: Str, p: Policy) -> Stats uses (fs.read,
   for s in shards {
     live[s] = true
   }
-  var total = 0
   var kept_sizes: Map[Str, Int] = {}
   for (s, n) in sizes {
     if live.contains(s) {
       kept_sizes[s] = n
-      total += n
     }
+  }
+  write_sizes(fs, dir, kept_sizes)
+  fs.write("${dir}/prune-cursor", last.bytes()).ignore_err("the next run starts over")
+  Slice{shards: shards, flat: flat, walked: walked, sizes: kept_sizes, cursor: cursor, walk_ms: walk_ms, beat: last_beat}
+}
+
+/// Removes entries of the shards sl walked until the cache is under its
+/// cap by the sizes known, and ends the run.
+fn evict_slice(fs: Fs, clock: Clock, dir: Str, p: Policy, sl: Slice) -> Stats uses (fs.read, fs.write, clock) {
+  var st = Stats{ran: true}
+  let stamp = "${dir}/prune-stamp"
+  let lock = "${dir}/prune-lock"
+  let shards = sl.shards
+  let walked = sl.walked
+  var kept_sizes = sl.sizes
+  var last_beat = sl.beat
+  var total = 0
+  for (_, n) in kept_sizes {
+    total += n
   }
   st.unmeasured = shards.len() - kept_sizes.len()
   let before = total
@@ -493,6 +560,7 @@ fn run_sliced(fs: Fs, clock: Clock, dir: Str, p: Policy) -> Stats uses (fs.read,
     let share = if !whole && p.max_bytes > 0 && before > p.max_bytes { share_of(size, p.max_bytes, before) } else { size }
     var rest: List[Entry] = []
     for e in es {
+      beat(fs, clock, dir, last_beat)
       let idle = clock.since(e.used)
       if p.max_age.nanos() > 0 && idle > p.max_age && idle >= p.keep && !st.partial {
         if over_budget(clock, start, p, st.removed.len()) {
@@ -511,6 +579,7 @@ fn run_sliced(fs: Fs, clock: Clock, dir: Str, p: Policy) -> Stats uses (fs.read,
         if size <= share || clock.since(e.used) < p.keep {
           break
         }
+        beat(fs, clock, dir, last_beat)
         if over_budget(clock, start, p, st.removed.len()) {
           st.partial = true
           stopped = s
@@ -535,6 +604,7 @@ fn run_sliced(fs: Fs, clock: Clock, dir: Str, p: Policy) -> Stats uses (fs.read,
       if total <= p.max_bytes || clock.since(e.used) < p.keep {
         break
       }
+      beat(fs, clock, dir, last_beat)
       if over_budget(clock, start, p, st.removed.len()) {
         st.partial = true
         stopped = s
@@ -550,14 +620,11 @@ fn run_sliced(fs: Fs, clock: Clock, dir: Str, p: Policy) -> Stats uses (fs.read,
   write_sizes(fs, dir, kept_sizes)
   if !stopped.is_empty() {
     // the cursor names the shard before: a run starts after its cursor
-    last = ""
-    for (k, s) in shards.indexed() {
-      if s == stopped {
-        last = if k == 0 { "" } else { shards[k - 1] }
-      }
-    }
+    // (a top level directory needs none, every run walks those)
+    let at = shards.index_of(stopped) ?? 0
+    let c = if at > sl.flat { shards[at - 1] } else { sl.cursor }
+    fs.write("${dir}/prune-cursor", c.bytes()).ignore_err("the next run starts over")
   }
-  fs.write("${dir}/prune-cursor", last.bytes()).ignore_err("the next run starts over")
   // over the cap with the whole cache walked since: the burst backs off
   if p.max_bytes > 0 && total > p.max_bytes && !st.partial && walked.len() >= shards.len() {
     fs.write("${dir}/prune-over", b"").ignore_err("the burst may prune again")
@@ -575,7 +642,7 @@ fn run_sliced(fs: Fs, clock: Clock, dir: Str, p: Policy) -> Stats uses (fs.read,
   }
   fs.remove(lock).ignore_err("another run's lock went stale")
   st.bytes = total
-  let line = "${clock.now().unix()} slice ${walked.len()}/${shards.len()} shards from ${cursor.quote()}, walk ${walk_ms} ms, ${before} bytes before, ${total} after, ${st.removed.len()} removed${if st.partial { ", partial" } else { "" }}, cap ${p.max_bytes}\n"
+  let line = "${clock.now().unix()} slice ${walked.len()}/${shards.len()} shards from ${sl.cursor.quote()}, walk ${sl.walk_ms} ms, ${before} bytes before, ${total} after, ${st.removed.len()} removed${if st.partial { ", partial" } else { "" }}, cap ${p.max_bytes}\n"
   fs.append("${dir}/prune-log", line.bytes()).ignore_err("only the log")
   st
 }

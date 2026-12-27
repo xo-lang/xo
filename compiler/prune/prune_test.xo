@@ -354,6 +354,53 @@ test "a lock younger than LOCK_STALE holds off a run, an older one does not" {
   expect(there(os, "c/prune-lock")) == false
 }
 
+test "a sliced run's lock is dead after LOCK_DEAD" {
+  sliced_cache(os)
+  let p = Policy{max_age: 0s, max_bytes: 100, every: 0s, slice_shards: 8}
+  put(os, "c/prune-lock", 0)
+  os.clock.advance(LOCK_DEAD - 1s)
+  expect(due(os.fs, os.clock, "c", p)) == false
+  os.clock.advance(2s)
+  expect(due(os.fs, os.clock, "c", p)) == true
+  // a run at work marks it
+  var last = os.clock.now() - LOCK_BEAT
+  beat(os.fs, os.clock, "c", last)
+  expect(last == os.clock.now()) == true
+  expect(due(os.fs, os.clock, "c", p)) == false
+}
+
+test "a sliced run killed before its removals leaves its progress" {
+  sliced_cache(os)
+  let p = Policy{max_age: 0s, max_bytes: 100, every: 0s, slice_shards: 2}
+  let sl = walk_slice(os.fs, os.clock, "c", p)
+  expect(sl.walked.len()) == 2
+  // nothing removed: the next run goes on after those shards
+  expect(os.fs.read_text("c/prune-cursor").or_fault("cursor")) == "s/1"
+  expect(os.fs.read_text("c/prune-sizes").or_fault("sizes")) == "400 s/0\n400 s/1\n"
+  let next = walk_slice(os.fs, os.clock, "c", p)
+  expect(next.walked.map(fn(w) { w.0 })) == ["s/2", "s/3"]
+}
+
+test "every sliced run walks the top level directories holding files" {
+  sliced_cache(os)
+  let p = Policy{max_age: 0s, max_bytes: 5000, every: 0s, keep: 1m, slice_shards: 1}
+  // the ledger's sizes: 3,200 bytes of small files and half/ still small
+  put(os, "c/half/h", 10)
+  for _ in 0..8 {
+    let _s = run(os.fs, os.clock, "c", p)
+  }
+  // half/ grows to ten times the cap (2026-12-27: 454 GB under 16)
+  for e in 0..50 {
+    put(os, "c/half/e${e}", 1000)
+    os.clock.advance(1s)
+  }
+  os.clock.advance(3h)
+  let st = run(os.fs, os.clock, "c", p)
+  expect(st.bytes <= 8000) == true
+  expect(du(os, "c") <= 8000) == true
+  expect(there(os, "c/half/e49")) == true
+}
+
 test "a retired layout leaves the shards and its trash is removed" {
   sliced_cache(os)
   for i in 0..50 {
