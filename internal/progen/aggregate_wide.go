@@ -164,7 +164,7 @@ func (g *agg) wideStmt(k int) ([]aggStmt, bool) {
 		}
 		key, def, l := g.key(), g.expr(p.t.elem, 1), g.name("l")
 		n := g.expr(g.intT, 1)
-		if g.isVar(def.text) {
+		if g.isVar(def.text) || p.t.elem.kind == aggList && g.isVar(n.text) {
 			return nil, false
 		}
 		op, t := ".push(", p.t.elem
