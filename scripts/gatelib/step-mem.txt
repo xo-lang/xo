@@ -18,7 +18,7 @@
 # change's paths, so it takes the largest seen) by step-mem-update.sh, which
 # sets each line to the 7 day maximum plus 10% and never lowers one:
 #   ~/xo-lead/xw/bin/xw gates --since 7d | bash scripts/gatelib/step-mem-update.sh
-codegen 1800
+codegen 1900
 wasm 5600
 stdobj 7800
 cross 2500
@@ -31,7 +31,7 @@ sepcomp 4500
 riscv64 2800
 short 11800
 corpora-all 14500
-cmd 20500
+cmd 21600
 arm64 15600
 devllvm 19600
 llvm 30300
@@ -42,7 +42,7 @@ evidence 600
 tsanmaps 9200
 checkall 4000
 vetcost 3500
-tracebacks 2500
+tracebacks 2700
 inputs 100
 stdwasmnew 500
 darwin 100
