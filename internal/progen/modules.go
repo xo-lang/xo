@@ -736,19 +736,20 @@ func modText(ss []modStmt) []string {
 	return out
 }
 
-// check is package p's check(k): its value, or the code of its error.
-func (p *modPkg) check(k int64) (v, code int64) {
+// check is package p's check(k): its value, or the code of its error (which
+// can be 0) and true.
+func (p *modPkg) check(k int64) (v int64, failed bool) {
 	if k%p.odd == 1 {
-		return 0, k + p.k
+		return k + p.k, true
 	}
 	if p.dep != nil {
-		v, code := p.dep.check(k + 1)
-		if code != 0 {
-			return 0, code*3 + 1
+		v, failed := p.dep.check(k + 1)
+		if failed {
+			return v*3 + 1, true
 		}
-		return v*2 + k, 0
+		return v*2 + k, false
 	}
-	return k + 5, 0
+	return k + 5, false
 }
 
 func (g *mods) block(vs []modVar, n, d int) []modStmt {
@@ -858,9 +859,9 @@ func (g *mods) block(vs []modVar, n, d int) []modStmt {
 			q := g.see()
 			e := g.name("e")
 			run := func(f *modFrame) {
-				v, code := q.check(c)
-				if code != 0 {
-					v = code ^ 77
+				v, failed := q.check(c)
+				if failed {
+					v ^= 77
 				}
 				mix(f, v)
 			}
