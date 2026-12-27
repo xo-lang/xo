@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+## v0.66.7 (2026-12-27)
+
 - Fixed (all backends): `task.isolate` in deferred code, while a fault unwinds, took that fault: it reported it as its own (even when the isolated code succeeded), the function returned as if nothing had happened, and a program that should have ended with the fault exited with 0. The first read of a constant whose initializer runs code did the same. Deferred code now sees its own faults only, and the first fault goes on after it.
 - Fixed (WebAssembly): a fault of a scope's task, in a function called from deferred code, was lost when that function has deferred code of its own that makes a runtime call, such as an `Atomic` operation; the program went on, or ended with a false `XO-F001: deadlock`.
 - Fixed (runtime, Linux and Windows, since v0.12.0): a program with nothing else to do overslept a wait longer than 18.3 minutes, by up to 12.4 days or until another event such as a request woke it: a `clock.sleep(30m)` loop beside an idle server, a long timeout or deadline. `xo mod sumdb serve --refresh=30m` on a quiet host started its passes hours late.
