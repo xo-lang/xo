@@ -342,7 +342,7 @@ type server struct {
 	addr  string
 	mu    sync.Mutex
 	cond  *sync.Cond
-	lines map[string]string // remote addr -> `OK state` / `ERR hex kind`
+	lines map[string][]string // remote addr -> FIFO queue of `OK state` / `ERR hex kind`
 	dead  bool
 	hung  bool // did not exit within stopWait of its stdin closing
 	stop  func()
@@ -351,20 +351,21 @@ type server struct {
 }
 
 func newServer() *server {
-	s := &server{lines: map[string]string{}}
+	s := &server{lines: map[string][]string{}}
 	s.cond = sync.NewCond(&s.mu)
 	return s
 }
 
 func (s *server) put(remote, line string) {
 	s.mu.Lock()
-	s.lines[remote] = line
+	s.lines[remote] = append(s.lines[remote], line)
 	s.cond.Broadcast()
 	s.mu.Unlock()
 }
 
-// line waits up to d for the server's line about the connection from
-// remote.
+// line waits up to d for the server's next line about a connection from
+// remote, consuming it so ephemeral port reuse never reads a stale result
+// from an earlier handshake (task #2606).
 func (s *server) line(remote string, d time.Duration) string {
 	deadline := time.Now().Add(d)
 	t := time.AfterFunc(d, func() { s.mu.Lock(); s.cond.Broadcast(); s.mu.Unlock() })
@@ -372,7 +373,13 @@ func (s *server) line(remote string, d time.Duration) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for {
-		if l, ok := s.lines[remote]; ok {
+		if q := s.lines[remote]; len(q) > 0 {
+			l := q[0]
+			if len(q) == 1 {
+				delete(s.lines, remote)
+			} else {
+				s.lines[remote] = q[1:]
+			}
 			return l
 		}
 		if s.dead {
@@ -1043,8 +1050,8 @@ func echXoClient(e *env) int {
 		// the server lines in connection order
 		xs.mu.Lock()
 		var srv []string
-		for _, l := range xs.lines {
-			srv = append(srv, l)
+		for _, q := range xs.lines {
+			srv = append(srv, q...)
 		}
 		xs.mu.Unlock()
 		sort.Strings(srv)
@@ -1761,13 +1768,17 @@ func main() {
 		g, x := outcome(gs.addr, data), outcome(xs.addr, data)
 		time.Sleep(300 * time.Millisecond)
 		xs.mu.Lock()
-		for _, l := range xs.lines {
-			fmt.Println("xo server:", readable(l))
+		for _, q := range xs.lines {
+			for _, l := range q {
+				fmt.Println("xo server:", readable(l))
+			}
 		}
 		xs.mu.Unlock()
 		gs.mu.Lock()
-		for _, l := range gs.lines {
-			fmt.Println("go server:", readable(l))
+		for _, q := range gs.lines {
+			for _, l := range q {
+				fmt.Println("go server:", readable(l))
+			}
 		}
 		gs.mu.Unlock()
 		fmt.Printf("go=%s xo=%s\n", g, x)
