@@ -312,11 +312,35 @@ fn (var c: Checker) kernel_one_shape(name: Str, sources: List[Str], sp: Span) {
   }
 }
 
+/// Joins kernel refs from branches (if/else or match arms), deduplicating
+/// identical kernel signatures while preserving all distinct signatures.
+fn (c: Checker) kernel_join_branches(arms: List[List[KernelRef]]) -> List[KernelRef] {
+  var out: List[KernelRef] = []
+  var seen_shapes: Map[Str, Bool] = {}
+  for arm in arms {
+    if arm.is_empty() {
+      return []
+    }
+    for k in arm {
+      let key = match c.kernel_sig(k.name, k.sources) {
+        Some((sig, _)) => kernel_shape(sig)
+        None => k.name
+      }
+      if !seen_shapes.contains(key) {
+        seen_shapes[key] = true
+        out.push(k)
+      }
+    }
+  }
+  out
+}
+
 /// The kernels a call's kernel argument may hold: one for a kernel field
-/// or a kernel list element, the kernels of both arms for an `if` whose
-/// arms are each a single expression, one standing for all of a kernel
-/// list whose elements share a signature when the index is computed
-/// (kernel_list_any). Empty when the checker cannot follow it.
+/// or a kernel list element, the joined kernels of all arms for an `if`
+/// or `match` expression whose arms resolve to kernels, or one standing
+/// for all of a kernel list whose elements share a signature when the
+/// index is computed (kernel_list_any). Empty when the checker cannot
+/// follow it.
 fn (c: Checker) kernels_of(e: Expr) -> List[KernelRef] {
   match kernel_bare(e) {
     IfExpr(e: ie) => {
@@ -332,10 +356,28 @@ fn (c: Checker) kernels_of(e: Expr) -> List[KernelRef] {
         Some(x) => c.kernels_of(x)
         None => []
       }
-      if a.is_empty() || b.is_empty() {
+      c.kernel_join_branches([a, b])
+    }
+    MatchExpr(arms: arms, ..) => {
+      if arms.is_empty() {
         return []
       }
-      a + b
+      var all: List[List[KernelRef]] = []
+      for arm in arms {
+        let body = match arm.body {
+          Some(b) => b
+          None => return []
+        }
+        let ex = match body {
+          ExprStmt(x: x, ..) => match kernel_tail(x) {
+            Some(tx) => tx
+            None => return []
+          }
+          _ => return []
+        }
+        all.push(c.kernels_of(ex))
+      }
+      c.kernel_join_branches(all)
     }
     Ident(id) => {
       // a local bound once by `let`: the kernels of its value
@@ -436,14 +478,14 @@ fn (c: Checker) kernel_anywhere(name: Str) -> KernelRef? {
   Some(KernelRef{name: name, sources: found})
 }
 
-/// The value of a block that is one expression (or of an `else if`).
+/// The tail expression of a block (or of an `else if`).
 fn kernel_tail(e: Expr) -> Expr? {
   match e {
     Block(b: b) => {
-      if b.stmts.len() != 1 {
+      if b.stmts.is_empty() {
         return None
       }
-      match b.stmts[0] {
+      match b.stmts[b.stmts.len() - 1] {
         ExprStmt(x: x, ..) => Some(x)
         _ => None
       }
@@ -703,6 +745,32 @@ fn (c: Checker) kernel_waits(ke: Expr) -> Bool {
         SelectorExpr(x: recv, ..) => c.kernel_struct_of(recv) != None && c.const_int(c.cur_file, index, 0) != None
         _ => false
       }
+    }
+    IfExpr(e: ie) => {
+      let t_wait = match kernel_tail(Expr.Block(b: ie.then)) {
+        Some(x) => c.kernel_waits(x)
+        None => false
+      }
+      let e_wait = match ie.els {
+        Some(els) => match kernel_tail(els) {
+          Some(x) => c.kernel_waits(x)
+          None => false
+        }
+        None => false
+      }
+      t_wait || e_wait
+    }
+    MatchExpr(arms: arms, ..) => {
+      for arm in arms {
+        if let Some(ExprStmt(x: x, ..)) = arm.body {
+          if let Some(tx) = kernel_tail(x) {
+            if c.kernel_waits(tx) {
+              return true
+            }
+          }
+        }
+      }
+      false
     }
     _ => false
   }
@@ -1143,10 +1211,41 @@ fn kernel_elems(e: Expr) -> (List[Expr], Bool) {
   }
 }
 
+/// Joins `@kernel_buf:` tags across if/else or match branches: if any
+/// branch is `const`, the joined tag is `const`; if all non-empty branch
+/// element types agree, keep that type, else `any`.
+fn join_buf_tags(tags: List[Str]) -> Str {
+  var any_const = false
+  var elem = ""
+  var mixed = false
+  for full in tags {
+    if full.is_empty() {
+      continue
+    }
+    let bare = full.trim_prefix("const ")
+    if bare != full {
+      any_const = true
+    }
+    if !bare.is_empty() && bare != "any" {
+      if elem.is_empty() {
+        elem = bare
+      } else if elem != bare {
+        mixed = true
+      }
+    }
+  }
+  let ty = if mixed { "any" } else { elem }
+  if any_const {
+    if ty.is_empty() { "const any" } else { "const ${ty}" }
+  } else {
+    ty
+  }
+}
+
 /// The `@kernel_buf:` tag of the buffer e names: a struct field (`m.x`,
-/// `ly.gate.w`), an element of a list field (`m.pool[i]`), or a `let`
-/// local bound to one. "" when e is none of these or the field has no
-/// tag.
+/// `ly.gate.w`), an element of a list field (`m.pool[i]`), a `let`
+/// local bound to one, or an `if`/`match` joining tagged branches.
+/// "" when e is none of these or the field has no tag.
 fn (c: Checker) kernel_buf_tag(e: Expr, depth: Int) -> Str {
   if depth > 8 {
     return ""
@@ -1160,15 +1259,41 @@ fn (c: Checker) kernel_buf_tag(e: Expr, depth: Int) -> Str {
       c.kernel_field_tag(obj, text(sel.name))
     }
     IndexExpr(x: x, ..) => c.kernel_buf_tag(x, depth + 1)
+    IfExpr(e: ie) => {
+      var tags: List[Str] = []
+      if let Some(tx) = kernel_tail(Expr.Block(b: ie.then)) {
+        tags.push(c.kernel_buf_tag(tx, depth + 1))
+      }
+      if let Some(els) = ie.els {
+        if let Some(ex) = kernel_tail(els) {
+          tags.push(c.kernel_buf_tag(ex, depth + 1))
+        }
+      }
+      join_buf_tags(tags)
+    }
+    MatchExpr(arms: arms, ..) => {
+      var tags: List[Str] = []
+      for arm in arms {
+        if let Some(ExprStmt(x: x, ..)) = arm.body {
+          if let Some(tx) = kernel_tail(x) {
+            tags.push(c.kernel_buf_tag(tx, depth + 1))
+          }
+        }
+      }
+      join_buf_tags(tags)
+    }
     Ident(id) => {
       let v = c.lookup_local(id.name)
       if v < 0 || c.objs[v].local != "let" || c.objs[v].let_value.is_empty() {
         return ""
       }
-      match kernel_bare(c.objs[v].let_value[0]) {
-        Ident(_) => ""
-        other => c.kernel_buf_tag(other, depth + 1)
+      let rhs = kernel_bare(c.objs[v].let_value[0])
+      if let Ident(rid) = rhs {
+        if rid.name == id.name {
+          return ""
+        }
       }
+      c.kernel_buf_tag(rhs, depth + 1)
     }
     _ => ""
   }

@@ -1,0 +1,124 @@
+// Tests for kernelcheck branch merging (`if`/`else`, `match`) and
+// `@kernel_buf: const` enforcement across branches and chained locals (#2621).
+
+use std/testing
+
+const KC_MSL = """
+kernel void k_a(
+  device const float *w [[buffer(0)]],
+  device float *out [[buffer(1)]],
+  constant uint *p [[buffer(30)]],
+  uint gid [[thread_position_in_grid]]) {
+  out[gid] = w[gid] * float(p[0]);
+}
+
+kernel void k_b(
+  device const float *w [[buffer(0)]],
+  device float *out [[buffer(1)]],
+  constant uint *p [[buffer(30)]],
+  uint gid [[thread_position_in_grid]]) {
+  out[gid] = w[gid] + float(p[0]);
+}
+
+kernel void k_write_first(
+  device float *dst [[buffer(0)]],
+  device const float *src [[buffer(1)]],
+  constant uint *p [[buffer(30)]],
+  uint gid [[thread_position_in_grid]]) {
+  dst[gid] = src[gid] + float(p[0]);
+}
+"""
+
+fn kc_check(os: testing.TestOs, body: Str) -> List[Diag] ! FsErr {
+  let src = """
+  const K_SRC: Str = embed("k.metal")
+
+  /// @kernel_new
+  fn mk_kern(src: Str, name: Str) -> Int { 1 }
+
+  /// @kernel_call: k bufs ps
+  fn kadd(k: Int, bufs: List[Int], ps: List[Int]) {}
+
+  /// @kernel_source: K_SRC
+  struct Kernels {
+    ka: Int
+    kb: Int
+    kw: Int
+  }
+
+  struct Model {
+    ks: Kernels
+    /// @kernel_buf: const float
+    w_const: Int
+    /// @kernel_buf: float
+    out_buf: Int
+  }
+
+  fn run(m: Model, mode: Int, flag: Bool) {
+    let _k = Kernels{ka: mk_kern(K_SRC, "k_a"), kb: mk_kern(K_SRC, "k_b"), kw: mk_kern(K_SRC, "k_write_first")}
+  ${body}
+  }
+  """
+  os.fs.create_dir_all("std")?
+  os.fs.write("std/prelude.xo", PRELUDE.bytes())?
+  os.fs.write("std/testing.xo", b"")?
+  os.fs.create_dir_all("app")?
+  os.fs.write("app/k.metal", KC_MSL.bytes())?
+  os.fs.write("app/main.xo", src.bytes())?
+  var c = new_checker(os.fs, "std")
+  let _ = c.check_dirs(["app"]).ignore_err("inspect diagnostics directly")
+  Ok(c.diags)
+}
+
+test "kernelcheck: match and if/else branches with compatible kernel signatures pass" {
+  let ds = kc_check(os, """
+    let k1 = match mode {
+      0 => m.ks.ka
+      _ => m.ks.kb
+    }
+    kadd(k1, [m.w_const, m.out_buf], [1])
+    let k2 = if flag {
+      let _x = 1
+      m.ks.ka
+    } else {
+      m.ks.kb
+    }
+    kadd(k2, [m.w_const, m.out_buf], [1])
+  """)?
+  expect(ds.filter(fn(d) { !d.warning }).map(fn(d) { d.code })) == []
+}
+
+test "kernelcheck: match branch kernel mismatch still reports XO1523" {
+  let ds = kc_check(os, """
+    let k1 = match mode {
+      0 => m.ks.ka
+      _ => m.ks.kb
+    }
+    kadd(k1, [m.w_const], [1])
+  """)?
+  let codes = ds.filter(fn(d) { !d.warning }).map(fn(d) { d.code })
+  expect(codes) == ["XO1523"]
+}
+
+test "kernelcheck: @kernel_buf: const passed to non-const MSL device param reports XO1528 directly and across if/match/let" {
+  let ds1 = kc_check(os, """
+    kadd(m.ks.kw, [m.w_const, m.out_buf], [1])
+  """)?
+  expect(ds1.filter(fn(d) { !d.warning }).map(fn(d) { d.code })) == ["XO1528"]
+
+  let ds2 = kc_check(os, """
+    let b = if flag { m.w_const } else { m.out_buf }
+    kadd(m.ks.kw, [b, m.out_buf], [1])
+  """)?
+  expect(ds2.filter(fn(d) { !d.warning }).map(fn(d) { d.code })) == ["XO1528"]
+
+  let ds3 = kc_check(os, """
+    let b = match mode {
+      0 => m.w_const
+      _ => m.out_buf
+    }
+    let alias = b
+    kadd(m.ks.kw, [alias, m.out_buf], [1])
+  """)?
+  expect(ds3.filter(fn(d) { !d.warning }).map(fn(d) { d.code })) == ["XO1528"]
+}
