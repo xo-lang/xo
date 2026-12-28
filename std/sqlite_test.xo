@@ -1343,11 +1343,11 @@ test "a finished backup's methods do not reach its freed handle" uses (fs, env, 
 // go: TestConnMaxLifetime
 test "an idle connection past max_idle_time is closed and replaced, as Go's SetMaxIdleTime" uses (fs, env, net, clock) {
   let dir = tmp_dir(os.env, os.fs)
-  let db = sql.open_driver(os.net, driver(os.fs.sub(dir)), "file:poolidle.db", max_open: 1, max_idle: 1, max_lifetime: 0s, max_idle_time: 1ms).or_fault("open")
+  let db = sql.open_driver(os.net, driver(os.fs.sub(dir)), "file:poolidle.db", max_open: 1, max_idle: 1, max_lifetime: 0s, max_idle_time: 50ms).or_fault("open")
   expect(db.ping().is_ok()) == true
   let s1 = db.stats()
   expect((s1.idle, s1.new_conns, s1.max_idle_time_closed)) == (1, 1, 0)
-  os.clock.sleep(10ms)
+  os.clock.sleep(100ms)
   expect(db.ping().is_ok()) == true
   let s2 = db.stats()
   expect((s2.idle, s2.open, s2.new_conns, s2.max_idle_time_closed)) == (1, 1, 2, 1)
@@ -1358,10 +1358,12 @@ test "an idle connection past max_idle_time is closed and replaced, as Go's SetM
   expect(fast.stats().new_conns) == 1
   expect(fast.stats().max_idle_time_closed) == 0
   // a connection older than max_lifetime is closed at take and counted
-  // as Go's MaxLifetimeClosed (TestConnMaxLifetime)
-  let life = sql.open_driver(os.net, driver(os.fs.sub(dir)), "file:poollife.db", max_open: 1, max_idle: 1, max_lifetime: 1ms, max_idle_time: 0s).or_fault("open lifetime")
+  // as Go's MaxLifetimeClosed (TestConnMaxLifetime). Use a 100ms lifetime
+  // (not 1ms) so a single SQLite open+ping under --race (TSan) does not
+  // expire inside give() during ping() itself (#2607).
+  let life = sql.open_driver(os.net, driver(os.fs.sub(dir)), "file:poollife.db", max_open: 1, max_idle: 1, max_lifetime: 100ms, max_idle_time: 0s).or_fault("open lifetime")
   expect(life.ping().is_ok()) == true
-  os.clock.sleep(10ms)
+  os.clock.sleep(150ms)
   expect(life.ping().is_ok()) == true
   let sl = life.stats()
   expect((sl.max_lifetime_closed, sl.new_conns)) == (1, 2)
