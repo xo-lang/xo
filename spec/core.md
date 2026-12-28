@@ -1503,11 +1503,13 @@ match code {
 - `defer stmt` or `defer { ... }` runs when the enclosing **block** exits (not
   the function, unlike Go), in reverse order, including on errors, faults, and
   cancellation. Values are read when the deferred code runs.
-- Deferred code is **shielded from cancellation**: inside it, cancellation
-  points do not report cancellation, so cleanup such as removing a temp file
-  works after a timeout. A shielded `defer` that runs longer than 5 seconds
-  of real time faults (`XO-F005`); the Go backend checks this when the
-  deferred code returns, and not in test worlds, whose clock is virtual.
+- Deferred code is **shielded from outer cancellation**: cancellation from
+  outside the `defer` does not reach it (including when it opens its own
+  scope or timeout), so cleanup such as removing a temp file works after a
+  timeout. Scopes and timeouts opened **inside** deferred code cancel
+  normally, and nested `defer` blocks shield only against cancellation from
+  outside themselves. A shielded `defer` that runs longer than 5 seconds
+  of real time faults (`XO-F005`).
 - The native backends (`--backend=llvm`, `--backend=arm64`) run deferred
   code on every way out alike, faults included.
 - Deferred code that faults ends there; the deferred code registered

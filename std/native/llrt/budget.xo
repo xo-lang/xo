@@ -229,9 +229,16 @@ fn twice(b: Int) {
 }
 
 /// Whether the context c is canceled and not shielded (xo_rt.c
-/// ctx_canceled).
+/// ctx_canceled). Fast path (C_SHIELD == 0) checks C_NODE directly;
+/// inside a defer shield, cancellation is blocked only at the shield
+/// boundary node (scopes opened inside the defer are detached from it
+/// and cancel normally).
 pub fn canceled(c: Int) -> Bool {
-  rt.mem_load(c, ctx.C_SHIELD, 4) == 0 && aload(ld(c, ctx.C_NODE), N_CANCELED, ACQUIRE) != 0
+  if rt.mem_load(c, ctx.C_SHIELD, 4) == 0 {
+    return aload(ld(c, ctx.C_NODE), N_CANCELED, ACQUIRE) != 0
+  }
+  let n = ld(c, ctx.C_NODE)
+  n != ld(c, ctx.C_SHIELD_NODE) && aload(n, N_CANCELED, ACQUIRE) != 0
 }
 
 /// The budget poll of generated code (xo_tick): a step of the current

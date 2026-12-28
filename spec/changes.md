@@ -6,7 +6,10 @@ draft's section here (decision 0089; scripts/specdraft).
 
 ## Changes in 0.67
 
-None yet.
+- 3.5: a `defer`'s cancellation shield blocks only cancellation from outside
+  the `defer`; scopes and timeouts opened inside deferred code now cancel
+  normally instead of running to completion or deadlocking when a child
+  faults. The 5-second limit (`XO-F005`) is unchanged.
 
 ## Changes in 0.66
 

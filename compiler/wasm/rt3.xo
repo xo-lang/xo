@@ -29,7 +29,7 @@
 //            the drop of its result list, 180 $fafter while it does not
 //            run (task #2144), 208 rt9.xo's socket wait
 //            (the wait table's generation + 1, 0 none), 216 that wait's
-//            deadline (i64); 224 bytes
+//            deadline (i64), 224 $shield_node, 228 $shield_saved; 232 bytes
 //   scope    0 rc, 4 free, 8 body node {canceled, parent}, 16 tasks
 //            node, 20 task list, 24 tasks not done, 28 closed, 32 failed
 //            task, 36 faulted task, 40 parent node, 44 replaced task
@@ -90,6 +90,8 @@ fn rt3_globals() -> Str {
     (global $sscap (mut i32) (i32.const 0))
     (global $node (mut i32) (i32.const 0))
     (global $shield (mut i32) (i32.const 0))
+    (global $shield_node (mut i32) (i32.const 0))
+    (global $shield_saved (mut i32) (i32.const 0))
     (global $events (mut i32) (i32.const 0))
     (global $act (mut i32) (i32.const 0))
     (global $nact (mut i32) (i32.const 0))
@@ -244,8 +246,13 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
     (func $ctx_canceled (result i32)
       global.get $shield
       if
-        i32.const 0
-        return
+        global.get $node
+        global.get $shield_node
+        i32.eq
+        if
+          i32.const 0
+          return
+        end
       end
       global.get $node
       call $ncanceled)
@@ -337,6 +344,33 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       i32.const 0
       global.set $unw
       global.get $shield
+      i32.eqz
+      if
+        global.get $node
+        global.set $shield_node
+      else
+        global.get $shield_node
+        global.get $node
+        i32.ne
+        if
+          i32.const 12
+          call $alloc
+          local.tee $r
+          global.get $shield_node
+          i32.store
+          local.get $r
+          global.get $shield
+          i32.store offset=4
+          local.get $r
+          global.get $shield_saved
+          i32.store offset=8
+          local.get $r
+          global.set $shield_saved
+          global.get $node
+          global.set $shield_node
+        end
+      end
+      global.get $shield
       i32.const 1
       i32.add
       global.set $shield
@@ -351,6 +385,31 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       i32.const 1
       i32.sub
       global.set $shield
+      global.get $shield
+      i32.eqz
+      if
+        i32.const 0
+        global.set $shield_node
+      else
+        global.get $shield_saved
+        local.tee $r
+        if
+          local.get $r
+          i32.load offset=4
+          global.get $shield
+          i32.eq
+          if
+            local.get $r
+            i32.load
+            global.set $shield_node
+            local.get $r
+            i32.load offset=8
+            global.set $shield_saved
+            local.get $r
+            call $free
+          end
+        end
+      end
       local.get $t
       i32.wrap_i64
       i32.const 1
@@ -588,6 +647,12 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       i32.load offset=108
       global.set $shield
       local.get $t
+      i32.load offset=224
+      global.set $shield_node
+      local.get $t
+      i32.load offset=228
+      global.set $shield_saved
+      local.get $t
       i32.load offset=112
       global.set $unw
       local.get $t
@@ -656,6 +721,12 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       local.get $t
       global.get $shield
       i32.store offset=108
+      local.get $t
+      global.get $shield_node
+      i32.store offset=224
+      local.get $t
+      global.get $shield_saved
+      i32.store offset=228
       local.get $t
       global.get $unw
       i32.store offset=112
@@ -1083,7 +1154,7 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
     ;; runs the program: main as the first task, then every task until
     ;; main ends
     (func $sched (local $m i32) (local $i i32) (local $t i32) (local $how i32) (local $progress i32) (local $d i64)
-      i32.const 224
+      i32.const 232
       i32.const ${task_free}
       call $obj_new
       local.tee $m
@@ -1376,7 +1447,19 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       i32.const ${scope_free}
       call $obj_new
       local.tee $s
-      global.get $node
+      global.get $shield
+      if (result i32)
+        global.get $node
+        global.get $shield_node
+        i32.eq
+        if (result i32)
+          i32.const 0
+        else
+          global.get $node
+        end
+      else
+        global.get $node
+      end
       i32.store offset=12
       local.get $s
       local.get $s
@@ -1525,6 +1608,10 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       local.get $at
       global.get $tdl
       i64.lt_s
+      i32.or
+      local.get $s
+      i32.load offset=12
+      i32.eqz
       i32.or
       if
         local.get $at
@@ -1714,9 +1801,7 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       i64.const 2
       i64.eq
       if
-        local.get $s
-        i32.load offset=40
-        call $ncanceled
+        call $ctx_canceled
         if
           i64.const 0
           return
@@ -1744,7 +1829,7 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
         i32.const ${zh}
         return
       end
-      i32.const 224
+      i32.const 232
       i32.const ${task_free}
       call $obj_new
       local.tee $t

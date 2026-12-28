@@ -1,0 +1,10 @@
+exit 0
+--- stdout
+inner_timeout: err=true slow=false
+outer_defer_sleep: ok
+inner_ok_under_canceled_outer: ok=true
+nested_defer_in_inner_timeout: ok
+inner_timeout_under_canceled_outer: err=true slow=false
+outer_defer_still_shielded: ok
+outer_timed_out: err=true
+--- stderr

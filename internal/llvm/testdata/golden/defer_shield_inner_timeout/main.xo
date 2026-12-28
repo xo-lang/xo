@@ -1,0 +1,62 @@
+// Decision 0839 (amending 0022): a defer's cancellation shield blocks only
+// cancellation from outside the defer; scopes and timeouts opened inside
+// deferred code cancel normally, and nested defers stay shielded from
+// their enclosing scope.
+use std/task
+
+fn run_timeout(os: Os, label: Str, limit: Duration, work: Duration) uses (clock, stdio) {
+  let t0 = os.clock.now()
+  let r = task.with_timeout(os.clock, limit, fn() -> Str {
+    os.clock.sleep(work)
+    "ran"
+  })
+  let slow = os.clock.now() - t0 > 300ms
+  os.stdio.println("${label}: err=${r.is_err()} slow=${slow}")
+}
+
+fn main(os: Os) {
+  // 1. Repro a: inner timeout inside a defer stops at 50ms, not 400ms.
+  {
+    defer {
+      run_timeout(os, "inner_timeout", 50ms, 400ms)
+    }
+  }
+
+  // 2. Outer timeout cancels the enclosing scope; deferred code is shielded
+  //    from the outer cancellation, including when it opens its own timeout
+  //    or a nested defer inside that inner timeout.
+  let outer = task.with_timeout(os.clock, 20ms, fn() {
+    defer {
+      // Directly in defer: outer cancellation is blocked.
+      os.clock.sleep(25ms)
+      os.stdio.println("outer_defer_sleep: ok")
+
+      // Inner timeout with work < limit succeeds even though outer is canceled.
+      let ok_inner = task.with_timeout(os.clock, 200ms, fn() -> Str {
+        os.clock.sleep(25ms)
+        "ok"
+      })
+      os.stdio.println("inner_ok_under_canceled_outer: ok=${ok_inner.is_ok()}")
+
+      // Inner timeout with work > limit cancels at 40ms, and its own nested
+      // defer is shielded from that inner timeout.
+      let t0 = os.clock.now()
+      let timed_inner = task.with_timeout(os.clock, 40ms, fn() {
+        defer {
+          os.clock.sleep(25ms)
+          os.stdio.println("nested_defer_in_inner_timeout: ok")
+        }
+        os.clock.sleep(400ms)
+        os.stdio.println("nested_work_should_not_finish")
+      })
+      let slow = os.clock.now() - t0 > 300ms
+      os.stdio.println("inner_timeout_under_canceled_outer: err=${timed_inner.is_err()} slow=${slow}")
+
+      // After inner timeout exits, outer defer is still shielded from outer.
+      os.clock.sleep(20ms)
+      os.stdio.println("outer_defer_still_shielded: ok")
+    }
+    os.clock.sleep(400ms)
+  })
+  os.stdio.println("outer_timed_out: err=${outer.is_err()}")
+}

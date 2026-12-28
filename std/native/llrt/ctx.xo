@@ -67,6 +67,8 @@ pub const C_TASK_DL = layout.C_TASK_DL
 pub const C_PTY = layout.C_PTY
 pub const C_RING = layout.C_RING
 pub const C_RING_N = layout.C_RING_N
+pub const C_SHIELD_NODE = layout.C_SHIELD_NODE
+pub const C_SHIELD_SAVED = layout.C_SHIELD_SAVED
 pub const C_SIZE = layout.C_SIZE
 
 /// rt.static_word: the address of the services record (SV_*), made by
@@ -310,7 +312,22 @@ pub fn shield_begin() -> Int {
     tok = fault.hide(c, tok) | 3
   }
   rt.mem_store(c, C_UNWINDING, 0, 4)
-  rt.mem_store(c, C_SHIELD, rt.mem_load(c, C_SHIELD, 4) + 1, 4)
+  let sh = rt.mem_load(c, C_SHIELD, 4)
+  let cur_node = rt.mem_load(c, C_NODE, 8)
+  if sh == 0 {
+    rt.mem_store(c, C_SHIELD_NODE, cur_node, 8)
+  } else {
+    let prev_node = rt.mem_load(c, C_SHIELD_NODE, 8)
+    if prev_node != cur_node {
+      let rec = rt.heap_large(24)
+      rt.mem_store(rec, 0, prev_node, 8)
+      rt.mem_store(rec, 8, sh, 8)
+      rt.mem_store(rec, 16, rt.mem_load(c, C_SHIELD_SAVED, 8), 8)
+      rt.mem_store(c, C_SHIELD_SAVED, rec, 8)
+      rt.mem_store(c, C_SHIELD_NODE, cur_node, 8)
+    }
+  }
+  rt.mem_store(c, C_SHIELD, sh + 1, 4)
   tok
 }
 
@@ -320,7 +337,6 @@ pub fn shield_begin() -> Int {
 /// bytes at lp.
 pub fn shield_end(tok: Int, lp: Int, ln: Int) {
   let c = cur()
-  rt.mem_store(c, C_SHIELD, rt.mem_load(c, C_SHIELD, 4) - 1, 4)
   let el = cpu.coarse_ticks() - shield_over(c, tok) / 4
   if el > 5 * cpu.ticks_hz() {
     let m = text.append_duration("XO-F005: a shielded defer ran for ", cpu.ticks_ns(el)) + ", longer than 5s"
@@ -333,13 +349,24 @@ pub fn shield_end(tok: Int, lp: Int, ln: Int) {
 /// check.
 pub fn shield_abort(tok: Int) {
   let c = cur()
-  rt.mem_store(c, C_SHIELD, rt.mem_load(c, C_SHIELD, 4) - 1, 4)
   let _t = shield_over(c, tok)
 }
 
 /// Puts back what shield_begin put aside for token tok, and returns the
 /// token with the start time (its bits 2 up).
 fn shield_over(c: Int, tok: Int) -> Int {
+  let sh = rt.mem_load(c, C_SHIELD, 4) - 1
+  rt.mem_store(c, C_SHIELD, sh, 4)
+  if sh == 0 {
+    rt.mem_store(c, C_SHIELD_NODE, 0, 8)
+  } else {
+    let rec = rt.mem_load(c, C_SHIELD_SAVED, 8)
+    if rec != 0 && rt.mem_load(rec, 8, 8) == sh {
+      rt.mem_store(c, C_SHIELD_NODE, rt.mem_load(rec, 0, 8), 8)
+      rt.mem_store(c, C_SHIELD_SAVED, rt.mem_load(rec, 16, 8), 8)
+      heapblk.release(rec)
+    }
+  }
   rt.mem_store(c, C_UNWINDING, tok & 1, 4)
   if tok & 2 != 0 { fault.unhide(c, tok & -4) } else { tok }
 }

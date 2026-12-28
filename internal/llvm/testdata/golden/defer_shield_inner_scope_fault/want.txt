@@ -1,0 +1,5 @@
+exit 0
+--- stdout
+fault_case: fault child fault
+err_case: err:child err
+--- stderr

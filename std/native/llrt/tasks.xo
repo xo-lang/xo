@@ -808,7 +808,9 @@ pub fn scope_open() -> Int {
   st(s, S_PRUNE_AT, 64)
   let parent = ld(c, ctx.C_NODE)
   st(s, S_PARENT_NODE, parent)
-  pool.node_link(s + S_BODY, parent)
+  if rt.mem_load(c, ctx.C_SHIELD, 4) == 0 || parent != ld(c, ctx.C_SHIELD_NODE) {
+    pool.node_link(s + S_BODY, parent)
+  }
   // malloc'd at its own address: the C's scope_free frees it
   let tn = rt.heap_large(56) - 8
   rt.mem_set(tn, 0, 56)
@@ -845,7 +847,7 @@ pub fn scope_deadline(s: Int, d: Int) {
   let old = ld(c, ctx.C_TASK_DL)
   st(s, S_OLD_DL, old)
   let at = poll.deadline(d)
-  if old == 0 || at < old {
+  if old == 0 || at < old || ld(s, S_BODY + layout.N_PARENT) == 0 {
     st(c, ctx.C_TASK_DL, at)
   }
 }
@@ -951,7 +953,7 @@ pub fn scope_close(s: Int, mode: Int) -> Int {
     return 0
   }
   if mode == 2 {
-    if node_canceled(parent) {
+    if budget.canceled(c) {
       // canceled from outside: keep unwinding
       return 0
     }

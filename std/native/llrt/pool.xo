@@ -3333,6 +3333,7 @@ const N_MU = layout.N_MU
 /// int), its park.
 const C_NODE = layout.C_NODE
 const C_SHIELD = layout.C_SHIELD
+const C_SHIELD_NODE = layout.C_SHIELD_NODE
 const C_PARK = layout.C_PARK
 /// Makes the park at p unsignaled.
 pub fn park_reset(p: Int) {
@@ -3503,10 +3504,10 @@ pub fn node_set_waiter(n: Int, p: Int) {
 /// single threaded), both found by the C.
 pub fn park_wait(pl: Int, c: Int, cancelable0: Int, counted: Int, f: Int, rw: Int) {
   var cancelable = cancelable0
-  if rt.mem_load(c, C_SHIELD, 4) != 0 {
+  let node = rt.mem_load(c, C_NODE, 8)
+  if rt.mem_load(c, C_SHIELD, 4) != 0 && node == rt.mem_load(c, C_SHIELD_NODE, 8) {
     cancelable = 0
   }
-  let node = rt.mem_load(c, C_NODE, 8)
   let p = c.wrapping_add(C_PARK)
   if f != 0 && !(counted != 0 && rt.mem_load(f, F_TASK, 8) == MAIN_TASK) {
     park_wait_fiber(pl, c, cancelable, counted, f, node)

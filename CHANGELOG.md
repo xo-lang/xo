@@ -10,6 +10,7 @@ the text of every entry is unchanged).
 ## Unreleased
 
 - Fixed (`std/tls` server): a ClientHello without a `supported_versions` extension and with `legacy_version >= 0x0304` negotiated TLS 1.3 instead of capping negotiation at TLS 1.2 (RFC 8446 §4.2.1).
+- Changed (all backends, 0.67): a `defer`'s cancellation shield now blocks only outer cancellation, not scopes or timeouts opened inside the `defer` (`task.with_timeout` inside a `defer` now cancels at its deadline, and a child fault in a `scope` inside a `defer` cancels the scope body instead of deadlocking with `XO-F001`). The 5 s `XO-F005` limit is unchanged.
 - Fixed (amd64): the message of an integer overflow could name a wrong operand, such as `m - m` for `0 - m` in a loop with `v -= xs[v]`. The fault itself was right.
 - Fixed: the build cache could grow far past its size cap when many different programs were built, because an interrupted cleanup lost its progress and blocked the next one for 10 minutes.
 

@@ -169,19 +169,19 @@ fn rt10_sched(rt3: Str) -> Str {
       out.write("${ind}call $p3_idle\n${ind}if\n${ind}  return\n${ind}end\n")
       idle = true
     }
-    if t == "i32.const 224" && i + 2 < ls.len() && ls[i + 1].trim().starts_with("i32.const ") && ls[i + 2].trim() == "call $obj_new" {
-      out.write("${ind}i32.const 232\n")
+    if t == "i32.const 232" && i + 2 < ls.len() && ls[i + 1].trim().starts_with("i32.const ") && ls[i + 2].trim() == "call $obj_new" {
+      out.write("${ind}i32.const 240\n")
       n_size += 1
       continue
     }
     out.write(l)
     out.write("\n")
     if t == "global.set $tdl" && i > 0 && ls[i - 1].trim() == "i64.load offset=200" {
-      out.write("${ind}local.get $t\n${ind}i32.load offset=224\n${ind}global.set $treq\n")
+      out.write("${ind}local.get $t\n${ind}i32.load offset=232\n${ind}global.set $treq\n")
       n_in += 1
     }
     if t == "i64.store offset=200" && i > 0 && ls[i - 1].trim() == "global.get $tdl" {
-      out.write("${ind}local.get $t\n${ind}global.get $treq\n${ind}i32.store offset=224\n")
+      out.write("${ind}local.get $t\n${ind}global.get $treq\n${ind}i32.store offset=232\n")
       n_out += 1
     }
   }
@@ -1917,7 +1917,7 @@ fn rt10_handle(var g: Gen, start: List[Str]) -> Str {
     i32.store offset=104
     local.get $t
     local.get $R
-    i32.store offset=224
+    i32.store offset=232
     local.get $R
     local.get $t
     i32.store offset=4

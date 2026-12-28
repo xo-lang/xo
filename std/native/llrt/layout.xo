@@ -112,7 +112,17 @@ pub const C_RING_N = 408
 /// frame record's place in its frame differs by platform (dump.xo fp_loc,
 /// task #842); 0 with C_PARK_FP
 pub const C_PARK_PC = 416
-pub const C_SIZE = 424
+/// the cancellation node active when the innermost defer shield began
+/// (ctx.xo shield_begin, decision 0839 amending 0022): 0 when C_SHIELD == 0.
+/// Scopes opened directly under a shield are detached from it so outer
+/// cancellation cannot reach them, while inner scopes/timeouts cancel
+/// normally.
+pub const C_SHIELD_NODE = 424
+/// linked stack of (prev_node, prev_depth, next) records saved when a
+/// nested defer begins inside a scope opened inside an outer defer; 0 on
+/// the common path.
+pub const C_SHIELD_SAVED = 432
+pub const C_SIZE = 440
 
 /// The deadlock counts record (the pool record's P_DLK word; pool.xo, ctx.xo
 /// init makes it and never frees it; xo_rt.c's static `dlk` before): word

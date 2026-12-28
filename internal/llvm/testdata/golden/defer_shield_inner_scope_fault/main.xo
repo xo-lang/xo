@@ -1,0 +1,59 @@
+// Decision 0839 (amending 0022): a scope opened inside deferred code
+// cancels its body when a spawned child faults or fails, rather than
+// deadlocking (XO-F001) because the outer defer shield blocked the
+// inner scope's cancellation.
+use std/task
+
+fn inner_child_fault() -> Int {
+  defer {
+    let ch = Chan[Int].new(cap: 0)
+    scope s {
+      s.spawn(fn() {
+        let x = ch.recv() ?? 0
+        if x == 0 {
+          fault("child fault")
+        }
+      })
+      for i in 0..4 {
+        ch.send(i)
+      }
+    }
+  }
+  1
+}
+
+fn inner_child_err_under_canceled_outer(os: Os) uses (clock, stdio) {
+  let _ = task.with_timeout(os.clock, 20ms, fn() {
+    defer {
+      let r: Result[Int, Str] = fn() -> Int ! Str {
+        let ch = Chan[Int].new(cap: 0)
+        scope s {
+          s.spawn(fn() -> () ! Str {
+            let _ = ch.recv()
+            Err("child err")
+          })
+          for i in 0..4 {
+            ch.send(i)
+          }
+        }
+        Ok(1)
+      }()
+      let got = match r {
+        Ok(_) => "ok"
+        Err(e) => "err:${e}"
+      }
+      os.stdio.println("err_case: ${got}")
+    }
+    os.clock.sleep(400ms)
+  }).is_err()
+}
+
+fn main(os: Os) {
+  let r = task.isolate(fn() -> Int ! () { Ok(inner_child_fault()) })
+  match r {
+    Ok(v) => os.stdio.println("fault_case: ok ${v}")
+    Err(task.Isolated.Faulted(info)) => os.stdio.println("fault_case: fault ${info.msg}")
+    Err(_) => os.stdio.println("fault_case: err")
+  }
+  inner_child_err_under_canceled_outer(os)
+}
