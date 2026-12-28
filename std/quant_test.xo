@@ -368,3 +368,156 @@ test "dot_affine and matvec_affine refuse a row out of range, a wrong x length a
   let badbits = AffineQuantized{weight: q.weight, scales: q.scales, biases: q.biases, d_out: 1, d_in: 8, bits: 3, group_size: 8}
   expect(dot_affine(badbits, 0, x).is_err()) == true
 }
+
+test "quant: OCP E2M1 exact 16 values, ties-to-even, E8M0, and pack/unpack_fp4" {
+  let want: List[Float] = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, -0.0, -0.5, -1.0, -1.5, -2.0, -3.0, -4.0, -6.0]
+  for c in 0..16 {
+    let v = Float(e2m1_value(UInt8(c)))
+    expect(v) == want[c]
+    if c != 8 {
+      expect(e2m1_bits(v)) == UInt8(c)
+    }
+  }
+  // Ties-to-even and saturation
+  expect(e2m1_bits(0.25)) == UInt8(0)
+  expect(e2m1_bits(0.75)) == UInt8(2)
+  expect(e2m1_bits(1.25)) == UInt8(2)
+  expect(e2m1_bits(1.75)) == UInt8(4)
+  expect(e2m1_bits(2.5)) == UInt8(4)
+  expect(e2m1_bits(3.5)) == UInt8(6)
+  expect(e2m1_bits(5.0)) == UInt8(6)
+  expect(e2m1_bits(100.0)) == UInt8(7)
+  expect(e2m1_bits(-100.0)) == UInt8(15)
+
+  // pack_fp4 / unpack_fp4 round-trip
+  let codes: List[UInt8] = [UInt8(0), UInt8(7), UInt8(8), UInt8(15), UInt8(3), UInt8(11)]
+  let packed = pack_fp4(codes)?
+  expect(packed.len()) == 3
+  expect(unpack_fp4(packed, 6)?) == codes
+  expect(pack_fp4([UInt8(1)]).is_err()) == true
+
+  // E8M0 exact powers of two and ceiling property
+  expect(e8m0_bits(1.0)) == UInt8(127)
+  expect(Float(e8m0_value(UInt8(127)))) == 1.0
+  expect(e8m0_bits(2.0)) == UInt8(128)
+  expect(Float(e8m0_value(UInt8(128)))) == 2.0
+  expect(e8m0_bits(1.5)) == UInt8(128)
+  expect(e8m0_bits(0.5)) == UInt8(126)
+  expect(Float(e8m0_value(UInt8(126)))) == 0.5
+  expect(Float(e8m0_value(UInt8(255))).is_nan()) == true
+}
+
+test "quant: OCP MXFP4 (gs=32) and NVFP4 (gs=16) quantize, dequantize, and LoRA fold" {
+  let d_out = 4
+  let d_in = 64
+  var ws: List[Float32] = []
+  var seed = 4242
+  for _o in 0..d_out {
+    for k in 0..d_in {
+      seed = (seed * 1103515245 + 12345) % 2147483648
+      // Varying amplitude across 16-element sub-groups (realistic LLM weight distribution)
+      let amp = if (k / 16) % 2 == 0 { 0.35 } else { 1.75 }
+      ws.push(Float32(amp * Float(seed % 2001 - 1000) / 1000.0))
+    }
+  }
+
+  let mx = quantize_mxfp4(ws, d_out, d_in, 32)?
+  expect(mx.weight.len()) == d_out * (d_in / 2)
+  expect(mx.scales.len()) == d_out * (d_in / 32)
+  let dmx = dequantize_mxfp4(mx)?
+  let snr_mx = snr_db(ws, dmx)?
+  expect(snr_mx > 11.0) == true
+
+  let nv = quantize_nvfp4(ws, d_out, d_in, 16)?
+  expect(nv.weight.len()) == d_out * (d_in / 2)
+  expect(nv.scales.len()) == d_out * (d_in / 16)
+  let dnv = dequantize_nvfp4(nv)?
+  let snr_nv = snr_db(ws, dnv)?
+  expect(snr_nv > 13.0) == true
+  expect(snr_nv > snr_mx) == true
+
+  // LoRA fold: W_new = W_old + scale * B @ A (rank = 4)
+  let rank = 4
+  var lora_a: List[Float32] = []
+  var lora_b: List[Float32] = []
+  for _ in 0..(d_in * rank) {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    lora_a.push(Float32(Float(seed % 201 - 100) / 200.0))
+  }
+  for _ in 0..(rank * d_out) {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    lora_b.push(Float32(Float(seed % 201 - 100) / 200.0))
+  }
+  let lscale = Float32(0.5)
+  var target_mx: List[Float32] = []
+  var target_nv: List[Float32] = []
+  for o in 0..d_out {
+    for k in 0..d_in {
+      var dot = 0.0
+      for r in 0..rank {
+        dot += Float(lora_b[r * d_out + o]) * Float(lora_a[k * rank + r])
+      }
+      target_mx.push(Float32(Float(dmx[o * d_in + k]) + Float(lscale) * dot))
+      target_nv.push(Float32(Float(dnv[o * d_in + k]) + Float(lscale) * dot))
+    }
+  }
+  let mx_folded = dequantize_mxfp4(fold_lora_mxfp4(mx, lora_a, lora_b, rank, lscale)?)?
+  let nv_folded = dequantize_nvfp4(fold_lora_nvfp4(nv, lora_a, lora_b, rank, lscale)?)?
+  expect(snr_db(target_mx, mx_folded)? > 11.0) == true
+  expect(snr_db(target_nv, nv_folded)? > 13.0) == true
+}
+
+test "quant: FWHT is orthonormal self-inverse and MSE-clip + Hadamard improve Q4/Q5 SNR on outliers" {
+  // 1. FWHT self-inverse and norm preservation on n = 64
+  var x: List[Float32] = []
+  for i in 0..64 {
+    x.push(Float32(Float((i * 17) % 31 - 15) / 5.0))
+  }
+  let hx = fwht(x)?
+  let hhx = fwht(hx)?
+  var norm_x = 0.0
+  var norm_hx = 0.0
+  for i in 0..64 {
+    norm_x += Float(x[i]) * Float(x[i])
+    norm_hx += Float(hx[i]) * Float(hx[i])
+    expect(abs_f(Float(hhx[i]) - Float(x[i])) < 1.0e-5) == true
+  }
+  expect(abs_f(norm_x - norm_hx) < 1.0e-3) == true
+  expect(fwht([Float32(1.0), Float32(2.0), Float32(3.0)]).is_err()) == true
+
+  // 2. Outlier-heavy [4, 128] weights (1 large outlier per 64-element group):
+  //    standard min-max Q4/Q5 wastes dynamic range on the outlier;
+  //    both MSE-clipped scale search and Hadamard rotation significantly boost SNR.
+  let d_out = 4
+  let d_in = 128
+  var ws: List[Float32] = []
+  var seed = 9991
+  for _o in 0..d_out {
+    for k in 0..d_in {
+      seed = (seed * 1103515245 + 12345) % 2147483648
+      var v = Float(seed % 2001 - 1000) / 1000.0
+      if k % 64 == 7 {
+        v = 12.0 // heavy outlier
+      }
+      ws.push(Float32(v))
+    }
+  }
+
+  for bits in [4, 5] {
+    let q_base = quantize_affine(ws, d_out, d_in, bits, 64)?
+    let dq_base = dequantize_affine_opt(q_base, false)?
+    let snr_base = snr_db(ws, dq_base)?
+
+    let q_mse = quantize_affine_opt(ws, d_out, d_in, bits, 64, AffineQuantOpts{mse_clip: true, clip_steps: 16, hadamard: false})?
+    let dq_mse = dequantize_affine_opt(q_mse, false)?
+    let snr_mse = snr_db(ws, dq_mse)?
+
+    let q_had = quantize_affine_opt(ws, d_out, d_in, bits, 64, AffineQuantOpts{mse_clip: true, clip_steps: 12, hadamard: true})?
+    let dq_had = dequantize_affine_opt(q_had, true)?
+    let snr_had = snr_db(ws, dq_had)?
+
+    // MSE clipping must never be worse than min-max, and Hadamard + MSE must dramatically beat min-max on outliers
+    expect(snr_mse >= snr_base) == true
+    expect(snr_had > snr_base + 5.0) == true
+  }
+}

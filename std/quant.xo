@@ -707,3 +707,648 @@ pub fn dequantize_affine_ndarray(q: AffineQuantized) -> ndarray.NdArray[Float32]
   let xs = dequantize_affine(q.weight, q.scales, q.biases, q.d_out, q.d_in, q.bits, q.group_size)?
   ndarray.from_list(xs, [q.d_out, q.d_in])
 }
+
+// ---------------------------------------------------------------------------
+// Fast Walsh-Hadamard Transform (FWHT) & SIMD MSE-Optimal Affine Quantization
+// ---------------------------------------------------------------------------
+
+fn is_pow2(n: Int) -> Bool { n > 0 && (n & (n - 1)) == 0 }
+
+/// Orthonormal in-place Fast Walsh-Hadamard Transform on `xs[offset .. offset + n]`.
+/// `n` must be a power of 2. Self-inverse (`fwht_inplace` twice recovers `xs`).
+/// Uses `std/simd.F32x4` for butterfly stages with stride >= 4.
+pub fn fwht_inplace(var xs: List[Float32], offset: Int, n: Int) -> () ! Str {
+  if !is_pow2(n) || offset < 0 || offset + n > xs.len() {
+    return Err("quant: fwht_inplace requires power-of-2 n (${n}) within bounds (offset=${offset}, len=${xs.len()})")
+  }
+  if n == 1 {
+    return Ok(())
+  }
+  var step = 1
+  while step < n {
+    let stride = step * 2
+    if step >= 4 {
+      var i = offset
+      let end = offset + n
+      while i < end {
+        var j = 0
+        while j < step {
+          let a = simd.F32x4.new(xs[i + j], xs[i + j + 1], xs[i + j + 2], xs[i + j + 3])
+          let b = simd.F32x4.new(xs[i + j + step], xs[i + j + step + 1], xs[i + j + step + 2], xs[i + j + step + 3])
+          let s = a.add(b)
+          let d = a.sub(b)
+          xs[i + j] = s.x0
+          xs[i + j + 1] = s.x1
+          xs[i + j + 2] = s.x2
+          xs[i + j + 3] = s.x3
+          xs[i + j + step] = d.x0
+          xs[i + j + step + 1] = d.x1
+          xs[i + j + step + 2] = d.x2
+          xs[i + j + step + 3] = d.x3
+          j += 4
+        }
+        i += stride
+      }
+    } else {
+      var i = offset
+      let end = offset + n
+      while i < end {
+        for j in 0..step {
+          let a = xs[i + j]
+          let b = xs[i + j + step]
+          xs[i + j] = a + b
+          xs[i + j + step] = a - b
+        }
+        i += stride
+      }
+    }
+    step = stride
+  }
+  let inv = Float32(1.0 / Float(n).sqrt())
+  if n >= 4 {
+    let vinv = simd.F32x4.splat(inv)
+    var i = offset
+    let end = offset + n
+    while i < end {
+      let v = simd.F32x4.new(xs[i], xs[i + 1], xs[i + 2], xs[i + 3]).mul(vinv)
+      xs[i] = v.x0
+      xs[i + 1] = v.x1
+      xs[i + 2] = v.x2
+      xs[i + 3] = v.x3
+      i += 4
+    }
+  } else {
+    for i in offset..(offset + n) {
+      xs[i] = xs[i] * inv
+    }
+  }
+  Ok(())
+}
+
+/// Returns the orthonormal Fast Walsh-Hadamard Transform of `xs` (length must be power of 2).
+pub fn fwht(xs: List[Float32]) -> List[Float32] ! Str {
+  var out = xs.clone()
+  fwht_inplace(out, 0, out.len())?
+  Ok(out)
+}
+
+/// Applies block-wise orthonormal FWHT of size `block_size` (power of 2 dividing `d_in`)
+/// across every row of a `[d_out, d_in]` matrix. Self-inverse.
+pub fn fwht_rows(xs: List[Float32], d_out: Int, d_in: Int, block_size: Int) -> List[Float32] ! Str {
+  if d_out <= 0 || d_in <= 0 || xs.len() != d_out * d_in {
+    return Err("quant: fwht_rows shape mismatch")
+  }
+  if !is_pow2(block_size) || d_in % block_size != 0 {
+    return Err("quant: fwht_rows block_size (${block_size}) must be a power of 2 dividing d_in (${d_in})")
+  }
+  var out = xs.clone()
+  let n_blocks = d_in / block_size
+  for o in 0..d_out {
+    let rbase = o * d_in
+    for g in 0..n_blocks {
+      fwht_inplace(out, rbase + g * block_size, block_size)?
+    }
+  }
+  Ok(out)
+}
+
+/// Options for enhanced Q4/Q5/Q8 affine quantization (`quantize_affine_opt`).
+pub struct AffineQuantOpts {
+  /// Search clipped `[lo, hi]` ranges per group to minimize SIMD L2 reconstruction error.
+  pub mse_clip: Bool = false
+  /// Number of candidate shrink ratios in `[0.65, 1.0]` when `mse_clip` is true.
+  pub clip_steps: Int = 12
+  /// Apply orthonormal block-wise FWHT (block = `group_size`, must be power of 2) before quantizing.
+  pub hadamard: Bool = false
+}
+
+// SIMD-accelerated MSE evaluation for one affine group `[base .. base + gs]`.
+fn group_affine_mse(w: List[Float32], base: Int, gs: Int, s: Float32, b: Float32, qmax_f: Float32) -> Float {
+  let inv_s = if s > Float32(0.0) { Float32(1.0) / s } else { Float32(0.0) }
+  let vs = simd.F32x4.splat(s)
+  let vb = simd.F32x4.splat(b)
+  let vinv = simd.F32x4.splat(inv_s)
+  let vzero = simd.F32x4.splat(Float32(0.0))
+  let vmax = simd.F32x4.splat(qmax_f)
+  var acc = simd.F32x4.splat(Float32(0.0))
+  var j = 0
+  while j < gs {
+    let vx = simd.F32x4.new(w[base + j], w[base + j + 1], w[base + j + 2], w[base + j + 3])
+    let t = vx.sub(vb).mul(vinv)
+    // Round to nearest integer and clamp to [0, qmax]
+    let q0 = Float32(Float(t.x0 + Float32(0.5)).floor()).max(Float32(0.0)).min(qmax_f)
+    let q1 = Float32(Float(t.x1 + Float32(0.5)).floor()).max(Float32(0.0)).min(qmax_f)
+    let q2 = Float32(Float(t.x2 + Float32(0.5)).floor()).max(Float32(0.0)).min(qmax_f)
+    let q3 = Float32(Float(t.x3 + Float32(0.5)).floor()).max(Float32(0.0)).min(qmax_f)
+    let vq = simd.F32x4.new(q0, q1, q2, q3).max(vzero).min(vmax)
+    let err = vq.mul(vs).add(vb).sub(vx)
+    acc = acc.add(err.mul(err))
+    j += 4
+  }
+  Float(acc.x0) + Float(acc.x1) + Float(acc.x2) + Float(acc.x3)
+}
+
+/// Quantizes a `[d_out, d_in]` Float32 weight matrix into packed affine Q4/Q5/Q8
+/// with optional SIMD MSE-optimal clipped scale search and/or Hadamard rotation.
+pub fn quantize_affine_opt(w: List[Float32], d_out: Int, d_in: Int, bits: Int, group_size: Int = 64, opts: AffineQuantOpts = AffineQuantOpts{}) -> AffineQuantized ! Str {
+  validate_affine_params(d_out, d_in, bits, group_size)?
+  if w.len() != d_out * d_in {
+    return Err("quant: weight length ${w.len()} != ${d_out} * ${d_in}")
+  }
+  if opts.hadamard && !is_pow2(group_size) {
+    return Err("quant: hadamard option requires power-of-2 group_size, got ${group_size}")
+  }
+  let src = if opts.hadamard { fwht_rows(w, d_out, d_in, group_size)? } else { w }
+  if !opts.mse_clip {
+    return quantize_affine(src, d_out, d_in, bits, group_size)
+  }
+
+  let n_groups = d_in / group_size
+  let qi_max = (1 << bits) - 1
+  let qmax = Float(qi_max)
+  let qmax_f = Float32(qmax)
+  let steps = if opts.clip_steps < 2 { 2 } else { opts.clip_steps }
+  let row_b = packed_row_bytes(d_in, bits)?
+  var wb = BytesBuilder.with_capacity(d_out * row_b)
+  var sb = BytesBuilder.with_capacity(d_out * n_groups * 2)
+  var bb = BytesBuilder.with_capacity(d_out * n_groups * 2)
+
+  var qs: List[Int] = List.with_capacity(group_size)
+  for _ in 0..group_size { qs.push(0) }
+
+  for o in 0..d_out {
+    let row_off = o * d_in
+    for g in 0..n_groups {
+      let base = row_off + g * group_size
+      var mn = Float(src[base])
+      var mx = mn
+      for j in 1..group_size {
+        let v = Float(src[base + j])
+        if v < mn { mn = v }
+        if v > mx { mx = v }
+      }
+      let mid = 0.5 * (mn + mx)
+      let half = 0.5 * (mx - mn)
+      var best_s_u16 = float16.bf16_bits((mx - mn) / qmax)
+      var best_b_u16 = float16.bf16_bits(mn)
+      var best_mse = group_affine_mse(src, base, group_size, float16.bf16_value(best_s_u16), float16.bf16_value(best_b_u16), qmax_f)
+
+      if half > 0.0 {
+        // Test symmetric shrink ratios from 1.0 down to 0.50 around both midpoint and zero
+        for st in 1..steps {
+          let ratio = 1.0 - (0.50 * Float(st) / Float(steps - 1))
+          let lo1 = mid - half * ratio
+          let hi1 = mid + half * ratio
+          let s1_u16 = float16.bf16_bits((hi1 - lo1) / qmax)
+          let b1_u16 = float16.bf16_bits(lo1)
+          let mse1 = group_affine_mse(src, base, group_size, float16.bf16_value(s1_u16), float16.bf16_value(b1_u16), qmax_f)
+          if mse1 < best_mse {
+            best_mse = mse1
+            best_s_u16 = s1_u16
+            best_b_u16 = b1_u16
+          }
+          // Also test shrinking [mn, mx] toward 0 (handles one-sided outliers)
+          let lo2 = mn * ratio
+          let hi2 = mx * ratio
+          let s2_u16 = float16.bf16_bits((hi2 - lo2) / qmax)
+          let b2_u16 = float16.bf16_bits(lo2)
+          let mse2 = group_affine_mse(src, base, group_size, float16.bf16_value(s2_u16), float16.bf16_value(b2_u16), qmax_f)
+          if mse2 < best_mse {
+            best_mse = mse2
+            best_s_u16 = s2_u16
+            best_b_u16 = b2_u16
+          }
+        }
+      }
+
+      let s = Float(float16.bf16_value(best_s_u16))
+      let b = Float(float16.bf16_value(best_b_u16))
+      sb.write_le(Int(best_s_u16), 2)
+      bb.write_le(Int(best_b_u16), 2)
+
+      for j in 0..group_size {
+        let v = Float(src[base + j])
+        let qf = if s > 0.0 { ((v - b) / s + 0.5).floor() } else { 0.0 }
+        var qi = Int(qf)
+        if qi < 0 { qi = 0 }
+        if qi > qi_max { qi = qi_max }
+        qs[j] = qi
+      }
+
+      if bits == 8 {
+        for j in 0..group_size { wb.write_byte(UInt8(qs[j])) }
+      } else if bits == 4 {
+        var j = 0
+        while j < group_size {
+          wb.write_byte(UInt8(qs[j] | (qs[j + 1] << 4)))
+          j += 2
+        }
+      } else {
+        var j = 0
+        while j < group_size {
+          let lo = qs[j] | (qs[j + 1] << 5) | (qs[j + 2] << 10) | (qs[j + 3] << 15) | (qs[j + 4] << 20) | (qs[j + 5] << 25) | ((qs[j + 6] & 3) << 30)
+          let hi = (qs[j + 6] >> 2) | (qs[j + 7] << 3)
+          wb.write_le(lo, 4)
+          wb.write_byte(UInt8(hi & 255))
+          j += 8
+        }
+      }
+    }
+  }
+
+  Ok(AffineQuantized{
+    weight: wb.freeze(),
+    scales: sb.freeze(),
+    biases: bb.freeze(),
+    d_out: d_out,
+    d_in: d_in,
+    bits: bits,
+    group_size: group_size,
+  })
+}
+
+/// Dequantizes an `AffineQuantized` weight, optionally undoing block-wise FWHT.
+pub fn dequantize_affine_opt(q: AffineQuantized, hadamard: Bool = false) -> List[Float32] ! Str {
+  let xs = dequantize_affine(q.weight, q.scales, q.biases, q.d_out, q.d_in, q.bits, q.group_size)?
+  if !hadamard {
+    return Ok(xs)
+  }
+  fwht_rows(xs, q.d_out, q.d_in, q.group_size)
+}
+
+/// Signal-to-noise ratio in dB between `orig` and `approx`.
+pub fn snr_db(orig: List[Float32], approx: List[Float32]) -> Float ! Str {
+  if orig.len() != approx.len() || orig.is_empty() {
+    return Err("quant: snr_db requires equal non-empty lists")
+  }
+  var sig = 0.0
+  var err = 0.0
+  for i in 0..orig.len() {
+    let a = Float(orig[i])
+    let d = a - Float(approx[i])
+    sig += a * a
+    err += d * d
+  }
+  if err == 0.0 { return Ok(100.0) }
+  if sig == 0.0 { return Ok(-100.0) }
+  Ok(10.0 * (sig / err).log10())
+}
+
+// ---------------------------------------------------------------------------
+// OCP FP4 E2M1, E8M0 shared exponent, MXFP4 (gs=32) and NVFP4 (gs=16)
+// ---------------------------------------------------------------------------
+
+/// Decodes a 4-bit OCP FP4 E2M1 code (`0..15`) to its exact `Float32` value.
+pub fn e2m1_value(code: UInt8) -> Float32 {
+  let c = Int(code) & 15
+  let neg = (c & 8) != 0
+  let mag = match c & 7 {
+    0 => Float32(0.0)
+    1 => Float32(0.5)
+    2 => Float32(1.0)
+    3 => Float32(1.5)
+    4 => Float32(2.0)
+    5 => Float32(3.0)
+    6 => Float32(4.0)
+    _ => Float32(6.0)
+  }
+  if neg { -mag } else { mag }
+}
+
+/// Encodes a Float to its nearest 4-bit OCP FP4 E2M1 code (`0..15`),
+/// using round-to-nearest-even and saturating to `+/-6.0`.
+pub fn e2m1_bits(x: Float) -> UInt8 {
+  let sign = if x < 0.0 || (x == 0.0 && ((x.to_bits() >> 63) & 1) == 1) { 8 } else { 0 }
+  let a = if x < 0.0 { -x } else { x }
+  // Midpoints between {0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0}:
+  // 0.25 (even->0), 0.75 (even->2), 1.25 (even->2), 1.75 (even->4),
+  // 2.5 (even->4), 3.5 (even->6), 5.0 (even->6)
+  let mag = if a <= 0.25 {
+    0
+  } else if a < 0.75 {
+    1
+  } else if a <= 1.25 {
+    2
+  } else if a < 1.75 {
+    3
+  } else if a <= 2.5 {
+    4
+  } else if a < 3.5 {
+    5
+  } else if a <= 5.0 {
+    6
+  } else {
+    7
+  }
+  UInt8(sign | mag)
+}
+
+/// Packs 4-bit FP4 E2M1 codes (`0..15`, even count) into little-endian nibbles
+/// (2 values per byte, low nibble first).
+pub fn pack_fp4(codes: List[UInt8]) -> Bytes ! Str {
+  if codes.len() % 2 != 0 {
+    return Err("quant: pack_fp4 requires even length, got ${codes.len()}")
+  }
+  var bb = BytesBuilder.with_capacity(codes.len() / 2)
+  var j = 0
+  while j < codes.len() {
+    let lo = Int(codes[j]) & 15
+    let hi = Int(codes[j + 1]) & 15
+    bb.write_byte(UInt8(lo | (hi << 4)))
+    j += 2
+  }
+  Ok(bb.freeze())
+}
+
+/// Unpacks little-endian 4-bit nibbles into `count` FP4 E2M1 codes (`0..15`).
+pub fn unpack_fp4(raw: Bytes, count: Int) -> List[UInt8] ! Str {
+  if count < 0 || count % 2 != 0 || raw.len() < count / 2 {
+    return Err("quant: unpack_fp4 invalid count ${count} for ${raw.len()} bytes")
+  }
+  var out: List[UInt8] = List.with_capacity(count)
+  for i in 0..(count / 2) {
+    let b = Int(raw[i])
+    out.push(UInt8(b & 15))
+    out.push(UInt8((b >> 4) & 15))
+  }
+  Ok(out)
+}
+
+/// Widens an OCP E8M0 shared exponent byte (`0..254` -> `2^(b - 127)`, `255` -> NaN).
+pub fn e8m0_value(b: UInt8) -> Float32 {
+  let e = Int(b)
+  if e == 255 {
+    return Float32.from_bits(UInt32(0x7FC00000))
+  }
+  if e == 0 {
+    // 2^-127 is the largest float32 subnormal: 0x00400000
+    return Float32.from_bits(UInt32(0x00400000))
+  }
+  Float32.from_bits(UInt32(e << 23))
+}
+
+/// Computes the smallest OCP E8M0 power-of-two scale >= `scale` (for positive finite `scale`).
+pub fn e8m0_bits(scale: Float) -> UInt8 {
+  if scale.is_nan() { return UInt8(255) }
+  if scale <= 0.0 { return UInt8(0) }
+  let bits = scale.to_bits()
+  let exp = ((bits >> 52) & 2047) - 1023
+  let man = bits & 4503599627370495
+  var e = exp + (if man != 0 { 1 } else { 0 }) + 127
+  if e < 0 { e = 0 }
+  if e > 254 { e = 254 }
+  UInt8(e)
+}
+
+/// OCP MXFP4 quantized 2D weight matrix (E2M1 4-bit elements + E8M0 per-group scale, default gs=32).
+pub struct MxFp4Quantized {
+  pub weight: Bytes
+  pub scales: Bytes
+  pub d_out: Int
+  pub d_in: Int
+  pub group_size: Int
+}
+
+/// Quantizes a `[d_out, d_in]` Float32 weight matrix into OCP MXFP4 (`E2M1` + `E8M0`, default gs=32).
+pub fn quantize_mxfp4(w: List[Float32], d_out: Int, d_in: Int, group_size: Int = 32) -> MxFp4Quantized ! Str {
+  if d_out <= 0 || d_in <= 0 || w.len() != d_out * d_in {
+    return Err("quant: quantize_mxfp4 shape mismatch")
+  }
+  if group_size <= 0 || group_size % 2 != 0 || d_in % group_size != 0 {
+    return Err("quant: quantize_mxfp4 group_size (${group_size}) must be positive even and divide d_in (${d_in})")
+  }
+  let n_groups = d_in / group_size
+  var wb = BytesBuilder.with_capacity(d_out * (d_in / 2))
+  var sb = BytesBuilder.with_capacity(d_out * n_groups)
+
+  for o in 0..d_out {
+    let rbase = o * d_in
+    for g in 0..n_groups {
+      let base = rbase + g * group_size
+      var max_abs = 0.0
+      for j in 0..group_size {
+        let v = Float(w[base + j])
+        let av = if v < 0.0 { -v } else { v }
+        if av > max_abs { max_abs = av }
+      }
+      let sc_byte = if max_abs == 0.0 { UInt8(0) } else { e8m0_bits(max_abs / 6.0) }
+      sb.write_byte(sc_byte)
+      let inv_s = if max_abs == 0.0 { 0.0 } else { 1.0 / Float(e8m0_value(sc_byte)) }
+      var j = 0
+      while j < group_size {
+        let c0 = Int(e2m1_bits(Float(w[base + j]) * inv_s)) & 15
+        let c1 = Int(e2m1_bits(Float(w[base + j + 1]) * inv_s)) & 15
+        wb.write_byte(UInt8(c0 | (c1 << 4)))
+        j += 2
+      }
+    }
+  }
+  Ok(MxFp4Quantized{
+    weight: wb.freeze(),
+    scales: sb.freeze(),
+    d_out: d_out,
+    d_in: d_in,
+    group_size: group_size,
+  })
+}
+
+/// Dequantizes an `MxFp4Quantized` weight into a contiguous `List[Float32]` using `std/simd.F32x4`.
+pub fn dequantize_mxfp4(q: MxFp4Quantized) -> List[Float32] ! Str {
+  if q.d_out <= 0 || q.d_in <= 0 || q.group_size <= 0 || q.group_size % 2 != 0 || q.d_in % q.group_size != 0 {
+    return Err("quant: dequantize_mxfp4 invalid shape")
+  }
+  let n_groups = q.d_in / q.group_size
+  let row_bytes = q.d_in / 2
+  if q.weight.len() < q.d_out * row_bytes || q.scales.len() < q.d_out * n_groups {
+    return Err("quant: dequantize_mxfp4 buffer too small")
+  }
+  var out: List[Float32] = List.with_capacity(q.d_out * q.d_in)
+  for o in 0..q.d_out {
+    let rbase = o * row_bytes
+    for g in 0..n_groups {
+      let sc = e8m0_value(q.scales[o * n_groups + g])
+      let vsc = simd.F32x4.splat(sc)
+      let base = rbase + (g * q.group_size) / 2
+      let n_bytes = q.group_size / 2
+      var j = 0
+      while j + 1 < n_bytes {
+        let p0 = Int(q.weight[base + j])
+        let p1 = Int(q.weight[base + j + 1])
+        let vq = simd.F32x4.new(
+          e2m1_value(UInt8(p0 & 15)),
+          e2m1_value(UInt8((p0 >> 4) & 15)),
+          e2m1_value(UInt8(p1 & 15)),
+          e2m1_value(UInt8((p1 >> 4) & 15)),
+        ).mul(vsc)
+        out.push(vq.x0)
+        out.push(vq.x1)
+        out.push(vq.x2)
+        out.push(vq.x3)
+        j += 2
+      }
+      while j < n_bytes {
+        let p0 = Int(q.weight[base + j])
+        out.push(e2m1_value(UInt8(p0 & 15)) * sc)
+        out.push(e2m1_value(UInt8((p0 >> 4) & 15)) * sc)
+        j += 1
+      }
+    }
+  }
+  Ok(out)
+}
+
+/// Folds a low-rank LoRA adapter `(W + scale * B @ A)` into an MXFP4 weight matrix.
+/// `lora_a` has layout `[d_in, rank]` and `lora_b` has layout `[rank, d_out]`.
+pub fn fold_lora_mxfp4(q: MxFp4Quantized, lora_a: List[Float32], lora_b: List[Float32], rank: Int, scale: Float32) -> MxFp4Quantized ! Str {
+  if rank < 0 || lora_a.len() != q.d_in * rank || lora_b.len() != rank * q.d_out {
+    return Err("quant: fold_lora_mxfp4 LoRA shape mismatch")
+  }
+  var w = dequantize_mxfp4(q)?
+  let sc = Float(scale)
+  for o in 0..q.d_out {
+    let rbase = o * q.d_in
+    for k in 0..q.d_in {
+      var dot = 0.0
+      let aoff = k * rank
+      for r in 0..rank {
+        dot += Float(lora_b[r * q.d_out + o]) * Float(lora_a[aoff + r])
+      }
+      w[rbase + k] = Float32(Float(w[rbase + k]) + sc * dot)
+    }
+  }
+  quantize_mxfp4(w, q.d_out, q.d_in, q.group_size)
+}
+
+/// NVFP4 quantized 2D weight matrix (E2M1 4-bit elements + FP8 E4M3FN per-group scale
+/// + Float32 per-tensor global scale, default gs=16).
+pub struct NvFp4Quantized {
+  pub weight: Bytes
+  pub scales: Bytes
+  pub global_scale: Float32
+  pub d_out: Int
+  pub d_in: Int
+  pub group_size: Int
+}
+
+/// Quantizes a `[d_out, d_in]` Float32 weight matrix into NVFP4 (`E2M1` + `E4M3FN` + global scale, default gs=16).
+pub fn quantize_nvfp4(w: List[Float32], d_out: Int, d_in: Int, group_size: Int = 16) -> NvFp4Quantized ! Str {
+  if d_out <= 0 || d_in <= 0 || w.len() != d_out * d_in {
+    return Err("quant: quantize_nvfp4 shape mismatch")
+  }
+  if group_size <= 0 || group_size % 2 != 0 || d_in % group_size != 0 {
+    return Err("quant: quantize_nvfp4 group_size (${group_size}) must be positive even and divide d_in (${d_in})")
+  }
+  var tensor_max = 0.0
+  for v in w {
+    let fv = Float(v)
+    let av = if fv < 0.0 { -fv } else { fv }
+    if av > tensor_max { tensor_max = av }
+  }
+  // global_scale maps the maximum group scale (tensor_max / 6.0) onto E4M3FN max (448.0).
+  let g_scale = if tensor_max == 0.0 { 1.0 } else { tensor_max / (6.0 * 448.0) }
+  let g_scale_f32 = Float32(g_scale)
+  let g_scale_eff = Float(g_scale_f32)
+
+  let n_groups = d_in / group_size
+  var wb = BytesBuilder.with_capacity(d_out * (d_in / 2))
+  var sb = BytesBuilder.with_capacity(d_out * n_groups)
+
+  for o in 0..d_out {
+    let rbase = o * d_in
+    for g in 0..n_groups {
+      let base = rbase + g * group_size
+      var max_abs = 0.0
+      for j in 0..group_size {
+        let v = Float(w[base + j])
+        let av = if v < 0.0 { -v } else { v }
+        if av > max_abs { max_abs = av }
+      }
+      let sc_byte = if max_abs == 0.0 { UInt8(0) } else { e4m3_bits((max_abs / 6.0) / g_scale_eff) }
+      sb.write_byte(sc_byte)
+      let eff_s = Float(e4m3_value(sc_byte)) * g_scale_eff
+      let inv_s = if eff_s > 0.0 { 1.0 / eff_s } else { 0.0 }
+      var j = 0
+      while j < group_size {
+        let c0 = Int(e2m1_bits(Float(w[base + j]) * inv_s)) & 15
+        let c1 = Int(e2m1_bits(Float(w[base + j + 1]) * inv_s)) & 15
+        wb.write_byte(UInt8(c0 | (c1 << 4)))
+        j += 2
+      }
+    }
+  }
+  Ok(NvFp4Quantized{
+    weight: wb.freeze(),
+    scales: sb.freeze(),
+    global_scale: g_scale_f32,
+    d_out: d_out,
+    d_in: d_in,
+    group_size: group_size,
+  })
+}
+
+/// Dequantizes an `NvFp4Quantized` weight into a contiguous `List[Float32]` using `std/simd.F32x4`.
+pub fn dequantize_nvfp4(q: NvFp4Quantized) -> List[Float32] ! Str {
+  if q.d_out <= 0 || q.d_in <= 0 || q.group_size <= 0 || q.group_size % 2 != 0 || q.d_in % q.group_size != 0 {
+    return Err("quant: dequantize_nvfp4 invalid shape")
+  }
+  let n_groups = q.d_in / q.group_size
+  let row_bytes = q.d_in / 2
+  if q.weight.len() < q.d_out * row_bytes || q.scales.len() < q.d_out * n_groups {
+    return Err("quant: dequantize_nvfp4 buffer too small")
+  }
+  var out: List[Float32] = List.with_capacity(q.d_out * q.d_in)
+  for o in 0..q.d_out {
+    let rbase = o * row_bytes
+    for g in 0..n_groups {
+      let sc = e4m3_value(q.scales[o * n_groups + g]) * q.global_scale
+      let vsc = simd.F32x4.splat(sc)
+      let base = rbase + (g * q.group_size) / 2
+      let n_bytes = q.group_size / 2
+      var j = 0
+      while j + 1 < n_bytes {
+        let p0 = Int(q.weight[base + j])
+        let p1 = Int(q.weight[base + j + 1])
+        let vq = simd.F32x4.new(
+          e2m1_value(UInt8(p0 & 15)),
+          e2m1_value(UInt8((p0 >> 4) & 15)),
+          e2m1_value(UInt8(p1 & 15)),
+          e2m1_value(UInt8((p1 >> 4) & 15)),
+        ).mul(vsc)
+        out.push(vq.x0)
+        out.push(vq.x1)
+        out.push(vq.x2)
+        out.push(vq.x3)
+        j += 2
+      }
+      while j < n_bytes {
+        let p0 = Int(q.weight[base + j])
+        out.push(e2m1_value(UInt8(p0 & 15)) * sc)
+        out.push(e2m1_value(UInt8((p0 >> 4) & 15)) * sc)
+        j += 1
+      }
+    }
+  }
+  Ok(out)
+}
+
+/// Folds a low-rank LoRA adapter `(W + scale * B @ A)` into an NVFP4 weight matrix.
+/// `lora_a` has layout `[d_in, rank]` and `lora_b` has layout `[rank, d_out]`.
+pub fn fold_lora_nvfp4(q: NvFp4Quantized, lora_a: List[Float32], lora_b: List[Float32], rank: Int, scale: Float32) -> NvFp4Quantized ! Str {
+  if rank < 0 || lora_a.len() != q.d_in * rank || lora_b.len() != rank * q.d_out {
+    return Err("quant: fold_lora_nvfp4 LoRA shape mismatch")
+  }
+  var w = dequantize_nvfp4(q)?
+  let sc = Float(scale)
+  for o in 0..q.d_out {
+    let rbase = o * q.d_in
+    for k in 0..q.d_in {
+      var dot = 0.0
+      let aoff = k * rank
+      for r in 0..rank {
+        dot += Float(lora_b[r * q.d_out + o]) * Float(lora_a[aoff + r])
+      }
+      w[rbase + k] = Float32(Float(w[rbase + k]) + sc * dot)
+    }
+  }
+  quantize_nvfp4(w, q.d_out, q.d_in, q.group_size)
+}
