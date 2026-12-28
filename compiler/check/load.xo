@@ -500,6 +500,8 @@ pub struct Checker {
   vouches_read: Bool = false
   /// The escape hatches of required module versions met (vouch.xo).
   pub hatches: List[EscapeHatch] = []
+  /// Deduplicates `extern` escape hatches per `(module, os, lib)` (decision 0840).
+  extern_hatches: Map[Str, Bool] = {}
   /// The `os` binding and the `for` parameters of each test block, by
   /// test_key (Info.TestOs, Info.TestParams).
   test_os: Map[Int, Int] = {}
@@ -1569,7 +1571,7 @@ fn (var c: Checker) parse_into(m: Int, path: Str, src: Bytes, sig: Bool) {
     // std module declares one (its native part, decision 0597 part 2)
     for d in ast.decls {
       if let FnDecl(fd) = d {
-        if fd.body == None && fd.lazy == None {
+        if fd.body == None && fd.lazy == None && fd.extern_spec == None {
           let _e = c.error_at(f, "XO0172", fd.span, "a function needs a body: only a merged std module declares one without (its fast path in std/native/M_native.xo, decision 0597)")
         }
       }

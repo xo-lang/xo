@@ -2270,6 +2270,31 @@ fn main(os: Os) {
   there).
 - A C crash is not recoverable: it ends the process (8).
 
+#### Typed `extern` blocks
+
+A module may declare typed, target-scoped foreign symbols without requiring
+host SDK headers or build tags:
+
+```xo
+extern "windows" "kernel32.dll" {
+  pub fn is_process_in_job(proc: Handle, job: Handle?) -> Bool ! CErr
+    sym "IsProcessInJob" fails last_error out
+}
+```
+
+- Every `extern` function must return `! CErr`, use safe boundary types
+  (scalars, fixed-width integers, `Handle`/`Handle?`, `Str`, `Bytes`, flat
+  structs of scalars/handles, and tuple returns for trailing out-parameters),
+  and implicitly performs `ffi` (vouched in `xo.mod` as
+  `vouch <module> <version> extern "<os>:<lib>" [uses <effects|none>]`).
+- On a matching target OS (`target.os == extern.os`), calls resolve the
+  symbol lazily from the named library and marshal arguments and results.
+- On a non-matching target OS (including WebAssembly), the declarations
+  type-check and compile cleanly; calling them at runtime returns
+  `Err(CErr)` with `ENOSYS`.
+- `xo bind --emit` generates deterministic `.xo` files with `extern` blocks
+  from C headers via clang, and `xo bind --check` verifies them in CI.
+
 ---
 
 ### 4.6 Declaration files

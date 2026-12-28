@@ -6,7 +6,11 @@ draft's section here (decision 0089; scripts/specdraft).
 
 ## Changes in 0.68
 
-None yet.
+- 4.5: typed, target-scoped `extern "<os>" "<lib>" { ... }` foreign symbol
+  blocks (`! CErr` required, implicit `uses ffi`, `xo.mod` `vouch ... extern`
+  support, `CErr` and opaque `Handle` in prelude, `ENOSYS` on non-matching
+  OS targets, and `xo bind --emit` / `--check` for header-verified code
+  generation).
 
 ## Changes in 0.67
 

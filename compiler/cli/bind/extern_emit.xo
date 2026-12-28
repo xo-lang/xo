@@ -1,0 +1,544 @@
+// `xo bind --emit` and `xo bind --check` for typed `extern "<os>" "<lib>"`
+// bindings (ADR 0840, task #2628).
+//
+// Reads a real C header via clang's JSON AST dump (reusing Binder's clang.xo
+// and ctype.xo), maps requested symbols, flat structs, and constants to safe
+// ADR 0748/0840 Xo types, and emits a deterministic, formatted `.xo` file with
+// a provenance header (`// xo-bind-emit: ...`) that `xo bind --check` verifies
+// in CI to prevent header/ABI drift.
+
+use github.com/xo-lang/xo/compiler/hostpath
+
+/// Options for `xo bind --emit`.
+pub struct EmitOptions {
+  pub header: Str
+  pub target: Str
+  pub lib: Str
+  pub symbols: List[Str]
+  pub consts: List[Str] = []
+  pub fails: Map[Str, Str] = {}
+  pub mod_dir: Str = "."
+  pub wd: Str = ""
+}
+
+fn emit_target_cflags(target: Str) -> List[Str] {
+  // Use LLP64 Windows target triple when emitting Windows bindings on Unix if
+  // clang supports it; for local standalone headers on any host, empty cflags
+  // avoids needing a Windows sysroot while still reading the header's types.
+  let _ = target
+  []
+}
+
+/// Emits a deterministic `.xo` file containing `pub const`, flat `pub struct`,
+/// and `extern "<target>" "<lib>" { ... }` declarations for `opts`.
+pub fn emit_extern_xo(os: Os, opts: EmitOptions) -> Str ! Str uses (fs, proc, env) {
+  if opts.header.is_empty() {
+    return Err("xo bind --emit: missing header (`--c <header>`)")
+  }
+  if !(opts.target is "windows" | "darwin" | "linux") {
+    return Err("xo bind --emit: unsupported --target `${opts.target}` (want windows, darwin, or linux)")
+  }
+  if opts.lib.is_empty() {
+    return Err("xo bind --emit: missing --lib `<library>`")
+  }
+  if opts.symbols.is_empty() {
+    return Err("xo bind --emit: missing --symbols `<sym1,sym2,...>`")
+  }
+
+  var b = Binder{opts: Options{header: opts.header, mod_dir: opts.mod_dir, wd: opts.wd, cflags: emit_target_cflags(opts.target)}}
+  b.locate(os)?
+  if !b.have_decls {
+    b.decls = dump_ast(os, b.clang, "#include \"${b.bnd.header_path}\"", b.bnd.include_dirs, b.opts.cflags)?
+  }
+
+  // Collect typedefs, records, enums, and functions across the AST dump.
+  var untagged: Map[Str, Record] = {}
+  var fn_nodes: Map[Str, JN] = {}
+  var enum_vals: Map[Str, Int] = {}
+
+  for d in b.decls {
+    let n = d.n
+    let kind = jstr(n, "kind")
+    if kind == "TypedefDecl" {
+      if let Some(t) = jobj(n, "type") {
+        let tn = jstr(n, "name")
+        b.sugar[tn] = jstr(t, "qualType")
+        var q = jstr(t, "desugaredQualType")
+        if q.is_empty() {
+          q = jstr(t, "qualType")
+        }
+        let id = typedef_record_id(n)
+        if !id.is_empty() && !b.records.contains(tn) {
+          if let Some(r0) = untagged.get(id) {
+            var r = r0
+            r.name = tn
+            b.records[tn] = r
+            b.anon.add(tn)
+            q = if r.is_union { "union ${tn}" } else { "struct ${tn}" }
+          }
+        }
+        b.typedefs[tn] = q
+      }
+    } else if kind == "RecordDecl" {
+      let name = jstr(n, "name")
+      if jflag(n, "completeDefinition") {
+        var r = Record{name: name, is_union: jstr(n, "tagUsed") == "union", complete: true, local: true}
+        for f in jlist(n, "inner") {
+          if !is_obj(f) || jstr(f, "kind") != "FieldDecl" {
+            continue
+          }
+          r.fields.push((jstr(f, "name"), type_spelling(f)))
+          r.written.push(type_written(f))
+        }
+        if name.is_empty() {
+          let id = jstr(n, "id")
+          if !id.is_empty() {
+            untagged[id] = r
+          }
+        } else {
+          b.records[name] = r
+        }
+      }
+    } else if kind == "EnumDecl" {
+      var next_v = 0
+      for item in jlist(n, "inner") {
+        if !is_obj(item) || jstr(item, "kind") != "EnumConstantDecl" {
+          continue
+        }
+        let ename = jstr(item, "name")
+        let ev = enum_const_val(item) ?? next_v
+        enum_vals[ename] = ev
+        next_v = ev + 1
+      }
+    } else if kind == "FunctionDecl" {
+      let fname = jstr(n, "name")
+      if !fname.is_empty() {
+        fn_nodes[fname] = n
+      }
+    }
+  }
+
+  // Collect #define integer constants if requested.
+  var const_vals: Map[Str, Int] = {}
+  for (k, v) in enum_vals.entries() {
+    const_vals[k] = v
+  }
+  if !opts.consts.is_empty() {
+    let mlist = collect_macros(os, b.clang, b.bnd.header_path, b.bnd.include_dirs, b.opts.cflags, b.bnd.local)
+    for (k, v) in mlist {
+      const_vals[k] = v
+    }
+  }
+
+  // Sort symbols and consts for 100% deterministic output.
+  var syms = opts.symbols.clone().sort()
+  var cnames = opts.consts.clone().sort()
+
+  var needed_structs: Map[Str, Record] = {}
+  var fn_lines: List[Str] = []
+
+  for sym in syms {
+    let fnode = match fn_nodes.get(sym) {
+      Some(x) => x
+      None => return Err("symbol `${sym}` not found in header `${opts.header}`")
+    }
+    let line = emit_extern_fn(b, sym, fnode, opts.fails.get(sym) ?? "", needed_structs)?
+    fn_lines.push(line)
+  }
+
+  var fail_pairs: List[Str] = []
+  for k in sorted_keys(opts.fails) {
+    fail_pairs.push("${k}=${opts.fails.get(k) ?? ""}")
+  }
+
+  var sb = StrBuilder.new()
+  sb.write("// Generated by `xo bind --emit --c ${opts.header} --target=${opts.target} --lib=${opts.lib} --symbols=${syms.join(",")}")
+  if !cnames.is_empty() {
+    sb.write(" --consts=${cnames.join(",")}")
+  }
+  if !fail_pairs.is_empty() {
+    sb.write(" --fails=${fail_pairs.join(",")}")
+  }
+  sb.write("`\n")
+  sb.write("// xo-bind-emit: header=${opts.header} target=${opts.target} lib=${opts.lib} symbols=${syms.join(",")} consts=${cnames.join(",")} fails=${fail_pairs.join(",")}\n")
+  sb.write("// Verified by `xo bind --check`.\n")
+
+  if !cnames.is_empty() {
+    sb.write("\n")
+    for cn in cnames {
+      let val = match const_vals.get(cn) {
+        Some(v) => v
+        None => return Err("constant `${cn}` not found in header `${opts.header}`")
+      }
+      let cty = if val >= 0 && val <= 4294967295 { "UInt32" } else { "Int64" }
+      sb.write("pub const ${cn}: ${cty} = ${val}\n")
+    }
+  }
+
+  var s_names: List[Str] = []
+  for (sn, _) in needed_structs.entries() {
+    s_names.push(sn)
+  }
+  s_names = s_names.sort()
+  for sn in s_names {
+    if let Some(rec) = needed_structs.get(sn) {
+      sb.write("\npub struct ${to_pascal(sn)} {\n")
+      for (i, (fname, fsp)) in rec.fields.indexed() {
+        let wr = if i < rec.written.len() { rec.written[i] } else { fsp }
+        let xty = emit_map_scalar_or_handle(b, fsp, wr)
+        let xfn = xo_name(snake(fname))
+        sb.write("  pub ${xfn}: ${xty}\n")
+      }
+      sb.write("}\n")
+    }
+  }
+
+  sb.write("\nextern \"${opts.target}\" \"${opts.lib}\" {\n")
+  for fl in fn_lines {
+    sb.write(fl)
+  }
+  sb.write("}\n")
+  Ok(sb.freeze())
+}
+
+/// Verifies that `file_path` matches fresh clang output from its `// xo-bind-emit:` header.
+pub fn check_extern_xo(os: Os, file_path: Str, wd: Str) -> () ! Str uses (fs, proc, env) {
+  let abs = if wd.is_empty() { clean(file_path) } else { hostpath.abs(wd, file_path) }
+  let have = match os.fs.read_text(abs) {
+    Ok(s) => s
+    Err(e) => return Err("read ${file_path}: ${e}")
+  }
+  var meta = ""
+  for line in have.split("\n") {
+    let t = line.trim()
+    if t.starts_with("// xo-bind-emit:") {
+      meta = t.trim_prefix("// xo-bind-emit:").trim()
+      break
+    }
+  }
+  if meta.is_empty() {
+    return Err("${file_path}: missing `// xo-bind-emit:` provenance header")
+  }
+  var header = ""
+  var target = ""
+  var lib = ""
+  var syms: List[Str] = []
+  var consts: List[Str] = []
+  var fails: Map[Str, Str] = {}
+  for tok in meta.split(" ") {
+    if tok.starts_with("header=") {
+      header = tok.trim_prefix("header=")
+    } else if tok.starts_with("target=") {
+      target = tok.trim_prefix("target=")
+    } else if tok.starts_with("lib=") {
+      lib = tok.trim_prefix("lib=")
+    } else if tok.starts_with("symbols=") {
+      let s = tok.trim_prefix("symbols=")
+      if !s.is_empty() { syms = s.split(",") }
+    } else if tok.starts_with("consts=") {
+      let s = tok.trim_prefix("consts=")
+      if !s.is_empty() { consts = s.split(",") }
+    } else if tok.starts_with("fails=") {
+      let s = tok.trim_prefix("fails=")
+      if !s.is_empty() {
+        for pair in s.split(",") {
+          let kv = pair.split("=")
+          if kv.len() == 2 {
+            fails[kv[0]] = kv[1]
+          }
+        }
+      }
+    }
+  }
+  let want = emit_extern_xo(os, EmitOptions{
+    header: header,
+    target: target,
+    lib: lib,
+    symbols: syms,
+    consts: consts,
+    fails: fails,
+    mod_dir: dir_of(abs),
+    wd: wd,
+  })?
+  if have == want {
+    return Ok(())
+  }
+  let hl = have.split("\n")
+  let wl = want.split("\n")
+  let max_n = if hl.len() > wl.len() { hl.len() } else { wl.len() }
+  for i in 0..max_n {
+    let a = if i < hl.len() { hl[i] } else { "<eof>" }
+    let c = if i < wl.len() { wl[i] } else { "<eof>" }
+    if a != c {
+      return Err("drift detected in ${file_path} at line ${i + 1}:\n  have: ${a}\n  want: ${c}")
+    }
+  }
+  Err("drift detected in ${file_path}")
+}
+
+fn emit_extern_fn(b: Binder, sym: Str, fnode: JN, fail_cond: Str, var needed_structs: Map[Str, Record]) -> Str ! Str {
+  let fty_sp = type_spelling(fnode)
+  let fty_wr = type_written(fnode)
+  let ret_sp = fn_return_type(fty_sp)
+  let ret_wr = fn_return_type(fty_wr)
+
+  var raw_params: List[(Str, Str, Str)] = []
+  var idx = 0
+  for ch in jlist(fnode, "inner") {
+    if !is_obj(ch) || jstr(ch, "kind") != "ParmVarDecl" {
+      continue
+    }
+    var pn = jstr(ch, "name")
+    if pn.is_empty() {
+      pn = "arg${idx}"
+    }
+    raw_params.push((pn, type_spelling(ch), type_written(ch)))
+    idx += 1
+  }
+
+  // Detect trailing scalar/BOOL/Handle/struct pointer out-parameters.
+  var in_params: List[(Str, Str)] = []
+  var out_types: List[Str] = []
+  var split_at = raw_params.len()
+  while split_at > 0 {
+    let (_, psp, pwr) = raw_params[split_at - 1]
+    if let Some(ot) = emit_out_param_type(b, psp, pwr, needed_structs) {
+      out_types.insert(0, ot)
+      split_at -= 1
+    } else {
+      break
+    }
+  }
+
+  for i in 0..split_at {
+    let (pn, psp, pwr) = raw_params[i]
+    let xty = emit_in_param_type(b, psp, pwr, needed_structs)
+    in_params.push((xo_name(snake(pn)), xty))
+  }
+
+  let xo_fn = xo_name(snake(sym))
+  var ps_s: List[Str] = []
+  for (pn, pt) in in_params {
+    ps_s.push("${pn}: ${pt}")
+  }
+
+  let c_ret_xo = emit_ret_type(b, ret_sp, ret_wr)
+  var ret_str = c_ret_xo
+  var out_clause = ""
+  if !fail_cond.is_empty() && (ret_wr.trim() == "BOOL" || c_ret_xo == "Bool" || c_ret_xo == "Int32") {
+    if out_types.is_empty() {
+      ret_str = "()"
+    } else if out_types.len() == 1 {
+      ret_str = out_types[0]
+      out_clause = " out"
+    } else {
+      ret_str = "(${out_types.join(", ")})"
+      out_clause = " out"
+    }
+  } else if !out_types.is_empty() {
+    if c_ret_xo == "()" {
+      ret_str = if out_types.len() == 1 { out_types[0] } else { "(${out_types.join(", ")})" }
+      out_clause = " out"
+    } else {
+      var all = [c_ret_xo]
+      for ot in out_types { all.push(ot) }
+      ret_str = "(${all.join(", ")})"
+      out_clause = " out ${out_types.len()}"
+    }
+  }
+
+  var tail = "sym \"${sym}\""
+  if !fail_cond.is_empty() {
+    tail = "${tail} fails ${fail_cond}"
+  }
+  if !out_clause.is_empty() {
+    tail = "${tail}${out_clause}"
+  }
+  Ok("  pub fn ${xo_fn}(${ps_s.join(", ")}) -> ${ret_str} ! CErr\n    ${tail}\n")
+}
+
+fn fn_return_type(sig: Str) -> Str {
+  match sig.find("(") {
+    Some(i) => sig[0..i].trim()
+    None => sig.trim()
+  }
+}
+
+fn is_handle_written(wr: Str) -> Bool {
+  let w = wr.trim()
+  w == "HANDLE" || w == "HMODULE" || w == "HPCON" || w == "HWND" || w == "HKEY" || w == "SC_HANDLE"
+}
+
+fn is_wide_str_written(wr: Str) -> Bool {
+  let w = wr.trim()
+  w == "LPCWSTR" || w == "PCWSTR" || w.contains("const wchar_t *") || w.contains("const unsigned short *")
+}
+
+fn emit_out_param_type(b: Binder, sp: Str, wr: Str, var needed_structs: Map[Str, Record]) -> Str? {
+  let w = wr.trim()
+  if w == "PBOOL" || w == "LPBOOL" || w == "BOOL *" {
+    return Some("Bool")
+  }
+  if w == "LPDWORD" || w == "PDWORD" || w == "DWORD *" {
+    return Some("UInt32")
+  }
+  if w == "PHANDLE" || w == "LPHANDLE" || w == "HANDLE *" {
+    return Some("Handle")
+  }
+  if is_handle_written(w) || is_wide_str_written(w) || w == "LPCSTR" || w == "PCSTR" || w == "LPVOID" || w == "PVOID" || w == "LPCVOID" || w == "LPWSTR" || w == "PWSTR" {
+    return None
+  }
+  match b.parse_type(sp) {
+    Ok(ct) => {
+      if ct.ptr == 1 && !ct.const_base {
+        if ct.base == "_Bool" { return Some("Bool") }
+        if ct.base == "int" || ct.base == "long" { return Some("Int32") }
+        if ct.base == "unsigned int" || ct.base == "unsigned long" { return Some("UInt32") }
+        if ct.base == "long long" { return Some("Int64") }
+        if ct.base == "unsigned long long" { return Some("UInt64") }
+        if ct.base.starts_with("struct ") {
+          let tag = ct.base.trim_prefix("struct ")
+          if let Some(rec) = b.records.get(tag) {
+            if rec.complete && !rec.is_union {
+              needed_structs[tag] = rec
+              return Some(to_pascal(tag))
+            }
+          }
+        }
+      }
+      None
+    }
+    Err(_) => None
+  }
+}
+
+fn emit_in_param_type(b: Binder, sp: Str, wr: Str, var needed_structs: Map[Str, Record]) -> Str {
+  let w = wr.trim()
+  if is_handle_written(w) {
+    return "Handle?"
+  }
+  if is_wide_str_written(w) || w == "LPCSTR" || w == "PCSTR" {
+    return "Str"
+  }
+  if w == "LPVOID" || w == "PVOID" || w == "LPCVOID" || w == "LPWSTR" || w == "PWSTR" || w == "LPBYTE" || w == "PBYTE" {
+    return "Bytes"
+  }
+  if w == "BOOL" {
+    return "Bool"
+  }
+  if w == "DWORD" || w == "ULONG" || w == "UINT" {
+    return "UInt32"
+  }
+  if w == "WORD" || w == "USHORT" {
+    return "UInt16"
+  }
+  if w == "BYTE" || w == "UCHAR" {
+    return "UInt8"
+  }
+  match b.parse_type(sp) {
+    Ok(ct) => {
+      if ct.ptr == 1 && ct.base == "char" && ct.const_base {
+        return "Str"
+      }
+      if ct.ptr == 1 && ct.base == "void" {
+        return "Bytes"
+      }
+      if ct.ptr == 1 && ct.base.starts_with("struct ") {
+        let tag = ct.base.trim_prefix("struct ")
+        if let Some(rec) = b.records.get(tag) {
+          if rec.complete && !rec.is_union {
+            needed_structs[tag] = rec
+            return to_pascal(tag)
+          }
+        }
+      }
+      emit_map_scalar_or_handle(b, sp, wr)
+    }
+    Err(_) => "Int"
+  }
+}
+
+fn emit_ret_type(b: Binder, sp: Str, wr: Str) -> Str {
+  let w = wr.trim()
+  if w == "void" || sp.trim() == "void" { return "()" }
+  if is_handle_written(w) { return "Handle" }
+  if w == "BOOL" { return "Bool" }
+  if w == "DWORD" || w == "ULONG" || w == "UINT" { return "UInt32" }
+  emit_map_scalar_or_handle(b, sp, wr)
+}
+
+fn emit_map_scalar_or_handle(b: Binder, sp: Str, wr: Str) -> Str {
+  let w = wr.trim()
+  if is_handle_written(w) { return "Handle" }
+  if w == "BOOL" { return "Bool" }
+  if w == "DWORD" || w == "ULONG" || w == "UINT" { return "UInt32" }
+  if w == "WORD" || w == "USHORT" { return "UInt16" }
+  if w == "BYTE" || w == "UCHAR" { return "UInt8" }
+  match b.parse_type(sp) {
+    Ok(ct) => {
+      if ct.ptr > 0 { return "Handle" }
+      match ct.base {
+        "_Bool" => "Bool"
+        "signed char" | "char" => "Int8"
+        "unsigned char" => "UInt8"
+        "short" => "Int16"
+        "unsigned short" => "UInt16"
+        "int" | "long" => "Int32"
+        "unsigned int" | "unsigned long" => "UInt32"
+        "long long" => "Int64"
+        "unsigned long long" => "UInt64"
+        "float" => "Float32"
+        "double" => "Float"
+        _ => "Int"
+      }
+    }
+    Err(_) => "Int"
+  }
+}
+
+fn to_pascal(s: Str) -> Str {
+  var sb = StrBuilder.new()
+  var up = true
+  for r in s.runes() {
+    if r == '_' || r == '-' {
+      up = true
+      continue
+    }
+    if up && r >= 'a' && r <= 'z' {
+      let nr = Rune.try(Int(r) - 32) ?? r
+      sb.write("${nr}")
+    } else {
+      sb.write("${r}")
+    }
+    up = false
+  }
+  sb.freeze()
+}
+
+fn enum_const_val(n: JN) -> Int? {
+  for ch in jlist(n, "inner") {
+    if !is_obj(ch) {
+      continue
+    }
+    let k = jstr(ch, "kind")
+    if k == "ConstantExpr" || k == "IntegerLiteral" {
+      let vs = jstr(ch, "value")
+      if let Some(v) = Int.parse(vs) {
+        return Some(v)
+      }
+    }
+  }
+  None
+}
+
+fn collect_macros(os: Os, clang: Str, header_path: Str, inc_dirs: List[Str], cflags: List[Str], local: Bool) -> List[(Str, Int)] uses (fs, proc, env) {
+  var b = Binder{opts: Options{header: header_path, mod_dir: ".", cflags: cflags}}
+  b.clang = clang
+  b.bnd.header_path = header_path
+  b.bnd.include_dirs = inc_dirs
+  b.bnd.local = local
+  let inc = if local { "#include \"${header_path}\"" } else { "#include <${header_path}>" }
+  var keep: Set[Str] = #{}
+  keep.add(header_path)
+  b.int_macros(os, inc, inc_dirs, keep).ok() ?? []
+}

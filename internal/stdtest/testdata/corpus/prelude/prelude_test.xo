@@ -1001,3 +1001,14 @@ test "is_symlink: read_dir and walk report a link, stat follows it" {
   let d = os.fs.stat("sl/ld")? ?? FileInfo{name: "", path: "", is_dir: false, size: -1, modified: Time.UNIX_EPOCH}
   expect((d.is_dir, d.is_symlink)) == (true, false)
 }
+
+test "CErr and Handle prelude types (decision 0840)" {
+  let e = CErr{code: 78, message: "unavailable"}
+  expect(e.display()) == "unavailable"
+  expect("${e}") == "unavailable"
+  let h = Handle.from_raw(42)
+  expect(h.raw) == 42
+  expect(h.is_invalid()) == false
+  expect(Handle.invalid().is_invalid()) == true
+  expect(Handle.from_raw(0).is_invalid()) == true
+}

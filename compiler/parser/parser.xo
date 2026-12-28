@@ -737,6 +737,10 @@ fn (var p: Parser) parse_top_decl(var imports: List[UseDecl], doc: Doc?, is_pub:
     e.is_open = true
     return Some(Decl.EnumDecl(e))
   }
+  // `extern "<os>" "<lib>" { ... }` (decision 0840)
+  if is_word(p.tok, b"extern") && p.peek(1).kind == Kind.String {
+    return p.parse_extern_block(doc, is_pub, pub_tok, decl_start)
+  }
   match p.tok.kind {
     Use => {
       if is_pub {
@@ -797,6 +801,9 @@ fn (p: Parser) top_level_start() -> Bool {
     Fn | Pub | Struct | Enum | Interface | Type | Const | Test | Use => true
     Ident => {
       let w = p.tok.text
+      if w == b"extern" && p.peek(1).kind == Kind.String {
+        return true
+      }
       let foreign = w == b"func" || w == b"fun" || w == b"def" || w == b"function" || w == b"impl" || w == b"trait" || w == b"protocol" || w == b"class" || w == b"export" || w == b"async" || w == b"data" || w == b"public"
       foreign && p.peek(1).kind == Kind.Ident
     }
@@ -1020,6 +1027,116 @@ fn (var p: Parser) plain_string() -> (Bytes, Span, Bool) {
     b.write(part.text)
   }
   (b.freeze(), t.span, ok)
+}
+
+/// Unquotes a plain double-quoted string literal token's raw bytes.
+fn unquote_extern_str(raw: Bytes) -> Bytes {
+  if raw.len() >= 2 && raw[0] == '"' && raw[raw.len() - 1] == '"' {
+    return raw[1..raw.len() - 1]
+  }
+  raw
+}
+
+/// Parses `extern "<os>" "<lib>" { [pub] fn ... [sym "..."] [fails ...] [out [N]] ... }`
+/// (decision 0840). Returns the first function declaration and queues any
+/// remaining ones in `p.pending_decls`.
+fn (var p: Parser) parse_extern_block(doc: Doc?, is_pub: Bool, pub_tok: Token, decl_start: Pos) -> Decl? {
+  if is_pub {
+    p.soft(MISPLACED_PUB, pub_tok.span, "`extern` block cannot be `pub`; mark individual functions `pub` instead")
+  }
+  p.next() // extern
+  let os_tok = p.expect(Kind.String, "an OS name string")
+  let os_val = unquote_extern_str(os_tok.text)
+  let lib_tok = p.expect(Kind.String, "a library name string")
+  let lib_val = unquote_extern_str(lib_tok.text)
+  p.skip_newlines()
+  let _lb = p.expect(Kind.LBrace, "`{`")
+  var fns: List[FnDecl] = []
+  while !p.at(Kind.RBrace) && !p.at(Kind.Eof) {
+    p.skip_newlines()
+    if p.at(Kind.RBrace) || p.at(Kind.Eof) {
+      break
+    }
+    let fdoc = p.doc_for(p.tok.span.start.line)
+    let fstart = p.tok.span.start
+    let fpub = p.got(Kind.Pub)
+    if !p.at(Kind.Fn) {
+      p.error_expected("`fn` inside `extern` block")
+      while !p.at(Kind.Newline) && !p.at(Kind.RBrace) && !p.at(Kind.Eof) {
+        p.next()
+      }
+      p.bad = false
+      continue
+    }
+    var fd = p.parse_fn_decl(fdoc, fpub, fstart, true)
+    var sym = fd.name.name
+    var fails = b""
+    var out_count = 0
+    while true {
+      let nxt = p.peek_past_newlines()
+      if is_word(nxt, b"sym") {
+        p.skip_newlines()
+        p.next() // sym
+        let st = p.expect(Kind.String, "a symbol name string")
+        sym = unquote_extern_str(st.text)
+        continue
+      }
+      if is_word(nxt, b"fails") {
+        p.skip_newlines()
+        p.next() // fails
+        let ft = p.expect_ident("a failure condition (`last_error`, `zero`, `nonzero`, `negative`, `errno`)")
+        fails = ft.name
+        continue
+      }
+      if is_word(nxt, b"out") {
+        p.skip_newlines()
+        p.next() // out
+        if p.at(Kind.Int) {
+          out_count = Int.parse(p.tok.text.to_str() ?? "0") ?? 0
+          p.next()
+        } else {
+          out_count = -1
+        }
+        continue
+      }
+      break
+    }
+    fd.span = p.span_from(fstart)
+    if fd.doc.is_none() && fns.is_empty() {
+      fd.doc = doc
+    }
+    fd.extern_spec = Some(ExternSpec{
+      block_span: p.span_from(decl_start),
+      os: os_val,
+      lib: lib_val,
+      sym: sym,
+      fails: fails,
+      out_count: out_count,
+    })
+    fns.push(fd)
+    p.skip_newlines()
+  }
+  let _rb = p.expect(Kind.RBrace, "`}`")
+  let bsp = p.span_from(decl_start)
+  for i in 0..fns.len() {
+    if let Some(es) = fns[i].extern_spec {
+      fns[i].extern_spec = Some(ExternSpec{
+        block_span: bsp,
+        os: es.os,
+        lib: es.lib,
+        sym: es.sym,
+        fails: es.fails,
+        out_count: es.out_count,
+      })
+    }
+  }
+  if fns.is_empty() {
+    return None
+  }
+  for i in 1..fns.len() {
+    p.pending_decls.push(fns[i])
+  }
+  Some(Decl.FnDecl(fns[0]))
 }
 
 fn (var p: Parser) parse_fn_decl(doc: Doc?, is_pub: Bool, start: Pos, in_interface: Bool) -> FnDecl {

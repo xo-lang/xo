@@ -9,7 +9,7 @@
 use github.com/xo-lang/xo/compiler/lexer
 
 /// The version of the form: a change to the AST or this file changes it.
-pub const AST_CODEC_VERSION = "xo ast codec v16"
+pub const AST_CODEC_VERSION = "xo ast codec v17"
 
 struct Enc {
   b: BytesBuilder = BytesBuilder.new()
@@ -255,6 +255,18 @@ fn (var e: Enc) fndecl(d: FnDecl) {
   }
   e.bool(d.bad_sig)
   e.bool(d.params_list)
+  match d.extern_spec {
+    Some(es) => {
+      e.bool(true)
+      e.span(es.block_span)
+      e.bytes(es.os)
+      e.bytes(es.lib)
+      e.bytes(es.sym)
+      e.bytes(es.fails)
+      e.int(es.out_count)
+    }
+    None => e.bool(false)
+  }
 }
 
 fn (var e: Enc) constdecl(d: ConstDecl) {
@@ -1363,7 +1375,17 @@ fn (var r: Dec) fndecl() -> FnDecl {
   }
   let bs = r.bool()
   let pl = r.bool()
-  FnDecl{span: s, doc: doc, is_pub: pb, recv: recv, name: name, type_params: tps, params: ps, result: res, err: er, clauses: cls, body: body, lazy: lazy, bad_sig: bs, params_list: pl}
+  var es: ExternSpec? = None
+  if r.bool() {
+    let bsp = r.span()
+    let eos = r.bytes()
+    let elib = r.bytes()
+    let esym = r.bytes()
+    let efails = r.bytes()
+    let eout = r.int()
+    es = Some(ExternSpec{block_span: bsp, os: eos, lib: elib, sym: esym, fails: efails, out_count: eout})
+  }
+  FnDecl{span: s, doc: doc, is_pub: pb, recv: recv, name: name, type_params: tps, params: ps, result: res, err: er, clauses: cls, body: body, lazy: lazy, bad_sig: bs, params_list: pl, extern_spec: es}
 }
 
 fn (var r: Dec) constdecl() -> ConstDecl {

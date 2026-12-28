@@ -1,0 +1,104 @@
+// Checker and vouching tests for typed `extern "<os>" "<lib>"` blocks (decision 0840, #2628).
+
+use std/testing
+
+fn ext_check(os: testing.TestOs, src: Str) -> List[Diag] ! FsErr {
+  os.fs.create_dir_all("std")?
+  let prel = PRELUDE + """
+
+struct UInt32 {}
+
+struct CErr {
+  code: Int
+  message: Str
+}
+fn (e: CErr) display() -> Str
+
+struct Handle {
+  raw: Int
+}
+fn (static: Handle) from_raw(raw: Int) -> Handle
+fn (static: Handle) invalid() -> Handle
+fn (h: Handle) is_invalid() -> Bool
+"""
+  os.fs.write("std/prelude.xo", prel.bytes())?
+  os.fs.write("std/testing.xo", b"")?
+  os.fs.create_dir_all("app")?
+  os.fs.write("app/main.xo", src.bytes())?
+  var c = new_checker(os.fs, "std")
+  let _ = c.check_dirs(["app"]).ignore_err("inspect diagnostics directly")
+  Ok(c.diags)
+}
+
+test "extern: valid typed windows block with safe boundary types checks cleanly and carries uses ffi" {
+  let ds = ext_check(os, """
+    pub struct JobInfoRaw {
+      pub flags: UInt32
+      pub active: UInt32
+    }
+
+    extern "windows" "kernel32.dll" {
+      pub fn get_pid() -> UInt32 ! CErr
+        sym "GetCurrentProcessId"
+      pub fn is_in_job(proc: Handle, job: Handle?) -> Bool ! CErr
+        sym "IsProcessInJob" fails last_error out
+      pub fn env_var(name: Str, buf: Bytes, sz: UInt32) -> UInt32 ! CErr
+        sym "GetEnvironmentVariableW" fails last_error
+      pub fn set_limits(job: Handle, info: JobInfoRaw) -> () ! CErr
+        sym "SetInformationJobObject" fails last_error
+    }
+
+    pub fn caller() -> Bool ! CErr uses ffi {
+      let _p = get_pid()?
+      is_in_job(Handle.invalid(), None)
+    }
+  """)?
+  expect(ds.filter(fn(d) { !d.warning }).map(fn(d) { d.code })) == []
+}
+
+test "extern: rejects missing ! CErr, wrong error type, unsafe boundary type, and missing uses ffi" {
+  // Missing ! CErr
+  let ds1 = ext_check(os, """
+    extern "windows" "kernel32.dll" {
+      pub fn get_pid() -> UInt32
+        sym "GetCurrentProcessId"
+    }
+  """)?
+  expect(ds1.filter(fn(d) { d.code == "XO1113" }).len() >= 1) == true
+
+  // Wrong error type (! Str instead of ! CErr)
+  let ds2 = ext_check(os, """
+    extern "windows" "kernel32.dll" {
+      pub fn get_pid() -> UInt32 ! Str
+        sym "GetCurrentProcessId"
+    }
+  """)?
+  expect(ds2.filter(fn(d) { d.code == "XO1113" }).len() >= 1) == true
+
+  // Unsafe boundary type (List[Int])
+  let ds3 = ext_check(os, """
+    extern "windows" "kernel32.dll" {
+      pub fn bad_arg(xs: List[Int]) -> () ! CErr
+        sym "BadArg"
+    }
+  """)?
+  expect(ds3.filter(fn(d) { d.code == "XO1113" }).len() >= 1) == true
+
+  // Calling extern fn from pub fn without `uses ffi` fails effect check
+  let ds4 = ext_check(os, """
+    extern "windows" "kernel32.dll" {
+      pub fn get_pid() -> UInt32 ! CErr
+        sym "GetCurrentProcessId"
+    }
+    pub fn pure_caller() -> UInt32 ! CErr {
+      get_pid()
+    }
+  """)?
+  expect(ds4.filter(fn(d) { !d.warning }).len() >= 1) == true
+}
+
+test "extern: xo.mod vouch supports kind extern" {
+  expect(parse_vouch("xo.mod", 3, ["vouch", "example.com/win", "v0.1.0", "extern", "\"windows:kernel32.dll\"", "uses", "none"]).is_ok()) == true
+  expect(suggest_vouch("example.com/win", "v0.1.0", "extern", "windows:kernel32.dll", None)) == "vouch example.com/win v0.1.0 extern \"windows:kernel32.dll\""
+  expect(suggest_vouch("example.com/win", "v0.1.0", "extern", "windows:kernel32.dll", Some([]))) == "vouch example.com/win v0.1.0 extern \"windows:kernel32.dll\" uses none"
+}

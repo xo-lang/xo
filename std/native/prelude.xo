@@ -43,6 +43,7 @@ use native/llrt/fspath
 use native/llrt/gen
 use native/llrt/ints
 use native/llrt/tempdir
+use native/llrt/extern_win
 use native/llrt/jsontext
 use native/llrt/logstate
 use native/llrt/num
@@ -10762,6 +10763,24 @@ struct DpapiErr {
 }
 
 fn dpapierr_display(e: DpapiErr) -> Str { "dpapi: ${e.msg} (${e.code})" }
+
+/// CErr's twin (decision 0840).
+struct CErr {
+  code: Int
+  message: Str
+}
+
+fn cerr_display(e: CErr) -> Str { e.message }
+
+/// Handle's twin (decision 0840).
+struct Handle {
+  raw: Int
+}
+
+fn handle_from_raw(raw: Int) -> Handle { Handle{raw: raw} }
+fn handle_invalid() -> Handle { Handle{raw: -1} }
+fn handle_is_invalid(h: Handle) -> Bool { h.raw == 0 || h.raw == -1 }
+fn llrt_extern_enosys(os_name: Str, lib: Str, sym: Str) -> (Int, Str) { extern_win.enosys_err(os_name, lib, sym) }
 
 fn keyerr_display(e: KeyErr) -> Str {
   match e {

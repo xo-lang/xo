@@ -2617,6 +2617,30 @@ struct DpapiErr {
 /// `dpapi: MSG (CODE)`.
 fn (e: DpapiErr) display() -> Str
 
+/// Error returned by a typed `extern` foreign function call (decision 0840):
+/// `code` is the OS error code (`GetLastError`, `errno`, or `ENOSYS` when
+/// called on a non-matching target), and `message` is the human-readable text.
+struct CErr {
+  code: Int
+  message: Str
+}
+
+/// The error's message text.
+fn (e: CErr) display() -> Str
+
+/// Opaque OS handle (e.g. Win32 `HANDLE`, `HMODULE`, `HPCON`) for typed
+/// `extern` bindings (decision 0840). `Handle?` passes `NULL` (0) for `None`.
+struct Handle {
+  raw: Int
+}
+
+/// Constructs an opaque `Handle` from a raw OS handle integer.
+fn (static: Handle) from_raw(raw: Int) -> Handle
+/// The Win32 `INVALID_HANDLE_VALUE` sentinel (`-1`).
+fn (static: Handle) invalid() -> Handle
+/// Whether this handle is null (`0`) or `INVALID_HANDLE_VALUE` (`-1`).
+fn (h: Handle) is_invalid() -> Bool
+
 /// Windows' Data Protection API for the current user
 /// (CryptProtectData and CryptUnprotectData with no description and no
 /// prompt, as Go's golang.org/x/sys/windows callers make them): blobs the

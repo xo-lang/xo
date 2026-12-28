@@ -1,5 +1,16 @@
 # prelude changes
 
+## 2026-12-28: feature: CErr and Handle types for typed extern blocks (decision 0840, task #2628)
+
+- Kind: feature
+- Commit: this push
+- Found by: task #2628 (ADR 0840 Phase 1, typed `extern "windows" "<dll>"` blocks)
+- Go reference: none (Xo's typed FFI error and opaque handle types)
+- Measured: no speed claim
+- Test: internal/stdtest/testdata/corpus/prelude/prelude_test.xo
+
+Added `CErr` (`code: Int`, `message: Str`, `display() -> Str`) and opaque `Handle` (`raw: Int`, `Handle.from_raw`, `Handle.invalid`, `Handle.is_invalid`) to `std/prelude.xo` and `std/native/prelude.xo`, plus runtime helpers in `std/native/llrt/extern_win.xo`.
+
 ## 2026-12-27: fix: a wait over 18.3 minutes ends on time in an idle program
 
 - Kind: fix

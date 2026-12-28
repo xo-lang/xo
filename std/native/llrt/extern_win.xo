@@ -1,0 +1,297 @@
+// owner: rt
+// Runtime support for typed `extern "<os>" "<lib>"` blocks (ADR 0840, task #2628).
+// On Windows targets: resolves DLL exports lazily (via GetModuleHandleW, then
+// LoadLibraryW + winexport/GetProcAddress) and invokes up to 8-word C functions
+// without requiring any Windows SDK or static PE imports at cross-compile time.
+// On non-Windows targets (macOS, Linux, FreeBSD, WASI): returns ENOSYS cleanly.
+
+use native/llrt/raw
+use native/llrt/windows
+use native/llrt/winexport
+use native/rt
+use native/sys_windows
+
+/// Target-appropriate ENOSYS error code.
+fn enosys_code() -> Int {
+  match target.os {
+    TargetOs.Darwin | TargetOs.FreeBSD => 78
+    TargetOs.Linux => 38
+    TargetOs.Wasi => 52
+    TargetOs.Windows => 127
+  }
+}
+
+/// Target `"<os>/<arch>"` string for unavailable-symbol error messages.
+fn target_os_arch() -> Str {
+  let os_s = match target.os {
+    TargetOs.Darwin => "darwin"
+    TargetOs.Linux => "linux"
+    TargetOs.FreeBSD => "freebsd"
+    TargetOs.Windows => "windows"
+    TargetOs.Wasi => "wasip1"
+  }
+  let arch_s = match target.arch {
+    TargetArch.Arm64 => "arm64"
+    TargetArch.Amd64 => "amd64"
+    TargetArch.Riscv64 => "riscv64"
+    TargetArch.Wasm32 => "wasm32"
+  }
+  "${os_s}/${arch_s}"
+}
+
+/// Builds the `(code, message)` pair for calling an `extern` symbol on a
+/// non-matching target OS.
+pub fn enosys_err(os_name: Str, lib: Str, sym: Str) -> (Int, Str) {
+  (enosys_code(), "${os_name} symbol ${lib}!${sym} is unavailable on ${target_os_arch()}")
+}
+
+/// Encodes a UTF-8 `Str` as a NUL-terminated UTF-16LE `Bytes` buffer.
+pub fn utf16_encode(s: Str) -> Bytes {
+  var bb = BytesBuilder.with_capacity(s.len() * 2 + 2)
+  for r in s.runes() {
+    let cp = Int(r)
+    if cp <= 0xFFFF {
+      bb.write_byte(UInt8(cp & 0xFF))
+      bb.write_byte(UInt8((cp >> 8) & 0xFF))
+    } else {
+      let u = cp - 0x10000
+      let hi = 0xD800 + (u >> 10)
+      let lo = 0xDC00 + (u & 0x3FF)
+      bb.write_byte(UInt8(hi & 0xFF))
+      bb.write_byte(UInt8((hi >> 8) & 0xFF))
+      bb.write_byte(UInt8(lo & 0xFF))
+      bb.write_byte(UInt8((lo >> 8) & 0xFF))
+    }
+  }
+  bb.write_byte(UInt8(0))
+  bb.write_byte(UInt8(0))
+  bb.freeze()
+}
+
+/// Decodes a NUL-terminated UTF-16LE `Bytes` buffer into a UTF-8 `Str`.
+pub fn utf16_decode(b: Bytes) -> Str {
+  let n = b.len() / 2
+  var sb = StrBuilder.new()
+  var i = 0
+  while i < n {
+    let u = Int(b[2 * i]) | (Int(b[2 * i + 1]) << 8)
+    if u == 0 {
+      break
+    }
+    if u >= 0xD800 && u <= 0xDBFF && i + 1 < n {
+      let lo = Int(b[2 * (i + 1)]) | (Int(b[2 * (i + 1) + 1]) << 8)
+      if lo >= 0xDC00 && lo <= 0xDFFF {
+        let cp = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00)
+        let r = Rune.try(cp) ?? '\u{FFFD}'
+        sb.write("${r}")
+        i += 2
+        continue
+      }
+    }
+    let r = Rune.try(u) ?? '\u{FFFD}'
+    sb.write("${r}")
+    i += 1
+  }
+  sb.freeze()
+}
+
+/// Allocates `n` zeroed bytes for out-parameters or flat C structs.
+pub fn alloc_zero(n: Int) -> Bytes {
+  let sz = if n < 1 { 1 } else { n }
+  let b = raw.bytes_buf(sz)
+  rt.mem_set(raw.bytes_addr(b), 0, sz)
+  b
+}
+
+/// Returns the data address of `b`, or `0` (NULL) if `b` is empty.
+pub fn bytes_addr(b: Bytes) -> Int {
+  if b.is_empty() { 0 } else { raw.bytes_addr(b) }
+}
+
+/// Reads a 1, 2, 4, or 8-byte little-endian integer from `b` at `off`.
+pub fn load_le(b: Bytes, off: Int, size: Int) -> Int {
+  if off < 0 || off + size > b.len() {
+    return 0
+  }
+  let a = raw.bytes_addr(b)
+  let v = match size {
+    1 => rt.mem_load(a, off, 1)
+    2 => rt.mem_load(a, off, 2)
+    4 => rt.mem_load(a, off, 4)
+    _ => rt.mem_load(a, off, 8)
+  }
+  raw.alive(b)
+  v
+}
+
+/// Writes a 1, 2, 4, or 8-byte little-endian integer to `b` at `off`.
+pub fn store_le(b: Bytes, off: Int, val: Int, size: Int) {
+  if off < 0 || off + size > b.len() {
+    return
+  }
+  let a = raw.bytes_addr(b)
+  match size {
+    1 => rt.mem_store(a, off, val, 1)
+    2 => rt.mem_store(a, off, val, 2)
+    4 => rt.mem_store(a, off, val, 4)
+    _ => rt.mem_store(a, off, val, 8)
+  }
+  raw.alive(b)
+}
+
+/// Keeps a list of marshaled byte buffers alive across an extern call.
+pub fn keep_alive(bs: List[Bytes]) {
+  for b in bs {
+    raw.alive(b)
+  }
+}
+
+/// Keeps a single marshaled byte buffer alive across an extern call (zero alloc).
+pub fn keep_one(b: Bytes) {
+  raw.alive(b)
+}
+
+/// Zero-allocation fixed-arity wrapper for `win_call` up to 6 word arguments,
+/// called directly from SSA-lowered `extern "windows"` stubs (decision 0840).
+pub fn win_call6(dll: Str, sym: Str, n: Int, a0: Int, a1: Int, a2: Int, a3: Int, a4: Int, a5: Int, fail_mode: Int) -> (Int, Int, Str) {
+  if target.os != TargetOs.Windows {
+    let (code, msg) = enosys_err("windows", dll, sym)
+    return (0, code, msg)
+  }
+  let f = resolve_win_proc(dll, sym)
+  if f == 0 {
+    return (0, 127, "${dll}!${sym}: The specified procedure could not be found")
+  }
+  var ret = 0
+  var gle = 0
+  if n <= 4 {
+    ret = rt.call_c4(f, a0, a1, a2, a3)
+    gle = Int(sys_windows.GetLastError())
+  } else if n <= 6 {
+    let c6 = winexport.call6_make()
+    if c6 == 0 {
+      return (0, 8, "${dll}!${sym}: failed to allocate call trampoline")
+    }
+    let ab = raw.bytes_buf(56)
+    let aa = raw.bytes_addr(ab)
+    rt.mem_store(aa, 0, f, 8)
+    rt.mem_store(aa, 8, a0, 8)
+    rt.mem_store(aa, 16, a1, 8)
+    rt.mem_store(aa, 24, a2, 8)
+    rt.mem_store(aa, 32, a3, 8)
+    rt.mem_store(aa, 40, a4, 8)
+    rt.mem_store(aa, 48, a5, 8)
+    ret = rt.call_c2(c6, aa, 0)
+    gle = Int(sys_windows.GetLastError())
+    raw.alive(ab)
+    let _vf = sys_windows.VirtualFree(c6, 0, 32768)
+  } else {
+    return (0, 87, "${dll}!${sym}: extern calls with more than 6 arguments are not yet supported")
+  }
+  let r32 = ret & 4294967295
+  if fail_mode == 1 && r32 == 0 {
+    let code = if gle == 0 { 1 } else { gle }
+    return (0, code, "${dll}!${sym}: " + windows.win_text(code))
+  }
+  if fail_mode == 2 && r32 != 0 {
+    return (0, r32, "${dll}!${sym}: " + windows.win_text(r32))
+  }
+  if fail_mode == 3 && ret < 0 {
+    let code = if gle == 0 { 1 } else { gle }
+    return (0, code, "${dll}!${sym}: " + windows.win_text(code))
+  }
+  (ret, 0, "")
+}
+
+/// Resolves `dll!sym` on Windows, calling `LoadLibraryW` if the DLL is not yet loaded.
+fn resolve_win_proc(dll: Str, sym: Str) -> Int {
+  let nb = raw.bytes_buf(512)
+  let na = raw.bytes_addr(nb)
+  var f = winexport.win_proc(na, dll, sym)
+  if f != 0 {
+    raw.alive(nb)
+    return f
+  }
+  // DLL may not be loaded yet: call kernel32!LoadLibraryW(utf16(dll))
+  let ll = winexport.win_proc(na, "kernel32.dll", "LoadLibraryW")
+  if ll != 0 {
+    let wdll = utf16_encode(dll)
+    let hmod = rt.call_c2(ll, raw.bytes_addr(wdll), 0)
+    raw.alive(wdll)
+    if hmod != 0 {
+      f = winexport.win_proc(na, dll, sym)
+      if f == 0 {
+        let gpa = winexport.win_proc(na, "kernel32.dll", "GetProcAddress")
+        if gpa != 0 {
+          var sb = BytesBuilder.with_capacity(sym.len() + 1)
+          sb.write(sym.bytes())
+          sb.write_byte(UInt8(0))
+          let csym = sb.freeze()
+          f = rt.call_c2(gpa, hmod, raw.bytes_addr(csym))
+          raw.alive(csym)
+        }
+      }
+    }
+  }
+  raw.alive(nb)
+  f
+}
+
+/// Invokes a Windows DLL function `dll!sym` with `args` (up to 6 word arguments)
+/// and checks `fail_mode`:
+/// - `0`: never fails on return value
+/// - `1`: `last_error` / `zero` (fails when low 32 bits of return == 0; error from GetLastError)
+/// - `2`: `nonzero` (fails when low 32 bits of return != 0; error code is return value)
+/// - `3`: `negative` (fails when signed return < 0; error from GetLastError)
+/// Returns `(ret_word, err_code, err_msg)`.
+pub fn win_call(dll: Str, sym: Str, args: List[Int], fail_mode: Int) -> (Int, Int, Str) {
+  if target.os != TargetOs.Windows {
+    let (code, msg) = enosys_err("windows", dll, sym)
+    return (0, code, msg)
+  }
+  let f = resolve_win_proc(dll, sym)
+  if f == 0 {
+    return (0, 127, "${dll}!${sym}: The specified procedure could not be found")
+  }
+  let n = args.len()
+  var ret = 0
+  var gle = 0
+  if n <= 4 {
+    let a0 = if n > 0 { args[0] } else { 0 }
+    let a1 = if n > 1 { args[1] } else { 0 }
+    let a2 = if n > 2 { args[2] } else { 0 }
+    let a3 = if n > 3 { args[3] } else { 0 }
+    ret = rt.call_c4(f, a0, a1, a2, a3)
+    gle = Int(sys_windows.GetLastError())
+  } else if n <= 6 {
+    let c6 = winexport.call6_make()
+    if c6 == 0 {
+      return (0, 8, "${dll}!${sym}: failed to allocate call trampoline")
+    }
+    let ab = raw.bytes_buf(56)
+    let aa = raw.bytes_addr(ab)
+    rt.mem_store(aa, 0, f, 8)
+    for i in 0..6 {
+      rt.mem_store(aa, 8 * (i + 1), if i < n { args[i] } else { 0 }, 8)
+    }
+    ret = rt.call_c2(c6, aa, 0)
+    gle = Int(sys_windows.GetLastError())
+    raw.alive(ab)
+    let _vf = sys_windows.VirtualFree(c6, 0, 32768)
+  } else {
+    return (0, 87, "${dll}!${sym}: extern calls with more than 6 arguments are not yet supported")
+  }
+  let r32 = ret & 4294967295
+  if fail_mode == 1 && r32 == 0 {
+    let code = if gle == 0 { 1 } else { gle }
+    return (0, code, "${dll}!${sym}: " + windows.win_text(code))
+  }
+  if fail_mode == 2 && r32 != 0 {
+    return (0, r32, "${dll}!${sym}: " + windows.win_text(r32))
+  }
+  if fail_mode == 3 && ret < 0 {
+    let code = if gle == 0 { 1 } else { gle }
+    return (0, code, "${dll}!${sym}: " + windows.win_text(code))
+  }
+  (ret, 0, "")
+}

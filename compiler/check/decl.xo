@@ -1133,12 +1133,142 @@ fn (var c: Checker) resolve_sig(fo: Int, env0: TypeEnv, iface: Bool) {
       c.esets[set].push(EffItem{param: p})
     }
   }
-  if c.objs[fo].flags.is_pub() || iface || c.mods[c.objs[fo].module].is_std || has_uses {
+  if let Some(es) = fd.extern_spec {
+    set = c.check_extern_fn(fo, fd, es, set, has_uses)
+  }
+  if c.objs[fo].flags.is_pub() || iface || c.mods[c.objs[fo].module].is_std || has_uses || fd.extern_spec != None {
     c.objs[fo].declared = set
   } else {
     c.inferred_fns.push(fo)
   }
   c.objs[fo].flags.set_sig_done(true)
+}
+
+/// Validates a typed `extern "<os>" "<lib>"` function (decision 0840):
+/// requires `! CErr`, safe ADR 0748 boundary types, valid OS/fails clauses,
+/// and applies implicit `uses ffi` + `xo.mod` vouching.
+fn (var c: Checker) check_extern_fn(fo: Int, fd: parser.FnDecl, es: parser.ExternSpec, set: Int, has_uses: Bool) -> Int {
+  let os_s = text(es.os)
+  let lib_s = text(es.lib)
+  let fails_s = text(es.fails)
+  if !(os_s is "windows" | "darwin" | "linux") {
+    let _d = c.error("XO1113", es.block_span, "unknown `extern` target OS `${os_s}`: want `windows`, `darwin`, or `linux` (decision 0840)")
+  }
+  if !fails_s.is_empty() && !(fails_s is "last_error" | "zero" | "nonzero" | "negative" | "errno") {
+    let _d = c.error("XO1113", fd.span, "unknown `fails` condition `${fails_s}` on `extern` function `${text(fd.name.name)}`: want `last_error`, `zero`, `nonzero`, `negative`, or `errno`")
+  }
+  // Every extern function must return `! CErr` (decision 0840).
+  let cerr_ty = c.named("CErr")
+  let err_ty = c.objs[fo].err
+  if err_ty < 0 || !c.same_ty(err_ty, cerr_ty) {
+    let d = c.error("XO1113", fd.span, "`extern` function `${text(fd.name.name)}` must return `! CErr` (decision 0840)")
+    c.note(d, "foreign symbol resolution can fail and non-matching OS targets return `Err(CErr)` with `ENOSYS`")
+  }
+  // Validate safe boundary types (ADR 0748 / ADR 0840).
+  for p in c.objs[fo].params {
+    if !c.is_extern_safe_ty(p.ty, false, false) {
+      let _d = c.error("XO1113", fd.span, "`extern` parameter `${text(p.name)}` has unsupported boundary type `${c.show(p.ty)}` (decision 0840)")
+    }
+  }
+  if !c.is_extern_safe_ty(c.objs[fo].result, true, true) {
+    let _d = c.error("XO1113", fd.span, "`extern` result type `${c.show(c.objs[fo].result)}` is not a safe boundary type (decision 0840)")
+  }
+  // Vouching check (once per module + os + lib) and implicit `uses ffi`.
+  let hkey = "${c.objs[fo].module}\n${os_s}\n${lib_s}"
+  var vouch_effs: List[Str]? = None
+  if !c.extern_hatches.contains(hkey) {
+    c.extern_hatches[hkey] = true
+    let (vouch, _is_dep) = c.escape_hatch_span(c.objs[fo].module, c.cur_file, es.block_span, "extern", "${os_s}:${lib_s}", None)
+    if let Some(v) = vouch {
+      if let Some(cl) = v.effects {
+        vouch_effs = Some(cl.effects)
+      }
+    }
+  }
+  if let Some(ve) = vouch_effs {
+    var items: List[EffItem] = []
+    for e in ve {
+      items.push(EffItem{label: e})
+    }
+    return c.new_eset(items)
+  }
+  if !has_uses {
+    c.esets[set].push(EffItem{label: "ffi"})
+  }
+  set
+}
+
+/// Whether `ty` is a safe ADR 0748 / ADR 0840 FFI boundary type:
+/// scalars, fixed-width ints, `Handle`/`Handle?`, `Str`, `Bytes`, flat structs
+/// of scalars/handles, and (for results) `()` or tuples of safe types.
+fn (c: Checker) is_extern_safe_ty(ty: Int, allow_tuple: Bool, allow_unit: Bool) -> Bool {
+  let r = c.resolve(ty)
+  if r < 0 || c.is_bad(r) {
+    return true
+  }
+  if c.is_unit(r) {
+    return allow_unit
+  }
+  match c.tys[r].kind {
+    Tuple => {
+      if !allow_tuple {
+        return false
+      }
+      for el in c.tys[r].args {
+        if !c.is_extern_safe_ty(el, false, false) {
+          return false
+        }
+      }
+      true
+    }
+    Named => {
+      let obj = c.tys[r].obj
+      if obj < 0 {
+        return false
+      }
+      let o = c.objs[obj]
+      if o.module == c.prelude {
+        let nm = text(o.name)
+        if nm == "Option" && c.tys[r].args.len() == 1 {
+          // Handle? is allowed across the boundary (None passes NULL).
+          let inner = c.resolve(c.tys[r].args[0])
+          if inner >= 0 && c.tys[inner].kind == TyKind.Named && c.tys[inner].obj >= 0 {
+            let io = c.objs[c.tys[inner].obj]
+            return io.module == c.prelude && io.name == b"Handle"
+          }
+          return false
+        }
+        return nm is "Bool" | "Int" | "Int8" | "Int16" | "Int32" | "Int64" | "UInt8" | "UInt16" | "UInt32" | "UInt64" | "Float32" | "Float" | "Str" | "Bytes" | "Handle"
+      }
+      // Flat user struct whose fields are all scalars or Handle
+      if o.tkind == "struct" && o.tparams.is_empty() {
+        for f in o.fields {
+          if !c.is_extern_flat_field(f.ty) {
+            return false
+          }
+        }
+        return true
+      }
+      false
+    }
+    Func | Param | Var | Bad | EffArg => false
+  }
+}
+
+fn (c: Checker) is_extern_flat_field(ty: Int) -> Bool {
+  let r = c.resolve(ty)
+  if r < 0 || c.is_bad(r) {
+    return true
+  }
+  if c.tys[r].kind != TyKind.Named || c.tys[r].obj < 0 {
+    return false
+  }
+  let o = c.objs[c.tys[r].obj]
+  if o.module != c.prelude {
+    return false
+  }
+  let nm = text(o.name)
+  nm is "Bool" | "Int" | "Int8" | "Int16" | "Int32" | "Int64" | "UInt8" | "UInt16" | "UInt32" | "UInt64" | "Float32" | "Float" | "Handle"
 }
 
 fn (var c: Checker) resolve_err_spec(es: parser.ErrSpec?, var env: TypeEnv) -> Int {

@@ -1,0 +1,82 @@
+// Tests for typed `extern "<os>" "<lib>" { ... }` parsing and AST codec (decision 0840, #2628).
+
+test "parser: extern block parses multiple functions with sym, fails, out and round-trips AST codec" {
+  let src = """
+  extern "windows" "kernel32.dll" {
+    pub fn get_pid() -> UInt32 ! CErr
+      sym "GetCurrentProcessId"
+    pub fn is_process_in_job(proc: Handle, job: Handle?) -> Bool ! CErr
+      sym "IsProcessInJob" fails last_error out
+    pub fn query_pair(a: Int32) -> (Int32, UInt32) ! CErr
+      sym "QueryPair" out 1
+  }
+
+  fn ok() -> Int {
+    let extern = 42
+    extern
+  }
+  """
+  let r = parse_file(b"extern.xo", src.bytes(), false)
+  expect(r.diags.len()) == 0
+  expect(r.file.decls.len()) == 4
+
+  if let FnDecl(d: f0) = r.file.decls[0] {
+    expect(f0.is_pub) == true
+    expect(f0.name.name) == b"get_pid"
+    if let Some(es) = f0.extern_spec {
+      expect(es.os) == b"windows"
+      expect(es.lib) == b"kernel32.dll"
+      expect(es.sym) == b"GetCurrentProcessId"
+      expect(es.fails) == b""
+      expect(es.out_count) == 0
+    } else {
+      fault("missing extern_spec on f0")
+    }
+  } else {
+    fault("decl 0 is not FnDecl")
+  }
+
+  if let FnDecl(d: f1) = r.file.decls[1] {
+    if let Some(es) = f1.extern_spec {
+      expect(es.sym) == b"IsProcessInJob"
+      expect(es.fails) == b"last_error"
+      expect(es.out_count) == -1
+    } else {
+      fault("missing extern_spec on f1")
+    }
+  } else {
+    fault("decl 1 is not FnDecl")
+  }
+
+  if let FnDecl(d: f2) = r.file.decls[2] {
+    if let Some(es) = f2.extern_spec {
+      expect(es.out_count) == 1
+    } else {
+      fault("missing extern_spec on f2")
+    }
+  } else {
+    fault("decl 2 is not FnDecl")
+  }
+
+  // Round-trip through AST binary codec v17
+  let enc = encode_parse(r)
+  let dec_r = match decode_parse(enc) {
+    Some(x) => x
+    None => fault("decode_parse returned None")
+  }
+  let dec = dec_r.file
+  expect(dec.decls.len()) == 4
+  if let FnDecl(d: df1) = dec.decls[1] {
+    if let Some(es) = df1.extern_spec {
+      expect(es.os) == b"windows"
+      expect(es.lib) == b"kernel32.dll"
+      expect(es.sym) == b"IsProcessInJob"
+      expect(es.fails) == b"last_error"
+      expect(es.out_count) == -1
+    } else {
+      fault("decoded f1 lost extern_spec")
+    }
+  } else {
+    fault("decoded decl 1 is not FnDecl")
+  }
+}

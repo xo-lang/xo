@@ -102,6 +102,19 @@ pub struct CFail {
   pub source: Bytes = b""
 }
 
+/// Metadata for a typed `extern "<os>" "<lib>"` function (decision 0840).
+pub struct ExternSpec {
+  pub block_span: Span
+  pub os: Bytes
+  pub lib: Bytes
+  pub sym: Bytes
+  /// Failure condition: `""`, `"last_error"`, `"zero"`, `"nonzero"`, `"negative"`, `"errno"`.
+  pub fails: Bytes = b""
+  /// Number of trailing C pointer out-parameters mapped into the Xo return value/tuple.
+  /// `-1` means the entire non-unit return value/tuple comes from out-parameters (C return is status only).
+  pub out_count: Int = 0
+}
+
 /// A function or method declaration; body is None in interfaces and in
 /// signature mode.
 pub struct FnDecl {
@@ -128,6 +141,8 @@ pub struct FnDecl {
   /// `impl` block whose only parameter was `self`): the dump prints
   /// `params: []`.
   pub params_list: Bool = false
+  /// Set when this function was declared inside an `extern "<os>" "<lib>" { ... }` block (decision 0840).
+  pub extern_spec: ExternSpec? = None
 }
 
 /// The source of a function body the lazy parse skipped (decision 0351

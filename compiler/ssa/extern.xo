@@ -1,0 +1,360 @@
+// SSA lowering for typed `extern "<os>" "<lib>"` functions (decision 0840, task #2628).
+//
+// On non-matching target OSes (including macOS, Linux, FreeBSD, and WebAssembly for
+// `extern "windows"`), emits a stub that returns `Err(CErr{code: ENOSYS, message: ...})`.
+// On matching Windows targets, marshals safe ADR 0748 boundary arguments, invokes
+// `std/native/llrt/extern_win.win_call6` (lazy DLL export lookup via winexport/LoadLibraryW),
+// checks the `fails` condition, unmarshals the return value and any trailing out-parameters,
+// and returns `Ok(val)` or `Err(CErr{...})`.
+
+use github.com/xo-lang/xo/compiler/check
+use github.com/xo-lang/xo/compiler/parser
+
+/// Lowers the body of a typed `extern "<os>" "<lib>"` function into the current SSA function.
+fn (var b: Builder) lower_extern_body(fo: Int, fd: parser.FnDecl, es: parser.ExternSpec) {
+  let _ = fd
+  let os_s = check.text(es.os)
+  let lib_s = check.text(es.lib)
+  let sym_s = check.text(es.sym)
+  let fails_s = check.text(es.fails)
+
+  let res_ty = b.s.f.results[0]
+  let ok_tag = b.extern_variant_idx(res_ty, "Ok")
+  let err_tag = b.extern_variant_idx(res_ty, "Err")
+  if ok_tag < 0 || err_tag < 0 {
+    b.unsupported("extern function without Result return type")
+    return
+  }
+  let ok_ty = b.m.types[res_ty].variants[ok_tag].fields[0].ty
+  let cerr_ty = b.m.types[res_ty].variants[err_tag].fields[0].ty
+
+  // Non-matching target OS (or non-Windows in Phase 1): return Err(CErr{ENOSYS, ...})
+  if b.goos != os_s || os_s != "windows" {
+    let f_eno = b.llrt_fn("native/llrt/extern_win", "enosys_err")
+    let pair_ty = b.m.tuple([b.int_t(), b.str_t()])
+    let pair = b.call(f_eno, pair_ty, "", [b.const_str(os_s), b.const_str(lib_s), b.const_str(sym_s)])
+    let code = b.add(Op.Field, b.int_t(), Aux.I(n: 0), [pair])
+    let msg = b.add(Op.Field, b.str_t(), Aux.I(n: 1), [pair])
+    let cerr = b.add(Op.Struct, cerr_ty, Aux.None, [code, msg])
+    let ev = b.add(Op.Variant, res_ty, Aux.I(n: err_tag), [cerr])
+    b.ret(ev)
+    return
+  }
+
+  // Windows target: marshal inputs, allocate out-parameter scratch buffers, call win_call6.
+  let f_wcall = b.llrt_fn("native/llrt/extern_win", "win_call6")
+  let f_keep = b.llrt_fn("native/llrt/extern_win", "keep_one")
+  let f_u16 = b.llrt_fn("native/llrt/extern_win", "utf16_encode")
+  let f_baddr = b.llrt_fn("native/llrt/extern_win", "bytes_addr")
+  let f_alloc = b.llrt_fn("native/llrt/extern_win", "alloc_zero")
+  let f_load = b.llrt_fn("native/llrt/extern_win", "load_le")
+  let f_store = b.llrt_fn("native/llrt/extern_win", "store_le")
+
+  let ps = b.s.f.blocks[0].params
+  let cparams = b.c.objs[fo].params
+  var c_args: List[Int] = []
+  var keep_bufs: List[Int] = []
+
+  for i in 0..cparams.len() {
+    if i >= ps.len() {
+      break
+    }
+    let w = b.extern_marshal_in(ps[i], cparams[i].ty, f_u16, f_baddr, f_alloc, f_store, keep_bufs)
+    c_args.push(w)
+  }
+
+  // Determine out-parameter types from ok_ty and es.out_count
+  let ok_ct = b.c.resolve(b.c.objs[fo].result)
+  var out_cts: List[Int] = []
+  var use_c_ret = true
+  if es.out_count == -1 {
+    use_c_ret = false
+    if b.c.is_unit(ok_ct) {
+      out_cts = []
+    } else if b.c.tys[ok_ct].kind == check.TyKind.Tuple {
+      for el in b.c.tys[ok_ct].args {
+        out_cts.push(b.c.resolve(el))
+      }
+    } else {
+      out_cts.push(ok_ct)
+    }
+  } else if es.out_count > 0 && b.c.tys[ok_ct].kind == check.TyKind.Tuple {
+    let elems = b.c.tys[ok_ct].args
+    let start = if elems.len() > es.out_count { elems.len() - es.out_count } else { 0 }
+    if start == 0 {
+      use_c_ret = false
+    }
+    for j in start..elems.len() {
+      out_cts.push(b.c.resolve(elems[j]))
+    }
+  }
+
+  var out_bufs: List[Int] = []
+  let bytes_t = b.str_t()
+  for oct in out_cts {
+    let sz = b.extern_c_size(oct)
+    let ob = b.call(f_alloc, bytes_t, "", [b.cint(if sz < 8 { 8 } else { sz })])
+    out_bufs.push(ob)
+    keep_bufs.push(ob)
+    c_args.push(b.call(f_baddr, b.int_t(), "", [ob]))
+  }
+
+  let fail_mode = match fails_s {
+    "last_error" | "zero" => 1
+    "nonzero" => 2
+    "negative" => 3
+    _ => 0
+  }
+
+  let n_args = c_args.len()
+  let a0 = if n_args > 0 { c_args[0] } else { b.cint(0) }
+  let a1 = if n_args > 1 { c_args[1] } else { b.cint(0) }
+  let a2 = if n_args > 2 { c_args[2] } else { b.cint(0) }
+  let a3 = if n_args > 3 { c_args[3] } else { b.cint(0) }
+  let a4 = if n_args > 4 { c_args[4] } else { b.cint(0) }
+  let a5 = if n_args > 5 { c_args[5] } else { b.cint(0) }
+
+  let triple_ty = b.m.tuple([b.int_t(), b.int_t(), b.str_t()])
+  let triple = b.call(f_wcall, triple_ty, "", [
+    b.const_str(lib_s),
+    b.const_str(sym_s),
+    b.cint(n_args),
+    a0, a1, a2, a3, a4, a5,
+    b.cint(fail_mode),
+  ])
+
+  for kb in keep_bufs {
+    let _k = b.call(f_keep, b.unit_t(), "", [kb])
+  }
+
+  let ret_w = b.add(Op.Field, b.int_t(), Aux.I(n: 0), [triple])
+  let err_c = b.add(Op.Field, b.int_t(), Aux.I(n: 1), [triple])
+  let err_m = b.add(Op.Field, b.str_t(), Aux.I(n: 2), [triple])
+
+  let is_err = b.add(Op.Ne, b.bool_t(), Aux.None, [err_c, b.cint(0)])
+  let (err_bb, ok_bb) = b.branch(is_err)
+
+  // Err branch
+  b.s.cur = err_bb
+  let cerr = b.add(Op.Struct, cerr_ty, Aux.None, [err_c, err_m])
+  b.ret(b.add(Op.Variant, res_ty, Aux.I(n: err_tag), [cerr]))
+
+  // Ok branch
+  b.s.cur = ok_bb
+  let ok_val = if b.c.is_unit(ok_ct) {
+    b.add(Op.Const, ok_ty, Aux.None, [])
+  } else if out_bufs.is_empty() {
+    b.extern_unmarshal_word(ret_w, ok_ct, ok_ty)
+  } else if !use_c_ret && out_bufs.len() == 1 && b.c.tys[ok_ct].kind != check.TyKind.Tuple {
+    b.extern_unmarshal_buf(out_bufs[0], ok_ct, ok_ty, f_load)
+  } else {
+    var tvals: List[Int] = []
+    let elems = b.c.tys[ok_ct].args
+    var idx = 0
+    if use_c_ret {
+      let ect = b.c.resolve(elems[0])
+      tvals.push(b.extern_unmarshal_word(ret_w, ect, b.typ(ect)))
+      idx = 1
+    }
+    for (k, ob) in out_bufs.indexed() {
+      let ect = b.c.resolve(elems[idx + k])
+      tvals.push(b.extern_unmarshal_buf(ob, ect, b.typ(ect), f_load))
+    }
+    b.add(Op.Tuple, ok_ty, Aux.None, tvals)
+  }
+  b.ret(b.add(Op.Variant, res_ty, Aux.I(n: ok_tag), [ok_val]))
+}
+
+fn (b: Builder) extern_variant_idx(t: Int, name: Str) -> Int {
+  for (i, v) in b.m.types[t].variants.indexed() {
+    if v.name == name {
+      return i
+    }
+  }
+  -1
+}
+
+fn (var b: Builder) extern_marshal_in(val: Int, ct0: Int, f_u16: Str, f_baddr: Str, f_alloc: Str, f_store: Str, var keep_bufs: List[Int]) -> Int {
+  let ct = b.c.resolve(ct0)
+  if b.c.tys[ct].kind == check.TyKind.Named && b.c.tys[ct].obj >= 0 {
+    let o = b.c.objs[b.c.tys[ct].obj]
+    if o.module == b.c.prelude {
+      let nm = check.text(o.name)
+      if nm == "Int" || nm == "Int64" || nm == "UInt64" {
+        let vt = ty_of(b.s.f.values[val].tb)
+        return if b.m.types[vt].kind == Kind.Int && b.m.types[vt].bits == 64 {
+          val
+        } else {
+          b.add(Op.IntConv, b.int_t(), Aux.None, [val])
+        }
+      }
+      if nm is "Int8" | "Int16" | "Int32" | "UInt8" | "UInt16" | "UInt32" | "Bool" {
+        return b.add(Op.IntConv, b.int_t(), Aux.None, [val])
+      }
+      if nm == "Handle" {
+        return b.add(Op.Field, b.int_t(), Aux.I(n: 0), [val])
+      }
+      if nm == "Option" {
+        // Handle? -> None passes 0 (NULL), Some(h) passes h.raw
+        let ot = ty_of(b.s.f.values[val].tb)
+        let some = b.extern_variant_idx(ot, "Some")
+        let join = b.new_block()
+        let jp = b.s.f.add_param(join, b.int_t())
+        let is_some = b.add(Op.Eq, b.bool_t(), Aux.None, [b.add(Op.Tag, b.int_t(), Aux.None, [val]), b.cint(some)])
+        let (yes, no) = b.branch(is_some)
+        b.s.cur = yes
+        let ht = b.m.types[ot].variants[some].fields[0].ty
+        let hv = b.add(Op.Payload, ht, Aux.P(tag: some, field: 0), [val])
+        let raw_h = b.add(Op.Field, b.int_t(), Aux.I(n: 0), [hv])
+        b.jump(join, [raw_h])
+        b.s.cur = no
+        b.jump(join, [b.cint(0)])
+        b.seal(join)
+        b.s.cur = join
+        return jp
+      }
+      if nm == "Str" {
+        let wb = b.call(f_u16, b.str_t(), "", [val])
+        keep_bufs.push(wb)
+        return b.call(f_baddr, b.int_t(), "", [wb])
+      }
+      if nm == "Bytes" {
+        keep_bufs.push(val)
+        return b.call(f_baddr, b.int_t(), "", [val])
+      }
+    } else if o.tkind == "struct" {
+      // Flat C struct: pack into C-aligned zeroed Bytes buffer and pass pointer
+      let (sz, offs, sizes) = b.extern_struct_layout(o.fields)
+      let sb = b.call(f_alloc, b.str_t(), "", [b.cint(sz)])
+      for (i, fl) in o.fields.indexed() {
+        let ft = b.typ(fl.ty)
+        let fv = b.add(Op.Field, ft, Aux.I(n: i), [val])
+        let fw = b.extern_scalar_to_word(fv, fl.ty)
+        let _st = b.call(f_store, b.unit_t(), "", [sb, b.cint(offs[i]), fw, b.cint(sizes[i])])
+      }
+      keep_bufs.push(sb)
+      return b.call(f_baddr, b.int_t(), "", [sb])
+    }
+  }
+  b.cint(0)
+}
+
+fn (var b: Builder) extern_scalar_to_word(val: Int, ct0: Int) -> Int {
+  let ct = b.c.resolve(ct0)
+  if b.c.tys[ct].kind == check.TyKind.Named && b.c.tys[ct].obj >= 0 {
+    let o = b.c.objs[b.c.tys[ct].obj]
+    if o.module == b.c.prelude && o.name == b"Handle" {
+      return b.add(Op.Field, b.int_t(), Aux.I(n: 0), [val])
+    }
+  }
+  if ty_of(b.s.f.values[val].tb) == b.int_t() {
+    return val
+  }
+  b.add(Op.IntConv, b.int_t(), Aux.None, [val])
+}
+
+fn (var b: Builder) extern_unmarshal_word(w: Int, ct0: Int, ssa_ty: Int) -> Int {
+  let ct = b.c.resolve(ct0)
+  if b.c.tys[ct].kind == check.TyKind.Named && b.c.tys[ct].obj >= 0 {
+    let o = b.c.objs[b.c.tys[ct].obj]
+    if o.module == b.c.prelude {
+      let nm = check.text(o.name)
+      if nm == "Bool" {
+        let low32 = b.add(Op.And, b.int_t(), Aux.None, [w, b.cint(4294967295)])
+        return b.add(Op.Ne, b.bool_t(), Aux.None, [low32, b.cint(0)])
+      }
+      if nm == "Int" {
+        return w
+      }
+      if nm is "Int8" | "Int16" | "Int32" | "Int64" | "UInt8" | "UInt16" | "UInt32" | "UInt64" {
+        return b.add(Op.IntConv, ssa_ty, Aux.None, [w])
+      }
+      if nm == "Handle" {
+        return b.add(Op.Struct, ssa_ty, Aux.None, [w])
+      }
+      if nm == "Option" {
+        // Handle? -> 0 is None, non-zero is Some(Handle{raw: w})
+        let some = b.extern_variant_idx(ssa_ty, "Some")
+        let none = b.extern_variant_idx(ssa_ty, "None")
+        let join = b.new_block()
+        let jp = b.s.f.add_param(join, ssa_ty)
+        let is_z = b.add(Op.Eq, b.bool_t(), Aux.None, [w, b.cint(0)])
+        let (zero, set) = b.branch(is_z)
+        b.s.cur = zero
+        b.jump(join, [b.add(Op.Variant, ssa_ty, Aux.I(n: none), [])])
+        b.s.cur = set
+        let ht = b.m.types[ssa_ty].variants[some].fields[0].ty
+        let hv = b.add(Op.Struct, ht, Aux.None, [w])
+        b.jump(join, [b.add(Op.Variant, ssa_ty, Aux.I(n: some), [hv])])
+        b.seal(join)
+        b.s.cur = join
+        return jp
+      }
+    }
+  }
+  w
+}
+
+fn (var b: Builder) extern_unmarshal_buf(buf: Int, ct0: Int, ssa_ty: Int, f_load: Str) -> Int {
+  let ct = b.c.resolve(ct0)
+  if b.c.tys[ct].kind == check.TyKind.Named && b.c.tys[ct].obj >= 0 {
+    let o = b.c.objs[b.c.tys[ct].obj]
+    if o.module != b.c.prelude && o.tkind == "struct" {
+      let (_sz, offs, sizes) = b.extern_struct_layout(o.fields)
+      var fvals: List[Int] = []
+      for (i, fl) in o.fields.indexed() {
+        let w = b.call(f_load, b.int_t(), "", [buf, b.cint(offs[i]), b.cint(sizes[i])])
+        fvals.push(b.extern_unmarshal_word(w, fl.ty, b.typ(fl.ty)))
+      }
+      return b.add(Op.Struct, ssa_ty, Aux.None, fvals)
+    }
+  }
+  let sz = b.extern_c_size(ct)
+  let w = b.call(f_load, b.int_t(), "", [buf, b.cint(0), b.cint(sz)])
+  b.extern_unmarshal_word(w, ct, ssa_ty)
+}
+
+fn (b: Builder) extern_c_size(ct0: Int) -> Int {
+  let ct = b.c.resolve(ct0)
+  if b.c.tys[ct].kind == check.TyKind.Named && b.c.tys[ct].obj >= 0 {
+    let o = b.c.objs[b.c.tys[ct].obj]
+    if o.module == b.c.prelude {
+      return match check.text(o.name) {
+        "Int8" | "UInt8" => 1
+        "Int16" | "UInt16" => 2
+        "Int32" | "UInt32" | "Float32" | "Bool" => 4
+        _ => 8
+      }
+    }
+    if o.tkind == "struct" {
+      let (sz, _, _) = b.extern_struct_layout(o.fields)
+      return sz
+    }
+  }
+  8
+}
+
+fn (b: Builder) extern_struct_layout(fields: List[check.FieldInfo]) -> (Int, List[Int], List[Int]) {
+  var off = 0
+  var max_align = 1
+  var offs: List[Int] = []
+  var sizes: List[Int] = []
+  for fl in fields {
+    let sz = b.extern_c_size(fl.ty)
+    let al = sz
+    if al > max_align {
+      max_align = al
+    }
+    let rem = off % al
+    if rem != 0 {
+      off += al - rem
+    }
+    let cur_off = off
+    offs.push(cur_off)
+    sizes.push(sz)
+    off = cur_off + sz
+  }
+  let rem = off % max_align
+  let total = if rem != 0 { off + max_align - rem } else { off }
+  (if total < 1 { 1 } else { total }, offs, sizes)
+}

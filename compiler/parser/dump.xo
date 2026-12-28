@@ -233,6 +233,19 @@ fn dump_fn_decl(var out: StrBuilder, depth: Int, label: Str, f: FnDecl) {
   }
   dump_type_opt(out, d, "result", f.result)
   dump_err_spec(out, d, f.err)
+  if let Some(es) = f.extern_spec {
+    for _ in 0..d {
+      out.write("  ")
+    }
+    out.write("extern: ${txt(es.os)} ${txt(es.lib)} sym=${txt(es.sym)}")
+    if !es.fails.is_empty() {
+      out.write(" fails=${txt(es.fails)}")
+    }
+    if es.out_count != 0 {
+      out.write(" out=${es.out_count}")
+    }
+    out.write("\n")
+  }
   for (i, c) in f.clauses.indexed() {
     let label = "clauses[${i}]"
     match c {

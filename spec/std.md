@@ -9004,7 +9004,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-749 declarations.
+753 declarations.
 
 ### Range
 
@@ -10026,6 +10026,20 @@ fn delete_generic(self, service: Str, account: Str) -> () ! KeychainErr uses sec
 
 ```
 fn (e: DpapiErr) display() -> Str
+```
+
+### CErr
+
+```
+fn (e: CErr) display() -> Str
+```
+
+### Handle
+
+```
+fn (static: Handle) from_raw(raw: Int) -> Handle
+fn (static: Handle) invalid() -> Handle
+fn (h: Handle) is_invalid() -> Bool
 ```
 
 ### Dpapi

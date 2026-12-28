@@ -800,7 +800,7 @@ fn (var b: Builder) declare_dump_roots() {
       // native implementation provides) has no bound parameters: the
       // implementation's function is the root instead
       let bound = (ob.params.is_empty() || b.c.param_vars.contains(o)) && (ob.recv < 0 || b.c.recv_var.contains(o))
-      let has_body = !ob.fn_decl.is_empty() && (ob.fn_decl[0].body != None || ob.fn_decl[0].lazy != None)
+      let has_body = !ob.fn_decl.is_empty() && (ob.fn_decl[0].body != None || ob.fn_decl[0].lazy != None || ob.fn_decl[0].extern_spec != None)
       if bound && has_body {
         let _s = b.declare(o, [])
       }
@@ -809,7 +809,7 @@ fn (var b: Builder) declare_dump_roots() {
     if b.c.sep_code_on && b.c.mods[ob.module].std_tree && b.c.sep_code.contains(mpath) {
       // a narrowed near build's code set (decision 0780): every function of its modules, so std's store never supplies a
       // stale copy of one (the store link's near_code guard)
-      if !ob.fn_decl.is_empty() && (ob.fn_decl[0].body != None || ob.fn_decl[0].lazy != None) {
+      if !ob.fn_decl.is_empty() && (ob.fn_decl[0].body != None || ob.fn_decl[0].lazy != None || ob.fn_decl[0].extern_spec != None) {
         let _n = b.declare(o, [])
       }
       continue
@@ -820,7 +820,7 @@ fn (var b: Builder) declare_dump_roots() {
       // `xo check`'s support check (decision 0523): every function of the
       // root modules, so one main does not reach (or a library's) is
       // lowered too
-      if !ob.fn_decl.is_empty() && (ob.fn_decl[0].body != None || ob.fn_decl[0].lazy != None) {
+      if !ob.fn_decl.is_empty() && (ob.fn_decl[0].body != None || ob.fn_decl[0].lazy != None || ob.fn_decl[0].extern_spec != None) {
         let _r = b.declare(o, [])
       }
       continue

@@ -40,7 +40,7 @@ pub struct EscapeHatch {
   pub effects: List[Str] = []
 }
 
-const VOUCH_SYNTAX: Str = "want `vouch <module path> <version> c \"<header>\" [uses <effects|none>]` or `vouch <module path> <version> go \"<Go import path>\"` (decision 0156)"
+const VOUCH_SYNTAX: Str = "want `vouch <module path> <version> c \"<header>\" [uses <effects|none>]`, `vouch <module path> <version> extern \"<os>:<lib>\" [uses <effects|none>]`, or `vouch <module path> <version> go \"<Go import path>\"` (decisions 0156, 0840)"
 
 /// mod parseVouch: the vouch of the line's fields, or its XO1301 problem.
 fn parse_vouch(name: Str, line: Int, fs: List[Str]) -> Vouch ! Problem {
@@ -54,8 +54,8 @@ fn parse_vouch(name: Str, line: Int, fs: List[Str]) -> Vouch ! Problem {
   if !valid_version(v.version) {
     return Err(vouch_problem(name, line, "invalid version ${v.version.quote()}: a vouch names the exact vX.Y.Z it reviewed"))
   }
-  if v.kind != "c" && v.kind != "go" {
-    return Err(vouch_problem(name, line, "unknown kind ${v.kind.quote()}: want c or go"))
+  if v.kind != "c" && v.kind != "go" && v.kind != "extern" {
+    return Err(vouch_problem(name, line, "unknown kind ${v.kind.quote()}: want c, extern, or go"))
   }
   let t = go_unquote(fs[4]) ?? ""
   if t.is_empty() {
@@ -177,7 +177,7 @@ pub fn (var c: Checker) consumer_vouches() -> List[Vouch] uses fs.read {
 /// mod.SuggestVouch: the vouch line that would cover an escape hatch.
 pub fn suggest_vouch(path: Str, version: Str, kind: Str, target: Str, claim: List[Str]?) -> Str {
   var s = "vouch ${path} ${version} ${kind} ${target.quote()}"
-  if kind == "c" {
+  if kind == "c" || kind == "extern" {
     if let Some(cl) = claim {
       if cl.is_empty() {
         s = "${s} uses none"
@@ -196,6 +196,10 @@ pub fn suggest_vouch(path: Str, version: Str, kind: Str, target: Str, claim: Lis
 /// else XO1316. It returns the vouch (None when there is none) and
 /// whether m is such a dependency.
 fn (var c: Checker) escape_hatch(m: Int, f: Int, u: parser.UseDecl, kind: Str, target: Str, claim: List[Str]?) -> (Vouch?, Bool) {
+  c.escape_hatch_span(m, f, u.span, kind, target, claim)
+}
+
+fn (var c: Checker) escape_hatch_span(m: Int, f: Int, sp: Span, kind: Str, target: Str, claim: List[Str]?) -> (Vouch?, Bool) {
   if m < 0 || c.mods[m].is_std || c.deps.resolved.is_empty() {
     return (None, false)
   }
@@ -231,7 +235,7 @@ fn (var c: Checker) escape_hatch(m: Int, f: Int, u: parser.UseDecl, kind: Str, t
       charged = cl.effects
     }
   }
-  c.hatches.push(EscapeHatch{module: dm.path, version: dm.version, kind: kind, target: target, file: c.files[f].path, line: u.span.start.line, claim: claim, vouch: found, effects: charged})
+  c.hatches.push(EscapeHatch{module: dm.path, version: dm.version, kind: kind, target: target, file: c.files[f].path, line: sp.start.line, claim: claim, vouch: found, effects: charged})
   if let Some(v) = found {
     return (Some(v), true)
   }
@@ -246,9 +250,11 @@ fn (var c: Checker) escape_hatch(m: Int, f: Int, u: parser.UseDecl, kind: Str, t
       }
       what = "its claim `uses ${list}`"
     }
-    d = c.error_at(f, "XO1316", u.span, "`use c \"${target}\"` of ${dm.path} ${dm.version} is not vouched for by the consuming module: ${what} counts only with a vouch, so the binding performs `ffi`")
+    d = c.error_at(f, "XO1316", sp, "`use c \"${target}\"` of ${dm.path} ${dm.version} is not vouched for by the consuming module: ${what} counts only with a vouch, so the binding performs `ffi`")
+  } else if kind == "extern" {
+    d = c.error_at(f, "XO1316", sp, "`extern \"${target}\"` of ${dm.path} ${dm.version} is not vouched for by the consuming module: its foreign symbols perform `ffi`")
   } else {
-    d = c.error_at(f, "XO1316", u.span, "`use go \"${target}\"` of ${dm.path} ${dm.version} is not vouched for by the consuming module: Go code reaches files, the network, and processes without a capability")
+    d = c.error_at(f, "XO1316", sp, "`use go \"${target}\"` of ${dm.path} ${dm.version} is not vouched for by the consuming module: Go code reaches files, the network, and processes without a capability")
   }
   for s in stale {
     let pos = parser.Pos{offset: 0, line: s.line, col: 1}

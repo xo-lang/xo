@@ -20,6 +20,14 @@ pub fn run(os: Os, args: List[Str]) -> Int uses (fs, proc, env, stdio) {
 pub fn run_std(os: Os, args: List[Str], std_dir: Str) -> Int uses (fs, proc, env, stdio) {
   var fl = Flags{}
   fl.def("c", "bool", "", "bind C headers for `use c` (native builds, decision 0116)")
+  fl.def("emit", "bool", "", "emit a standalone `.xo` file with typed `extern` blocks (decision 0840)")
+  fl.def("check", "bool", "", "verify a generated `extern` `.xo` file against its C header (decision 0840)")
+  fl.def("target", "str", "", "with --emit: target OS (`windows`, `darwin`, `linux`)")
+  fl.def("lib", "str", "", "with --emit: library or DLL name (e.g. `kernel32.dll`)")
+  fl.def("symbols", "str", "", "with --emit: comma-separated C symbol names to emit")
+  fl.def("consts", "str", "", "with --emit: comma-separated `#define` or enum constants to emit")
+  fl.def("fails", "str", "", "with --emit: comma-separated `Sym=cond` failure mappings (e.g. `IsProcessInJob=last_error`)")
+  fl.def("o", "str", "", "with --emit: output `.xo` file path (stdout if omitted)")
   fl.def("dir", "str", ".", "a directory of the Xo project (its xo.mod root holds the cache)")
   fl.def("json", "bool", "", "print the coverage of each package as JSON")
   fl.def("link", "list", "", "with --c: a `link` library or file (repeatable)")
@@ -30,6 +38,13 @@ pub fn run_std(os: Os, args: List[Str], std_dir: Str) -> Int uses (fs, proc, env
   let wd = os.fs.cwd_path().ok() ?? os.env.get("PWD") ?? ""
   let dir = fl.get("dir")
   let as_json = fl.get("json") == "true"
+  if fl.get("check") == "true" {
+    return run_bind_check(os, wd, fl.args)
+  }
+  let emit_mode = fl.get("emit") == "true" || (!fl.get("target").is_empty() && !fl.get("lib").is_empty())
+  if emit_mode {
+    return run_bind_emit(os, wd, fl.args, dir, fl.get("target"), fl.get("lib"), fl.get("symbols"), fl.get("consts"), fl.get("fails"), fl.get("o"))
+  }
   if fl.get("c") == "true" {
     return run_bind_c(os, wd, fl.args, dir, fl.lists.get("link") ?? [], fl.get("uses"), as_json)
   }
@@ -55,6 +70,77 @@ pub fn project_root(os: Os, wd: Str, dir: Str) -> Str uses fs.read {
     d = p
   }
   abs
+}
+
+/// `xo bind --emit --c <header> --target=<os> --lib=<lib> --symbols=<list> [-o <file.xo>]`
+/// (decision 0840).
+fn run_bind_emit(os: Os, wd: Str, headers: List[Str], dir: Str, target: Str, lib: Str, symbols_s: Str, consts_s: Str, fails_s: Str, out_path: Str) -> Int uses (fs, proc, env, stdio) {
+  if headers.is_empty() {
+    os.stdio.eprintln("xo bind --emit: no C header given")
+    return 2
+  }
+  var syms: List[Str] = []
+  for s in symbols_s.split(",") {
+    let t = s.trim()
+    if !t.is_empty() { syms.push(t) }
+  }
+  var consts: List[Str] = []
+  for s in consts_s.split(",") {
+    let t = s.trim()
+    if !t.is_empty() { consts.push(t) }
+  }
+  var fails: Map[Str, Str] = {}
+  for s in fails_s.split(",") {
+    let t = s.trim()
+    if t.is_empty() { continue }
+    let kv = t.split("=")
+    if kv.len() == 2 {
+      fails[kv[0].trim()] = kv[1].trim()
+    }
+  }
+  let tgt = if target.is_empty() { "windows" } else { target }
+  match emit_extern_xo(os, EmitOptions{header: headers[0], target: tgt, lib: lib, symbols: syms, consts: consts, fails: fails, mod_dir: dir, wd: wd}) {
+    Err(msg) => {
+      os.stdio.eprintln("xo bind --emit: ${msg}")
+      1
+    }
+    Ok(src) => {
+      if out_path.is_empty() {
+        os.stdio.print(src)
+        return 0
+      }
+      let abs = if wd.is_empty() { clean(out_path) } else { hostpath.abs(wd, out_path) }
+      match os.fs.write(abs, src.bytes()) {
+        Ok(_) => {
+          os.stdio.println("wrote ${out_path}")
+          0
+        }
+        Err(e) => {
+          os.stdio.eprintln("xo bind --emit: write ${out_path}: ${e}")
+          1
+        }
+      }
+    }
+  }
+}
+
+/// `xo bind --check <file.xo>...` (decision 0840).
+fn run_bind_check(os: Os, wd: Str, files: List[Str]) -> Int uses (fs, proc, env, stdio) {
+  if files.is_empty() {
+    os.stdio.eprintln("xo bind --check: no `.xo` files given")
+    return 2
+  }
+  var status = 0
+  for f in files {
+    match check_extern_xo(os, f, wd) {
+      Ok(_) => os.stdio.println("ok: ${f}")
+      Err(msg) => {
+        os.stdio.eprintln("xo bind --check: ${msg}")
+        status = 1
+      }
+    }
+  }
+  status
 }
 
 /// runBindC: `xo bind --c` binds C headers (relative to dir, or on the

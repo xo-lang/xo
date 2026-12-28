@@ -266,6 +266,7 @@ var codegenFS = map[string]string{
 	"check/locate.xo":           "finds std: program input",
 	"check/stmt.xo":             "module loading: program input",
 	"check/timelayout.xo":       "a std constant's tree read on demand (decision 0388 stage 2 need_tree): std's sources, program input in the entries' keys",
+	"cli/bind/extern_emit.xo":   "xo bind --emit/--check subcommand: reads and writes generated .xo binding files, not part of codegen cache",
 	"check/query.xo":            "module loading: program input",
 	"check/vouch.xo":            "module loading: program input",
 	"cli/bind/cbind.xo":         "C bindings: program input",
