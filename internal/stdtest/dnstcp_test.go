@@ -52,7 +52,9 @@ func TestDnsTcpOneThread(t *testing.T) {
 		for _, tasks := range []string{"8", "64"} {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			cmd := testtmp.Guard(exec.CommandContext(ctx, bin, "0", tasks))
-			cmd.Env = append(os.Environ(), "XO_THREADS=1")
+			// minutes=0 finishes in milliseconds (well before the 10s RSS
+			// sampler tick), so disable the Linux /proc RSS-sampled check (#2609).
+			cmd.Env = append(os.Environ(), "XO_THREADS=1", "XO_STRESS_CHECK=1")
 			start := time.Now()
 			out, err := cmd.CombinedOutput()
 			cancel()

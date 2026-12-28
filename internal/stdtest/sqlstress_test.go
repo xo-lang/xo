@@ -45,7 +45,8 @@ func TestSqlStressNoLargeReads(t *testing.T) {
 	}
 	// 50 passes for each of 8 clients over one pool, no lifetime
 	run := testtmp.Guard(exec.Command(bin, "0", "8", "0"))
-	run.Env = append(os.Environ(), "XO_HEAPSTATS=1")
+	// minutes=0 finishes well before the 10s RSS sampler tick (#2610).
+	run.Env = append(os.Environ(), "XO_HEAPSTATS=1", "XO_STRESS_CHECK=1")
 	out, err := run.CombinedOutput()
 	if err != nil {
 		t.Fatalf("stress: %v\n%s", err, out)

@@ -43,7 +43,8 @@ func TestSqliteBusyOnFewWorkers(t *testing.T) {
 	}
 	for round := range 10 {
 		run := testtmp.Guard(exec.Command(bin, "0", "64"))
-		run.Env = append(os.Environ(), "XO_THREADS=2", "TMPDIR="+work)
+		// minutes=0 finishes well before the 10s RSS sampler tick (#2610).
+		run.Env = append(os.Environ(), "XO_THREADS=2", "TMPDIR="+work, "XO_STRESS_CHECK=1")
 		out, err := run.CombinedOutput()
 		if err != nil || !strings.Contains(string(out), "sqlite stress: 28800 statements") {
 			t.Fatalf("round %d: %v\n%s", round, err, out)
