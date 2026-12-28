@@ -122,3 +122,38 @@ test "kernelcheck: @kernel_buf: const passed to non-const MSL device param repor
   """)?
   expect(ds3.filter(fn(d) { !d.warning }).map(fn(d) { d.code })) == ["XO1528"]
 }
+
+test "kernelcheck: shadowed let binding referencing outer variable does not infinitely recurse (#2627)" {
+  // Shadowed kernel local in match + if/else referencing outer binding
+  let ds1 = kc_check(os, """
+    let k = m.ks.ka
+    if true {
+      let k = match mode {
+        0 => m.ks.kb
+        _ => k
+      }
+      kadd(k, [m.w_const, m.out_buf], [1])
+    }
+  """)?
+  expect(ds1.filter(fn(d) { !d.warning }).map(fn(d) { d.code })) == []
+
+  // Shadowed kernel local still checks buffer count (XO1523)
+  let ds2 = kc_check(os, """
+    let k = m.ks.ka
+    if true {
+      let k = if flag { m.ks.kb } else { k }
+      kadd(k, [m.w_const], [1])
+    }
+  """)?
+  expect(ds2.filter(fn(d) { !d.warning }).map(fn(d) { d.code })) == ["XO1523"]
+
+  // Shadowed const buffer local still enforces XO1528
+  let ds3 = kc_check(os, """
+    let b = m.w_const
+    if true {
+      let b = if flag { m.out_buf } else { b }
+      kadd(m.ks.kw, [b, m.out_buf], [1])
+    }
+  """)?
+  expect(ds3.filter(fn(d) { !d.warning }).map(fn(d) { d.code })) == ["XO1528"]
+}

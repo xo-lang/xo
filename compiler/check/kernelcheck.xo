@@ -342,6 +342,13 @@ fn (c: Checker) kernel_join_branches(arms: List[List[KernelRef]]) -> List[Kernel
 /// index is computed (kernel_list_any). Empty when the checker cannot
 /// follow it.
 fn (c: Checker) kernels_of(e: Expr) -> List[KernelRef] {
+  c.kernels_of_seen(e, [], 0)
+}
+
+fn (c: Checker) kernels_of_seen(e: Expr, seen: List[Int], depth: Int) -> List[KernelRef] {
+  if depth > 16 {
+    return []
+  }
   match kernel_bare(e) {
     IfExpr(e: ie) => {
       let els = match ie.els {
@@ -349,11 +356,11 @@ fn (c: Checker) kernels_of(e: Expr) -> List[KernelRef] {
         None => return []
       }
       let a = match kernel_tail(Expr.Block(b: ie.then)) {
-        Some(x) => c.kernels_of(x)
+        Some(x) => c.kernels_of_seen(x, seen, depth + 1)
         None => []
       }
       let b = match kernel_tail(els) {
-        Some(x) => c.kernels_of(x)
+        Some(x) => c.kernels_of_seen(x, seen, depth + 1)
         None => []
       }
       c.kernel_join_branches([a, b])
@@ -375,14 +382,16 @@ fn (c: Checker) kernels_of(e: Expr) -> List[KernelRef] {
           }
           _ => return []
         }
-        all.push(c.kernels_of(ex))
+        all.push(c.kernels_of_seen(ex, seen, depth + 1))
       }
       c.kernel_join_branches(all)
     }
     Ident(id) => {
-      // a local bound once by `let`: the kernels of its value
-      let v = c.lookup_local(id.name)
-      if v < 0 || c.objs[v].local != "let" || c.objs[v].let_value.is_empty() {
+      // a local bound once by `let`: resolve at this identifier's exact
+      // lexical occurrence via ident_obj so a shadowed `let x = ... x ...`
+      // follows the outer binding instead of recursing on itself (#2627)
+      let v = c.ident_obj(id)
+      if v < 0 || seen.contains(v) || c.objs[v].local != "let" || c.objs[v].let_value.is_empty() {
         return []
       }
       let val = c.objs[v].let_value[0]
@@ -392,11 +401,7 @@ fn (c: Checker) kernels_of(e: Expr) -> List[KernelRef] {
           None => []
         }
       }
-      match kernel_bare(val) {
-        // a local named by itself would not end
-        Ident(_) => []
-        _ => c.kernels_of(val)
-      }
+      c.kernels_of_seen(val, seen + [v], depth + 1)
     }
     other => {
       match c.kernel_of(other) {
@@ -1247,7 +1252,11 @@ fn join_buf_tags(tags: List[Str]) -> Str {
 /// local bound to one, or an `if`/`match` joining tagged branches.
 /// "" when e is none of these or the field has no tag.
 fn (c: Checker) kernel_buf_tag(e: Expr, depth: Int) -> Str {
-  if depth > 8 {
+  c.kernel_buf_tag_seen(e, [], depth)
+}
+
+fn (c: Checker) kernel_buf_tag_seen(e: Expr, seen: List[Int], depth: Int) -> Str {
+  if depth > 16 {
     return ""
   }
   match kernel_bare(e) {
@@ -1258,15 +1267,15 @@ fn (c: Checker) kernel_buf_tag(e: Expr, depth: Int) -> Str {
       }
       c.kernel_field_tag(obj, text(sel.name))
     }
-    IndexExpr(x: x, ..) => c.kernel_buf_tag(x, depth + 1)
+    IndexExpr(x: x, ..) => c.kernel_buf_tag_seen(x, seen, depth + 1)
     IfExpr(e: ie) => {
       var tags: List[Str] = []
       if let Some(tx) = kernel_tail(Expr.Block(b: ie.then)) {
-        tags.push(c.kernel_buf_tag(tx, depth + 1))
+        tags.push(c.kernel_buf_tag_seen(tx, seen, depth + 1))
       }
       if let Some(els) = ie.els {
         if let Some(ex) = kernel_tail(els) {
-          tags.push(c.kernel_buf_tag(ex, depth + 1))
+          tags.push(c.kernel_buf_tag_seen(ex, seen, depth + 1))
         }
       }
       join_buf_tags(tags)
@@ -1276,24 +1285,19 @@ fn (c: Checker) kernel_buf_tag(e: Expr, depth: Int) -> Str {
       for arm in arms {
         if let Some(ExprStmt(x: x, ..)) = arm.body {
           if let Some(tx) = kernel_tail(x) {
-            tags.push(c.kernel_buf_tag(tx, depth + 1))
+            tags.push(c.kernel_buf_tag_seen(tx, seen, depth + 1))
           }
         }
       }
       join_buf_tags(tags)
     }
     Ident(id) => {
-      let v = c.lookup_local(id.name)
-      if v < 0 || c.objs[v].local != "let" || c.objs[v].let_value.is_empty() {
+      let v = c.ident_obj(id)
+      if v < 0 || seen.contains(v) || c.objs[v].local != "let" || c.objs[v].let_value.is_empty() {
         return ""
       }
       let rhs = kernel_bare(c.objs[v].let_value[0])
-      if let Ident(rid) = rhs {
-        if rid.name == id.name {
-          return ""
-        }
-      }
-      c.kernel_buf_tag(rhs, depth + 1)
+      c.kernel_buf_tag_seen(rhs, seen + [v], depth + 1)
     }
     _ => ""
   }
