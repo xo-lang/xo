@@ -113,7 +113,7 @@ fn encode_part(g: G, part: Part) -> Option[Bytes] {
   var b = BytesBuilder.new()
   put_field(b, PART_CACHE_VERSION.bytes())
   put_field(b, part.asm.bytes())
-  let flags = (if part.restorer_ref { 1 } else { 0 }) | (if part.words_ref { 2 } else { 0 }) | (if part.static_ref { 4 } else { 0 }) | (if part.clone_ref { 8 } else { 0 }) | (if part.sched_ref { 16 } else { 0 }) | (if part.personality_ref { 32 } else { 0 })
+  let flags = (if part.restorer_ref { 1 } else { 0 }) | (if part.words_ref { 2 } else { 0 }) | (if part.static_ref { 4 } else { 0 }) | (if part.clone_ref { 8 } else { 0 }) | (if part.sched_ref { 16 } else { 0 }) | (if part.personality_ref { 32 } else { 0 }) | (if part.cblas_ref { 64 } else { 0 })
   put_field(b, "${flags}".bytes())
   put_field(b, "${nws.len()}".bytes())
   for (k, op, kind, tn, fname) in nws {
@@ -143,6 +143,7 @@ fn decode_part(g: G, d: Bytes) -> Option[Part] {
   p.clone_ref = (flags & 8) != 0
   p.sched_ref = (flags & 16) != 0
   p.personality_ref = (flags & 32) != 0
+  p.cblas_ref = (flags & 64) != 0
   let n = r.int()
   var nws: List[(Str, Int, Str, Str, Str)] = []
   for _ in 0..n {

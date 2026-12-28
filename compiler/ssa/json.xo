@@ -245,6 +245,11 @@ fn (var b: Builder) generic_intrinsic(x: Expr, ci: check.CallInfo, es: List[Expr
     }
     return v
   }
+  if name == "numbuf_addr" {
+    let ect = b.intrinsic_targ(ci, 0)
+    let v = b.value(es[0] ?? fault("arg"))
+    return b.view_call("numbuf_addr", ect, "", [v])
+  }
   if name == "status_of" {
     let ct = b.intrinsic_targ(ci, 0)
     let v = b.value_as(es[0] ?? fault("arg"), b.typ(ct))

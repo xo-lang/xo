@@ -10,6 +10,7 @@ the text of every entry is unchanged).
 ## Unreleased
 
 - Added (language, `xo bind`, Phase 1 of ADR 0840): typed `extern "windows" "<dll>" { ... }` foreign symbol blocks (`! CErr` required, implicit `uses ffi`, `xo.mod` `vouch ... extern` support, `CErr` and opaque `Handle` prelude types, zero-SDK cross-compilation to `windows/amd64` and `windows/arm64` via lazy DLL export lookup, `Err(CErr{ENOSYS})` on non-matching OS targets including WebAssembly), plus `xo bind --emit` and `xo bind --check` for clang-verified binding generation and drift detection.
+- Added (`std/ndarray`): zero-allocation dense `sgemm_into`, `sgemv_into`, and `blas_backend` with an Apple `Accelerate.framework` (`cblas_sgemm` / `cblas_sgemv` AMX) fast-path on `darwin/arm64` and a pure-Xo `std/simd.F32x4` fallback on Linux, Windows, FreeBSD, and WebAssembly; `NdArray[Float32].matmul` now dispatches contiguous and transposed views through `sgemm_into`.
 - Improved (`xo check`, `@kernel_call`): MSL buffer signature parsing now recognizes Metal 4 `tensor<device [const] T, dextents<...>>` parameters (including `bfloat` / `bfloat16_t` and `@kernel_buf: const` enforcement) and persistent megakernel `device atomic_uint *` / `device atomic_int *` (`@kernel_buf: atomic`) buffers.
 
 ## v0.67.0 (2026-12-28)

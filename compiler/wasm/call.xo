@@ -159,6 +159,7 @@ fn (var g: Gen) call(v: Int) {
       g.def(v)
     }
     "rt.slot_load" | "rt.slot_store" | "rt.slot_swap" | "rt.slot_cas" | "rt.slot_add" | "rt.slot_addr" | "rt.fence" | "rt.spin_hint" => g.slot_op(v)
+    "rt.darwin_cblas_sgemm" | "rt.darwin_cblas_sgemv" => { }
     "rt.rl_empty" => {
       g.e("i32.const ${g.empty_list}")
       g.def(v)

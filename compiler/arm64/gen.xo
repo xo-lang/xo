@@ -206,6 +206,14 @@ fn (g: G) trampolines(var out: List[Str]) {
     out.push("${g.tramp_def("xo_unwind_save")}\t.p2align 2\n${g.tramp("xo_unwind_save")}:\n\t${unwind_save_body().join("\n\t")}\n")
     out.push("${g.tramp_def("xo_unwind_resume")}\t.p2align 2\n${g.tramp("xo_unwind_resume")}:\n\t${unwind_resume_body().join("\n\t")}\n")
   }
+  if g.cblas_ref {
+    // Accelerate.framework cblas_sgemm / cblas_sgemv AAPCS64 trampolines
+    // (darwin/arm64; task #2630).
+    let sgemm_asm = ["sub sp, sp, #48", "stp x29, x30, [sp, #32]", "add x29, sp, #32", "ldr x9, [x0]", "ldr w8, [x0, #8]", "ldr w1, [x0, #16]", "ldr w2, [x0, #24]", "ldr w3, [x0, #32]", "ldr w4, [x0, #40]", "ldr w5, [x0, #48]", "ldr s0, [x0, #56]", "ldr x6, [x0, #64]", "ldr w7, [x0, #72]", "ldp x10, x11, [x0, #80]", "ldr s1, [x0, #96]", "ldp x12, x13, [x0, #104]", "str w13, [sp, #24]", "str x12, [sp, #16]", "str w11, [sp, #8]", "str x10, [sp]", "mov x0, x8", "blr x9", "ldp x29, x30, [sp, #32]", "add sp, sp, #48", "ret"]
+    let sgemv_asm = ["sub sp, sp, #32", "stp x29, x30, [sp, #16]", "add x29, sp, #16", "ldr x9, [x0]", "ldr w8, [x0, #8]", "ldr w1, [x0, #16]", "ldr w2, [x0, #24]", "ldr w3, [x0, #32]", "ldr s0, [x0, #40]", "ldr x4, [x0, #48]", "ldr w5, [x0, #56]", "ldr x6, [x0, #64]", "ldr w7, [x0, #72]", "ldr s1, [x0, #80]", "ldp x10, x11, [x0, #88]", "str w11, [sp, #8]", "str x10, [sp]", "mov x0, x8", "blr x9", "ldp x29, x30, [sp, #16]", "add sp, sp, #32", "ret"]
+    out.push("${g.tramp_def("xo_cblas_sgemm")}\t.p2align 2\n${g.tramp("xo_cblas_sgemm")}:\n\t${sgemm_asm.join("\n\t")}\n")
+    out.push("${g.tramp_def("xo_cblas_sgemv")}\t.p2align 2\n${g.tramp("xo_cblas_sgemv")}:\n\t${sgemv_asm.join("\n\t")}\n")
+  }
 }
 
 /// The task switch functions and the personality routine's data word,

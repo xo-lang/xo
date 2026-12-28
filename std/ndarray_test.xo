@@ -389,3 +389,128 @@ test "ndarray: to_f64, to_f32, matmul_f64, scale, add_ip, scale_ip, axpy_ip, sum
   expect(a.sum_last().to_list()) == f32s([3.0, 7.0])
   expect(a.sum_last(true).shape()) == [2, 1]
 }
+
+test "ndarray: sgemm_into all transpose combinations, alpha/beta, offsets, and SIMD parity" {
+  let backend = blas_backend()
+  expect(backend == "accelerate" || backend == "simd") == true
+
+  // 1. Exact small 2x3 @ 3x2 with alpha=2.0, beta=0.5
+  let av = view_of(f32s([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]))
+  let bv = view_of(f32s([7.0, 8.0, 9.0, 10.0, 11.0, 12.0]))
+  var c: NumBuf[Float32] = NumBuf.zeroed(4)
+  c.set(0, Float32(10.0))
+  c.set(1, Float32(20.0))
+  c.set(2, Float32(30.0))
+  c.set(3, Float32(40.0))
+  sgemm_into(false, false, 2, 2, 3, Float32(2.0), av, 0, 3, bv, 0, 2, Float32(0.5), c, 0, 2)
+  // A@B = [[58, 64], [139, 154]]; 2*(A@B) + 0.5*C = [[121, 138], [293, 328]]
+  expect(abs_f(Float(c.at(0)) - 121.0) < 1.0e-4) == true
+  expect(abs_f(Float(c.at(1)) - 138.0) < 1.0e-4) == true
+  expect(abs_f(Float(c.at(2)) - 293.0) < 1.0e-4) == true
+  expect(abs_f(Float(c.at(3)) - 328.0) < 1.0e-4) == true
+
+  // 2. All 4 (trans_a, trans_b) combinations on non-multiple-of-4 dims (M=13, N=11, K=17)
+  //    comparing sgemm_into (Accelerate on darwin/arm64) vs pure-Xo sgemm_simd_into
+  let m = 13
+  let n = 11
+  let k = 17
+  let a_data = randn_f32([m * k + 5], 0.5, 101).as_view()
+  let b_data = randn_f32([k * n + 7], 0.5, 202).as_view()
+  let c_init = randn_f32([m * n + 9], 0.5, 303).as_view()
+  for ta in [false, true] {
+    for tb in [false, true] {
+      let lda = if ta { m } else { k }
+      let ldb = if tb { k } else { n }
+      var c_fast: NumBuf[Float32] = NumBuf.zeroed(m * n + 9)
+      var c_ref: NumBuf[Float32] = NumBuf.zeroed(m * n + 9)
+      for idx in 0..(m * n + 9) {
+        let v = c_init.at(idx)
+        c_fast.set(idx, v)
+        c_ref.set(idx, v)
+      }
+      sgemm_into(ta, tb, m, n, k, Float32(1.25), a_data, 3, lda, b_data, 5, ldb, Float32(-0.75), c_fast, 4, n)
+      sgemm_simd_into(ta, tb, m, n, k, Float32(1.25), a_data, 3, lda, b_data, 5, ldb, Float32(-0.75), c_ref, 4, n)
+      for idx in 0..(m * n + 9) {
+        expect(abs_f(Float(c_fast.at(idx)) - Float(c_ref.at(idx))) < 1.0e-4) == true
+      }
+    }
+  }
+
+  // 3. Strided submatrix (lda > k, ldb > n, ldc > n) + zero-k beta scaling
+  var c_pad: NumBuf[Float32] = NumBuf.zeroed(24)
+  for idx in 0..24 {
+    c_pad.set(idx, Float32(Float(idx + 1)))
+  }
+  sgemm_into(false, false, 3, 2, 0, Float32(1.0), av, 0, 1, bv, 0, 2, Float32(0.0), c_pad, 2, 5)
+  // Rows 0..2, cols 0..1 at off=2, ldc=5 must be zeroed; surrounding padding untouched
+  expect(c_pad.at(0)) == Float32(1.0)
+  expect(c_pad.at(1)) == Float32(2.0)
+  expect(c_pad.at(2)) == Float32(0.0)
+  expect(c_pad.at(3)) == Float32(0.0)
+  expect(c_pad.at(4)) == Float32(5.0)
+  expect(c_pad.at(7)) == Float32(0.0)
+  expect(c_pad.at(8)) == Float32(0.0)
+  expect(c_pad.at(12)) == Float32(0.0)
+  expect(c_pad.at(13)) == Float32(0.0)
+  expect(c_pad.at(14)) == Float32(15.0)
+}
+
+test "ndarray: sgemv_into trans/no-trans, strides, offsets, and SIMD parity" {
+  let m = 19
+  let n = 23
+  let a = randn_f32([m * (n + 3) + 4], 0.5, 401).as_view()
+  let x = randn_f32([n * 2 + 5], 0.5, 402).as_view()
+  let y0 = randn_f32([m * 2 + 7], 0.5, 403).as_view()
+
+  // No-trans, unit stride and non-unit stride
+  for incx in [1, 2] {
+    for incy in [1, 2] {
+      var y_fast: NumBuf[Float32] = NumBuf.zeroed(m * 2 + 7)
+      var y_ref: NumBuf[Float32] = NumBuf.zeroed(m * 2 + 7)
+      for i in 0..(m * 2 + 7) {
+        y_fast.set(i, y0.at(i))
+        y_ref.set(i, y0.at(i))
+      }
+      sgemv_into(false, m, n, Float32(1.5), a, 2, n + 3, x, 3, incx, Float32(0.25), y_fast, 1, incy)
+      sgemv_simd_into(false, m, n, Float32(1.5), a, 2, n + 3, x, 3, incx, Float32(0.25), y_ref, 1, incy)
+      for i in 0..(m * 2 + 7) {
+        expect(abs_f(Float(y_fast.at(i)) - Float(y_ref.at(i))) < 1.0e-4) == true
+      }
+    }
+  }
+
+  // Trans, unit stride and non-unit stride
+  let xt = randn_f32([m * 2 + 5], 0.5, 404).as_view()
+  let yt0 = randn_f32([n * 2 + 7], 0.5, 405).as_view()
+  for incx in [1, 2] {
+    for incy in [1, 2] {
+      var y_fast: NumBuf[Float32] = NumBuf.zeroed(n * 2 + 7)
+      var y_ref: NumBuf[Float32] = NumBuf.zeroed(n * 2 + 7)
+      for i in 0..(n * 2 + 7) {
+        y_fast.set(i, yt0.at(i))
+        y_ref.set(i, yt0.at(i))
+      }
+      sgemv_into(true, m, n, Float32(-0.5), a, 2, n + 3, xt, 1, incx, Float32(2.0), y_fast, 2, incy)
+      sgemv_simd_into(true, m, n, Float32(-0.5), a, 2, n + 3, xt, 1, incx, Float32(2.0), y_ref, 2, incy)
+      for i in 0..(n * 2 + 7) {
+        expect(abs_f(Float(y_fast.at(i)) - Float(y_ref.at(i))) < 1.0e-4) == true
+      }
+    }
+  }
+}
+
+test "ndarray: matmul accelerated fast-path on normal, transposed, and large 64x64 matrices" {
+  let a = randn_f32([64, 48], 0.25, 501)
+  let b = randn_f32([48, 32], 0.25, 502)
+  let c = matmul(a, b)
+  expect(c.shape()) == [64, 32]
+  // Check against transposed view parity: (A @ B)^T == B^T @ A^T
+  let bt_at = matmul(b.transpose(), a.transpose())
+  let ct = c.transpose()
+  expect(bt_at.shape()) == [32, 64]
+  for i in 0..32 {
+    for j in 0..64 {
+      expect(abs_f(Float(bt_at.at2(i, j)) - Float(ct.at2(i, j))) < 1.0e-3) == true
+    }
+  }
+}

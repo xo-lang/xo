@@ -3206,6 +3206,11 @@ fn (var g: G) inline_rt_4(v: Int) -> Bool {
       let _r = g.call(g.tramp(if g.f.name_is(x, "rt.unwind_save") { "xo_unwind_save" } else { "xo_unwind_resume" }), [rsrc(g.word(g.f.arg(x.args, 0)))], [])
       g.set(v, [])
     }
+    "rt.darwin_cblas_sgemm" | "rt.darwin_cblas_sgemv" => {
+      g.cblas_ref = true
+      let _r = g.call(g.tramp(if g.f.name_is(x, "rt.darwin_cblas_sgemm") { "xo_cblas_sgemm" } else { "xo_cblas_sgemv" }), [rsrc(g.word(g.f.arg(x.args, 0)))], [])
+      g.set(v, [])
+    }
     _ => return g.inline_rt_5(v)
   }
   true

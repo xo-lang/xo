@@ -121,6 +121,9 @@ fn (g: G) ref_flags() -> Int {
   if g.personality_ref {
     f = f | 32
   }
+  if g.cblas_ref {
+    f = f | 64
+  }
   f
 }
 
@@ -132,6 +135,7 @@ fn (var g: G) set_ref_flags(f: Int) {
   g.clone_ref = f & 8 != 0
   g.sched_ref = f & 16 != 0
   g.personality_ref = f & 32 != 0
+  g.cblas_ref = f & 64 != 0
 }
 
 /// Generates function fi as a canonical text: its record, and the

@@ -1,0 +1,148 @@
+// std/ndarray's native BLAS fast-path (decision 0597 part 2, task #2630):
+// zero-allocation cblas_sgemm / cblas_sgemv via Apple Accelerate.framework
+// (AMX) on darwin/arm64, loaded lazily through dlopen/dlsym and cached in
+// rt.static_word(155..157). Returns false on non-darwin/arm64 targets so
+// std/ndarray.xo falls back to its pure-Xo std/simd.F32x4 implementation.
+
+use native/llrt/obj
+use native/llrt/raw
+use native/rt
+use native/sys_darwin
+
+const ACCEL_HANDLE_WORD: Int = 155
+const ACCEL_SGEMM_WORD: Int = 156
+const ACCEL_SGEMV_WORD: Int = 157
+
+const CBLAS_ROW_MAJOR: Int = 101
+const CBLAS_NO_TRANS: Int = 111
+const CBLAS_TRANS: Int = 112
+
+fn accel_load() -> Bool {
+  if target.os != TargetOs.Darwin || target.arch != TargetArch.Arm64 {
+    return false
+  }
+  let wh = rt.static_word(ACCEL_HANDLE_WORD)
+  var h = rt.slot_load(wh, 0, 1)
+  if h == 0 {
+    // RTLD_LAZY (1) | RTLD_LOCAL (4) = 5
+    h = sys_darwin.dlopen("/System/Library/Frameworks/Accelerate.framework/Accelerate\x00".bytes(), 5)
+    if h == 0 {
+      rt.slot_store(wh, 0, -1, 2)
+      return false
+    }
+    let f_sgemm = sys_darwin.dlsym(h, "cblas_sgemm\x00".bytes())
+    let f_sgemv = sys_darwin.dlsym(h, "cblas_sgemv\x00".bytes())
+    if f_sgemm == 0 || f_sgemv == 0 {
+      rt.slot_store(wh, 0, -1, 2)
+      return false
+    }
+    rt.slot_store(rt.static_word(ACCEL_SGEMM_WORD), 0, f_sgemm, 2)
+    rt.slot_store(rt.static_word(ACCEL_SGEMV_WORD), 0, f_sgemv, 2)
+    rt.slot_store(wh, 0, h, 2)
+    return true
+  }
+  h != -1
+}
+
+fn blas_accelerate_ready() -> Bool {
+  accel_load()
+}
+
+fn blas_sgemm_accel(
+  trans_a: Bool,
+  trans_b: Bool,
+  m: Int,
+  n: Int,
+  k: Int,
+  alpha: Float32,
+  a: View[Float32],
+  a_off: Int,
+  lda: Int,
+  b: View[Float32],
+  b_off: Int,
+  ldb: Int,
+  beta: Float32,
+  var c: NumBuf[Float32],
+  c_off: Int,
+  ldc: Int,
+) -> Bool {
+  if !accel_load() {
+    return false
+  }
+  let f = rt.slot_load(rt.static_word(ACCEL_SGEMM_WORD), 0, 1)
+  if f == 0 {
+    return false
+  }
+  let ab = a.as_bytes()
+  let bb = b.as_bytes()
+  let ap = raw.bytes_addr(ab) + a_off * 4
+  let bp = raw.bytes_addr(bb) + b_off * 4
+  let cp = rt.numbuf_addr[Float32](c) + c_off * 4
+  let s = obj.scratch()
+  rt.mem_store(s, 0, f, 8)
+  rt.mem_store(s, 8, CBLAS_ROW_MAJOR, 8)
+  rt.mem_store(s, 16, if trans_a { CBLAS_TRANS } else { CBLAS_NO_TRANS }, 8)
+  rt.mem_store(s, 24, if trans_b { CBLAS_TRANS } else { CBLAS_NO_TRANS }, 8)
+  rt.mem_store(s, 32, m, 8)
+  rt.mem_store(s, 40, n, 8)
+  rt.mem_store(s, 48, k, 8)
+  rt.mem_store(s, 56, Int(alpha.to_bits()), 8)
+  rt.mem_store(s, 64, ap, 8)
+  rt.mem_store(s, 72, lda, 8)
+  rt.mem_store(s, 80, bp, 8)
+  rt.mem_store(s, 88, ldb, 8)
+  rt.mem_store(s, 96, Int(beta.to_bits()), 8)
+  rt.mem_store(s, 104, cp, 8)
+  rt.mem_store(s, 112, ldc, 8)
+  rt.darwin_cblas_sgemm(s)
+  // Keep buffer views alive until after the CBLAS call finishes.
+  let _keep = rt.ct_barrier(ab.len() + bb.len() + c.len())
+  true
+}
+
+fn blas_sgemv_accel(
+  trans: Bool,
+  m: Int,
+  n: Int,
+  alpha: Float32,
+  a: View[Float32],
+  a_off: Int,
+  lda: Int,
+  x: View[Float32],
+  x_off: Int,
+  incx: Int,
+  beta: Float32,
+  var y: NumBuf[Float32],
+  y_off: Int,
+  incy: Int,
+) -> Bool {
+  if !accel_load() {
+    return false
+  }
+  let f = rt.slot_load(rt.static_word(ACCEL_SGEMV_WORD), 0, 1)
+  if f == 0 {
+    return false
+  }
+  let ab = a.as_bytes()
+  let xb = x.as_bytes()
+  let ap = raw.bytes_addr(ab) + a_off * 4
+  let xp = raw.bytes_addr(xb) + x_off * 4
+  let yp = rt.numbuf_addr[Float32](y) + y_off * 4
+  let s = obj.scratch()
+  rt.mem_store(s, 0, f, 8)
+  rt.mem_store(s, 8, CBLAS_ROW_MAJOR, 8)
+  rt.mem_store(s, 16, if trans { CBLAS_TRANS } else { CBLAS_NO_TRANS }, 8)
+  rt.mem_store(s, 24, m, 8)
+  rt.mem_store(s, 32, n, 8)
+  rt.mem_store(s, 40, Int(alpha.to_bits()), 8)
+  rt.mem_store(s, 48, ap, 8)
+  rt.mem_store(s, 56, lda, 8)
+  rt.mem_store(s, 64, xp, 8)
+  rt.mem_store(s, 72, incx, 8)
+  rt.mem_store(s, 80, Int(beta.to_bits()), 8)
+  rt.mem_store(s, 88, yp, 8)
+  rt.mem_store(s, 96, incy, 8)
+  rt.darwin_cblas_sgemv(s)
+  let _keep = rt.ct_barrier(ab.len() + xb.len() + y.len())
+  true
+}

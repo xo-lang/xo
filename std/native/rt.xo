@@ -448,6 +448,7 @@ fn prefetch(a: Int)
 ///   149 std/native/llrt/exitst.xo: main's exit status (decision 0826: main's ExitCode, or 1 when main failed), 0 until set
 ///   141-145 std/native/llrt/cover.xo: function coverage's hit table (decision 0790, `--cover=func`): its address, its bytes (the functions), the address of its names (one `PATH FUNCTION` line a byte, newline ended) and their bytes, which the emitters set at link time; all 0 in a program built without --cover; 145 whether its profile was written
 ///   98 std/native/llrt/alloc.xo: XO_HEAPSTATS=waste's table of the size classes' asked and handed bytes (decision 0506's measurement), 0 when off
+///   155-157 std/native/ndarray_native.xo: Accelerate.framework dlopen handle (0 uninitialized, -1 unavailable) and cached cblas_sgemm / cblas_sgemv function pointers on darwin/arm64
 fn static_word(k: Int) -> Int uses realtime
 /// Function coverage (decision 0790, `--cover=func`): sets byte i of the
 /// program's hit table (xo_cover, one byte a function, zero at start),
@@ -632,6 +633,16 @@ fn unwind_save(regs: Int)
 /// and jumps to the address in word 96 with the stack pointer of word
 /// 31: never returns (decision 0221; arm64 only, a trap on x86_64).
 fn unwind_resume(regs: Int)
+/// Calls Accelerate.framework's cblas_sgemm on darwin/arm64 with a 15-word
+/// packed argument block at `args` ([0]=fn, [1]=order, [2]=ta, [3]=tb,
+/// [4]=m, [5]=n, [6]=k, [7]=alpha_f32_bits, [8]=A, [9]=lda, [10]=B,
+/// [11]=ldb, [12]=beta_f32_bits, [13]=C, [14]=ldc). No-op on non-arm64.
+fn darwin_cblas_sgemm(args: Int)
+/// Calls Accelerate.framework's cblas_sgemv on darwin/arm64 with a 13-word
+/// packed argument block at `args` ([0]=fn, [1]=order, [2]=ta, [3]=m,
+/// [4]=n, [5]=alpha_f32_bits, [6]=A, [7]=lda, [8]=X, [9]=incx,
+/// [10]=beta_f32_bits, [11]=Y, [12]=incy). No-op on non-arm64.
+fn darwin_cblas_sgemv(args: Int)
 /// Clock.now of the C runtime (the SSA builders' lowering before
 /// std/native/llrt/sysio.xo): Unix nanoseconds, or the virtual clock.
 fn clock_now() -> Int
@@ -688,6 +699,8 @@ fn packed_size[T]() -> Int
 fn packed_list[T]() -> Bool
 fn packed_load[T](a: Int, off: Int) -> T
 fn packed_bits[T](v: T) -> Int
+/// The raw backing address of a NumBuf[T]'s packed element buffer (zero copy).
+fn numbuf_addr[T](var b: NumBuf[T]) -> Int
 
 /// Swaps the elements at i and j of xs's own array as words, with no
 /// count and no release: a permutation of a list's elements leaves each

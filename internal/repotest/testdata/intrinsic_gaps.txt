@@ -86,6 +86,9 @@ arm64 mem_lock lowered by compiler/ssa itself (an intrinsic of the builder, no r
 arm64 mem_lock_id layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
 arm64 net_lists lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
 arm64 net_new lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+arm64 numbuf_addr lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+llvm numbuf_addr lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+wasm numbuf_addr lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
 arm64 proc_lists lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
 arm64 proc_new lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
 arm64 rs_append_duration layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends

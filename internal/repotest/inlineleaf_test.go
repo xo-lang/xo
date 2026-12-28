@@ -34,6 +34,7 @@ var inlineNotLeaf = map[string]string{
 	"rt.mlkem_inverse_ntt": "block kernel", "rt.mlkem_mul_acc": "block kernel", "rt.mlkem_ntt": "block kernel",
 	"rt.sha256_block": "block kernel", "rt.keccak_f1600": "block kernel", "rt.mac_row_adx": "block kernel", "rt.sha1_block": "block kernel", "rt.sha512_block": "block kernel",
 	"rt.call_c2": "a C call", "rt.call_c4": "a C call",
+	"rt.darwin_cblas_sgemm": "a CBLAS call", "rt.darwin_cblas_sgemv": "a CBLAS call",
 	"rt.sys6": "a system call", "rt.sys_clone": "a system call", "rt.sys_restorer": "a system call's address",
 	"rt.sys_words": "a system call",
 	"rt.mem_cmp":   "memcmp", "rt.mem_move": "memmove", "rt.mem_set": "memset",

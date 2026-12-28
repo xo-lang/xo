@@ -1,5 +1,16 @@
 # std/ndarray changes
 
+## 2026-12-28: feature: zero-allocation sgemm_into / sgemv_into with Accelerate AMX fast-path on darwin/arm64 (task #2630)
+
+- Kind: feature
+- Commit: this push
+- Found by: task #2630 (dense CPU BLAS fast-path for `std/ndarray`)
+- Reference: Apple Accelerate CBLAS (`cblas_sgemm`, `cblas_sgemv`) and pure-Xo `std/simd.F32x4` fallback
+- Test: `std/ndarray_test.xo` ("ndarray: sgemm_into all transpose combinations, alpha/beta, offsets, and SIMD parity", "ndarray: sgemv_into trans/no-trans, strides, offsets, and SIMD parity", "ndarray: matmul accelerated fast-path on normal, transposed, and large 64x64 matrices"), `internal/stdtest/testdata/corpus/ndarray/ndarray_test.xo`
+- Shipped in: not yet released
+
+Added `sgemm_into`, `sgemv_into`, and `blas_backend` to `std/ndarray`, plus accelerated `matmul` dispatch for contiguous and transposed `NdArray[Float32]` views. On `darwin/arm64`, `std/native/ndarray_native.xo` lazily loads Apple's system `Accelerate.framework` (`cblas_sgemm` / `cblas_sgemv`) via `dlopen`/`dlsym` and operates directly on `View[Float32]` / `NumBuf[Float32]` backing pointers with zero heap allocations and zero copies (using `obj.scratch()` for the argument block). On Linux, Windows, FreeBSD, and WebAssembly, `sgemm_into` and `sgemv_into` fall back to a zero-allocation pure-Xo `std/simd.F32x4` FMA implementation.
+
 ## 2026-12-17: test: the feature audit (std/evidence/ndarray/features.md)
 
 - Kind: test

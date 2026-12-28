@@ -140,6 +140,18 @@ test "ndarray views, mutations, conversions, and kernels" {
   let mm64 = ndarray.matmul_f64(f64, f64)
   expect(mm64.at2(0, 1)) == 10.0
 
+  let be = ndarray.blas_backend()
+  expect(be == "accelerate" || be == "simd") == true
+  var cb: NumBuf[Float32] = NumBuf.zeroed(4)
+  ndarray.sgemm_into(false, false, 2, 2, 2, Float32(1.0), a.as_view(), 0, 2, a.as_view(), 0, 2, Float32(0.0), cb, 0, 2)
+  expect(cb.at(0)) == Float32(7.0)
+  expect(cb.at(3)) == Float32(22.0)
+  var yb: NumBuf[Float32] = NumBuf.zeroed(2)
+  let xv = view_of([Float32(1.0), Float32(2.0)])
+  ndarray.sgemv_into(false, 2, 2, Float32(1.0), a.as_view(), 0, 2, xv, 0, 1, Float32(0.0), yb, 0, 1)
+  expect(yb.at(0)) == Float32(5.0)
+  expect(yb.at(1)) == Float32(11.0)
+
   expect(ndarray.add(a, a).at2(1, 1)) == Float32(8.0)
   expect(ndarray.sub(a, a).at2(1, 1)) == Float32(0.0)
   expect(ndarray.mul(a, a).at2(1, 1)) == Float32(16.0)

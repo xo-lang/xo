@@ -483,6 +483,10 @@ fn (g: G) x86_trampolines(var out: List[Str]) {
     out.push("${g.tramp_def("xo_unwind_save")}\t.p2align 4\n${g.tramp("xo_unwind_save")}:\n\t${x86_unwind_save().join("\n\t")}\n")
     out.push("${g.tramp_def("xo_unwind_resume")}\t.p2align 4\n${g.tramp("xo_unwind_resume")}:\n\t${x86_unwind_resume().join("\n\t")}\n")
   }
+  if g.cblas_ref {
+    out.push("${g.tramp_def("xo_cblas_sgemm")}\t.p2align 4\n${g.tramp("xo_cblas_sgemm")}:\n\tretq\n")
+    out.push("${g.tramp_def("xo_cblas_sgemv")}\t.p2align 4\n${g.tramp("xo_cblas_sgemv")}:\n\tretq\n")
+  }
 }
 
 /// compiler/llvm sched.xo's xo_unwind_save on x86_64: the callee saved
