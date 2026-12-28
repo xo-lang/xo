@@ -816,20 +816,24 @@ pub fn fwht_rows(xs: List[Float32], d_out: Int, d_in: Int, block_size: Int) -> L
 pub struct AffineQuantOpts {
   /// Search clipped `[lo, hi]` ranges per group to minimize SIMD L2 reconstruction error.
   pub mse_clip: Bool = false
-  /// Number of candidate shrink ratios in `[0.65, 1.0]` when `mse_clip` is true.
+  /// Number of candidate shrink ratios in `[0.50, 1.0]` when `mse_clip` is true.
   pub clip_steps: Int = 12
   /// Apply orthonormal block-wise FWHT (block = `group_size`, must be power of 2) before quantizing.
   pub hadamard: Bool = false
+  /// Optional per-input-channel activation importance weights `imp[j] = E[x_j^2]` (length `d_in`).
+  /// When non-empty, `mse_clip` minimizes importance-weighted error `sum_j imp[j] * (w_j - w_hat_j)^2`.
+  pub imatrix: List[Float32] = []
 }
 
-// SIMD-accelerated MSE evaluation for one affine group `[base .. base + gs]`.
-fn group_affine_mse(w: List[Float32], base: Int, gs: Int, s: Float32, b: Float32, qmax_f: Float32) -> Float {
+// SIMD-accelerated (optionally imatrix-weighted) MSE evaluation for one affine group `[base .. base + gs]`.
+fn group_affine_mse(w: List[Float32], base: Int, gs: Int, s: Float32, b: Float32, qmax_f: Float32, imp: List[Float32], imp_base: Int) -> Float {
   let inv_s = if s > Float32(0.0) { Float32(1.0) / s } else { Float32(0.0) }
   let vs = simd.F32x4.splat(s)
   let vb = simd.F32x4.splat(b)
   let vinv = simd.F32x4.splat(inv_s)
   let vzero = simd.F32x4.splat(Float32(0.0))
   let vmax = simd.F32x4.splat(qmax_f)
+  let has_imp = !imp.is_empty()
   var acc = simd.F32x4.splat(Float32(0.0))
   var j = 0
   while j < gs {
@@ -842,18 +846,26 @@ fn group_affine_mse(w: List[Float32], base: Int, gs: Int, s: Float32, b: Float32
     let q3 = Float32(Float(t.x3 + Float32(0.5)).floor()).max(Float32(0.0)).min(qmax_f)
     let vq = simd.F32x4.new(q0, q1, q2, q3).max(vzero).min(vmax)
     let err = vq.mul(vs).add(vb).sub(vx)
-    acc = acc.add(err.mul(err))
+    var sq = err.mul(err)
+    if has_imp {
+      let vi = simd.F32x4.new(imp[imp_base + j], imp[imp_base + j + 1], imp[imp_base + j + 2], imp[imp_base + j + 3])
+      sq = sq.mul(vi)
+    }
+    acc = acc.add(sq)
     j += 4
   }
   Float(acc.x0) + Float(acc.x1) + Float(acc.x2) + Float(acc.x3)
 }
 
 /// Quantizes a `[d_out, d_in]` Float32 weight matrix into packed affine Q4/Q5/Q8
-/// with optional SIMD MSE-optimal clipped scale search and/or Hadamard rotation.
+/// with optional SIMD MSE-optimal clipped scale search, imatrix weighting, and/or Hadamard rotation.
 pub fn quantize_affine_opt(w: List[Float32], d_out: Int, d_in: Int, bits: Int, group_size: Int = 64, opts: AffineQuantOpts = AffineQuantOpts{}) -> AffineQuantized ! Str {
   validate_affine_params(d_out, d_in, bits, group_size)?
   if w.len() != d_out * d_in {
     return Err("quant: weight length ${w.len()} != ${d_out} * ${d_in}")
+  }
+  if !opts.imatrix.is_empty() && opts.imatrix.len() != d_in {
+    return Err("quant: imatrix length ${opts.imatrix.len()} != d_in (${d_in})")
   }
   if opts.hadamard && !is_pow2(group_size) {
     return Err("quant: hadamard option requires power-of-2 group_size, got ${group_size}")
@@ -879,7 +891,8 @@ pub fn quantize_affine_opt(w: List[Float32], d_out: Int, d_in: Int, bits: Int, g
   for o in 0..d_out {
     let row_off = o * d_in
     for g in 0..n_groups {
-      let base = row_off + g * group_size
+      let imp_base = g * group_size
+      let base = row_off + imp_base
       var mn = Float(src[base])
       var mx = mn
       for j in 1..group_size {
@@ -891,7 +904,7 @@ pub fn quantize_affine_opt(w: List[Float32], d_out: Int, d_in: Int, bits: Int, g
       let half = 0.5 * (mx - mn)
       var best_s_u16 = float16.bf16_bits((mx - mn) / qmax)
       var best_b_u16 = float16.bf16_bits(mn)
-      var best_mse = group_affine_mse(src, base, group_size, float16.bf16_value(best_s_u16), float16.bf16_value(best_b_u16), qmax_f)
+      var best_mse = group_affine_mse(src, base, group_size, float16.bf16_value(best_s_u16), float16.bf16_value(best_b_u16), qmax_f, opts.imatrix, imp_base)
 
       if half > 0.0 {
         // Test symmetric shrink ratios from 1.0 down to 0.50 around both midpoint and zero
@@ -901,7 +914,7 @@ pub fn quantize_affine_opt(w: List[Float32], d_out: Int, d_in: Int, bits: Int, g
           let hi1 = mid + half * ratio
           let s1_u16 = float16.bf16_bits((hi1 - lo1) / qmax)
           let b1_u16 = float16.bf16_bits(lo1)
-          let mse1 = group_affine_mse(src, base, group_size, float16.bf16_value(s1_u16), float16.bf16_value(b1_u16), qmax_f)
+          let mse1 = group_affine_mse(src, base, group_size, float16.bf16_value(s1_u16), float16.bf16_value(b1_u16), qmax_f, opts.imatrix, imp_base)
           if mse1 < best_mse {
             best_mse = mse1
             best_s_u16 = s1_u16
@@ -912,7 +925,7 @@ pub fn quantize_affine_opt(w: List[Float32], d_out: Int, d_in: Int, bits: Int, g
           let hi2 = mx * ratio
           let s2_u16 = float16.bf16_bits((hi2 - lo2) / qmax)
           let b2_u16 = float16.bf16_bits(lo2)
-          let mse2 = group_affine_mse(src, base, group_size, float16.bf16_value(s2_u16), float16.bf16_value(b2_u16), qmax_f)
+          let mse2 = group_affine_mse(src, base, group_size, float16.bf16_value(s2_u16), float16.bf16_value(b2_u16), qmax_f, opts.imatrix, imp_base)
           if mse2 < best_mse {
             best_mse = mse2
             best_s_u16 = s2_u16
@@ -1351,4 +1364,147 @@ pub fn fold_lora_nvfp4(q: NvFp4Quantized, lora_a: List[Float32], lora_b: List[Fl
     }
   }
   quantize_nvfp4(w, q.d_out, q.d_in, q.group_size)
+}
+
+// ---------------------------------------------------------------------------
+// 16-entry Non-Linear 4-Bit Codebook Quantization (NF4 / IQ4_NL) (#2620)
+// ---------------------------------------------------------------------------
+
+/// Standard 16-entry NormalFloat4 (NF4) codebook in `[-1.0, 1.0]` for Gaussian weights.
+pub fn nf4_lut() -> List[Float32] {
+  [
+    Float32(-1.0), Float32(-0.6961928), Float32(-0.52507305), Float32(-0.39491749),
+    Float32(-0.28444138), Float32(-0.18477343), Float32(-0.09105004), Float32(0.0),
+    Float32(0.0795803), Float32(0.1609302), Float32(0.2461123), Float32(0.33791524),
+    Float32(0.44070983), Float32(0.562617), Float32(0.72295684), Float32(1.0),
+  ]
+}
+
+/// 16-entry IQ4_NL non-linear codebook normalized to `[-1.0, 1.0]` (bell-shaped post-Hadamard weights).
+pub fn iq4_nl_lut() -> List[Float32] {
+  [
+    Float32(-1.0), Float32(-0.8189), Float32(-0.6535), Float32(-0.5197),
+    Float32(-0.3858), Float32(-0.2756), Float32(-0.1732), Float32(-0.0787),
+    Float32(0.0079), Float32(0.1024), Float32(0.1969), Float32(0.2992),
+    Float32(0.4173), Float32(0.5433), Float32(0.7008), Float32(0.8898),
+  ]
+}
+
+/// 4-bit non-linear LUT-quantized 2D weight matrix (`w ≈ lut[code] * scale`, BF16 per-group scales).
+pub struct Lut4Quantized {
+  pub weight: Bytes
+  pub scales: Bytes
+  pub lut: List[Float32]
+  pub d_out: Int
+  pub d_in: Int
+  pub group_size: Int
+}
+
+fn nearest_lut4_code(v: Float, lut: List[Float32]) -> Int {
+  var best = 0
+  var best_d = v - Float(lut[0])
+  best_d = best_d * best_d
+  for c in 1..16 {
+    let d = v - Float(lut[c])
+    let d2 = d * d
+    if d2 < best_d {
+      best_d = d2
+      best = c
+    }
+  }
+  best
+}
+
+/// Quantizes a `[d_out, d_in]` Float32 weight matrix against a 16-entry non-linear LUT
+/// (such as `nf4_lut()` or `iq4_nl_lut()`) with per-group BF16 absmax scales.
+pub fn quantize_lut4(w: List[Float32], d_out: Int, d_in: Int, lut: List[Float32], group_size: Int = 64) -> Lut4Quantized ! Str {
+  if lut.len() != 16 {
+    return Err("quant: quantize_lut4 requires a 16-entry LUT, got ${lut.len()}")
+  }
+  if d_out <= 0 || d_in <= 0 || w.len() != d_out * d_in {
+    return Err("quant: quantize_lut4 shape mismatch")
+  }
+  if group_size <= 0 || group_size % 2 != 0 || d_in % group_size != 0 {
+    return Err("quant: quantize_lut4 group_size (${group_size}) must be positive even and divide d_in (${d_in})")
+  }
+  let n_groups = d_in / group_size
+  var wb = BytesBuilder.with_capacity(d_out * (d_in / 2))
+  var sb = BytesBuilder.with_capacity(d_out * n_groups * 2)
+
+  for o in 0..d_out {
+    let rbase = o * d_in
+    for g in 0..n_groups {
+      let base = rbase + g * group_size
+      var max_abs = 0.0
+      for j in 0..group_size {
+        let fv = Float(w[base + j])
+        let av = if fv < 0.0 { -fv } else { fv }
+        if av > max_abs { max_abs = av }
+      }
+      let s_u16 = float16.bf16_bits(max_abs)
+      let s = Float(float16.bf16_value(s_u16))
+      let inv_s = if s > 0.0 { 1.0 / s } else { 0.0 }
+      sb.write_le(Int(s_u16), 2)
+      var j = 0
+      while j < group_size {
+        let c0 = nearest_lut4_code(Float(w[base + j]) * inv_s, lut)
+        let c1 = nearest_lut4_code(Float(w[base + j + 1]) * inv_s, lut)
+        wb.write_byte(UInt8(c0 | (c1 << 4)))
+        j += 2
+      }
+    }
+  }
+  Ok(Lut4Quantized{
+    weight: wb.freeze(),
+    scales: sb.freeze(),
+    lut: lut.clone(),
+    d_out: d_out,
+    d_in: d_in,
+    group_size: group_size,
+  })
+}
+
+/// Dequantizes a `Lut4Quantized` matrix into a contiguous `List[Float32]` using `std/simd.F32x4`.
+pub fn dequantize_lut4(q: Lut4Quantized) -> List[Float32] ! Str {
+  if q.lut.len() != 16 || q.d_out <= 0 || q.d_in <= 0 || q.group_size <= 0 || q.group_size % 2 != 0 || q.d_in % q.group_size != 0 {
+    return Err("quant: dequantize_lut4 invalid parameters")
+  }
+  let n_groups = q.d_in / q.group_size
+  let row_bytes = q.d_in / 2
+  if q.weight.len() < q.d_out * row_bytes || q.scales.len() < q.d_out * n_groups * 2 {
+    return Err("quant: dequantize_lut4 buffer too small")
+  }
+  var out: List[Float32] = List.with_capacity(q.d_out * q.d_in)
+  for o in 0..q.d_out {
+    let rbase = o * row_bytes
+    for g in 0..n_groups {
+      let sc = bf16_at(q.scales, (o * n_groups + g) * 2)
+      let vsc = simd.F32x4.splat(sc)
+      let base = rbase + (g * q.group_size) / 2
+      let n_bytes = q.group_size / 2
+      var j = 0
+      while j + 1 < n_bytes {
+        let p0 = Int(q.weight[base + j])
+        let p1 = Int(q.weight[base + j + 1])
+        let vq = simd.F32x4.new(
+          q.lut[p0 & 15],
+          q.lut[(p0 >> 4) & 15],
+          q.lut[p1 & 15],
+          q.lut[(p1 >> 4) & 15],
+        ).mul(vsc)
+        out.push(vq.x0)
+        out.push(vq.x1)
+        out.push(vq.x2)
+        out.push(vq.x3)
+        j += 2
+      }
+      while j < n_bytes {
+        let p0 = Int(q.weight[base + j])
+        out.push(q.lut[p0 & 15] * sc)
+        out.push(q.lut[(p0 >> 4) & 15] * sc)
+        j += 1
+      }
+    }
+  }
+  Ok(out)
 }

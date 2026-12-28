@@ -521,3 +521,61 @@ test "quant: FWHT is orthonormal self-inverse and MSE-clip + Hadamard improve Q4
     expect(snr_had > snr_base + 5.0) == true
   }
 }
+
+test "quant: imatrix-weighted MSE clipping and NF4/IQ4_NL 16-entry non-linear 4-bit codebooks" {
+  // 1. imatrix: put 1000x importance weight on channels 0..31 and 0.001x on channels 32..63
+  //    where channel 40 has a large outlier (10.0). imatrix-weighted MSE should focus precision
+  //    on channels 0..31 and achieve strictly lower weighted error than unweighted min-max.
+  let d_out = 2
+  let d_in = 64
+  var ws: List[Float32] = []
+  var imp: List[Float32] = []
+  for j in 0..d_in {
+    imp.push(if j < 32 { Float32(1000.0) } else { Float32(0.001) })
+  }
+  var seed = 31337
+  for _o in 0..d_out {
+    for j in 0..d_in {
+      seed = (seed * 1103515245 + 12345) % 2147483648
+      var v = Float(seed % 2001 - 1000) / 1000.0
+      if j == 40 { v = 10.0 }
+      ws.push(Float32(v))
+    }
+  }
+  let q_unw = quantize_affine(ws, d_out, d_in, 4, 64)?
+  let dq_unw = dequantize_affine(q_unw.weight, q_unw.scales, q_unw.biases, d_out, d_in, 4, 64)?
+  let q_imp = quantize_affine_opt(ws, d_out, d_in, 4, 64, AffineQuantOpts{mse_clip: true, clip_steps: 16, hadamard: false, imatrix: imp})?
+  let dq_imp = dequantize_affine(q_imp.weight, q_imp.scales, q_imp.biases, d_out, d_in, 4, 64)?
+  var werr_unw = 0.0
+  var werr_imp = 0.0
+  for o in 0..d_out {
+    for j in 0..d_in {
+      let e1 = Float(ws[o * d_in + j]) - Float(dq_unw[o * d_in + j])
+      let e2 = Float(ws[o * d_in + j]) - Float(dq_imp[o * d_in + j])
+      werr_unw += Float(imp[j]) * e1 * e1
+      werr_imp += Float(imp[j]) * e2 * e2
+    }
+  }
+  expect(werr_imp < werr_unw * 0.5) == true
+  expect(quantize_affine_opt(ws, d_out, d_in, 4, 64, AffineQuantOpts{mse_clip: true, imatrix: [Float32(1.0)]}).is_err()) == true
+
+  // 2. NF4 and IQ4_NL 16-entry non-linear 4-bit codebooks on bell-shaped weights
+  var bell: List[Float32] = []
+  for _ in 0..(d_out * d_in) {
+    // Sum of 4 uniforms -> approximate bell/Gaussian distribution
+    var s = 0.0
+    for _k in 0..4 {
+      seed = (seed * 1103515245 + 12345) % 2147483648
+      s += Float(seed % 2001 - 1000) / 1000.0
+    }
+    bell.push(Float32(s * 0.5))
+  }
+  let q_nf4 = quantize_lut4(bell, d_out, d_in, nf4_lut(), 64)?
+  let dq_nf4 = dequantize_lut4(q_nf4)?
+  expect(snr_db(bell, dq_nf4)? > 15.0) == true
+
+  let q_iq4 = quantize_lut4(bell, d_out, d_in, iq4_nl_lut(), 64)?
+  let dq_iq4 = dequantize_lut4(q_iq4)?
+  expect(snr_db(bell, dq_iq4)? > 15.0) == true
+  expect(quantize_lut4(bell, d_out, d_in, [Float32(0.0)], 64).is_err()) == true
+}

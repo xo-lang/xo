@@ -67,4 +67,46 @@ test "corpus: std/quant public API" {
   let nd = ndarray.from_list(f32s, [2, 8])?
   let qnd = quant.quantize_affine_ndarray(nd, 5, 8)?
   expect(quant.dequantize_affine_ndarray(qnd)?.shape()) == [2, 8]
+
+  // OCP E2M1, E8M0, MXFP4 (gs=32), NVFP4 (gs=16), FWHT, MSE+imatrix, NF4/IQ4_NL (#2620)
+  let fp4_c = quant.e2m1_bits(1.5)
+  expect(Float(quant.e2m1_value(fp4_c))) == 1.5
+  let fp4_p = quant.pack_fp4([fp4_c, quant.e2m1_bits(-2.0)])?
+  expect(quant.unpack_fp4(fp4_p, 2)?.len()) == 2
+  let e8 = quant.e8m0_bits(2.0)
+  expect(Float(quant.e8m0_value(e8))) == 2.0
+
+  var w32: List[Float32] = []
+  var imp32: List[Float32] = []
+  for i in 0..32 {
+    w32.push(Float32(Float(i - 16) / 16.0))
+    imp32.push(Float32(1.0))
+  }
+  var la32: List[Float32] = []
+  for _ in 0..32 { la32.push(Float32(0.1)) }
+  let lb1: List[Float32] = [Float32(0.2)]
+
+  let mx = quant.quantize_mxfp4(w32, 1, 32, 32)?
+  expect(quant.dequantize_mxfp4(mx)?.len()) == 32
+  let mx_f = quant.fold_lora_mxfp4(mx, la32, lb1, 1, Float32(1.0))?
+  expect(mx_f.scales.len()) == 1
+
+  let nv = quant.quantize_nvfp4(w32, 1, 32, 16)?
+  expect(quant.dequantize_nvfp4(nv)?.len()) == 32
+  let nv_f = quant.fold_lora_nvfp4(nv, la32, lb1, 1, Float32(1.0))?
+  expect(nv_f.scales.len()) == 2
+
+  var hw = w32.clone()
+  quant.fwht_inplace(hw, 0, 32)?
+  expect(quant.fwht(w32)?.len()) == 32
+  expect(quant.fwht_rows(w32, 1, 32, 32)?.len()) == 32
+
+  let qopt = quant.quantize_affine_opt(w32, 1, 32, 4, 32, quant.AffineQuantOpts{mse_clip: true, clip_steps: 4, hadamard: true, imatrix: imp32})?
+  let dqopt = quant.dequantize_affine_opt(qopt, true)?
+  expect(quant.snr_db(w32, dqopt)? > 0.0) == true
+
+  let ql4_a = quant.quantize_lut4(w32, 1, 32, quant.nf4_lut(), 32)?
+  expect(quant.dequantize_lut4(ql4_a)?.len()) == 32
+  let ql4_b = quant.quantize_lut4(w32, 1, 32, quant.iq4_nl_lut(), 32)?
+  expect(quant.dequantize_lut4(ql4_b)?.len()) == 32
 }
