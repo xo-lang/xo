@@ -385,7 +385,7 @@ func doCmp(w string) int {
 				specN[r]++
 				continue
 			}
-			if _, l := lax[id]; l && (kind == "key" || strings.HasPrefix(want, "OK") || strings.HasPrefix(got, "P ")) {
+			if _, l := lax[id]; l && isLaxStricter(kind, want, got) {
 				// Go's encoding/asn1 accepted bytes that are not DER (an
 				// explicit tag's content past its length, elements after a
 				// SEQUENCE's last field, or a key Go would write otherwise)
@@ -462,6 +462,20 @@ func doCmp(w string) int {
 		fmt.Printf("KNOWN %s: %d\n", r, n)
 	}
 	return fails
+}
+
+func isLaxStricter(kind, want, got string) bool {
+	if kind == "key" || strings.HasPrefix(want, "OK") || strings.HasPrefix(got, "P ") {
+		return true
+	}
+	// A non-DER CSR/cert/CRL whose signature AlgorithmIdentifier parameters
+	// (e.g. an RSASSA-PSS explicit tag whose length runs past its inner
+	// SEQUENCE) Go's encoding/asn1 accepted while Xo's strict DER parser
+	// treated as an unknown signature algorithm (#2612).
+	if (kind == "rsig" || kind == "csig" || kind == "lsig") && text(lastField(got)) == "x509: cannot verify signature: algorithm unimplemented" {
+		return true
+	}
+	return false
 }
 
 func lastField(a string) string {
