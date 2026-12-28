@@ -501,7 +501,7 @@ pub struct Checker {
   /// The escape hatches of required module versions met (vouch.xo).
   pub hatches: List[EscapeHatch] = []
   /// Deduplicates `extern` escape hatches per `(module, os, lib)` (decision 0840).
-  extern_hatches: Map[Str, Bool] = {}
+  pub extern_hatches: Map[Str, Bool] = {}
   /// The `os` binding and the `for` parameters of each test block, by
   /// test_key (Info.TestOs, Info.TestParams).
   test_os: Map[Int, Int] = {}
@@ -2602,6 +2602,7 @@ struct Discard {
 pub fn (c: Checker) link_view(keep_parse: Bool) -> Checker {
   var v = Checker{fs: c.fs, std_dir: c.std_dir}
   v.mods = c.mods
+  v.extern_hatches = c.extern_hatches
   v.diags = c.diags
   v.map_log = c.map_log
   v.map_core = c.map_core

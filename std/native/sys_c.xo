@@ -118,6 +118,12 @@ fn pthread_setspecific(key: Int, v: Int) -> Int32
 fn mmap(addr: Int, size: Int, prot: Int, flags: Int, fd: Int, off: Int) -> Int
 fn mprotect(addr: Int, size: Int, prot: Int) -> Int32
 fn munmap(addr: Int, size: Int) -> Int32
+
+/// Dynamic shared library loading and errno on Linux for typed `extern "linux"`
+/// blocks (decision 0840 Phase 3): weak so static XO_NOLIBC builds link
+/// without referencing libc; dynamic Linux builds resolve them from libc.so.6.
+fn weak_dlopen(path: Bytes, mode: Int) -> Int
+fn weak_dlsym(handle: Int, name: Bytes) -> Int
 /// errno's address (glibc's and musl's name; weak: the arm64 emitter
 /// keeps the Linux arm in a macOS build, whose C library calls it
 /// __error).

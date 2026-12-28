@@ -99,6 +99,40 @@ test "extern: rejects missing ! CErr, wrong error type, unsafe boundary type, an
 
 test "extern: xo.mod vouch supports kind extern" {
   expect(parse_vouch("xo.mod", 3, ["vouch", "example.com/win", "v0.1.0", "extern", "\"windows:kernel32.dll\"", "uses", "none"]).is_ok()) == true
+  expect(parse_vouch("xo.mod", 4, ["vouch", "example.com/mac", "v0.1.0", "extern", "\"darwin:libSystem.B.dylib\"", "uses", "none"]).is_ok()) == true
+  expect(parse_vouch("xo.mod", 5, ["vouch", "example.com/lin", "v0.1.0", "extern", "\"linux:libc.so.6\"", "uses", "none"]).is_ok()) == true
   expect(suggest_vouch("example.com/win", "v0.1.0", "extern", "windows:kernel32.dll", None)) == "vouch example.com/win v0.1.0 extern \"windows:kernel32.dll\""
   expect(suggest_vouch("example.com/win", "v0.1.0", "extern", "windows:kernel32.dll", Some([]))) == "vouch example.com/win v0.1.0 extern \"windows:kernel32.dll\" uses none"
+  expect(suggest_vouch("example.com/mac", "v0.1.0", "extern", "darwin:Security.framework", None)) == "vouch example.com/mac v0.1.0 extern \"darwin:Security.framework\""
+  expect(suggest_vouch("example.com/lin", "v0.1.0", "extern", "linux:libc.so.6", None)) == "vouch example.com/lin v0.1.0 extern \"linux:libc.so.6\""
+}
+
+test "extern: valid typed darwin and linux blocks check cleanly and carry uses ffi" {
+  let ds = ext_check(os, """
+    extern "darwin" "libSystem.B.dylib" {
+      pub fn mac_getpid() -> Int ! CErr
+        sym "getpid"
+      pub fn mac_access(path: Str, mode: Int) -> () ! CErr
+        sym "access" fails errno
+    }
+
+    extern "darwin" "CoreFoundation.framework" {
+      pub fn cf_type_id(h: Handle) -> Int ! CErr
+        sym "CFGetTypeID"
+    }
+
+    extern "linux" "libc.so.6" {
+      pub fn lin_getpid() -> Int ! CErr
+        sym "getpid"
+      pub fn lin_access(path: Str, mode: Int) -> () ! CErr
+        sym "access" fails negative
+    }
+
+    pub fn caller() -> Int ! CErr uses ffi {
+      let a = mac_getpid()?
+      let b = lin_getpid()?
+      Ok(a + b)
+    }
+  """)?
+  expect(ds.filter(fn(d) { !d.warning }).map(fn(d) { d.code })) == []
 }

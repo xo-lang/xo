@@ -39,3 +39,12 @@ test "included_header: a backslash path the probe includes beats a same-base inc
   // a path ending in the name after a backslash, with no from: the first
   expect(included_header([Decl{n: JN.Null, file: outer}], "dupbase.h")) == outer
 }
+
+test "extern_emit: LP64 darwin/linux vs LLP64 windows long mapping" {
+  let b = Binder{opts: Options{header: "", mod_dir: ""}}
+  expect(emit_map_scalar_or_handle(b, "long", "long", false)) == "Int32"
+  expect(emit_map_scalar_or_handle(b, "unsigned long", "unsigned long", false)) == "UInt32"
+  expect(emit_map_scalar_or_handle(b, "long", "long", true)) == "Int64"
+  expect(emit_map_scalar_or_handle(b, "unsigned long", "unsigned long", true)) == "UInt64"
+  expect(emit_ret_type(b, "const char *", "const char *", true)) == "Str"
+}

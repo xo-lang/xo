@@ -48,7 +48,8 @@ pub fn emit_extern_xo(os: Os, opts: EmitOptions) -> Str ! Str uses (fs, proc, en
   var b = Binder{opts: Options{header: opts.header, mod_dir: opts.mod_dir, wd: opts.wd, cflags: emit_target_cflags(opts.target)}}
   b.locate(os)?
   if !b.have_decls {
-    b.decls = dump_ast(os, b.clang, "#include \"${b.bnd.header_path}\"", b.bnd.include_dirs, b.opts.cflags)?
+    let inc = if b.bnd.local { "#include \"${b.bnd.header_path}\"" } else { "#include <${b.bnd.header_path}>" }
+    b.decls = dump_ast(os, b.clang, inc, b.bnd.include_dirs, b.opts.cflags)?
   }
 
   // Collect typedefs, records, enums, and functions across the AST dump.
@@ -134,6 +135,7 @@ pub fn emit_extern_xo(os: Os, opts: EmitOptions) -> Str ! Str uses (fs, proc, en
   var syms = opts.symbols.clone().sort()
   var cnames = opts.consts.clone().sort()
 
+  let is_lp64 = opts.target != "windows"
   var needed_structs: Map[Str, Record] = {}
   var fn_lines: List[Str] = []
 
@@ -142,7 +144,7 @@ pub fn emit_extern_xo(os: Os, opts: EmitOptions) -> Str ! Str uses (fs, proc, en
       Some(x) => x
       None => return Err("symbol `${sym}` not found in header `${opts.header}`")
     }
-    let line = emit_extern_fn(b, sym, fnode, opts.fails.get(sym) ?? "", needed_structs)?
+    let line = emit_extern_fn(b, sym, fnode, opts.fails.get(sym) ?? "", is_lp64, needed_structs)?
     fn_lines.push(line)
   }
 
@@ -185,7 +187,7 @@ pub fn emit_extern_xo(os: Os, opts: EmitOptions) -> Str ! Str uses (fs, proc, en
       sb.write("\npub struct ${to_pascal(sn)} {\n")
       for (i, (fname, fsp)) in rec.fields.indexed() {
         let wr = if i < rec.written.len() { rec.written[i] } else { fsp }
-        let xty = emit_map_scalar_or_handle(b, fsp, wr)
+        let xty = emit_map_scalar_or_handle(b, fsp, wr, is_lp64)
         let xfn = xo_name(snake(fname))
         sb.write("  pub ${xfn}: ${xty}\n")
       }
@@ -276,7 +278,7 @@ pub fn check_extern_xo(os: Os, file_path: Str, wd: Str) -> () ! Str uses (fs, pr
   Err("drift detected in ${file_path}")
 }
 
-fn emit_extern_fn(b: Binder, sym: Str, fnode: JN, fail_cond: Str, var needed_structs: Map[Str, Record]) -> Str ! Str {
+fn emit_extern_fn(b: Binder, sym: Str, fnode: JN, fail_cond: Str, is_lp64: Bool, var needed_structs: Map[Str, Record]) -> Str ! Str {
   let fty_sp = type_spelling(fnode)
   let fty_wr = type_written(fnode)
   let ret_sp = fn_return_type(fty_sp)
@@ -302,7 +304,7 @@ fn emit_extern_fn(b: Binder, sym: Str, fnode: JN, fail_cond: Str, var needed_str
   var split_at = raw_params.len()
   while split_at > 0 {
     let (_, psp, pwr) = raw_params[split_at - 1]
-    if let Some(ot) = emit_out_param_type(b, psp, pwr, needed_structs) {
+    if let Some(ot) = emit_out_param_type(b, psp, pwr, is_lp64, needed_structs) {
       out_types.insert(0, ot)
       split_at -= 1
     } else {
@@ -312,7 +314,7 @@ fn emit_extern_fn(b: Binder, sym: Str, fnode: JN, fail_cond: Str, var needed_str
 
   for i in 0..split_at {
     let (pn, psp, pwr) = raw_params[i]
-    let xty = emit_in_param_type(b, psp, pwr, needed_structs)
+    let xty = emit_in_param_type(b, psp, pwr, is_lp64, needed_structs)
     in_params.push((xo_name(snake(pn)), xty))
   }
 
@@ -322,7 +324,7 @@ fn emit_extern_fn(b: Binder, sym: Str, fnode: JN, fail_cond: Str, var needed_str
     ps_s.push("${pn}: ${pt}")
   }
 
-  let c_ret_xo = emit_ret_type(b, ret_sp, ret_wr)
+  let c_ret_xo = emit_ret_type(b, ret_sp, ret_wr, is_lp64)
   var ret_str = c_ret_xo
   var out_clause = ""
   if !fail_cond.is_empty() && (ret_wr.trim() == "BOOL" || c_ret_xo == "Bool" || c_ret_xo == "Int32") {
@@ -374,7 +376,7 @@ fn is_wide_str_written(wr: Str) -> Bool {
   w == "LPCWSTR" || w == "PCWSTR" || w.contains("const wchar_t *") || w.contains("const unsigned short *")
 }
 
-fn emit_out_param_type(b: Binder, sp: Str, wr: Str, var needed_structs: Map[Str, Record]) -> Str? {
+fn emit_out_param_type(b: Binder, sp: Str, wr: Str, is_lp64: Bool, var needed_structs: Map[Str, Record]) -> Str? {
   let w = wr.trim()
   if w == "PBOOL" || w == "LPBOOL" || w == "BOOL *" {
     return Some("Bool")
@@ -392,8 +394,10 @@ fn emit_out_param_type(b: Binder, sp: Str, wr: Str, var needed_structs: Map[Str,
     Ok(ct) => {
       if ct.ptr == 1 && !ct.const_base {
         if ct.base == "_Bool" { return Some("Bool") }
-        if ct.base == "int" || ct.base == "long" { return Some("Int32") }
-        if ct.base == "unsigned int" || ct.base == "unsigned long" { return Some("UInt32") }
+        if ct.base == "int" { return Some("Int32") }
+        if ct.base == "long" { return Some(if is_lp64 { "Int64" } else { "Int32" }) }
+        if ct.base == "unsigned int" { return Some("UInt32") }
+        if ct.base == "unsigned long" { return Some(if is_lp64 { "UInt64" } else { "UInt32" }) }
         if ct.base == "long long" { return Some("Int64") }
         if ct.base == "unsigned long long" { return Some("UInt64") }
         if ct.base.starts_with("struct ") {
@@ -412,7 +416,7 @@ fn emit_out_param_type(b: Binder, sp: Str, wr: Str, var needed_structs: Map[Str,
   }
 }
 
-fn emit_in_param_type(b: Binder, sp: Str, wr: Str, var needed_structs: Map[Str, Record]) -> Str {
+fn emit_in_param_type(b: Binder, sp: Str, wr: Str, is_lp64: Bool, var needed_structs: Map[Str, Record]) -> Str {
   let w = wr.trim()
   if is_handle_written(w) {
     return "Handle?"
@@ -452,22 +456,32 @@ fn emit_in_param_type(b: Binder, sp: Str, wr: Str, var needed_structs: Map[Str, 
           }
         }
       }
-      emit_map_scalar_or_handle(b, sp, wr)
+      emit_map_scalar_or_handle(b, sp, wr, is_lp64)
     }
     Err(_) => "Int"
   }
 }
 
-fn emit_ret_type(b: Binder, sp: Str, wr: Str) -> Str {
+fn emit_ret_type(b: Binder, sp: Str, wr: Str, is_lp64: Bool) -> Str {
   let w = wr.trim()
   if w == "void" || sp.trim() == "void" { return "()" }
   if is_handle_written(w) { return "Handle" }
   if w == "BOOL" { return "Bool" }
   if w == "DWORD" || w == "ULONG" || w == "UINT" { return "UInt32" }
-  emit_map_scalar_or_handle(b, sp, wr)
+  if is_lp64 {
+    match b.parse_type(sp) {
+      Ok(ct) => {
+        if ct.ptr == 1 && ct.base == "char" {
+          return "Str"
+        }
+      }
+      Err(_) => {}
+    }
+  }
+  emit_map_scalar_or_handle(b, sp, wr, is_lp64)
 }
 
-fn emit_map_scalar_or_handle(b: Binder, sp: Str, wr: Str) -> Str {
+fn emit_map_scalar_or_handle(b: Binder, sp: Str, wr: Str, is_lp64: Bool) -> Str {
   let w = wr.trim()
   if is_handle_written(w) { return "Handle" }
   if w == "BOOL" { return "Bool" }
@@ -483,8 +497,10 @@ fn emit_map_scalar_or_handle(b: Binder, sp: Str, wr: Str) -> Str {
         "unsigned char" => "UInt8"
         "short" => "Int16"
         "unsigned short" => "UInt16"
-        "int" | "long" => "Int32"
-        "unsigned int" | "unsigned long" => "UInt32"
+        "int" => "Int32"
+        "long" => if is_lp64 { "Int64" } else { "Int32" }
+        "unsigned int" => "UInt32"
+        "unsigned long" => if is_lp64 { "UInt64" } else { "UInt32" }
         "long long" => "Int64"
         "unsigned long long" => "UInt64"
         "float" => "Float32"

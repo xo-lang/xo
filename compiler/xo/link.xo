@@ -3,6 +3,7 @@
 // the system libraries,
 // trying the macOS SDKs internal/build tries until one links.
 use github.com/xo-lang/xo/compiler/check
+use github.com/xo-lang/xo/compiler/parser
 use github.com/xo-lang/xo/compiler/macho
 
 /// What every step needs: the host, the std directory, the repository
@@ -531,7 +532,7 @@ fn nolibc(os: Os, o: Opts, c: check.Checker, tgoos: Str) -> Bool {
   match os.env.get("XO_NOLIBC") ?? "" {
     "0" => false
     "1" => true
-    _ => !uses_c(c)
+    _ => !uses_c(c) && !uses_linux_extern(c)
   }
 }
 
@@ -594,7 +595,7 @@ fn c_lib_names(c: check.Checker) -> List[Str] {
 /// m, pthread, dl, rt): the ELF linker searches no library path.
 /// XO_C_OWN_LD=0 keeps cc's link (and the whole program build).
 fn c_own_ld(os: Os, o: Opts, c: check.Checker, tgoos: Str) -> Bool {
-  if tgoos != "linux" || o.race || !o.lib.is_empty() || o.assembler == "cc" || !o.linker.is_empty() || (os.env.get("XO_C_OWN_LD") ?? "") == "0" || !uses_c(c) {
+  if tgoos != "linux" || o.race || !o.lib.is_empty() || o.assembler == "cc" || !o.linker.is_empty() || (os.env.get("XO_C_OWN_LD") ?? "") == "0" || (!uses_c(c) && !uses_linux_extern(c)) {
     return false
   }
   for l in c_lib_names(c) {
@@ -636,6 +637,32 @@ fn uses_c(c: check.Checker) -> Bool {
   for m in c.mods {
     if !m.c_prefix.is_empty() {
       return true
+    }
+  }
+  false
+}
+
+/// Whether any checked module declares a typed `extern "linux" ...` block
+/// (decision 0840 Phase 3): Linux extern calls resolve shared libraries via
+/// the dynamic loader's `dlopen`/`dlsym`, so Linux builds link dynamically against libc.
+fn uses_linux_extern(c: check.Checker) -> Bool {
+  for (k, _) in c.extern_hatches.entries() {
+    if k.contains("\nlinux\n") {
+      return true
+    }
+  }
+  for f in c.files {
+    for d in f.ast.decls {
+      match d {
+        parser.Decl.FnDecl(d: fd) => {
+          if let Some(es) = fd.extern_spec {
+            if check.text(es.os) == "linux" {
+              return true
+            }
+          }
+        }
+        _ => {}
+      }
     }
   }
   false

@@ -3633,8 +3633,9 @@ fn default_ld(os: Os, ctx: Ctx, o: Opts, c: check.Checker, tgoos: Str, code: Str
   }
   if tgoos == "linux" {
     // --race too: ThreadSanitizer's static archive, linked whole by Xo's
-    // ELF linker with the C library (decision 0273)
-    return nolibc(os, o, c, tgoos) || o.race
+    // ELF linker with the C library (decision 0273); extern "linux" too
+    // (decision 0840 Phase 3): dynamic libc/libdl link with zero C sources.
+    return nolibc(os, o, c, tgoos) || o.race || (uses_linux_extern(c) && !uses_c(c))
   }
   if tgoos != "darwin" {
     return false

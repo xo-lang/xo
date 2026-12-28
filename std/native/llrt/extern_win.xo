@@ -5,10 +5,13 @@
 // without requiring any Windows SDK or static PE imports at cross-compile time.
 // On non-Windows targets (macOS, Linux, FreeBSD, WASI): returns ENOSYS cleanly.
 
+use native/llrt/darwin
 use native/llrt/raw
 use native/llrt/windows
 use native/llrt/winexport
 use native/rt
+use native/sys_c
+use native/sys_darwin
 use native/sys_windows
 
 /// Target-appropriate ENOSYS error code.
@@ -43,6 +46,29 @@ fn target_os_arch() -> Str {
 /// non-matching target OS.
 pub fn enosys_err(os_name: Str, lib: Str, sym: Str) -> (Int, Str) {
   (enosys_code(), "${os_name} symbol ${lib}!${sym} is unavailable on ${target_os_arch()}")
+}
+
+/// Encodes a UTF-8 `Str` as a NUL-terminated UTF-8 `Bytes` buffer (for Darwin/Linux C strings).
+pub fn utf8_cstr(s: Str) -> Bytes {
+  var bb = BytesBuilder.with_capacity(s.len() + 1)
+  bb.write(s.bytes())
+  bb.write_byte(UInt8(0))
+  bb.freeze()
+}
+
+/// Decodes a NUL-terminated C UTF-8 string at `addr` into a `Str` (empty on NULL).
+pub fn cstr_decode(addr: Int) -> Str {
+  if addr == 0 {
+    return ""
+  }
+  var n = 0
+  while rt.mem_load(addr, n, 1) != 0 {
+    n += 1
+  }
+  if n == 0 {
+    return ""
+  }
+  raw.str_at(addr, n)
 }
 
 /// Encodes a UTF-8 `Str` as a NUL-terminated UTF-16LE `Bytes` buffer.
@@ -199,6 +225,160 @@ pub fn win_call6(dll: Str, sym: Str, n: Int, a0: Int, a1: Int, a2: Int, a3: Int,
   if fail_mode == 3 && ret < 0 {
     let code = if gle == 0 { 1 } else { gle }
     return (0, code, "${dll}!${sym}: " + windows.win_text(code))
+  }
+  (ret, 0, "")
+}
+
+/// Human-readable message for common POSIX errno values.
+fn posix_err_text(code: Int) -> Str {
+  match code {
+    1 => "operation not permitted"
+    2 => "no such file or directory"
+    3 => "no such process"
+    4 => "interrupted system call"
+    5 => "input/output error"
+    9 => "bad file descriptor"
+    11 => "resource temporarily unavailable"
+    12 => "cannot allocate memory"
+    13 => "permission denied"
+    14 => "bad address"
+    16 => "device or resource busy"
+    17 => "file exists"
+    20 => "not a directory"
+    21 => "is a directory"
+    22 => "invalid argument"
+    24 => "too many open files"
+    28 => "no space left on device"
+    32 => "broken pipe"
+    34 => "numerical result out of range"
+    35 => "resource temporarily unavailable"
+    38 | 78 => "function not implemented"
+    _ => "errno ${code}"
+  }
+}
+
+/// Resolves `lib!sym` on macOS via `dlopen` / `dlsym`, supporting `libc` /
+/// `libSystem.B.dylib`, `<Name>.framework` shorthands, and full dylib paths.
+fn resolve_darwin_proc(lib: Str, sym: Str) -> Int {
+  let csym = utf8_cstr(sym)
+  var f = 0
+  if lib == "libc" || lib == "libSystem.B.dylib" {
+    let p = utf8_cstr("/usr/lib/libSystem.B.dylib")
+    let h = sys_darwin.dlopen(p, 5)
+    raw.alive(p)
+    if h != 0 {
+      f = sys_darwin.dlsym(h, csym)
+    }
+    if f == 0 {
+      // RTLD_DEFAULT = -2 on macOS
+      f = sys_darwin.dlsym(-2, csym)
+    }
+    raw.alive(csym)
+    return f
+  }
+  if lib.ends_with(".framework") && !lib.starts_with("/") {
+    let stem = lib.trim_suffix(".framework")
+    let p1 = utf8_cstr("/System/Library/Frameworks/${lib}/${stem}")
+    var h = sys_darwin.dlopen(p1, 5)
+    raw.alive(p1)
+    if h == 0 {
+      let p2 = utf8_cstr("/Library/Frameworks/${lib}/${stem}")
+      h = sys_darwin.dlopen(p2, 5)
+      raw.alive(p2)
+    }
+    if h != 0 {
+      f = sys_darwin.dlsym(h, csym)
+    }
+    raw.alive(csym)
+    return f
+  }
+  let p0 = utf8_cstr(lib)
+  var h = sys_darwin.dlopen(p0, 5)
+  raw.alive(p0)
+  if h == 0 && !lib.contains("/") {
+    let p1 = utf8_cstr("/usr/lib/${lib}")
+    h = sys_darwin.dlopen(p1, 5)
+    raw.alive(p1)
+  }
+  if h != 0 {
+    f = sys_darwin.dlsym(h, csym)
+  }
+  raw.alive(csym)
+  f
+}
+
+/// Resolves `lib!sym` on Linux via `dlopen` / `dlsym`.
+fn resolve_linux_proc(lib: Str, sym: Str) -> Int {
+  if !rt.sym_present("dlopen") || !rt.sym_present("dlsym") {
+    return 0
+  }
+  let csym = utf8_cstr(sym)
+  var f = 0
+  if lib == "libc" || lib == "libc.so" || lib == "libc.so.6" {
+    let p = utf8_cstr("libc.so.6")
+    let h = sys_c.weak_dlopen(p, 1)
+    raw.alive(p)
+    if h != 0 {
+      f = sys_c.weak_dlsym(h, csym)
+    }
+    if f == 0 {
+      // RTLD_DEFAULT = 0 on Linux libc
+      f = sys_c.weak_dlsym(0, csym)
+    }
+    raw.alive(csym)
+    return f
+  }
+  let p0 = utf8_cstr(lib)
+  let h = sys_c.weak_dlopen(p0, 1)
+  raw.alive(p0)
+  if h != 0 {
+    f = sys_c.weak_dlsym(h, csym)
+  }
+  raw.alive(csym)
+  f
+}
+
+/// Zero-allocation fixed-arity POSIX extern call for `"darwin"` and `"linux"`
+/// up to 6 word arguments (decision 0840 Phase 3).
+pub fn posix_call6(os_name: Str, lib: Str, sym: Str, n: Int, a0: Int, a1: Int, a2: Int, a3: Int, a4: Int, a5: Int, fail_mode: Int) -> (Int, Int, Str) {
+  let is_darwin = os_name == "darwin" && target.os == TargetOs.Darwin
+  let is_linux = os_name == "linux" && target.os == TargetOs.Linux
+  if !is_darwin && !is_linux {
+    let (code, msg) = enosys_err(os_name, lib, sym)
+    return (0, code, msg)
+  }
+  let f = if is_darwin { resolve_darwin_proc(lib, sym) } else { resolve_linux_proc(lib, sym) }
+  if f == 0 {
+    return (0, enosys_code(), "${lib}!${sym}: symbol not found")
+  }
+  if n > 6 {
+    return (0, 22, "${lib}!${sym}: extern calls with more than 6 arguments are not yet supported")
+  }
+  let ret = if n <= 4 {
+    rt.call_c4(f, a0, a1, a2, a3)
+  } else {
+    rt.call_c6(f, a0, a1, a2, a3, a4, a5)
+  }
+  let err = if is_darwin {
+    darwin.errno()
+  } else if rt.sym_present("__errno_location") {
+    let ep = sys_c.weak___errno_location()
+    if ep != 0 { rt.mem_load(ep, 0, 4) } else { 0 }
+  } else {
+    0
+  }
+  let r32 = ret & 4294967295
+  if fail_mode == 1 && ret == 0 {
+    let code = if err == 0 { 1 } else { err }
+    return (0, code, "${lib}!${sym}: " + posix_err_text(code))
+  }
+  if fail_mode == 2 && r32 != 0 {
+    return (0, r32, "${lib}!${sym}: " + posix_err_text(r32))
+  }
+  let is_neg = ret < 0 || (ret >= 0 && ret <= 4294967295 && r32 >= 2147483648)
+  if fail_mode == 3 && is_neg {
+    let code = if err == 0 { 1 } else { err }
+    return (0, code, "${lib}!${sym}: " + posix_err_text(code))
   }
   (ret, 0, "")
 }

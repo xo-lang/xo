@@ -28,8 +28,8 @@ fn (var b: Builder) lower_extern_body(fo: Int, fd: parser.FnDecl, es: parser.Ext
   let ok_ty = b.m.types[res_ty].variants[ok_tag].fields[0].ty
   let cerr_ty = b.m.types[res_ty].variants[err_tag].fields[0].ty
 
-  // Non-matching target OS (or non-Windows in Phase 1): return Err(CErr{ENOSYS, ...})
-  if b.goos != os_s || os_s != "windows" {
+  // Non-matching target OS (including WebAssembly): return Err(CErr{ENOSYS, ...})
+  if b.goos != os_s || !(os_s is "windows" | "darwin" | "linux") {
     let f_eno = b.llrt_fn("native/llrt/extern_win", "enosys_err")
     let pair_ty = b.m.tuple([b.int_t(), b.str_t()])
     let pair = b.call(f_eno, pair_ty, "", [b.const_str(os_s), b.const_str(lib_s), b.const_str(sym_s)])
@@ -41,10 +41,12 @@ fn (var b: Builder) lower_extern_body(fo: Int, fd: parser.FnDecl, es: parser.Ext
     return
   }
 
-  // Windows target: marshal inputs, allocate out-parameter scratch buffers, call win_call6.
-  let f_wcall = b.llrt_fn("native/llrt/extern_win", "win_call6")
+  // Matching OS target: marshal inputs, allocate out-parameter scratch buffers, call runtime dispatcher.
+  let is_win = os_s == "windows"
+  let f_call = b.llrt_fn("native/llrt/extern_win", if is_win { "win_call6" } else { "posix_call6" })
   let f_keep = b.llrt_fn("native/llrt/extern_win", "keep_one")
-  let f_u16 = b.llrt_fn("native/llrt/extern_win", "utf16_encode")
+  let f_str_in = b.llrt_fn("native/llrt/extern_win", if is_win { "utf16_encode" } else { "utf8_cstr" })
+  let f_cstr = b.llrt_fn("native/llrt/extern_win", "cstr_decode")
   let f_baddr = b.llrt_fn("native/llrt/extern_win", "bytes_addr")
   let f_alloc = b.llrt_fn("native/llrt/extern_win", "alloc_zero")
   let f_load = b.llrt_fn("native/llrt/extern_win", "load_le")
@@ -59,7 +61,7 @@ fn (var b: Builder) lower_extern_body(fo: Int, fd: parser.FnDecl, es: parser.Ext
     if i >= ps.len() {
       break
     }
-    let w = b.extern_marshal_in(ps[i], cparams[i].ty, f_u16, f_baddr, f_alloc, f_store, keep_bufs)
+    let w = b.extern_marshal_in(ps[i], cparams[i].ty, f_str_in, f_baddr, f_alloc, f_store, keep_bufs)
     c_args.push(w)
   }
 
@@ -102,7 +104,7 @@ fn (var b: Builder) lower_extern_body(fo: Int, fd: parser.FnDecl, es: parser.Ext
   let fail_mode = match fails_s {
     "last_error" | "zero" => 1
     "nonzero" => 2
-    "negative" => 3
+    "negative" | "errno" => 3
     _ => 0
   }
 
@@ -115,13 +117,24 @@ fn (var b: Builder) lower_extern_body(fo: Int, fd: parser.FnDecl, es: parser.Ext
   let a5 = if n_args > 5 { c_args[5] } else { b.cint(0) }
 
   let triple_ty = b.m.tuple([b.int_t(), b.int_t(), b.str_t()])
-  let triple = b.call(f_wcall, triple_ty, "", [
-    b.const_str(lib_s),
-    b.const_str(sym_s),
-    b.cint(n_args),
-    a0, a1, a2, a3, a4, a5,
-    b.cint(fail_mode),
-  ])
+  let triple = if is_win {
+    b.call(f_call, triple_ty, "", [
+      b.const_str(lib_s),
+      b.const_str(sym_s),
+      b.cint(n_args),
+      a0, a1, a2, a3, a4, a5,
+      b.cint(fail_mode),
+    ])
+  } else {
+    b.call(f_call, triple_ty, "", [
+      b.const_str(os_s),
+      b.const_str(lib_s),
+      b.const_str(sym_s),
+      b.cint(n_args),
+      a0, a1, a2, a3, a4, a5,
+      b.cint(fail_mode),
+    ])
+  }
 
   for kb in keep_bufs {
     let _k = b.call(f_keep, b.unit_t(), "", [kb])
@@ -142,23 +155,23 @@ fn (var b: Builder) lower_extern_body(fo: Int, fd: parser.FnDecl, es: parser.Ext
   // Ok branch
   b.s.cur = ok_bb
   let ok_val = if b.c.is_unit(ok_ct) {
-    b.add(Op.Const, ok_ty, Aux.None, [])
+    b.add(Op.Tuple, ok_ty, Aux.None, [])
   } else if out_bufs.is_empty() {
-    b.extern_unmarshal_word(ret_w, ok_ct, ok_ty)
+    b.extern_unmarshal_word(ret_w, ok_ct, ok_ty, f_cstr)
   } else if !use_c_ret && out_bufs.len() == 1 && b.c.tys[ok_ct].kind != check.TyKind.Tuple {
-    b.extern_unmarshal_buf(out_bufs[0], ok_ct, ok_ty, f_load)
+    b.extern_unmarshal_buf(out_bufs[0], ok_ct, ok_ty, f_load, f_cstr)
   } else {
     var tvals: List[Int] = []
     let elems = b.c.tys[ok_ct].args
     var idx = 0
     if use_c_ret {
       let ect = b.c.resolve(elems[0])
-      tvals.push(b.extern_unmarshal_word(ret_w, ect, b.typ(ect)))
+      tvals.push(b.extern_unmarshal_word(ret_w, ect, b.typ(ect), f_cstr))
       idx = 1
     }
     for (k, ob) in out_bufs.indexed() {
       let ect = b.c.resolve(elems[idx + k])
-      tvals.push(b.extern_unmarshal_buf(ob, ect, b.typ(ect), f_load))
+      tvals.push(b.extern_unmarshal_buf(ob, ect, b.typ(ect), f_load, f_cstr))
     }
     b.add(Op.Tuple, ok_ty, Aux.None, tvals)
   }
@@ -253,7 +266,7 @@ fn (var b: Builder) extern_scalar_to_word(val: Int, ct0: Int) -> Int {
   b.add(Op.IntConv, b.int_t(), Aux.None, [val])
 }
 
-fn (var b: Builder) extern_unmarshal_word(w: Int, ct0: Int, ssa_ty: Int) -> Int {
+fn (var b: Builder) extern_unmarshal_word(w: Int, ct0: Int, ssa_ty: Int, f_cstr: Str) -> Int {
   let ct = b.c.resolve(ct0)
   if b.c.tys[ct].kind == check.TyKind.Named && b.c.tys[ct].obj >= 0 {
     let o = b.c.objs[b.c.tys[ct].obj]
@@ -265,6 +278,9 @@ fn (var b: Builder) extern_unmarshal_word(w: Int, ct0: Int, ssa_ty: Int) -> Int 
       }
       if nm == "Int" {
         return w
+      }
+      if nm == "Str" {
+        return b.call(f_cstr, b.str_t(), "", [w])
       }
       if nm is "Int8" | "Int16" | "Int32" | "Int64" | "UInt8" | "UInt16" | "UInt32" | "UInt64" {
         return b.add(Op.IntConv, ssa_ty, Aux.None, [w])
@@ -295,7 +311,7 @@ fn (var b: Builder) extern_unmarshal_word(w: Int, ct0: Int, ssa_ty: Int) -> Int 
   w
 }
 
-fn (var b: Builder) extern_unmarshal_buf(buf: Int, ct0: Int, ssa_ty: Int, f_load: Str) -> Int {
+fn (var b: Builder) extern_unmarshal_buf(buf: Int, ct0: Int, ssa_ty: Int, f_load: Str, f_cstr: Str) -> Int {
   let ct = b.c.resolve(ct0)
   if b.c.tys[ct].kind == check.TyKind.Named && b.c.tys[ct].obj >= 0 {
     let o = b.c.objs[b.c.tys[ct].obj]
@@ -304,14 +320,14 @@ fn (var b: Builder) extern_unmarshal_buf(buf: Int, ct0: Int, ssa_ty: Int, f_load
       var fvals: List[Int] = []
       for (i, fl) in o.fields.indexed() {
         let w = b.call(f_load, b.int_t(), "", [buf, b.cint(offs[i]), b.cint(sizes[i])])
-        fvals.push(b.extern_unmarshal_word(w, fl.ty, b.typ(fl.ty)))
+        fvals.push(b.extern_unmarshal_word(w, fl.ty, b.typ(fl.ty), f_cstr))
       }
       return b.add(Op.Struct, ssa_ty, Aux.None, fvals)
     }
   }
   let sz = b.extern_c_size(ct)
   let w = b.call(f_load, b.int_t(), "", [buf, b.cint(0), b.cint(sz)])
-  b.extern_unmarshal_word(w, ct, ssa_ty)
+  b.extern_unmarshal_word(w, ct, ssa_ty, f_cstr)
 }
 
 fn (b: Builder) extern_c_size(ct0: Int) -> Int {

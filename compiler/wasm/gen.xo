@@ -1654,7 +1654,7 @@ fn (var g: Gen) find_susp() {
         // a C ABI export through its table index (call.xo): its targets
         // take only the Ints after the index
         if let S(n) = f.aux(x) {
-          if n is "rt.call_c2" | "rt.call_c4" {
+          if n is "rt.call_c2" | "rt.call_c4" | "rt.call_c6" {
             cv.push(g.args_key(f, f.args_copy(x.args)[1..x.args.len()]))
           }
         }
