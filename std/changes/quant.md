@@ -1,5 +1,15 @@
 # std/quant changes
 
+## 2026-12-28: feature: OCP MXFP4/NVFP4 pack/unpack/LoRA-fold and SIMD MSE/Hadamard Q4/Q5 (task #2620)
+
+- Kind: feature
+- Commit: this push
+- Found by: task #2620 (`xollm` quantization speedup & FP4 support)
+- Change: added OCP FP4 `e2m1_bits`/`e2m1_value`, `pack_fp4`/`unpack_fp4`, `e8m0_bits`/`e8m0_value`, `MxFp4Quantized` (`quantize_mxfp4`, `dequantize_mxfp4`, `fold_lora_mxfp4`, gs=32), `NvFp4Quantized` (`quantize_nvfp4`, `dequantize_nvfp4`, `fold_lora_nvfp4`, gs=16), orthonormal `fwht`/`fwht_inplace`/`fwht_rows`, and SIMD MSE-optimal clipped scale search (`AffineQuantOpts`, `quantize_affine_opt`, `dequantize_affine_opt`, `snr_db`).
+- Reference: OCP Microscaling Formats (MX) v1.0 specification (E2M1, E8M0, E4M3FN) and orthonormal Walsh-Hadamard transform
+- Measured: no speed claim
+- Test: std/quant_test.xo "quant: OCP E2M1 exact 16 values, ties-to-even, E8M0, and pack/unpack_fp4", "quant: OCP MXFP4 (gs=32) and NVFP4 (gs=16) quantize, dequantize, and LoRA fold", "quant: FWHT is orthonormal self-inverse and MSE-clip + Hadamard improve Q4/Q5 SNR on outliers"
+
 ## 2026-12-17: feature: dot products on packed affine rows (task #2437)
 
 - Kind: feature
