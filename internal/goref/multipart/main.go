@@ -25,13 +25,13 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
-	"mime"
 	"mime/multipart"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -68,23 +68,229 @@ func part(b *strings.Builder, tag, name, filename string, h map[string][]string,
 	fmt.Fprintf(b, "data %x\n", data)
 }
 
-// names: the part's form name and file name as std/multipart has them,
-// Go's of the header as text, "" for a value that is not UTF-8; ok is
-// false when that is not Go's.
+// names: the part's form name and file name as std/multipart (and Go
+// 1.26.12's mime/multipart via internal/mediatype.Parse/ParseParams) has
+// them, "" for a value that is not UTF-8; ok is false when that differs
+// from the host Go's Part.FormName/FileName (so form() skips under Go
+// 1.26.11 when RFC 2231 continuations or duplicate unknown params differ).
 func names(p *multipart.Part) (string, string, bool) {
 	gname, gfile := p.FormName(), p.FileName()
-	disp, params, err := mime.ParseMediaType(text(p.Header.Get("Content-Disposition")))
-	if err != nil {
-		return "", "", gname == "" && gfile == ""
+	name, file := parseContentDisposition(text(p.Header.Get("Content-Disposition")))
+	if !utf8.ValidString(name) {
+		name = ""
 	}
-	name, file := "", ""
-	if v := params["name"]; disp == "form-data" && utf8.ValidString(v) {
-		name = v
-	}
-	if v := params["filename"]; v != "" && utf8.ValidString(v) {
-		file = filepath.Base(v)
+	if file != "" && utf8.ValidString(file) {
+		file = filepath.Base(file)
+	} else {
+		file = ""
 	}
 	return name, file, name == text(gname) && file == text(gfile)
+}
+
+// parseContentDisposition mirrors Go 1.26.12's mime/multipart
+// Part.parseContentDisposition (internal/mediatype.Parse + ParseParams:
+// strict token/value syntax, no RFC 2231 continuation join, unknown
+// parameters validated and ignored, filename* decoded for US-ASCII/UTF-8
+// and overriding plain filename).
+func parseContentDisposition(v string) (string, string) {
+	base, rest, hasSemi := strings.Cut(v, ";")
+	mt := strings.TrimSpace(strings.ToLower(base))
+	if !validMediaTypeDisposition(mt) {
+		return "", ""
+	}
+	if !hasSemi {
+		return "", ""
+	}
+	rest = ";" + rest
+	type mpParam struct {
+		name     string
+		allowExt bool
+		isSet    bool
+		val      string
+		extSet   bool
+		extVal   string
+	}
+	ps := []mpParam{
+		{name: "name", allowExt: false},
+		{name: "filename", allowExt: true},
+	}
+	for len(rest) > 0 {
+		trimmed := strings.TrimLeftFunc(rest, unicode.IsSpace)
+		if trimmed == "" {
+			break
+		}
+		rawKey, val, next := consumeMediaParam(trimmed)
+		if rawKey == "" {
+			if strings.TrimSpace(next) == ";" {
+				break
+			}
+			return "", ""
+		}
+		rest = next
+		isExt := strings.HasSuffix(rawKey, "*")
+		key := rawKey
+		if isExt {
+			key = rawKey[:len(rawKey)-1]
+		}
+		for i := range ps {
+			if ps[i].name != key {
+				continue
+			}
+			if isExt {
+				if !ps[i].allowExt {
+					break
+				}
+				if ps[i].extSet && ps[i].extVal != val {
+					return "", ""
+				}
+				ps[i].extVal = val
+				ps[i].extSet = true
+				break
+			}
+			if ps[i].isSet && ps[i].val != val {
+				return "", ""
+			}
+			ps[i].val = val
+			ps[i].isSet = true
+			break
+		}
+	}
+	for i := range ps {
+		if ps[i].extSet {
+			if dec, ok := decodeExtValue(ps[i].extVal); ok {
+				ps[i].val = dec
+				ps[i].isSet = true
+			}
+		}
+	}
+	name := ""
+	if mt == "form-data" {
+		name = ps[0].val
+	}
+	return name, ps[1].val
+}
+
+func isTSpecial(r rune) bool {
+	return strings.ContainsRune(`()<>@,;:\"/[]?=`, r)
+}
+
+func isTokenChar(r rune) bool {
+	return r > 0x20 && r < 0x7f && !isTSpecial(r)
+}
+
+func isNotTokenChar(r rune) bool {
+	return !isTokenChar(r)
+}
+
+func consumeToken(v string) (string, string) {
+	notPos := strings.IndexFunc(v, isNotTokenChar)
+	if notPos == -1 {
+		return v, ""
+	}
+	if notPos == 0 {
+		return "", v
+	}
+	return v[:notPos], v[notPos:]
+}
+
+func validMediaTypeDisposition(v string) bool {
+	t, rest := consumeToken(v)
+	if t == "" {
+		return false
+	}
+	if rest == "" {
+		return true
+	}
+	if !strings.HasPrefix(rest, "/") {
+		return false
+	}
+	rest = rest[1:]
+	sub, rest := consumeToken(rest)
+	return sub != "" && rest == ""
+}
+
+func consumeValue(v string) (string, string) {
+	if v == "" {
+		return "", ""
+	}
+	if v[0] != '"' {
+		return consumeToken(v)
+	}
+	var buf strings.Builder
+	for i := 1; i < len(v); i++ {
+		r := v[i]
+		if r == '"' {
+			return buf.String(), v[i+1:]
+		}
+		if r == '\\' && i+1 < len(v) && isTSpecial(rune(v[i+1])) {
+			buf.WriteByte(v[i+1])
+			i++
+			continue
+		}
+		if r == '\r' || r == '\n' {
+			return "", v
+		}
+		buf.WriteByte(r)
+	}
+	return "", v
+}
+
+func consumeMediaParam(v string) (string, string, string) {
+	rest := strings.TrimLeftFunc(v, unicode.IsSpace)
+	if !strings.HasPrefix(rest, ";") {
+		return "", "", v
+	}
+	rest = strings.TrimLeftFunc(rest[1:], unicode.IsSpace)
+	param, rest := consumeToken(rest)
+	param = strings.ToLower(param)
+	if param == "" {
+		return "", "", v
+	}
+	rest = strings.TrimLeftFunc(rest, unicode.IsSpace)
+	if !strings.HasPrefix(rest, "=") {
+		return "", "", v
+	}
+	rest = strings.TrimLeftFunc(rest[1:], unicode.IsSpace)
+	val, rest2 := consumeValue(rest)
+	if val == "" && rest2 == rest {
+		return "", "", v
+	}
+	return param, val, rest2
+}
+
+func decodeExtValue(v string) (string, bool) {
+	charset, rest, ok := strings.Cut(v, "'")
+	if !ok {
+		return "", false
+	}
+	_, enc, ok := strings.Cut(rest, "'")
+	if !ok {
+		return "", false
+	}
+	cs := strings.ToLower(charset)
+	if cs != "us-ascii" && cs != "utf-8" {
+		return "", false
+	}
+	var out []byte
+	for i := 0; i < len(enc); i++ {
+		if enc[i] != '%' {
+			out = append(out, enc[i])
+			continue
+		}
+		if i+2 >= len(enc) {
+			return "", false
+		}
+		b, err := hex.DecodeString(enc[i+1 : i+3])
+		if err != nil {
+			return "", false
+		}
+		out = append(out, b[0])
+		i += 2
+	}
+	if !utf8.Valid(out) {
+		return "", false
+	}
+	return string(out), true
 }
 
 func parse(boundary string, body []byte) string {

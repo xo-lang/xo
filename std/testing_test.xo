@@ -3064,7 +3064,7 @@ fn mp_bad_disposition(body: Bytes) -> Bool {
     }
     let line = body[start..end]
     let text = line.to_str_lossy()
-    if (line.to_str() == None || text.contains("%")) && text.to_lower().contains("disposition") {
+    if (line.to_str() == None || text.contains("%") || text.contains("*")) && text.to_lower().contains("disposition") {
       return true
     }
     start = end + 1
