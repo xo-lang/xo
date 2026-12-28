@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Added (`std/quant`): LBF11 / DFloat11 lossless ~11-bit BF16 weight codec (`Lbf11Compressed`, `lbf11_encode_bf16`, `lbf11_decode_bf16`, `bits_per_weight`) using canonical length-limited Huffman coding (`<= 8` bits + `0xFF` escape) with a 256-entry direct lookup table and 100% bit-exact BF16 parity.
 - Added (`compiler/autodiff`): `GroupedConv1d` / `DynamicConv1d` (`k = 2..4`, causal), `RotaryEmbed` (NeoX and interleaved RoPE), `OnlineFlashAttentionGQA` (fused LSE forward + VJP `dQ, dK, dV`), and `SparseTopKKL` (`top_k = 32..64` teacher log-prob KL divergence) with reverse-mode VJPs, MSL and GLSL/SPIR-V codegen, and finite-difference gradchecks.
 - Improved (arm64, amd64): packed scalar list literals (`Int`, `UInt32`, `Float32`, etc., up to 32 elements) passed to non-escaping `view_of([...])` calls (such as `use c` FFI spans) are now stack-allocated with zero heap allocation (`rt.rl_stack` / `rt.rl_stack_view`).
 - Improved (`xo check`, `@kernel_call`): `if`/`else` and `match` branches resolving to compatible kernel signatures are now joined and checked without false `XO1525` errors, and `@kernel_buf: const` enforcement (`XO1528`) now propagates across `if`/`else`, `match`, and chained `let` locals.

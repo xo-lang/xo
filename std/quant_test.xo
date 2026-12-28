@@ -579,3 +579,51 @@ test "quant: imatrix-weighted MSE clipping and NF4/IQ4_NL 16-entry non-linear 4-
   expect(snr_db(bell, dq_iq4)? > 15.0) == true
   expect(quantize_lut4(bell, d_out, d_in, [Float32(0.0)], 64).is_err()) == true
 }
+
+test "quant: LBF11/DFloat11 lossless BF16 exponent codec achieves < 12 bits/weight and 100% bit-exact parity" {
+  let d_out = 32
+  let d_in = 256
+  let n = d_out * d_in
+  var bf16: List[UInt16] = List.with_capacity(n)
+  var seed = 13371337
+  for i in 0..n {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    let r = (seed >> 16) & 1023
+    // Typical LLM BF16 exponent distribution: tightly clustered near 121..126 with rare outliers
+    let exp = if i == 17 {
+      0 // subnormal/zero
+    } else if i == 19 {
+      254 // extreme finite exponent (forces escape or 8-bit leaf)
+    } else if r < 400 {
+      124
+    } else if r < 700 {
+      123
+    } else if r < 880 {
+      125
+    } else if r < 960 {
+      122
+    } else if r < 990 {
+      121
+    } else {
+      126
+    }
+    let sign = (seed >> 15) & 1
+    let mant = (seed >> 8) & 127
+    bf16.push(UInt16((sign << 15) | (exp << 7) | mant))
+  }
+
+  let comp = lbf11_encode_bf16(bf16, d_out, d_in, 256)?
+  expect(comp.lut.len()) == 256
+  expect(comp.sign_mant.len()) == n
+  expect(comp.bits_per_weight() < 11.8) == true
+
+  let dec = lbf11_decode_bf16(comp)?
+  expect(dec.len()) == n
+  for i in 0..n {
+    expect(dec[i]) == bf16[i]
+  }
+
+  // Error handling for bad shapes / block sizes
+  expect(lbf11_encode_bf16(bf16, d_out, d_in, 63).is_err()) == true
+  expect(lbf11_encode_bf16(bf16, 1, 1, 1).is_err()) == true
+}

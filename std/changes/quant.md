@@ -1,5 +1,15 @@
 # std/quant changes
 
+## 2026-12-28: feature: LBF11/DFloat11 lossless ~11-bit BF16 exponent codec (task #2624)
+
+- Kind: feature
+- Commit: this push
+- Found by: task #2624 (DFloat11/LBF11 lossless BF16 compression for `xollm`)
+- Change: added `Lbf11Compressed`, `(Lbf11Compressed).bits_per_weight`, `lbf11_encode_bf16`, and `lbf11_decode_bf16` implementing canonical length-limited Huffman coding (`<= 8` bits + `0xFF` escape) with a 256-entry (512-byte) direct lookup table on BF16 exponents and verbatim sign+mantissa storage for 100% bit-exact BF16 parity.
+- Reference: DFloat11 lossless BF16 exponent entropy coding (Zhang et al., 2025)
+- Measured: no speed claim
+- Test: std/quant_test.xo "quant: LBF11/DFloat11 lossless BF16 exponent codec achieves < 12 bits/weight and 100% bit-exact parity"
+
 ## 2026-12-28: feature: OCP MXFP4/NVFP4 pack/unpack/LoRA-fold and SIMD MSE/Hadamard Q4/Q5 (task #2620)
 
 - Kind: feature

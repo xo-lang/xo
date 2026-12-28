@@ -109,4 +109,13 @@ test "corpus: std/quant public API" {
   expect(quant.dequantize_lut4(ql4_a)?.len()) == 32
   let ql4_b = quant.quantize_lut4(w32, 1, 32, quant.iq4_nl_lut(), 32)?
   expect(quant.dequantize_lut4(ql4_b)?.len()) == 32
+
+  // LBF11 / DFloat11 lossless BF16 exponent codec (#2624)
+  var bf16s: List[UInt16] = []
+  for i in 0..32 {
+    bf16s.push(UInt16(0x3F80 + i))
+  }
+  let lbf = quant.lbf11_encode_bf16(bf16s, 1, 32, 32)?
+  expect(lbf.bits_per_weight() > 0.0) == true
+  expect(quant.lbf11_decode_bf16(lbf)?) == bf16s
 }
