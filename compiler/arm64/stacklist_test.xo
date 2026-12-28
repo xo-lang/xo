@@ -39,3 +39,76 @@ test "a frame list only released passes, and arm64 and amd64 are checked" {
   a.goarch = "wasm32"
   expect(frame_list_audit(a)) == []
 }
+
+/// Builds a module with a packed scalar list literal `list.new(2)` -> `list.push` x 2
+/// passed to `prelude.view_of[Int]`, whose View is either passed to a C FFI call
+/// `rt.c_test_add` (non-escaping) or returned (escaping).
+fn stack_view_module(escape: Bool) -> ssa.Module {
+  var m = ssa.Module{goarch: "arm64", pack_lists: true}
+  let t_int = m.types.len()
+  m.types.push(ssa.SType{kind: ssa.Kind.Int, name: "Int", bits: 64})
+  let t_bytes = m.types.len()
+  m.types.push(ssa.SType{kind: ssa.Kind.Str, name: "Bytes"})
+  let t_list = m.types.len()
+  m.types.push(ssa.SType{kind: ssa.Kind.List, name: "List[Int]", elems: [t_int]})
+  let t_view = m.types.len()
+  m.types.push(ssa.SType{
+    kind: ssa.Kind.Struct,
+    name: "View[Int]",
+    fields: [ssa.SField{name: "b", ty: t_bytes}, ssa.SField{name: "n", ty: t_int}],
+  })
+  let fi = m.new_func("f", [t_int, t_int], if escape { [t_view] } else { [] })
+  var f = m.funcs[fi]
+  let c2 = f.add(0, ssa.Op.Const, t_int, ssa.Aux.I(n: 2), [])
+  let l0 = f.add(0, ssa.Op.Call, t_list, ssa.Aux.S(s: "list.new"), [c2])
+  let l1 = f.add(0, ssa.Op.Call, t_list, ssa.Aux.S(s: "list.push"), [l0, 0])
+  let l2 = f.add(0, ssa.Op.Call, t_list, ssa.Aux.S(s: "list.push"), [l1, 1])
+  let vw = f.add(0, ssa.Op.Call, t_view, ssa.Aux.S(s: "prelude.view_of[Int]"), [l2])
+  if escape {
+    let _r = f.add(0, ssa.Op.Return, -1, ssa.Aux.None, [vw])
+  } else {
+    let fb = f.add(0, ssa.Op.Field, t_bytes, ssa.Aux.I(n: 0), [vw])
+    let fn_ = f.add(0, ssa.Op.Field, t_int, ssa.Aux.I(n: 1), [vw])
+    let _c = f.add(0, ssa.Op.Call, t_int, ssa.Aux.S(s: "rt.c_test_add"), [fb, fn_])
+    let _rel = f.add(0, ssa.Op.Release, -1, ssa.Aux.None, [fb])
+    let _r = f.add(0, ssa.Op.Return, -1, ssa.Aux.None, [])
+  }
+  m.funcs[fi] = f
+  m
+}
+
+test "non-escaping view_of([...]) scalar list literal is stack-allocated and passes frame_list_audit" {
+  var m = stack_view_module(false)
+  var f = m.funcs[0]
+  expect(stack_lists(f, m)) == true
+  m.funcs[0] = f
+  expect(frame_list_audit(m)) == []
+  let names = f.values.map(fn(v) { f.name_of(v) })
+  expect(names.contains("rt.rl_stack 2")) == true
+  expect(names.contains("rt.rl_stack_put 0")) == true
+  expect(names.contains("rt.rl_stack_put 1")) == true
+  expect(names.contains("rt.rl_stack_view 2")) == true
+}
+
+test "escaping view_of([...]) scalar list literal stays heap-allocated" {
+  var m = stack_view_module(true)
+  var f = m.funcs[0]
+  expect(stack_lists(f, m)) == false
+  m.funcs[0] = f
+  let names = f.values.map(fn(v) { f.name_of(v) })
+  expect(names.contains("list.new")) == true
+  expect(names.contains("prelude.view_of[Int]")) == true
+}
+
+test "frame_list_audit flags rt.rl_stack_view that escapes via Return" {
+  var m = stack_view_module(true)
+  var f = m.funcs[0]
+  // Manually force rt.rl_stack + rt.rl_stack_view on an escaping View
+  f.values[3].aux = f.pack(ssa.Aux.S(s: "rt.rl_stack 2"))
+  f.set_args(3, [])
+  f.values[4].aux = f.pack(ssa.Aux.S(s: "rt.rl_stack_put 0"))
+  f.values[5].aux = f.pack(ssa.Aux.S(s: "rt.rl_stack_put 1"))
+  f.values[6].aux = f.pack(ssa.Aux.S(s: "rt.rl_stack_view 2"))
+  m.funcs[0] = f
+  expect(frame_list_audit(m).len()) == 1
+}

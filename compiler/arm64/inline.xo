@@ -1320,6 +1320,15 @@ fn find_call(f: ssa.Func, m: ssa.Module, small: Map[Str, Bool], tailbig: Map[Str
       if !small.contains(name) || name == f.name || (tailbig.contains(name) && tail_at(f, v)) {
         continue
       }
+      // Leave `prelude.view_of[T]([...])` on a packed scalar list literal
+      // un-inlined so `stack_lists` rewrites it directly into `rt.rl_stack_view`
+      // with zero heap allocation and no `rc.inc` / `ListHold` overhead.
+      if view_of_call(name) && x.args.len() == 1 && (m.goarch == "arm64" || m.goarch == "amd64") && pass_on(m, "stack_lists") && m.pack_lists {
+        let a = f.values[f.arg(x.args, 0)]
+        if a.op == ssa.Op.Call && f.name_is(a, "list.push") && scalar_list_type(m, ssa.ty_of(a.tb)) {
+          continue
+        }
+      }
       let ci = by_name.get(name) ?? -1
       if ci >= 0 && m.funcs[ci].catches && !catch_inlinable(x, m.funcs[ci], m) {
         continue
@@ -1550,7 +1559,7 @@ struct Pending {
 /// unguarded; a guarded body is left as it is).
 fn guarded_callee(m: ssa.Module, callee: ssa.Func) -> ssa.Func {
   var c = callee
-  if m.goarch == "arm64" && pass_on(m, "stack_lists") {
+  if (m.goarch == "arm64" || m.goarch == "amd64") && pass_on(m, "stack_lists") {
     let _g = unstack_params(c, m)
   }
   c

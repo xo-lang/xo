@@ -21,22 +21,124 @@
 
 use github.com/xo-lang/xo/compiler/ssa
 
-/// The most elements a list made in the frame holds.
+/// The most elements a list made in the frame holds (Str/List elements).
 const STACK_LIST_MAX = 4
+
+/// The most elements a packed scalar list made in the frame holds
+/// (Int/Float/Bool elements, e.g. view_of([...]) FFI spans).
+const STACK_SCALAR_MAX = 32
 
 /// The calls that read a List (their first argument) and keep nothing.
 fn list_read_call(name: Str) -> Bool {
   name is "list.len" | "list.index" | "list.get" || name.starts_with("list.getf ")
 }
 
+/// Whether t is a List of packed scalar values (no heap references).
+fn scalar_list_type(m: ssa.Module, t: Int) -> Bool {
+  if t < 0 || t >= m.types.len() || m.types[t].kind != ssa.Kind.List || m.types[t].elems.is_empty() {
+    return false
+  }
+  let et = m.types[t].elems[0]
+  et >= 0 && et < m.types.len() && (m.types[et].kind is ssa.Kind.Int | ssa.Kind.Float | ssa.Kind.Bool)
+}
+
 /// Whether t is a List whose elements are whole words the frame slot
-/// stores as they are (Str, List).
+/// stores as they are (Str, List) and may be passed to module functions
+/// guarded by `unstack_params`.
 fn stack_list_type(m: ssa.Module, t: Int) -> Bool {
   if t < 0 || t >= m.types.len() || m.types[t].kind != ssa.Kind.List || m.types[t].elems.is_empty() {
     return false
   }
   let et = m.types[t].elems[0]
   et >= 0 && et < m.types.len() && (m.types[et].kind is ssa.Kind.Str | ssa.Kind.List)
+}
+
+/// Whether name is a specialization of prelude.view_of[T].
+fn view_of_call(name: Str) -> Bool {
+  name.starts_with("prelude.view_of[")
+}
+
+/// Whether a View[T] or Bytes value derived from a frame list never escapes
+/// the current function (only read locally or passed to a `use c` FFI call).
+fn view_non_escaping(f: ssa.Func, m: ssa.Module, root: Int, fx: SsFacts) -> Bool {
+  var seen: Map[Int, Bool] = {}
+  var work = [root]
+  while !work.is_empty() {
+    let a = work.pop() ?? -1
+    if seen.contains(a) {
+      continue
+    }
+    seen[a] = true
+    if !fx.euses[a].is_empty() {
+      return false
+    }
+    for u in fx.vuses[a] {
+      let y = f.values[u]
+      match y.op {
+        ssa.Op.Retain | ssa.Op.Release | ssa.Op.Drop => continue
+        ssa.Op.Field => {
+          let ft = ssa.ty_of(y.tb)
+          if ft >= 0 && ft < m.types.len() && !(m.types[ft].kind is ssa.Kind.Int | ssa.Kind.Float | ssa.Kind.Bool | ssa.Kind.Unit) {
+            work.push(u)
+          }
+        }
+        ssa.Op.Struct | ssa.Op.Tuple => work.push(u)
+        ssa.Op.Call => {
+          let name = f.name_of(y)
+          if name.starts_with("rt.c_") || read_call(name) || name.starts_with("prelude.view_at[") {
+            continue
+          }
+          if same_object_call(name) {
+            work.push(u)
+            continue
+          }
+          return false
+        }
+        _ => return false
+      }
+    }
+  }
+  true
+}
+
+/// Whether an `rt.obj_addr(l)` (from an inlined `view_of`) only feeds
+/// refcount no-ops or non-escaping `rt.str_at` views.
+fn obj_addr_non_escaping(f: ssa.Func, m: ssa.Module, p: Int, fx: SsFacts) -> Bool {
+  if !fx.euses[p].is_empty() {
+    return false
+  }
+  for u in fx.vuses[p] {
+    let y = f.values[u]
+    if y.op != ssa.Op.Call {
+      return false
+    }
+    let name = f.name_of(y)
+    if name == "rt.str_at" {
+      if y.args.len() < 1 || f.arg(y.args, 0) != p || !view_non_escaping(f, m, u, fx) {
+        return false
+      }
+      continue
+    }
+    if name.ends_with(".inc") || name is "rt.slot_load" | "rt.mem_store" | "rt.slot_add" {
+      continue
+    }
+    return false
+  }
+  true
+}
+
+/// Whether a Struct value (such as view_of's dead ListHold) is only released/dropped.
+fn dead_hold_struct(f: ssa.Func, u: Int, fx: SsFacts) -> Bool {
+  if !fx.euses[u].is_empty() {
+    return false
+  }
+  for w in fx.vuses[u] {
+    let z = f.values[w]
+    if !(z.op is ssa.Op.Release | ssa.Op.Drop) {
+      return false
+    }
+  }
+  true
 }
 
 /// Whether name is a function of the module (its body protects its List
@@ -454,11 +556,14 @@ struct StackLit {
 /// crosses an edge.
 fn stack_lit(f: ssa.Func, m: ssa.Module, v: Int, fx: SsFacts) -> StackLit? {
   let x = f.values[v]
-  if x.op != ssa.Op.Call || !f.name_is(x, "list.new") || !stack_list_type(m, ssa.ty_of(x.tb)) {
+  let lt = ssa.ty_of(x.tb)
+  let is_scalar = scalar_list_type(m, lt)
+  if x.op != ssa.Op.Call || !f.name_is(x, "list.new") || (!stack_list_type(m, lt) && !is_scalar) {
     return None
   }
+  let max_n = if is_scalar { STACK_SCALAR_MAX } else { STACK_LIST_MAX }
   let n = if x.args.len() >= 1 { const_through(f, f.arg(x.args, 0), fx) } else { 1 }
-  if n < 1 || n > STACK_LIST_MAX {
+  if n < 1 || n > max_n {
     return None
   }
   var pushes: List[Int] = []
@@ -489,24 +594,50 @@ fn stack_lit(f: ssa.Func, m: ssa.Module, v: Int, fx: SsFacts) -> StackLit? {
   Some(StackLit{new: v, pushes: pushes, mids: mids})
 }
 
-/// The uses of literal list l that end it (its releases, and the calls
-/// that take it as an owned argument), or None when a use is not allowed:
-/// a retain, an edge, anything but a read, a release, or one argument of
-/// a call of a module function whose borrowed flags are known.
-fn stack_lit_ends(f: ssa.Func, m: ssa.Module, l: Int, fx: SsFacts) -> (List[Int], List[Int])? {
+/// The uses of literal list l that end it (its releases, the calls that
+/// take it as an owned argument, and non-escaping view_of calls to
+/// rewrite into `rt.rl_stack_view`), or None when a use is not allowed:
+/// a retain, an edge, anything but a read, a release, a non-escaping
+/// view_of, or one argument of a call of a module function whose
+/// borrowed flags are known.
+fn stack_lit_ends(f: ssa.Func, m: ssa.Module, l: Int, fx: SsFacts) -> (List[Int], List[Int], List[Int])? {
   if !fx.euses[l].is_empty() {
     return None
   }
+  let lt = ssa.ty_of(f.values[l].tb)
+  let is_scalar = scalar_list_type(m, lt)
   var rels: List[Int] = []
   var owned: List[Int] = []
+  var views: List[Int] = []
+  var has_view_addr = false
   for u in fx.vuses[l] {
     let y = f.values[u]
     match y.op {
       ssa.Op.Release | ssa.Op.Drop => rels.push(u)
+      ssa.Op.Struct => {
+        if is_scalar && dead_hold_struct(f, u, fx) {
+          continue
+        }
+        return None
+      }
       ssa.Op.Call => {
         let name = f.name_of(y)
         if list_read_call(name) && y.args.len() > 0 && f.arg(y.args, 0) == l && count_of(f.args_copy(y.args), l) == 1 {
           continue
+        }
+        if is_scalar && m.pack_lists && view_of_call(name) && y.args.len() == 1 && f.arg(y.args, 0) == l && view_non_escaping(f, m, u, fx) {
+          views.push(u)
+          continue
+        }
+        if is_scalar && m.pack_lists && name == "rt.obj_addr" && y.args.len() == 1 && f.arg(y.args, 0) == l && obj_addr_non_escaping(f, m, u, fx) {
+          has_view_addr = true
+          continue
+        }
+        // Scalar list literals are only stack-allocated for local reads and
+        // non-escaping view_of([...]) spans (never passed to arbitrary module
+        // functions, so `unstack_params` does not need to guard List[Int]/etc.).
+        if is_scalar {
+          return None
         }
         if !module_call(m, name) || count_of(f.args_copy(y.args), l) != 1 {
           return None
@@ -526,17 +657,21 @@ fn stack_lit_ends(f: ssa.Func, m: ssa.Module, l: Int, fx: SsFacts) -> (List[Int]
       _ => return None
     }
   }
-  if rels.is_empty() && owned.is_empty() {
+  if rels.is_empty() && owned.is_empty() && views.is_empty() {
     return None
   }
-  Some((rels, owned))
+  if is_scalar && views.is_empty() && !has_view_addr {
+    return None
+  }
+  Some((rels, owned, views))
 }
 
-/// Rewrites f's small literals that only reads, releases and calls of
-/// module functions use into frame lists; whether it changed f.
+/// Rewrites f's small literals that only reads, releases, non-escaping
+/// view_of calls, and calls of module functions use into frame lists;
+/// whether it changed f.
 fn stack_lists(var f: ssa.Func, m: ssa.Module) -> Bool {
   var fx: SsFacts? = None
-  var lits: List[(StackLit, List[Int], List[Int])] = []
+  var lits: List[(StackLit, List[Int], List[Int], List[Int])] = []
   for b in 0..f.blocks.len() {
     for v in f.blocks[b].instrs {
       let x = f.values[v]
@@ -549,19 +684,22 @@ fn stack_lists(var f: ssa.Func, m: ssa.Module) -> Bool {
       let facts = fx ?? ss_facts(f)
       if let Some(lit) = stack_lit(f, m, v, facts) {
         let l = lit.pushes[lit.pushes.len() - 1]
-        if let Some((rels, owned)) = stack_lit_ends(f, m, l, facts) {
-          lits.push((lit, rels, owned))
+        if let Some((rels, owned, views)) = stack_lit_ends(f, m, l, facts) {
+          lits.push((lit, rels, owned, views))
         }
       }
     }
   }
-  for (lit, rels, owned) in lits {
+  for (lit, rels, owned, views) in lits {
     let n = lit.pushes.len()
     let l = lit.pushes[n - 1]
     f.values[lit.new].aux = f.pack(ssa.Aux.S("rt.rl_stack ${n}"))
     f.set_args(lit.new, [])
     for (i, p) in lit.pushes.indexed() {
       f.values[p].aux = f.pack(ssa.Aux.S("rt.rl_stack_put ${i}"))
+    }
+    for u in views {
+      f.values[u].aux = f.pack(ssa.Aux.S("rt.rl_stack_view ${n}"))
     }
     for u in rels {
       f.values[u].op = ssa.Op.Call
@@ -636,6 +774,9 @@ fn stack_list_violations(f: ssa.Func, m: ssa.Module) -> List[Str] {
           if y.op is ssa.Op.Retain | ssa.Op.Release | ssa.Op.Drop {
             continue
           }
+          if y.op == ssa.Op.Struct && dead_hold_struct(f, u, facts) {
+            continue
+          }
           if y.op != ssa.Op.Call {
             bad = true
             why = "v${u} ${ssa.op_name(y.op)} uses v${cur}"
@@ -643,6 +784,12 @@ fn stack_list_violations(f: ssa.Func, m: ssa.Module) -> List[Str] {
           }
           let name = f.name_of(y)
           if name.starts_with("rt.rl_stack_drop ") || (list_read_call(name) && f.arg(y.args, 0) == cur && count_of(f.args_copy(y.args), cur) == 1) {
+            continue
+          }
+          if name.starts_with("rt.rl_stack_view ") && y.args.len() == 1 && f.arg(y.args, 0) == cur && view_non_escaping(f, m, u, facts) {
+            continue
+          }
+          if name == "rt.obj_addr" && y.args.len() == 1 && f.arg(y.args, 0) == cur && obj_addr_non_escaping(f, m, u, facts) {
             continue
           }
           // a callee's guard of its List parameter (unstack_params), the
@@ -732,11 +879,11 @@ fn (var g: G) stack_list_op(v: Int, name: Str) {
     let t = ssa.ty_of(x.tb)
     let et = g.m.types[t].elems[0]
     let es = g.esize(et)
-    if es != 8 * g.nwords(et) || k < 1 {
+    if es < 1 || k < 1 {
       g.fail("rl_stack of `${g.tname(t)}`")
     }
     let off = g.mem_bytes
-    g.mem_bytes += 24 + es * k
+    g.mem_bytes += (24 + es * k + 7) & -8
     let a = g.area_addr(off)
     let c = g.def1(false, mov_imm(-9223372036854775807), [])
     g.store("str $u0, [$u1, #0]", [c, a])
@@ -750,18 +897,49 @@ fn (var g: G) stack_list_op(v: Int, name: Str) {
     let l = g.word(g.f.arg(x.args, 0))
     let et = g.m.types[g.vty(g.f.arg(x.args, 0))].elems[0]
     let es = g.esize(et)
-    var w = 0
-    for s in g.store_words(g.f.arg(x.args, 1)) {
-      g.store("str $u0, [$u1, #${24 + k * es + 8 * w}]", [s, l])
-      w += 1
+    let nw = g.narrow_w(et)
+    let off = 24 + k * es
+    if nw > 0 && g.kind(et) == ssa.Kind.Float {
+      let ws = g.store_words(g.f.arg(x.args, 1))
+      let sv = g.f32w.get(ws[0]) ?? g.def1(true, "fcvt $wd0, $u0", [ws[0]])
+      g.store("str $wu0, [$u1, #${off}]", [sv, l])
+    } else if nw > 0 {
+      let ws = g.store_words(g.f.arg(x.args, 1))
+      let st = if nw == 1 { "strb" } else if nw == 2 { "strh" } else { "str" }
+      g.store("${st} $wu0, [$u1, #${off}]", [ws[0], l])
+    } else if g.kind(et) == ssa.Kind.Bool {
+      let ws = g.store_words(g.f.arg(x.args, 1))
+      g.store("strb $wu0, [$u1, #${off}]", [ws[0], l])
+    } else {
+      var w = 0
+      for s in g.store_words(g.f.arg(x.args, 1)) {
+        g.store("str $u0, [$u1, #${off + 8 * w}]", [s, l])
+        w += 1
+      }
     }
     g.set(v, [l])
     return
   }
+  if name.starts_with("rt.rl_stack_view ") {
+    let l = g.real(g.word(g.f.arg(x.args, 0)))
+    let et = g.m.types[g.vty(g.f.arg(x.args, 0))].elems[0]
+    let es = g.esize(et)
+    let nb = k * es
+    // View[T] = { b: Bytes (ptr, nb | (8 << 32)), n: Int (k) }
+    // (8 = LIST_HDR(24) - STR_HDR(16), matching prelude.view_of)
+    let w1 = g.def1(false, mov_imm(nb | (8 << 32)), [])
+    let w2 = g.def1(false, mov_imm(k), [])
+    g.set(v, [l, w1, w2])
+    return
+  }
   // rt.rl_stack_drop N: the elements' references, the list itself in the
   // frame
-  let l = g.real(g.word(g.f.arg(x.args, 0)))
   let et = g.m.types[g.vty(g.f.arg(x.args, 0))].elems[0]
+  if !g.heap(et) {
+    g.set(v, [])
+    return
+  }
+  let l = g.real(g.word(g.f.arg(x.args, 0)))
   let es = g.esize(et)
   let lay = g.layout(et)
   for i in 0..k {
