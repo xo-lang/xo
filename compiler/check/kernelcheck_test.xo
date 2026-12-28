@@ -157,3 +157,101 @@ test "kernelcheck: shadowed let binding referencing outer variable does not infi
   """)?
   expect(ds3.filter(fn(d) { !d.warning }).map(fn(d) { d.code })) == ["XO1528"]
 }
+
+const KC_MSL4 = """
+kernel void m4_gemm(
+  tensor<device const half, dextents<int, 2>> w [[buffer(0)]],
+  tensor<device bfloat, dextents<int, 2>> out [[buffer(1)]],
+  device atomic_uint *barrier [[buffer(2)]],
+  constant uint *p [[buffer(30)]],
+  uint gid [[thread_position_in_grid]]) {
+  (void)w; (void)out; (void)barrier; (void)p[0]; (void)gid;
+}
+
+kernel void m4_atomic_int(
+  device atomic_int *counter [[buffer(0)]],
+  constant uint *p [[buffer(30)]],
+  uint gid [[thread_position_in_grid]]) {
+  (void)counter; (void)p[0]; (void)gid;
+}
+"""
+
+fn kc_check_m4(os: testing.TestOs, body: Str) -> List[Diag] ! FsErr {
+  let src = """
+  const K_SRC: Str = embed("k4.metal")
+
+  /// @kernel_new
+  fn mk_kern(src: Str, name: Str) -> Int { 1 }
+
+  /// @kernel_call: k bufs ps
+  fn kadd(k: Int, bufs: List[Int], ps: List[Int]) {}
+
+  /// @kernel_source: K_SRC
+  struct Kernels {
+    gemm: Int
+    aint: Int
+  }
+
+  struct Model {
+    ks: Kernels
+    /// @kernel_buf: const half
+    w_half: Int
+    /// @kernel_buf: bfloat
+    out_bf16: Int
+    /// @kernel_buf: const bfloat
+    ro_bf16: Int
+    /// @kernel_buf: atomic
+    sync_buf: Int
+    /// @kernel_buf: const atomic
+    ro_sync: Int
+    /// @kernel_buf: float
+    f32_buf: Int
+  }
+
+  fn run(m: Model) {
+    let _k = Kernels{gemm: mk_kern(K_SRC, "m4_gemm"), aint: mk_kern(K_SRC, "m4_atomic_int")}
+  ${body}
+  }
+  """
+  os.fs.create_dir_all("std")?
+  os.fs.write("std/prelude.xo", PRELUDE.bytes())?
+  os.fs.write("std/testing.xo", b"")?
+  os.fs.create_dir_all("app")?
+  os.fs.write("app/k4.metal", KC_MSL4.bytes())?
+  os.fs.write("app/main.xo", src.bytes())?
+  var c = new_checker(os.fs, "std")
+  let _ = c.check_dirs(["app"]).ignore_err("inspect diagnostics directly")
+  Ok(c.diags)
+}
+
+test "kernelcheck: Metal 4 tensor<device [const] T, dextents<...>> and atomic_uint/atomic_int (#2629)" {
+  // Valid Metal 4 tensor + atomic_uint + atomic_int calls pass with zero errors
+  let ds_ok = kc_check_m4(os, """
+    kadd(m.ks.gemm, [m.w_half, m.out_bf16, m.sync_buf], [1])
+    kadd(m.ks.aint, [m.sync_buf], [1])
+  """)?
+  expect(ds_ok.filter(fn(d) { !d.warning }).map(fn(d) { d.code })) == []
+
+  // Passing const bfloat to read-write tensor<device bfloat, ...> reports XO1528
+  let ds_const_t = kc_check_m4(os, """
+    kadd(m.ks.gemm, [m.w_half, m.ro_bf16, m.sync_buf], [1])
+  """)?
+  expect(ds_const_t.filter(fn(d) { !d.warning }).map(fn(d) { d.code })) == ["XO1528"]
+
+  // Passing const atomic to read-write device atomic_uint * reports XO1528
+  let ds_const_a = kc_check_m4(os, """
+    kadd(m.ks.gemm, [m.w_half, m.out_bf16, m.ro_sync], [1])
+  """)?
+  expect(ds_const_a.filter(fn(d) { !d.warning }).map(fn(d) { d.code })) == ["XO1528"]
+
+  // Passing float buffer to tensor<device const half, ...> or atomic_uint reports XO1526
+  let ds_ty = kc_check_m4(os, """
+    kadd(m.ks.gemm, [m.f32_buf, m.out_bf16, m.sync_buf], [1])
+  """)?
+  expect(ds_ty.filter(fn(d) { !d.warning }).map(fn(d) { d.code })) == ["XO1526"]
+
+  let ds_aty = kc_check_m4(os, """
+    kadd(m.ks.aint, [m.f32_buf], [1])
+  """)?
+  expect(ds_aty.filter(fn(d) { !d.warning }).map(fn(d) { d.code })) == ["XO1526"]
+}

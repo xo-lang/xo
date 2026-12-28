@@ -1192,7 +1192,22 @@ fn kernel_pend_count(p: KernelPend, param: Str, n: Int, exact: Bool) -> (Int, Bo
 /// by: the scalar types Metal's kernels declare their buffers with. A
 /// slot of another type (a template parameter, a struct) is not compared.
 fn kernel_elem_known(t: Str) -> Bool {
-  t is "float" | "half" | "double" | "uint" | "int" | "ushort" | "short" | "uchar" | "char" | "ulong" | "long" | "bool"
+  t is "float" | "half" | "bfloat" | "double" | "uint" | "int" | "ushort" | "short" | "uchar" | "char" | "ulong" | "long" | "bool" | "atomic" | "atomic_uint" | "atomic_int"
+}
+
+/// Whether a `@kernel_buf:` element tag matches a kernel slot's element type.
+/// `@kernel_buf: atomic` matches both `atomic_uint` and `atomic_int` slots (#2629).
+fn kernel_elem_matches(tag: Str, slot: Str) -> Bool {
+  if tag == slot {
+    return true
+  }
+  if tag == "atomic" && (slot == "atomic_uint" || slot == "atomic_int") {
+    return true
+  }
+  if slot == "atomic" && (tag == "atomic_uint" || tag == "atomic_int") {
+    return true
+  }
+  false
 }
 
 /// The elements of a buffer list in order, as far as their positions are
@@ -1359,7 +1374,7 @@ fn (var c: Checker) kernel_elem_check(kname: Str, sig: KernelSig, file: Str, be:
     }
     if !tag.is_empty() && tag != "any" && kernel_elem_known(tag) {
       for b in sig.bufs {
-        if b.index == i && kernel_elem_known(b.elem) && b.elem != tag {
+        if b.index == i && kernel_elem_known(b.elem) && !kernel_elem_matches(tag, b.elem) {
           let d = c.error("XO1526", parser.expr_span(e), "buffer ${i} of kernel `${kname}` is `${b.elem} *${b.name}`, and this buffer is declared `${tag}`")
           c.note(d, "its field's `@kernel_buf:` tag says what its memory holds; `${file}` declares the slot (decision 0770)")
           c.note(d, "a buffer bound as different types by different kernels is tagged `@kernel_buf: any`")
@@ -1482,7 +1497,7 @@ fn (var c: Checker) kernel_elem_through(kname: Str, sig: KernelSig, file: Str, i
       let d = c.error_at(at, "XO1528", sp, "buffer ${i} of kernel `${kname}` is written (`${b.elem} *${b.name}`), and this buffer is declared `const`")
       c.note_at(d, c.files[at].path, sp, "`${through}` binds this argument at that slot; its field's `@kernel_buf: const` tag says no kernel writes it, and `${file}` declares the slot without `const` (decision 0770)")
     }
-    if !tag.is_empty() && tag != "any" && kernel_elem_known(tag) && kernel_elem_known(b.elem) && b.elem != tag {
+    if !tag.is_empty() && tag != "any" && kernel_elem_known(tag) && kernel_elem_known(b.elem) && !kernel_elem_matches(tag, b.elem) {
       let d = c.error_at(at, "XO1526", sp, "buffer ${i} of kernel `${kname}` is `${b.elem} *${b.name}`, and this buffer is declared `${tag}`")
       c.note_at(d, c.files[at].path, sp, "`${through}` binds this argument at that slot; its field's `@kernel_buf:` tag says what its memory holds, and `${file}` declares the slot (decision 0770)")
     }

@@ -299,6 +299,95 @@ fn msl_body(text: Str) -> Str {
   text
 }
 
+/// Returns the substring after the last top-level comma (outside `<...>` and `(...)`)
+/// in `s`, so Metal 4 template types like `tensor<device const half, dextents<int, 2>>`
+/// are not split at their inner template commas (#2629).
+fn msl_last_param(s: Str) -> Str {
+  let bs = s.bytes()
+  var angle = 0
+  var paren = 0
+  var last_comma = -1
+  for i in 0..bs.len() {
+    let c = bs[i]
+    if c == '<' {
+      angle += 1
+    } else if c == '>' {
+      if angle > 0 { angle -= 1 }
+    } else if c == '(' {
+      paren += 1
+    } else if c == ')' {
+      if paren > 0 { paren -= 1 }
+    } else if c == ',' && angle == 0 && paren == 0 {
+      last_comma = i
+    }
+  }
+  if last_comma >= 0 { s[last_comma + 1..].trim() } else { s.trim() }
+}
+
+/// Normalizes an MSL scalar / atomic element type spelling for `KernelBuf.elem`.
+fn msl_norm_elem(raw: Str) -> Str {
+  let s = raw.trim()
+  if s == "bfloat16_t" || s == "bfloat" {
+    return "bfloat"
+  }
+  if s == "atomic<uint>" || s == "metal::atomic<uint>" || s == "atomic_uint" {
+    return "atomic_uint"
+  }
+  if s == "atomic<int>" || s == "metal::atomic<int>" || s == "atomic_int" {
+    return "atomic_int"
+  }
+  s
+}
+
+/// Parses a Metal 4 `tensor<device [const] T, dextents<...>> name` parameter,
+/// returning `Some((elem, name, written))` when `decl` is a `tensor<...>` buffer.
+fn msl_parse_tensor_param(decl: Str) -> (Str, Str, Bool)? {
+  let trimmed = decl.trim()
+  let rest = if trimmed.starts_with("tensor<") {
+    trimmed.trim_prefix("tensor<")
+  } else if trimmed.starts_with("metal::tensor<") {
+    trimmed.trim_prefix("metal::tensor<")
+  } else {
+    return None
+  }
+  let bs = rest.bytes()
+  var depth = 1
+  var first_comma = -1
+  var close_idx = -1
+  for i in 0..bs.len() {
+    let c = bs[i]
+    if c == '<' {
+      depth += 1
+    } else if c == '>' {
+      depth -= 1
+      if depth == 0 {
+        close_idx = i
+        break
+      }
+    } else if c == ',' && depth == 1 && first_comma < 0 {
+      first_comma = i
+    }
+  }
+  if close_idx < 0 {
+    return None
+  }
+  let first_arg = if first_comma >= 0 { rest[0..first_comma].trim() } else { rest[0..close_idx].trim() }
+  let name = rest[close_idx + 1..].trim()
+  var elem = ""
+  var konst = false
+  var constant = false
+  for w in first_arg.split(" ") {
+    if w == "const" {
+      konst = true
+    } else if w == "constant" {
+      constant = true
+    } else if w != "device" && !w.is_empty() {
+      elem = msl_norm_elem(w)
+    }
+  }
+  Some((elem, name, !konst && !constant))
+}
+
 /// The buffer parameters of a parameter list, the parameter buffer among
 /// them, sorted by index. A parameter is the text between the comma (or
 /// the opening parenthesis) before it and its `[[buffer(N)]]`.
@@ -316,10 +405,14 @@ fn msl_bufs(head: Str) -> List[KernelBuf] {
     }
     let after = decl.split("]]")
     decl = after[after.len() - 1]
-    let fields = decl.split(",")
-    decl = fields[fields.len() - 1].trim()
-    // `device const float *x`: the name after the star, the element
-    // type the word before it
+    decl = msl_last_param(decl)
+    // Metal 4 `tensor<device [const] T, dextents<...>> name [[buffer(N)]]`
+    if let Some((elem, name, written)) = msl_parse_tensor_param(decl) {
+      out.push(KernelBuf{index: index, name: name, elem: elem, written: written})
+      continue
+    }
+    // `device const float *x` / `device atomic_uint *bar`: the name after the star,
+    // the element type the word before it
     let (left, right) = decl.cut("*") ?? (decl, "")
     let ws = left.trim().split(" ")
     var elem = ""
@@ -331,7 +424,7 @@ fn msl_bufs(head: Str) -> List[KernelBuf] {
       } else if w == "constant" {
         constant = true
       } else if w != "device" && !w.is_empty() {
-        elem = w
+        elem = msl_norm_elem(w)
       }
     }
     out.push(KernelBuf{index: index, name: right.trim(), elem: elem, written: !konst && !constant})
