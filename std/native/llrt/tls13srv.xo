@@ -1093,7 +1093,13 @@ fn client_hello(var s: Server, msg0: Bytes) {
       s.conf = x with {handoff: s.conf.handoff, ticket_keys: if x.own_tickets { x.ticket_keys } else { s.conf.ticket_keys }, now: s.conf.now, quic: s.conf.quic, quic_params: s.conf.quic_params}
     }
   }
-  let versions = if h.versions.is_empty() { versions_from_max(h.vers) } else { h.versions }
+  // RFC 8446 4.2.1 (Go's readClientHello): when supported_versions is
+  // absent, negotiate TLS 1.2 or earlier even if legacy_version >= 0x0304.
+  let versions = if h.versions.is_empty() {
+    versions_from_max(if h.vers >= 0x0304 { 0x0303 } else { h.vers })
+  } else {
+    h.versions
+  }
   let v13 = has(versions, 0x0304) && !s.conf.no13
   if !v13 && s.ech_on && !s.ech_inner {
     fail(s, ALERT_ILLEGAL_PARAMETER, "tls: Encrypted Client Hello cannot be used pre-TLS 1.3")

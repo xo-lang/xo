@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (`std/tls` server): a ClientHello without a `supported_versions` extension and with `legacy_version >= 0x0304` negotiated TLS 1.3 instead of capping negotiation at TLS 1.2 (RFC 8446 §4.2.1).
 - Fixed (amd64): the message of an integer overflow could name a wrong operand, such as `m - m` for `0 - m` in a loop with `v -= xs[v]`. The fault itself was right.
 - Fixed: the build cache could grow far past its size cap when many different programs were built, because an interrupted cleanup lost its progress and blocked the next one for 10 minutes.
 
