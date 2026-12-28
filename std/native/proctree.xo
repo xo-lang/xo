@@ -38,6 +38,14 @@ struct ProcStats {
   resident: Int?
 }
 
+struct JobInfo {
+  in_job: Bool
+  kill_on_close: Bool
+  breakaway_ok: Bool
+  silent_breakaway_ok: Bool
+  limit_flags: Int
+}
+
 /// The rounds of the descendant walk after the group's SIGKILL.
 const KILL_ROUNDS = 10
 
@@ -461,5 +469,39 @@ pub fn list_stats(p: Proc) -> List[(ProcInfo, ProcStats)] ! ProcErr uses proc {
     }
   }
   Ok(out)
+}
+
+pub fn job_info(p: Proc) -> JobInfo? ! ProcErr uses proc {
+  let _ = p
+  if target.os != TargetOs.Windows {
+    return Ok(None)
+  }
+  if fake() {
+    return Ok(None)
+  }
+  var l: List[Str] = []
+  if fxrec.replaying() {
+    l = fxrec.r_texts(fxrec.next("proctree.job_info", "", ""))
+  } else {
+    let (in_job, flags, e, api) = windows.job_info()
+    let err = if e == 0 { "" } else { "${api}: " + windows.win_text(e) }
+    l = [err, if in_job { "1" } else { "0" }, "${flags}"]
+    if fxrec.keeping() {
+      fxrec.add("proctree.job_info", "", fxrec.j_texts(l), "")
+    }
+  }
+  let m = l.get(0) ?? ""
+  if !m.is_empty() {
+    return Err(ProcErr.Io(m))
+  }
+  let in_job = (l.get(1) ?? "0") == "1"
+  let flags = Int.parse(l.get(2) ?? "0") ?? 0
+  Ok(Some(JobInfo{
+    in_job: in_job,
+    kill_on_close: in_job && (flags & 0x2000) != 0,
+    breakaway_ok: in_job && (flags & 0x0800) != 0,
+    silent_breakaway_ok: in_job && (flags & 0x1000) != 0,
+    limit_flags: if in_job { flags } else { 0 },
+  }))
 }
 

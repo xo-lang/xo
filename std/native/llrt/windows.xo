@@ -2297,6 +2297,60 @@ pub fn job_close(j: Int) {
   let _c = sys_windows.CloseHandle(j)
 }
 
+/// Whether the current process is assigned to a Windows job object and
+/// its BasicLimitInformation.LimitFlags (class 9,
+/// JOBOBJECT_EXTENDED_LIMIT_INFORMATION, 144 bytes, LimitFlags at 16).
+/// Returns (in_job, limit_flags, err, api): err == 0 on success, else the
+/// Win32 error and failing kernel32 function name.
+pub fn job_info() -> (Bool, Int, Int, Str) {
+  let is_in = k32("IsProcessInJob")
+  if is_in == 0 {
+    return (false, 0, 127, "IsProcessInJob")
+  }
+  let rb = raw.bytes_buf(8)
+  let ra = raw.bytes_addr(rb)
+  rt.mem_set(ra, 0, 8)
+  let ok = rt.call_c4(is_in, sys_windows.GetCurrentProcess(), 0, ra, 0) & 4294967295
+  if ok == 0 {
+    let e = Int(sys_windows.GetLastError())
+    raw.alive(rb)
+    return (false, 0, e, "IsProcessInJob")
+  }
+  let in_job = rt.mem_load(ra, 0, 4) != 0
+  raw.alive(rb)
+  if !in_job {
+    return (false, 0, 0, "")
+  }
+  let q = k32("QueryInformationJobObject")
+  let c6 = winexport.call6_make()
+  if q == 0 || c6 == 0 {
+    if c6 != 0 {
+      let _f = sys_windows.VirtualFree(c6, 0, 32768)
+    }
+    return (true, 0, 127, "QueryInformationJobObject")
+  }
+  let ab = raw.bytes_buf(56)
+  let args = raw.bytes_addr(ab)
+  let b = raw.bytes_buf(144)
+  let a = raw.bytes_addr(b)
+  rt.mem_set(a, 0, 144)
+  for (i, x) in [q, 0, 9, a, 144, 0, 0].indexed() {
+    rt.mem_store(args, 8 * i, x, 8)
+  }
+  if rt.call_c2(c6, args, 0) & 4294967295 == 0 {
+    let e = Int(sys_windows.GetLastError())
+    let _f = sys_windows.VirtualFree(c6, 0, 32768)
+    raw.alive(b)
+    raw.alive(ab)
+    return (true, 0, e, "QueryInformationJobObject")
+  }
+  let flags = rt.mem_load(a, 16, 4)
+  raw.alive(b)
+  raw.alive(ab)
+  let _f = sys_windows.VirtualFree(c6, 0, 32768)
+  (true, flags, 0, "")
+}
+
 /// CreateProcessW with the ten arguments at a: 0 on success, else the
 /// Win32 error (of the calling thread).
 pub fn create_at(a: Int) -> Int {

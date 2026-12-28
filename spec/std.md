@@ -14846,6 +14846,8 @@ fn descendants(p: Proc, pid: Int) -> List[ProcInfo] ! ProcErr uses proc
 struct ProcStats { pid: Int, started: Time?, user_cpu: Duration?, system_cpu: Duration?, resident: Int? }
 fn stats(p: Proc, pid: Int) -> ProcStats ! ProcErr uses proc
 fn list_stats(p: Proc) -> List[(ProcInfo, ProcStats)] ! ProcErr uses proc
+struct JobInfo { in_job: Bool, kill_on_close: Bool, breakaway_ok: Bool, silent_breakaway_ok: Bool, limit_flags: Int }
+fn job_info(p: Proc) -> JobInfo? ! ProcErr uses proc
 ```
 
 - `spawn` starts the child in a new process group on Unix (as `Cmd.new_group`), or with `session` in a new session
@@ -14882,6 +14884,10 @@ fn list_stats(p: Proc) -> List[(ProcInfo, ProcStats)] ! ProcErr uses proc
   NtQuerySystemInformation snapshot (no handle per process, so every measure is there), on FreeBSD the listing's
   sysctl, on Linux and macOS each process read during the walk (one that ends meanwhile is left out). Both need "ps"
   as `list` does; a FakeProc has none (`NotFound`, `[]`); a recording keeps their answers.
+- `job_info` (decision 0841) reports whether the current process is assigned to a Windows job object and its
+  `BasicLimitInformation.LimitFlags` (`kill_on_close` for `0x2000`, `breakaway_ok` for `0x0800`,
+  `silent_breakaway_ok` for `0x1000`, and the raw `limit_flags`). Returns `Ok(None)` on non-Windows targets (Unix and
+  wasm) and under a test's `FakeProc`; a recording keeps its answer.
 
 ## 97. std/ndarray
 

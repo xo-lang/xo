@@ -93,3 +93,26 @@ fn stats(p: Proc, pid: Int) -> ProcStats ! ProcErr uses proc
 /// sysctl, on Linux and macOS each process read in the walk (a process
 /// that ends meanwhile is left out). Denied as list's.
 fn list_stats(p: Proc) -> List[(ProcInfo, ProcStats)] ! ProcErr uses proc
+
+/// Windows job object membership and limit flags for the current process
+/// (decision 0841).
+struct JobInfo {
+  /// Whether the current process is assigned to a job object.
+  in_job: Bool
+  /// JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE (0x2000): closing the last handle
+  /// to the job terminates all processes in it.
+  kill_on_close: Bool
+  /// JOB_OBJECT_LIMIT_BREAKAWAY_OK (0x0800): children may break away from
+  /// the job with CREATE_BREAKAWAY_FROM_JOB.
+  breakaway_ok: Bool
+  /// JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK (0x1000): children are not
+  /// automatically assigned to the job.
+  silent_breakaway_ok: Bool
+  /// Raw BasicLimitInformation.LimitFlags bitmask (0 when not in a job).
+  limit_flags: Int
+}
+
+/// Queries whether the current process is in a Windows job object and its
+/// limit flags (decision 0841). Returns None on non-Windows targets (Unix
+/// and wasm) and under a test's FakeProc.
+fn job_info(p: Proc) -> JobInfo? ! ProcErr uses proc

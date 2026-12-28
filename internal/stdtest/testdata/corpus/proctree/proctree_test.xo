@@ -17,4 +17,6 @@ test "stats and list_stats from outside the module: a FakeProc has none (decisio
   expect(proctree.stats(os.proc, 7)) == Err(ProcErr.NotFound("pid 7"))
   let all: List[(proctree.ProcInfo, proctree.ProcStats)] = proctree.list_stats(os.proc) ?? _ => [(proctree.ProcInfo{pid: 1, ppid: 0, pgid: 0, name: ""}, proctree.ProcStats{pid: 1, started: None, user_cpu: None, system_cpu: None, resident: None})]
   expect(all.len()) == 0
+  let ji: proctree.JobInfo? = proctree.job_info(os.proc) ?? _ => Some(proctree.JobInfo{in_job: false, kill_on_close: false, breakaway_ok: false, silent_breakaway_ok: false, limit_flags: 0})
+  expect(ji) == None
 }

@@ -1,5 +1,19 @@
 # std/proctree changes
 
+## 2026-12-28: feature: job_info() for Windows job object membership and limit flags (decision 0841, task #2616)
+
+- Kind: feature
+- Commit: this commit
+- Found by: Crosswalk service startup diagnostics (decision 0841, task #2616)
+- Go reference: none in Go's standard library; Win32 `IsProcessInJob` + `QueryInformationJobObject(JobObjectExtendedLimitInformation)`
+- Measured: no speed claim
+- Test: std/proctree_test.xo "job_info returns None on non-Windows and consistent Windows job flags on Windows (decision 0841)" and corpus test
+- Shipped in: 0.67.0
+
+`proctree.job_info(p)` returns `Ok(None)` on non-Windows targets (Unix and wasm) and under `FakeProc`, and on Windows
+returns `Ok(Some(JobInfo{in_job, kill_on_close, breakaway_ok, silent_breakaway_ok, limit_flags}))` via dynamically
+resolved `IsProcessInJob` and `QueryInformationJobObject`.
+
 ## 2026-12-17: fix: proctree session spawn on Windows when the parent job refuses breakaway
 
 - Kind: fix
