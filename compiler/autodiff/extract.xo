@@ -464,6 +464,72 @@ fn extract_call(var env: ExtractEnv, fun: parser.Expr, args: List[parser.Arg]) -
     return Ok(env.g.push_node(AdOp.TileMatmul(a: ai, b: bi, trans_a: trans_a, trans_b: trans_b), TShape{dims: [m_dim, n_dim]}))
   }
 
+  if name == "grouped_conv1d" || name == "dynamic_conv1d" {
+    let dyn = name == "dynamic_conv1d"
+    let x_expr = recv_expr ?? if !args.is_empty() { args[0].value } else { return Err("autodiff: `${name}` missing input x") }
+    let w_idx = if recv_expr != None { 0 } else { 1 }
+    if args.len() < w_idx + 2 {
+      return Err("autodiff: `${name}` expects (x, w, k)")
+    }
+    let xi = extract_expr(env, x_expr)?
+    let wi = extract_expr(env, args[w_idx].value)?
+    let k = match args[w_idx + 1].value {
+      IntLit(value: raw, ..) => Int.parse(text(raw)) ?? 0
+      _ => return Err("autodiff: `${name}` kernel size k must be an integer literal in 2..4")
+    }
+    if k < 2 || k > 4 {
+      return Err("autodiff: `${name}` kernel size k=${k} must be in 2..4")
+    }
+    return Ok(env.g.push_node(AdOp.GroupedConv1d(x: xi, w: wi, k: k, dynamic: dyn), env.g.nodes[xi].shape))
+  }
+
+  if name == "rotary_embed" || name == "rotary_embed_interleaved" {
+    let il = name == "rotary_embed_interleaved"
+    let x_expr = recv_expr ?? if !args.is_empty() { args[0].value } else { return Err("autodiff: `${name}` missing input x") }
+    let c_idx = if recv_expr != None { 0 } else { 1 }
+    if args.len() < c_idx + 2 {
+      return Err("autodiff: `${name}` expects (x, cos, sin)")
+    }
+    let xi = extract_expr(env, x_expr)?
+    let ci = extract_expr(env, args[c_idx].value)?
+    let si = extract_expr(env, args[c_idx + 1].value)?
+    return Ok(env.g.push_node(AdOp.RotaryEmbed(x: xi, cos: ci, sin: si, interleaved: il, inverse: false), env.g.nodes[xi].shape))
+  }
+
+  if name == "flash_attn_gqa" {
+    let q_expr = recv_expr ?? if !args.is_empty() { args[0].value } else { return Err("autodiff: flash_attn_gqa missing q") }
+    let k_idx = if recv_expr != None { 0 } else { 1 }
+    if args.len() < k_idx + 3 {
+      return Err("autodiff: flash_attn_gqa expects (q, k, v, scale)")
+    }
+    let qi = extract_expr(env, q_expr)?
+    let ki = extract_expr(env, args[k_idx].value)?
+    let vi = extract_expr(env, args[k_idx + 1].value)?
+    let sci = extract_expr(env, args[k_idx + 2].value)?
+    return Ok(env.g.push_node(AdOp.OnlineFlashAttentionGQA(q: qi, k: ki, v: vi, scale: sci, causal: true), env.g.nodes[qi].shape))
+  }
+
+  if name == "sparse_topk_kl" {
+    let l_expr = recv_expr ?? if !args.is_empty() { args[0].value } else { return Err("autodiff: sparse_topk_kl missing logits") }
+    let i_idx = if recv_expr != None { 0 } else { 1 }
+    if args.len() < i_idx + 3 {
+      return Err("autodiff: sparse_topk_kl expects (logits, topk_idx, topk_logp, top_k)")
+    }
+    let li = extract_expr(env, l_expr)?
+    let ii = extract_expr(env, args[i_idx].value)?
+    let lpi = extract_expr(env, args[i_idx + 1].value)?
+    let tk = match args[i_idx + 2].value {
+      IntLit(value: raw, ..) => Int.parse(text(raw)) ?? 0
+      _ => return Err("autodiff: sparse_topk_kl top_k must be an integer literal")
+    }
+    if tk < 1 || tk > 256 {
+      return Err("autodiff: sparse_topk_kl top_k=${tk} out of range 1..256")
+    }
+    let lsh = env.g.nodes[li].shape
+    let out_sh = if lsh.dims.len() >= 1 { TShape{dims: [lsh.dims[0], "1"]} } else { TShape{dims: ["T", "1"]} }
+    return Ok(env.g.push_node(AdOp.SparseTopKKL(logits: li, topk_idx: ii, topk_logp: lpi, top_k: tk), out_sh))
+  }
+
   if name == "sqrt" || name == "rsqrt" || name == "exp" || name == "log" || name == "tanh" || name == "sigmoid" || name == "silu" {
     let target_x = recv_expr ?? if !args.is_empty() { args[0].value } else { return Err("autodiff: `${name}` missing input") }
     let xi = extract_expr(env, target_x)?

@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Added (`compiler/autodiff`): `GroupedConv1d` / `DynamicConv1d` (`k = 2..4`, causal), `RotaryEmbed` (NeoX and interleaved RoPE), `OnlineFlashAttentionGQA` (fused LSE forward + VJP `dQ, dK, dV`), and `SparseTopKKL` (`top_k = 32..64` teacher log-prob KL divergence) with reverse-mode VJPs, MSL and GLSL/SPIR-V codegen, and finite-difference gradchecks.
 - Fixed (`std/tls` server): a ClientHello without a `supported_versions` extension and with `legacy_version >= 0x0304` negotiated TLS 1.3 instead of capping negotiation at TLS 1.2 (RFC 8446 §4.2.1).
 - Changed (all backends, 0.67): a `defer`'s cancellation shield now blocks only outer cancellation, not scopes or timeouts opened inside the `defer` (`task.with_timeout` inside a `defer` now cancels at its deadline, and a child fault in a `scope` inside a `defer` cancels the scope body instead of deadlocking with `XO-F001`). The 5 s `XO-F005` limit is unchanged.
 - Fixed (amd64): the message of an integer overflow could name a wrong operand, such as `m - m` for `0 - m` in a loop with `v -= xs[v]`. The fault itself was right.

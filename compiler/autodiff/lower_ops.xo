@@ -1,0 +1,438 @@
+// MSL and GLSL/SPIR-V lowering for structured autodiff ops (#2622):
+// - GroupedConv1d / DynamicConv1d (k = 2..4, causal, fwd + bwd_x + bwd_w)
+// - RotaryEmbed (NeoX and interleaved RoPE, fwd + inverse VJP)
+// - OnlineFlashAttentionGQA (fused LSE forward + VJP dQ, dK, dV)
+// - SparseTopKKL (top_k = 32..64 teacher log-prob KL divergence, fwd + VJP)
+
+fn buf_name_of(g: TensorGraph, id: Int, fallback: Str) -> Str {
+  if id >= 0 && id < g.nodes.len() {
+    if let ParamTensor(name: n, ..) = g.nodes[id].op {
+      return n
+    }
+  }
+  fallback
+}
+
+/// Dispatches structured op lowering when `out_id` is a dedicated structured op.
+fn lower_special_op(g: TensorGraph, out_id: Int, oname: Str, target: GpuTarget) -> Str? {
+  match g.nodes[out_id].op {
+    GroupedConv1d(x: x, w: w, k: k, dynamic: dyn) => Some(lower_conv1d_fwd(g, x, w, k, dyn, out_id, oname, target))
+    GroupedConv1dBwdX(dy: dy, w: w, k: k, dynamic: dyn) => Some(lower_conv1d_bwd_x(g, dy, w, k, dyn, out_id, oname, target))
+    GroupedConv1dBwdW(x: x, dy: dy, k: k, dynamic: dyn) => Some(lower_conv1d_bwd_w(g, x, dy, k, dyn, out_id, oname, target))
+    RotaryEmbed(x: x, cos: cs, sin: sn, interleaved: il, inverse: inv) => Some(lower_rotary(g, x, cs, sn, il, inv, out_id, oname, target))
+    OnlineFlashAttentionGQA(q: q, k: k, v: v, scale: sc, causal: ca) => Some(lower_flash_attn_fwd(g, q, k, v, sc, ca, out_id, oname, target))
+    FlashAttnGQABwdQ(q: q, k: k, v: v, dy: dy, scale: sc, causal: ca) => Some(lower_flash_attn_bwd(g, q, k, v, dy, sc, ca, 0, out_id, oname, target))
+    FlashAttnGQABwdK(q: q, k: k, v: v, dy: dy, scale: sc, causal: ca) => Some(lower_flash_attn_bwd(g, q, k, v, dy, sc, ca, 1, out_id, oname, target))
+    FlashAttnGQABwdV(q: q, k: k, v: v, dy: dy, scale: sc, causal: ca) => Some(lower_flash_attn_bwd(g, q, k, v, dy, sc, ca, 2, out_id, oname, target))
+    SparseTopKKL(logits: l, topk_idx: idx, topk_logp: lp, top_k: tk) => Some(lower_sparse_kl_fwd(g, l, idx, lp, tk, out_id, oname, target))
+    SparseTopKKLBwd(logits: l, topk_idx: idx, topk_logp: lp, dy: dy, top_k: tk) => Some(lower_sparse_kl_bwd(g, l, idx, lp, dy, tk, out_id, oname, target))
+    _ => None
+  }
+}
+
+fn emit_special_header(var sb: StrBuilder, g: TensorGraph, out_id: Int, oname: Str, extra_outs: List[(Str, Str)], params: List[(Str, Bool)], target: GpuTarget) {
+  if target.is_msl {
+    sb.write("#include <metal_stdlib>\nusing namespace metal;\n\n")
+    emit_shape_comments(sb, g, [out_id], [oname], target)
+    sb.write("kernel void ${g.name}(\n")
+    for b in g.buffers {
+      sb.write("    device const float *${b.name} [[buffer(${b.slot})]],\n")
+    }
+    let out_slot = g.buffers.len()
+    sb.write("    device float *${oname} [[buffer(${out_slot})]],\n")
+    for (ei, (enm, _)) in extra_outs.indexed() {
+      sb.write("    device float *${enm} [[buffer(${out_slot + 1 + ei})]],\n")
+    }
+    sb.write("    constant uint *p [[buffer(30)]],\n")
+  } else {
+    sb.write("#version 450\n")
+    sb.write("#extension GL_KHR_shader_subgroup_arithmetic : require\n")
+    sb.write("// xo:kernel ${g.name}\n")
+    emit_shape_comments(sb, g, [out_id], [oname], target)
+    sb.write("\nlayout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;\n\n")
+    for b in g.buffers {
+      sb.write("layout(set = 0, binding = ${b.slot}) readonly buffer Buf_${b.name} { float ${b.name}[]; };\n")
+    }
+    let out_slot = g.buffers.len()
+    let safe = glsl_safe_buf(oname)
+    sb.write("layout(set = 0, binding = ${out_slot}) writeonly buffer Buf_${safe} { float ${safe}[]; };\n")
+    for (ei, (enm, _)) in extra_outs.indexed() {
+      let esafe = glsl_safe_buf(enm)
+      sb.write("layout(set = 0, binding = ${out_slot + 1 + ei}) writeonly buffer Buf_${esafe} { float ${esafe}[]; };\n")
+    }
+    sb.write("\nlayout(push_constant) uniform Params {\n")
+    for (pn, _) in params {
+      sb.write("  uint ${pn};\n")
+    }
+    sb.write("} p;\n\n")
+  }
+}
+
+// ---------------------------------------------------------------------------
+// (a) GroupedConv1d / DynamicConv1d (k = 2..4, causal)
+// ---------------------------------------------------------------------------
+
+fn lower_conv1d_fwd(g: TensorGraph, xid: Int, wid: Int, k: Int, dyn: Bool, out_id: Int, oname: Str, target: GpuTarget) -> Str {
+  let xn = buf_name_of(g, xid, "x")
+  let wn = buf_name_of(g, wid, "w")
+  let on = if target.is_msl { oname } else { glsl_safe_buf(oname) }
+  var sb = StrBuilder.new()
+  emit_special_header(sb, g, out_id, oname, [], [("T", false), ("D", false)], target)
+  if target.is_msl {
+    sb.write("    uint2 gid [[thread_position_in_grid]]) {\n")
+    sb.write("  uint T = p[0]; uint D = p[1];\n")
+    sb.write("  uint c = gid.x; uint t = gid.y;\n")
+  } else {
+    sb.write("void main() {\n")
+    sb.write("  uint T = p.T; uint D = p.D;\n")
+    sb.write("  uint c = gl_GlobalInvocationID.x; uint t = gl_GlobalInvocationID.y;\n")
+  }
+  sb.write("  if (t >= T || c >= D) return;\n")
+  sb.write("  float acc = 0.0${if target.is_msl { "f" } else { "" }};\n")
+  sb.write("  for (uint j = 0u; j < ${k}u; j++) {\n")
+  sb.write("    if (t >= j) {\n")
+  sb.write("      uint tap = ${k - 1}u - j;\n")
+  if dyn {
+    sb.write("      acc += ${xn}[(t - j) * D + c] * ${wn}[(t * D + c) * ${k}u + tap];\n")
+  } else {
+    sb.write("      acc += ${xn}[(t - j) * D + c] * ${wn}[c * ${k}u + tap];\n")
+  }
+  sb.write("    }\n")
+  sb.write("  }\n")
+  sb.write("  ${on}[t * D + c] = acc;\n")
+  sb.write("}\n")
+  sb.freeze()
+}
+
+fn lower_conv1d_bwd_x(g: TensorGraph, dyid: Int, wid: Int, k: Int, dyn: Bool, out_id: Int, oname: Str, target: GpuTarget) -> Str {
+  let dynm = buf_name_of(g, dyid, "dy")
+  let wn = buf_name_of(g, wid, "w")
+  let on = if target.is_msl { oname } else { glsl_safe_buf(oname) }
+  var sb = StrBuilder.new()
+  emit_special_header(sb, g, out_id, oname, [], [("T", false), ("D", false)], target)
+  if target.is_msl {
+    sb.write("    uint2 gid [[thread_position_in_grid]]) {\n")
+    sb.write("  uint T = p[0]; uint D = p[1];\n")
+    sb.write("  uint c = gid.x; uint t = gid.y;\n")
+  } else {
+    sb.write("void main() {\n")
+    sb.write("  uint T = p.T; uint D = p.D;\n")
+    sb.write("  uint c = gl_GlobalInvocationID.x; uint t = gl_GlobalInvocationID.y;\n")
+  }
+  sb.write("  if (t >= T || c >= D) return;\n")
+  sb.write("  float acc = 0.0${if target.is_msl { "f" } else { "" }};\n")
+  sb.write("  for (uint j = 0u; j < ${k}u; j++) {\n")
+  sb.write("    if (t + j < T) {\n")
+  sb.write("      uint tap = ${k - 1}u - j;\n")
+  if dyn {
+    sb.write("      acc += ${dynm}[(t + j) * D + c] * ${wn}[((t + j) * D + c) * ${k}u + tap];\n")
+  } else {
+    sb.write("      acc += ${dynm}[(t + j) * D + c] * ${wn}[c * ${k}u + tap];\n")
+  }
+  sb.write("    }\n")
+  sb.write("  }\n")
+  sb.write("  ${on}[t * D + c] = acc;\n")
+  sb.write("}\n")
+  sb.freeze()
+}
+
+fn lower_conv1d_bwd_w(g: TensorGraph, xid: Int, dyid: Int, k: Int, dyn: Bool, out_id: Int, oname: Str, target: GpuTarget) -> Str {
+  let xn = buf_name_of(g, xid, "x")
+  let dynm = buf_name_of(g, dyid, "dy")
+  let on = if target.is_msl { oname } else { glsl_safe_buf(oname) }
+  var sb = StrBuilder.new()
+  emit_special_header(sb, g, out_id, oname, [], [("T", false), ("D", false)], target)
+  if target.is_msl {
+    sb.write("    uint2 gid [[thread_position_in_grid]]) {\n")
+    sb.write("  uint T = p[0]; uint D = p[1];\n")
+    sb.write("  uint c = gid.x; uint y = gid.y;\n")
+  } else {
+    sb.write("void main() {\n")
+    sb.write("  uint T = p.T; uint D = p.D;\n")
+    sb.write("  uint c = gl_GlobalInvocationID.x; uint y = gl_GlobalInvocationID.y;\n")
+  }
+  if dyn {
+    sb.write("  uint t = y; if (t >= T || c >= D) return;\n")
+    sb.write("  for (uint tap = 0u; tap < ${k}u; tap++) {\n")
+    sb.write("    uint lag = ${k - 1}u - tap;\n")
+    sb.write("    float v = (t >= lag) ? (${dynm}[t * D + c] * ${xn}[(t - lag) * D + c]) : 0.0${if target.is_msl { "f" } else { "" }};\n")
+    sb.write("    ${on}[(t * D + c) * ${k}u + tap] = v;\n")
+    sb.write("  }\n")
+  } else {
+    sb.write("  uint tap = y; if (tap >= ${k}u || c >= D) return;\n")
+    sb.write("  uint lag = ${k - 1}u - tap;\n")
+    sb.write("  float acc = 0.0${if target.is_msl { "f" } else { "" }};\n")
+    sb.write("  for (uint t = lag; t < T; t++) {\n")
+    sb.write("    acc += ${dynm}[t * D + c] * ${xn}[(t - lag) * D + c];\n")
+    sb.write("  }\n")
+    sb.write("  ${on}[c * ${k}u + tap] = acc;\n")
+  }
+  sb.write("}\n")
+  sb.freeze()
+}
+
+// ---------------------------------------------------------------------------
+// (b1) RotaryEmbed (NeoX half-split and interleaved RoPE, fwd + inverse VJP)
+// ---------------------------------------------------------------------------
+
+fn lower_rotary(g: TensorGraph, xid: Int, cid: Int, sid: Int, il: Bool, inv: Bool, out_id: Int, oname: Str, target: GpuTarget) -> Str {
+  let xn = buf_name_of(g, xid, "x")
+  let cn = buf_name_of(g, cid, "cos")
+  let sn = buf_name_of(g, sid, "sin")
+  let on = if target.is_msl { oname } else { glsl_safe_buf(oname) }
+  var sb = StrBuilder.new()
+  emit_special_header(sb, g, out_id, oname, [], [("T", false), ("H", false), ("D", false)], target)
+  if target.is_msl {
+    sb.write("    uint2 gid [[thread_position_in_grid]]) {\n")
+    sb.write("  uint T = p[0]; uint H = p[1]; uint D = p[2];\n")
+    sb.write("  uint pair = gid.x; uint row = gid.y;\n")
+  } else {
+    sb.write("void main() {\n")
+    sb.write("  uint T = p.T; uint H = p.H; uint D = p.D;\n")
+    sb.write("  uint pair = gl_GlobalInvocationID.x; uint row = gl_GlobalInvocationID.y;\n")
+  }
+  sb.write("  uint half_d = D >> 1;\n")
+  sb.write("  if (row >= T * H || pair >= half_d) return;\n")
+  sb.write("  uint t = row / H;\n")
+  sb.write("  uint base = row * D;\n")
+  sb.write("  float cv = ${cn}[t * half_d + pair];\n")
+  sb.write("  float sv = ${sn}[t * half_d + pair];\n")
+  if il {
+    sb.write("  uint i0 = base + pair * 2u; uint i1 = i0 + 1u;\n")
+  } else {
+    sb.write("  uint i0 = base + pair; uint i1 = base + pair + half_d;\n")
+  }
+  sb.write("  float x0 = ${xn}[i0]; float x1 = ${xn}[i1];\n")
+  if inv {
+    sb.write("  ${on}[i0] = x0 * cv + x1 * sv;\n")
+    sb.write("  ${on}[i1] = -x0 * sv + x1 * cv;\n")
+  } else {
+    sb.write("  ${on}[i0] = x0 * cv - x1 * sv;\n")
+    sb.write("  ${on}[i1] = x0 * sv + x1 * cv;\n")
+  }
+  sb.write("}\n")
+  sb.freeze()
+}
+
+// ---------------------------------------------------------------------------
+// (b2) OnlineFlashAttentionGQA (fused LSE forward + VJP dQ / dK / dV)
+// ---------------------------------------------------------------------------
+
+fn lower_flash_attn_fwd(g: TensorGraph, qid: Int, kid: Int, vid: Int, _sc: Int, causal: Bool, out_id: Int, oname: Str, target: GpuTarget) -> Str {
+  let qn = buf_name_of(g, qid, "q")
+  let kn = buf_name_of(g, kid, "k")
+  let vn = buf_name_of(g, vid, "v")
+  let on = if target.is_msl { oname } else { glsl_safe_buf(oname) }
+  let f0 = if target.is_msl { "0.0f" } else { "0.0" }
+  let f1 = if target.is_msl { "1.0f" } else { "1.0" }
+  let ninf = if target.is_msl { "-INFINITY" } else { "-3.402823466e+38" }
+  var sb = StrBuilder.new()
+  emit_special_header(sb, g, out_id, oname, [("lse", "[T, Hq]")], [("T", false), ("Hq", false), ("Hkv", false), ("D", false), ("scale", true)], target)
+  if target.is_msl {
+    sb.write("    uint2 gid [[thread_position_in_grid]]) {\n")
+    sb.write("  uint T = p[0]; uint Hq = p[1]; uint Hkv = p[2]; uint D = p[3];\n")
+    sb.write("  float scale = as_type<float>(p[4]);\n")
+    sb.write("  uint h = gid.x; uint t = gid.y;\n")
+  } else {
+    sb.write("void main() {\n")
+    sb.write("  uint T = p.T; uint Hq = p.Hq; uint Hkv = p.Hkv; uint D = p.D;\n")
+    sb.write("  float scale = uintBitsToFloat(p.scale);\n")
+    sb.write("  uint h = gl_GlobalInvocationID.x; uint t = gl_GlobalInvocationID.y;\n")
+  }
+  sb.write("  if (t >= T || h >= Hq) return;\n")
+  sb.write("  uint kvh = h / (Hq / Hkv);\n")
+  sb.write("  uint qbase = (t * Hq + h) * D;\n")
+  sb.write("  uint s_end = ${if causal { "t + 1u" } else { "T" }};\n")
+  sb.write("  float m = ${ninf}; float l = ${f0};\n")
+  sb.write("  for (uint d = 0u; d < D; d++) { ${on}[qbase + d] = ${f0}; }\n")
+  sb.write("  for (uint s = 0u; s < s_end; s++) {\n")
+  sb.write("    uint kbase = (s * Hkv + kvh) * D;\n")
+  sb.write("    float dot = ${f0};\n")
+  sb.write("    for (uint d = 0u; d < D; d++) { dot += ${qn}[qbase + d] * ${kn}[kbase + d]; }\n")
+  sb.write("    float sc = dot * scale;\n")
+  sb.write("    float m_new = max(m, sc);\n")
+  sb.write("    float alpha = exp(m - m_new);\n")
+  sb.write("    float p_w = exp(sc - m_new);\n")
+  sb.write("    l = l * alpha + p_w;\n")
+  sb.write("    for (uint d = 0u; d < D; d++) { ${on}[qbase + d] = ${on}[qbase + d] * alpha + p_w * ${vn}[kbase + d]; }\n")
+  sb.write("    m = m_new;\n")
+  sb.write("  }\n")
+  sb.write("  float inv_l = (l > ${f0}) ? (${f1} / l) : ${f0};\n")
+  sb.write("  for (uint d = 0u; d < D; d++) { ${on}[qbase + d] *= inv_l; }\n")
+  sb.write("  lse[t * Hq + h] = m + log(l);\n")
+  sb.write("}\n")
+  sb.freeze()
+}
+
+// mode: 0 = dQ, 1 = dK, 2 = dV
+fn lower_flash_attn_bwd(g: TensorGraph, qid: Int, kid: Int, vid: Int, dyid: Int, _sc: Int, causal: Bool, mode: Int, out_id: Int, oname: Str, target: GpuTarget) -> Str {
+  let qn = buf_name_of(g, qid, "q")
+  let kn = buf_name_of(g, kid, "k")
+  let vn = buf_name_of(g, vid, "v")
+  let dyn = buf_name_of(g, dyid, "dy")
+  let on = if target.is_msl { oname } else { glsl_safe_buf(oname) }
+  let f0 = if target.is_msl { "0.0f" } else { "0.0" }
+  let ninf = if target.is_msl { "-INFINITY" } else { "-3.402823466e+38" }
+  var sb = StrBuilder.new()
+  emit_special_header(sb, g, out_id, oname, [], [("T", false), ("Hq", false), ("Hkv", false), ("D", false), ("scale", true)], target)
+  if target.is_msl {
+    sb.write("    uint2 gid [[thread_position_in_grid]]) {\n")
+    sb.write("  uint T = p[0]; uint Hq = p[1]; uint Hkv = p[2]; uint D = p[3];\n")
+    sb.write("  float scale = as_type<float>(p[4]);\n")
+    sb.write("  uint h = gid.x; uint pos = gid.y;\n")
+  } else {
+    sb.write("void main() {\n")
+    sb.write("  uint T = p.T; uint Hq = p.Hq; uint Hkv = p.Hkv; uint D = p.D;\n")
+    sb.write("  float scale = uintBitsToFloat(p.scale);\n")
+    sb.write("  uint h = gl_GlobalInvocationID.x; uint pos = gl_GlobalInvocationID.y;\n")
+  }
+  if mode == 0 {
+    // dQ[t, h, d]
+    sb.write("  if (pos >= T || h >= Hq) return;\n")
+    sb.write("  uint kvh = h / (Hq / Hkv);\n")
+    sb.write("  uint qbase = (pos * Hq + h) * D;\n")
+    sb.write("  uint s_end = ${if causal { "pos + 1u" } else { "T" }};\n")
+    sb.write("  float m = ${ninf}; float l = ${f0};\n")
+    sb.write("  for (uint s = 0u; s < s_end; s++) {\n")
+    sb.write("    uint kbase = (s * Hkv + kvh) * D;\n")
+    sb.write("    float dot = ${f0};\n")
+    sb.write("    for (uint d = 0u; d < D; d++) dot += ${qn}[qbase + d] * ${kn}[kbase + d];\n")
+    sb.write("    float sc = dot * scale;\n")
+    sb.write("    float m_new = max(m, sc);\n")
+    sb.write("    l = l * exp(m - m_new) + exp(sc - m_new); m = m_new;\n")
+    sb.write("  }\n")
+    sb.write("  float D_i = ${f0};\n")
+    sb.write("  for (uint s = 0u; s < s_end; s++) {\n")
+    sb.write("    uint kbase = (s * Hkv + kvh) * D;\n")
+    sb.write("    float dot = ${f0}; float dp = ${f0};\n")
+    sb.write("    for (uint d = 0u; d < D; d++) { dot += ${qn}[qbase + d] * ${kn}[kbase + d]; dp += ${dyn}[qbase + d] * ${vn}[kbase + d]; }\n")
+    sb.write("    D_i += (exp(dot * scale - m) / l) * dp;\n")
+    sb.write("  }\n")
+    sb.write("  for (uint d = 0u; d < D; d++) ${on}[qbase + d] = ${f0};\n")
+    sb.write("  for (uint s = 0u; s < s_end; s++) {\n")
+    sb.write("    uint kbase = (s * Hkv + kvh) * D;\n")
+    sb.write("    float dot = ${f0}; float dp = ${f0};\n")
+    sb.write("    for (uint d = 0u; d < D; d++) { dot += ${qn}[qbase + d] * ${kn}[kbase + d]; dp += ${dyn}[qbase + d] * ${vn}[kbase + d]; }\n")
+    sb.write("    float dS = (exp(dot * scale - m) / l) * (dp - D_i) * scale;\n")
+    sb.write("    for (uint d = 0u; d < D; d++) ${on}[qbase + d] += dS * ${kn}[kbase + d];\n")
+    sb.write("  }\n")
+  } else {
+    // dK[s, kvh, d] (mode==1) or dV[s, kvh, d] (mode==2), summed over GQA query heads
+    sb.write("  if (pos >= T || h >= Hkv) return;\n")
+    sb.write("  uint gqa = Hq / Hkv;\n")
+    sb.write("  uint kvbase = (pos * Hkv + h) * D;\n")
+    sb.write("  for (uint d = 0u; d < D; d++) ${on}[kvbase + d] = ${f0};\n")
+    sb.write("  uint t_start = ${if causal { "pos" } else { "0u" }};\n")
+    sb.write("  for (uint qh = h * gqa; qh < (h + 1u) * gqa; qh++) {\n")
+    sb.write("    for (uint t = t_start; t < T; t++) {\n")
+    sb.write("      uint qbase = (t * Hq + qh) * D;\n")
+    sb.write("      uint s_end = ${if causal { "t + 1u" } else { "T" }};\n")
+    sb.write("      float m = ${ninf}; float l = ${f0};\n")
+    sb.write("      for (uint s = 0u; s < s_end; s++) {\n")
+    sb.write("        uint kb = (s * Hkv + h) * D; float dot = ${f0};\n")
+    sb.write("        for (uint d = 0u; d < D; d++) dot += ${qn}[qbase + d] * ${kn}[kb + d];\n")
+    sb.write("        float sc = dot * scale; float mn = max(m, sc);\n")
+    sb.write("        l = l * exp(m - mn) + exp(sc - mn); m = mn;\n")
+    sb.write("      }\n")
+    sb.write("      float dot_p = ${f0};\n")
+    sb.write("      for (uint d = 0u; d < D; d++) dot_p += ${qn}[qbase + d] * ${kn}[kvbase + d];\n")
+    sb.write("      float P_tp = exp(dot_p * scale - m) / l;\n")
+    if mode == 2 {
+      sb.write("      for (uint d = 0u; d < D; d++) ${on}[kvbase + d] += P_tp * ${dyn}[qbase + d];\n")
+    } else {
+      sb.write("      float D_t = ${f0}; float dp_p = ${f0};\n")
+      sb.write("      for (uint d = 0u; d < D; d++) dp_p += ${dyn}[qbase + d] * ${vn}[kvbase + d];\n")
+      sb.write("      for (uint s = 0u; s < s_end; s++) {\n")
+      sb.write("        uint kb = (s * Hkv + h) * D; float dot = ${f0}; float dp = ${f0};\n")
+      sb.write("        for (uint d = 0u; d < D; d++) { dot += ${qn}[qbase + d] * ${kn}[kb + d]; dp += ${dyn}[qbase + d] * ${vn}[kb + d]; }\n")
+      sb.write("        D_t += (exp(dot * scale - m) / l) * dp;\n")
+      sb.write("      }\n")
+      sb.write("      float dS = P_tp * (dp_p - D_t) * scale;\n")
+      sb.write("      for (uint d = 0u; d < D; d++) ${on}[kvbase + d] += dS * ${qn}[qbase + d];\n")
+    }
+    sb.write("    }\n")
+    sb.write("  }\n")
+  }
+  sb.write("}\n")
+  sb.freeze()
+}
+
+// ---------------------------------------------------------------------------
+// (c) SparseTopKKL (top_k = 32..64 teacher log-prob KL divergence, fwd + VJP)
+// ---------------------------------------------------------------------------
+
+fn lower_sparse_kl_fwd(g: TensorGraph, lid: Int, idxid: Int, lpid: Int, top_k: Int, out_id: Int, oname: Str, target: GpuTarget) -> Str {
+  let ln = buf_name_of(g, lid, "logits")
+  let idxn = buf_name_of(g, idxid, "topk_idx")
+  let lpn = buf_name_of(g, lpid, "topk_logp")
+  let on = if target.is_msl { oname } else { glsl_safe_buf(oname) }
+  let f0 = if target.is_msl { "0.0f" } else { "0.0" }
+  let ninf = if target.is_msl { "-INFINITY" } else { "-3.402823466e+38" }
+  var sb = StrBuilder.new()
+  emit_special_header(sb, g, out_id, oname, [], [("T", false), ("V", false)], target)
+  if target.is_msl {
+    sb.write("    uint t [[thread_position_in_grid]]) {\n")
+    sb.write("  uint T = p[0]; uint V = p[1];\n")
+  } else {
+    sb.write("void main() {\n")
+    sb.write("  uint T = p.T; uint V = p.V;\n")
+    sb.write("  uint t = gl_GlobalInvocationID.x;\n")
+  }
+  sb.write("  if (t >= T) return;\n")
+  sb.write("  uint base = t * V;\n")
+  sb.write("  float mx = ${ninf};\n")
+  sb.write("  for (uint v = 0u; v < V; v++) mx = max(mx, ${ln}[base + v]);\n")
+  sb.write("  float se = ${f0};\n")
+  sb.write("  for (uint v = 0u; v < V; v++) se += exp(${ln}[base + v] - mx);\n")
+  sb.write("  float lse = mx + log(se);\n")
+  sb.write("  float kl = ${f0};\n")
+  sb.write("  uint kbase = t * ${top_k}u;\n")
+  sb.write("  for (uint k = 0u; k < ${top_k}u; k++) {\n")
+  sb.write("    uint vi = uint(${idxn}[kbase + k]);\n")
+  sb.write("    float tlp = ${lpn}[kbase + k];\n")
+  sb.write("    float q = exp(tlp);\n")
+  sb.write("    float slp = ${ln}[base + vi] - lse;\n")
+  sb.write("    kl += q * (tlp - slp);\n")
+  sb.write("  }\n")
+  sb.write("  ${on}[t] = kl;\n")
+  sb.write("}\n")
+  sb.freeze()
+}
+
+fn lower_sparse_kl_bwd(g: TensorGraph, lid: Int, idxid: Int, lpid: Int, dyid: Int, top_k: Int, out_id: Int, oname: Str, target: GpuTarget) -> Str {
+  let ln = buf_name_of(g, lid, "logits")
+  let idxn = buf_name_of(g, idxid, "topk_idx")
+  let lpn = buf_name_of(g, lpid, "topk_logp")
+  let dyn = buf_name_of(g, dyid, "dy")
+  let on = if target.is_msl { oname } else { glsl_safe_buf(oname) }
+  let f0 = if target.is_msl { "0.0f" } else { "0.0" }
+  let ninf = if target.is_msl { "-INFINITY" } else { "-3.402823466e+38" }
+  var sb = StrBuilder.new()
+  emit_special_header(sb, g, out_id, oname, [], [("T", false), ("V", false)], target)
+  if target.is_msl {
+    sb.write("    uint2 gid [[thread_position_in_grid]]) {\n")
+    sb.write("  uint T = p[0]; uint V = p[1];\n")
+    sb.write("  uint v = gid.x; uint t = gid.y;\n")
+  } else {
+    sb.write("void main() {\n")
+    sb.write("  uint T = p.T; uint V = p.V;\n")
+    sb.write("  uint v = gl_GlobalInvocationID.x; uint t = gl_GlobalInvocationID.y;\n")
+  }
+  sb.write("  if (t >= T || v >= V) return;\n")
+  sb.write("  uint base = t * V;\n")
+  sb.write("  float mx = ${ninf};\n")
+  sb.write("  for (uint j = 0u; j < V; j++) mx = max(mx, ${ln}[base + j]);\n")
+  sb.write("  float se = ${f0};\n")
+  sb.write("  for (uint j = 0u; j < V; j++) se += exp(${ln}[base + j] - mx);\n")
+  sb.write("  float p_v = exp(${ln}[base + v] - mx) / se;\n")
+  sb.write("  uint kbase = t * ${top_k}u;\n")
+  sb.write("  float sum_q = ${f0}; float q_v = ${f0};\n")
+  sb.write("  for (uint k = 0u; k < ${top_k}u; k++) {\n")
+  sb.write("    float q = exp(${lpn}[kbase + k]);\n")
+  sb.write("    sum_q += q;\n")
+  sb.write("    if (uint(${idxn}[kbase + k]) == v) q_v += q;\n")
+  sb.write("  }\n")
+  sb.write("  ${on}[base + v] = ${dyn}[t] * (sum_q * p_v - q_v);\n")
+  sb.write("}\n")
+  sb.freeze()
+}

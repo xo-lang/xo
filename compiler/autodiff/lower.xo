@@ -178,7 +178,7 @@ fn emit_scalar_expr(g: TensorGraph, i: Int, t: GpuTarget, scalar_names: Map[Int,
     Sub(a: a, b: b) => "(${scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)} - ${scalar_names.get(b) ?? emit_scalar_expr(g, b, t, scalar_names)})"
     Mul(a: a, b: b) => "(${scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)} * ${scalar_names.get(b) ?? emit_scalar_expr(g, b, t, scalar_names)})"
     Div(a: a, b: b) => "(${scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)} / ${scalar_names.get(b) ?? emit_scalar_expr(g, b, t, scalar_names)})"
-    ParamTensor(..) | SelectNonZero(..) | SumLast(..) | MaxLast(..) | TileMatmul(..) => c_lit_or_float("0.0", t)
+    ParamTensor(..) | SelectNonZero(..) | SumLast(..) | MaxLast(..) | TileMatmul(..) | GroupedConv1d(..) | GroupedConv1dBwdX(..) | GroupedConv1dBwdW(..) | RotaryEmbed(..) | OnlineFlashAttentionGQA(..) | FlashAttnGQABwdQ(..) | FlashAttnGQABwdK(..) | FlashAttnGQABwdV(..) | SparseTopKKL(..) | SparseTopKKLBwd(..) => c_lit_or_float("0.0", t)
   }
 }
 
@@ -256,7 +256,7 @@ fn emit_elem_stmt4(g: TensorGraph, i: Int, t: GpuTarget, scalar_vars: Map[Int, S
         "((${cv} != 0u) ? ${vref(g, tv, t, scalar_vars)} : ${vref(g, fv, t, scalar_vars)})"
       }
     }
-    TileMatmul(..) => c_lit_or_float("0.0", t)
+    TileMatmul(..) | GroupedConv1d(..) | GroupedConv1dBwdX(..) | GroupedConv1dBwdW(..) | RotaryEmbed(..) | OnlineFlashAttentionGQA(..) | FlashAttnGQABwdQ(..) | FlashAttnGQABwdK(..) | FlashAttnGQABwdV(..) | SparseTopKKL(..) | SparseTopKKLBwd(..) => c_lit_or_float("0.0", t)
   }
   if v4 {
     return "${indent}float4 v_${i} = ${rhs};\n"
@@ -486,6 +486,9 @@ pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
   let outs = graph_outputs(g)
   let onames = graph_out_names(g)
   if outs.len() == 1 {
+    if let Some(code) = lower_special_op(g, outs[0], onames[0], target) {
+      return code
+    }
     if let TileMatmul(a: aid, b: bid, trans_a: ta, trans_b: tb) = g.nodes[outs[0]].op {
       return lower_tile_matmul(g, aid, bid, ta, tb, outs[0], onames[0], target)
     }

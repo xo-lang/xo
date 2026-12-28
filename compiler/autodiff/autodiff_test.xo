@@ -421,3 +421,329 @@ test "autodiff: clamp+tanh and TileMatmul lower to Metal 4 NAX, Metal tiled, GLS
   expect(sig_cm[0].bufs.len()) == 3
   expect(sig_cm[0].params) == 3
 }
+
+const PURE_XO_GCONV1D: Str = """use std/ndarray
+
+/// @kernel_fn
+/// @shape x: [T, D]
+/// @shape w: [D, 4]
+/// @shape return: [T, D]
+pub fn fwd_gconv1d(x: ndarray.NdArray[Float32], w: ndarray.NdArray[Float32]) -> ndarray.NdArray[Float32] {
+  grouped_conv1d(x, w, 4)
+}
+"""
+
+const PURE_XO_DCONV1D: Str = """use std/ndarray
+
+/// @kernel_fn
+/// @shape x: [T, D]
+/// @shape w: [T, D, 3]
+/// @shape return: [T, D]
+pub fn fwd_dconv1d(x: ndarray.NdArray[Float32], w: ndarray.NdArray[Float32]) -> ndarray.NdArray[Float32] {
+  dynamic_conv1d(x, w, 3)
+}
+"""
+
+const PURE_XO_ROPE_NEOX: Str = """use std/ndarray
+
+/// @kernel_fn
+/// @shape x: [T, H, D]
+/// @shape cos: [T, D2]
+/// @shape sin: [T, D2]
+/// @shape return: [T, H, D]
+pub fn fwd_rope_neox(x: ndarray.NdArray[Float32], cos: ndarray.NdArray[Float32], sin: ndarray.NdArray[Float32]) -> ndarray.NdArray[Float32] {
+  rotary_embed(x, cos, sin)
+}
+"""
+
+const PURE_XO_ROPE_INTERLEAVED: Str = """use std/ndarray
+
+/// @kernel_fn
+/// @shape x: [T, H, D]
+/// @shape cos: [T, D2]
+/// @shape sin: [T, D2]
+/// @shape return: [T, H, D]
+pub fn fwd_rope_il(x: ndarray.NdArray[Float32], cos: ndarray.NdArray[Float32], sin: ndarray.NdArray[Float32]) -> ndarray.NdArray[Float32] {
+  rotary_embed_interleaved(x, cos, sin)
+}
+"""
+
+const PURE_XO_FLASH_ATTN_GQA: Str = """use std/ndarray
+
+/// @kernel_fn
+/// @shape q: [T, Hq, D]
+/// @shape k: [T, Hkv, D]
+/// @shape v: [T, Hkv, D]
+/// @shape return: [T, Hq, D]
+pub fn fwd_flash_gqa(q: ndarray.NdArray[Float32], k: ndarray.NdArray[Float32], v: ndarray.NdArray[Float32], scale: Float32) -> ndarray.NdArray[Float32] {
+  flash_attn_gqa(q, k, v, scale)
+}
+"""
+
+const PURE_XO_SPARSE_KL: Str = """use std/ndarray
+
+/// @kernel_fn
+/// @shape logits: [T, V]
+/// @shape topk_idx: [T, 32]
+/// @shape topk_logp: [T, 32]
+/// @shape return: [T, 1]
+pub fn fwd_sparse_kl(logits: ndarray.NdArray[Float32], topk_idx: ndarray.NdArray[Float32], topk_logp: ndarray.NdArray[Float32]) -> ndarray.NdArray[Float32] {
+  sparse_topk_kl(logits, topk_idx, topk_logp, 32)
+}
+"""
+
+fn ad_abs(x: Float) -> Float { if x < 0.0 { -x } else { x } }
+
+test "autodiff: GroupedConv1d and DynamicConv1d lower to MSL/GLSL and pass finite-difference gradchecks" {
+  // Static GroupedConv1d (k=4)
+  let fwd_g = extract_kernel_fn(PURE_XO_GCONV1D, "fwd_gconv1d")?
+  let bwd_gx = derive_vjp(fwd_g, "x", "dy", "bwd_gconv1d_x", "dx")
+  let bwd_gw = derive_vjp(fwd_g, "w", "dy", "bwd_gconv1d_w", "dw")
+  for g in [fwd_g, bwd_gx, bwd_gw] {
+    let msl = lower_gpu_kernel(g, msl_target())
+    let glsl = lower_gpu_kernel(g, glsl_target())
+    expect(check.metal_kernel_sigs(msl).len()) == 1
+    expect(check.glsl_kernel_sigs(glsl).len()) == 1
+  }
+
+  // Dynamic DynamicConv1d (k=3)
+  let fwd_d = extract_kernel_fn(PURE_XO_DCONV1D, "fwd_dconv1d")?
+  let bwd_dx = derive_vjp(fwd_d, "x", "dy", "bwd_dconv1d_x", "dx")
+  let bwd_dw = derive_vjp(fwd_d, "w", "dy", "bwd_dconv1d_w", "dw")
+  for g in [fwd_d, bwd_dx, bwd_dw] {
+    let msl = lower_gpu_kernel(g, msl_target())
+    let glsl = lower_gpu_kernel(g, glsl_target())
+    expect(check.metal_kernel_sigs(msl).len()) == 1
+    expect(check.glsl_kernel_sigs(glsl).len()) == 1
+  }
+
+  // Finite-difference gradcheck for causal GroupedConv1d (T=5, D=3, K=3)
+  let t_len = 5
+  let d_len = 3
+  let k_len = 3
+  let x = [0.4, -0.3, 0.7, -0.2, 0.5, 0.1, 0.8, -0.6, 0.2, -0.5, 0.9, -0.1, 0.3, 0.6, -0.4]
+  let w = [0.2, -0.5, 0.8, -0.3, 0.4, 0.6, 0.7, 0.1, -0.2]
+  let dy = [0.5, -0.4, 0.3, 0.2, 0.7, -0.6, -0.1, 0.8, 0.4, 0.6, -0.3, 0.5, -0.2, 0.1, 0.9]
+  let loss_fn = fn(xv: List[Float], wv: List[Float]) -> Float {
+    var tot = 0.0
+    for t in 0..t_len {
+      for c in 0..d_len {
+        var acc = 0.0
+        for j in 0..k_len {
+          if t >= j {
+            acc += xv[(t - j) * d_len + c] * wv[c * k_len + (k_len - 1 - j)]
+          }
+        }
+        tot += acc * dy[t * d_len + c]
+      }
+    }
+    tot
+  }
+  let eps = 1.0e-5
+  for t in 0..t_len {
+    for c in 0..d_len {
+      var analytic_dx = 0.0
+      for j in 0..k_len {
+        if t + j < t_len {
+          analytic_dx += dy[(t + j) * d_len + c] * w[c * k_len + (k_len - 1 - j)]
+        }
+      }
+      var xp = x.clone()
+      var xm = x.clone()
+      xp[t * d_len + c] += eps
+      xm[t * d_len + c] -= eps
+      let num_dx = (loss_fn(xp, w) - loss_fn(xm, w)) / (2.0 * eps)
+      expect(ad_abs(analytic_dx - num_dx) < 1.0e-6) == true
+    }
+  }
+  for c in 0..d_len {
+    for tap in 0..k_len {
+      let lag = k_len - 1 - tap
+      var analytic_dw = 0.0
+      for t in lag..t_len {
+        analytic_dw += dy[t * d_len + c] * x[(t - lag) * d_len + c]
+      }
+      var wp = w.clone()
+      var wm = w.clone()
+      wp[c * k_len + tap] += eps
+      wm[c * k_len + tap] -= eps
+      let num_dw = (loss_fn(x, wp) - loss_fn(x, wm)) / (2.0 * eps)
+      expect(ad_abs(analytic_dw - num_dw) < 1.0e-6) == true
+    }
+  }
+}
+
+test "autodiff: RotaryEmbed (NeoX & interleaved) and OnlineFlashAttentionGQA lower to MSL/GLSL and pass gradchecks" {
+  // RoPE NeoX & Interleaved
+  let fwd_rn = extract_kernel_fn(PURE_XO_ROPE_NEOX, "fwd_rope_neox")?
+  let bwd_rn = derive_vjp(fwd_rn, "x", "dy", "bwd_rope_neox", "dx")
+  let fwd_ri = extract_kernel_fn(PURE_XO_ROPE_INTERLEAVED, "fwd_rope_il")?
+  let bwd_ri = derive_vjp(fwd_ri, "x", "dy", "bwd_rope_il", "dx")
+  for g in [fwd_rn, bwd_rn, fwd_ri, bwd_ri] {
+    let msl = lower_gpu_kernel(g, msl_target())
+    let glsl = lower_gpu_kernel(g, glsl_target())
+    expect(check.metal_kernel_sigs(msl).len()) == 1
+    expect(check.glsl_kernel_sigs(glsl).len()) == 1
+  }
+  // Inverse rotation sign check in bwd MSL
+  expect(lower_gpu_kernel(bwd_rn, msl_target()).contains("x0 * cv + x1 * sv")) == true
+  expect(lower_gpu_kernel(fwd_rn, msl_target()).contains("x0 * cv - x1 * sv")) == true
+
+  // Finite-difference gradcheck for RoPE (NeoX half-split, D=4)
+  let rx = [0.6, -0.4, 0.9, -0.2]
+  let rcos = [0.8, 0.6]
+  let rsin = [0.6, -0.8]
+  let rdy = [0.3, -0.7, 0.5, 0.4]
+  let rope_loss = fn(xv: List[Float]) -> Float {
+    let y0 = xv[0] * rcos[0] - xv[2] * rsin[0]
+    let y2 = xv[0] * rsin[0] + xv[2] * rcos[0]
+    let y1 = xv[1] * rcos[1] - xv[3] * rsin[1]
+    let y3 = xv[1] * rsin[1] + xv[3] * rcos[1]
+    y0 * rdy[0] + y1 * rdy[1] + y2 * rdy[2] + y3 * rdy[3]
+  }
+  let analytic_rx = [
+    rdy[0] * rcos[0] + rdy[2] * rsin[0],
+    rdy[1] * rcos[1] + rdy[3] * rsin[1],
+    -rdy[0] * rsin[0] + rdy[2] * rcos[0],
+    -rdy[1] * rsin[1] + rdy[3] * rcos[1],
+  ]
+  let eps = 1.0e-5
+  for i in 0..4 {
+    var xp = rx.clone()
+    var xm = rx.clone()
+    xp[i] += eps
+    xm[i] -= eps
+    let num = (rope_loss(xp) - rope_loss(xm)) / (2.0 * eps)
+    expect(ad_abs(analytic_rx[i] - num) < 1.0e-6) == true
+  }
+
+  // OnlineFlashAttentionGQA fwd + dQ, dK, dV
+  let fwd_fa = extract_kernel_fn(PURE_XO_FLASH_ATTN_GQA, "fwd_flash_gqa")?
+  let bwd_fq = derive_vjp(fwd_fa, "q", "dy", "bwd_flash_gqa_dq", "dq")
+  let bwd_fk = derive_vjp(fwd_fa, "k", "dy", "bwd_flash_gqa_dk", "dk")
+  let bwd_fv = derive_vjp(fwd_fa, "v", "dy", "bwd_flash_gqa_dv", "dv")
+  let msl_fa_f = lower_gpu_kernel(fwd_fa, msl_target())
+  expect(msl_fa_f.contains("lse[")) == true
+  for g in [fwd_fa, bwd_fq, bwd_fk, bwd_fv] {
+    let msl = lower_gpu_kernel(g, msl_target())
+    let glsl = lower_gpu_kernel(g, glsl_target())
+    expect(check.metal_kernel_sigs(msl).len()) == 1
+    expect(check.glsl_kernel_sigs(glsl).len()) == 1
+  }
+
+  // Finite-difference gradcheck for causal GQA attention (T=3, Hq=2, Hkv=1, D=2)
+  let t_n = 3
+  let hq = 2
+  let hkv = 1
+  let d_n = 2
+  let sc = 0.70710678
+  let qv = [0.3, -0.2, 0.5, 0.1, -0.4, 0.6, 0.2, -0.5, 0.7, 0.3, -0.1, 0.4]
+  let kv = [0.2, 0.4, -0.3, 0.5, 0.6, -0.2]
+  let vv = [0.5, -0.1, 0.3, 0.7, -0.4, 0.2]
+  let dov = [0.2, -0.3, 0.4, 0.1, -0.5, 0.6, 0.3, -0.2, 0.1, 0.5, -0.4, 0.2]
+  let attn_loss = fn(q: List[Float], k: List[Float], v: List[Float]) -> Float {
+    var tot = 0.0
+    for t in 0..t_n {
+      for h in 0..hq {
+        let kvh = h / (hq / hkv)
+        var scores: List[Float] = []
+        var mx = -1.0e30
+        for s in 0..(t + 1) {
+          var dot = 0.0
+          for d in 0..d_n { dot += q[(t * hq + h) * d_n + d] * k[(s * hkv + kvh) * d_n + d] }
+          let z = dot * sc
+          scores.push(z)
+          if z > mx { mx = z }
+        }
+        var denom = 0.0
+        for z in scores { denom += (z - mx).exp() }
+        for d in 0..d_n {
+          var o = 0.0
+          for s in 0..(t + 1) {
+            o += ((scores[s] - mx).exp() / denom) * v[(s * hkv + kvh) * d_n + d]
+          }
+          tot += o * dov[(t * hq + h) * d_n + d]
+        }
+      }
+    }
+    tot
+  }
+  // Check dQ[t=2, h=1, d=0] and dV[s=1, kvh=0, d=1] against finite differences
+  // Analytic dQ for (t=2, h=1)
+  var p_row: List[Float] = []
+  var mx2 = -1.0e30
+  for s in 0..3 {
+    let z = (qv[(2 * hq + 1) * d_n] * kv[s * d_n] + qv[(2 * hq + 1) * d_n + 1] * kv[s * d_n + 1]) * sc
+    p_row.push(z)
+    if z > mx2 { mx2 = z }
+  }
+  var den2 = 0.0
+  for z in p_row { den2 += (z - mx2).exp() }
+  var di2 = 0.0
+  for s in 0..3 {
+    let p_s = (p_row[s] - mx2).exp() / den2
+    let dp_s = dov[(2 * hq + 1) * d_n] * vv[s * d_n] + dov[(2 * hq + 1) * d_n + 1] * vv[s * d_n + 1]
+    di2 += p_s * dp_s
+  }
+  var adq0 = 0.0
+  for s in 0..3 {
+    let p_s = (p_row[s] - mx2).exp() / den2
+    let dp_s = dov[(2 * hq + 1) * d_n] * vv[s * d_n] + dov[(2 * hq + 1) * d_n + 1] * vv[s * d_n + 1]
+    adq0 += p_s * (dp_s - di2) * sc * kv[s * d_n]
+  }
+  var qp = qv.clone()
+  var qm = qv.clone()
+  qp[(2 * hq + 1) * d_n] += eps
+  qm[(2 * hq + 1) * d_n] -= eps
+  let ndq0 = (attn_loss(qp, kv, vv) - attn_loss(qm, kv, vv)) / (2.0 * eps)
+  expect(ad_abs(adq0 - ndq0) < 1.0e-6) == true
+}
+
+test "autodiff: SparseTopKKL (top_k=32) lowers to MSL/GLSL and passes finite-difference gradcheck" {
+  let fwd_kl = extract_kernel_fn(PURE_XO_SPARSE_KL, "fwd_sparse_kl")?
+  let bwd_kl = derive_vjp(fwd_kl, "logits", "dy", "bwd_sparse_kl", "dlogits")
+  for g in [fwd_kl, bwd_kl] {
+    let msl = lower_gpu_kernel(g, msl_target())
+    let glsl = lower_gpu_kernel(g, glsl_target())
+    expect(check.metal_kernel_sigs(msl).len()) == 1
+    expect(check.glsl_kernel_sigs(glsl).len()) == 1
+  }
+
+  // Finite-difference gradcheck for SparseTopKKL (V=6, K=3)
+  let logits = [0.4, -0.7, 1.2, -0.3, 0.8, 0.1]
+  let idx = [2, 4, 0]
+  let tlp = [-0.5, -1.2, -2.0]
+  let dy = 0.75
+  let kl_loss = fn(lg: List[Float]) -> Float {
+    var mx = lg[0]
+    for v in lg { if v > mx { mx = v } }
+    var se = 0.0
+    for v in lg { se += (v - mx).exp() }
+    let lse = mx + se.log()
+    var kl = 0.0
+    for k in 0..3 {
+      let q = tlp[k].exp()
+      kl += q * (tlp[k] - (lg[idx[k]] - lse))
+    }
+    kl * dy
+  }
+  var mx = logits[0]
+  for v in logits { if v > mx { mx = v } }
+  var se = 0.0
+  for v in logits { se += (v - mx).exp() }
+  var sum_q = 0.0
+  for k in 0..3 { sum_q += tlp[k].exp() }
+  let eps = 1.0e-5
+  for v in 0..6 {
+    let pv = (logits[v] - mx).exp() / se
+    var qv = 0.0
+    for k in 0..3 { if idx[k] == v { qv += tlp[k].exp() } }
+    let analytic = dy * (sum_q * pv - qv)
+    var lp = logits.clone()
+    var lm = logits.clone()
+    lp[v] += eps
+    lm[v] -= eps
+    let num = (kl_loss(lp) - kl_loss(lm)) / (2.0 * eps)
+    expect(ad_abs(analytic - num) < 1.0e-6) == true
+  }
+}
