@@ -58,75 +58,105 @@ func (callCodec) Unmarshal(d mem.BufferSlice, v any) error {
 }
 func (callCodec) Name() string { return "proto" }
 
+func portsOut(msg string) bool {
+	return strings.Contains(msg, "assign requested address") || strings.Contains(msg, "address already in use")
+}
+
 // callAnswer serves c to one grpc-go call and returns the renderer's text.
+// Retries on ephemeral-port exhaustion (EADDRNOTAVAIL / EADDRINUSE, up to
+// 30 s, matching std/grpc_test.xo's gq_ports_out) so a long fuzz shard does
+// not return a spurious "err" or UNAVAILABLE when Linux TIME_WAIT fills
+// the port range (task #2569).
 func callAnswer(c callCase) string {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return "err"
-	}
-	defer l.Close()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		conn, err := l.Accept()
+	for attempt := 0; ; attempt++ {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
-			return
-		}
-		serveConn(conn, c)
-	}()
-	cc, err := grpc.NewClient("passthrough:///"+l.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		return "err"
-	}
-	defer cc.Close()
-	var msgs []string
-	var got error
-	st, err := cc.NewStream(context.Background(), &grpc.StreamDesc{ServerStreams: true, ClientStreams: true}, "/f.S/M", grpc.ForceCodecV2(callCodec{}))
-	if err == nil {
-		st.CloseSend()
-		for {
-			var b []byte
-			got = st.RecvMsg(&b)
-			if got != nil {
-				break
+			if attempt < 30 && portsOut(err.Error()) {
+				time.Sleep(time.Second)
+				continue
 			}
-			msgs = append(msgs, hex.EncodeToString(b))
+			return "err"
 		}
-	} else {
-		got = err
-	}
-	if got == io.EOF {
-		got = nil
-	}
-	s, _ := status.FromError(got)
-	// closing the client ends the server's read (the conn is closed, the
-	// goroutine returns); waiting first would hang on a server still reading
-	cc.Close()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		return "err"
-	}
-	var b strings.Builder
-	// one line: testing.Gen.expect keeps its answer on one line
-	for i, m := range msgs {
-		if i > 0 {
+		done := make(chan struct{})
+		connCh := make(chan net.Conn, 1)
+		go func() {
+			defer close(done)
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			connCh <- conn
+			serveConn(conn, c)
+		}()
+		cc, err := grpc.NewClient("passthrough:///"+l.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+		if err != nil {
+			l.Close()
+			<-done
+			return "err"
+		}
+		var msgs []string
+		var got error
+		st, err := cc.NewStream(context.Background(), &grpc.StreamDesc{ServerStreams: true, ClientStreams: true}, "/f.S/M", grpc.ForceCodecV2(callCodec{}))
+		if err == nil {
+			st.CloseSend()
+			for {
+				var b []byte
+				got = st.RecvMsg(&b)
+				if got != nil {
+					break
+				}
+				msgs = append(msgs, hex.EncodeToString(b))
+			}
+		} else {
+			got = err
+		}
+		if got == io.EOF {
+			got = nil
+		}
+		s, _ := status.FromError(got)
+		// closing the client ends the server's read (the conn is closed, the
+		// goroutine returns); waiting first would hang on a server still reading
+		cc.Close()
+		l.Close()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			select {
+			case sc := <-connCh:
+				sc.Close()
+			default:
+			}
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				return "err"
+			}
+		}
+		if s.Code() == 14 && attempt < 30 && portsOut(s.Message()) {
+			time.Sleep(time.Second)
+			continue
+		}
+		var b strings.Builder
+		// one line: testing.Gen.expect keeps its answer on one line
+		for i, m := range msgs {
+			if i > 0 {
+				b.WriteString(";")
+			}
+			b.WriteString("m " + m)
+		}
+		if len(msgs) > 0 {
 			b.WriteString(";")
 		}
-		b.WriteString("m " + m)
+		fmt.Fprintf(&b, "s %d;", s.Code())
+		// the message is the server's when the status is (the case's own
+		// grpc-status, when numeric, is the code received)
+		if n, ok := caseStatus(c); ok && int(s.Code()) == n {
+			b.WriteString("x " + hex.EncodeToString([]byte(s.Message())))
+		} else {
+			b.WriteString("x -")
+		}
+		return b.String()
 	}
-	if len(msgs) > 0 {
-		b.WriteString(";")
-	}
-	fmt.Fprintf(&b, "s %d;", s.Code())
-	// the message is the server's when the status is (the case's own
-	// grpc-status, when numeric, is the code received)
-	if n, ok := caseStatus(c); ok && int(s.Code()) == n {
-		b.WriteString("x " + hex.EncodeToString([]byte(s.Message())))
-	} else {
-		b.WriteString("x -")
-	}
-	return b.String()
 }
 
 // caseStatus is the case's numeric grpc-status (in the trailers, or the

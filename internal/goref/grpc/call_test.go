@@ -79,3 +79,19 @@ func TestServeConnDrainsBeforeClose(t *testing.T) {
 		t.Fatal("the server did not return after the client closed")
 	}
 }
+
+func TestCallAnswerEmptyNoTrailers(t *testing.T) {
+	// Seed 423 saved case (10dc379d6c96ef67): :status 200, content-type
+	// application/grpc, empty body, no trailers -> Unknown (2), not "err".
+	c := callCase{
+		Only: false,
+		H:    [][2]string{{":status", "200"}, {"content-type", "application/grpc"}},
+		Body: "",
+	}
+	if got := callAnswer(c); got != "s 2;x -" {
+		t.Fatalf("callAnswer(empty no trailers) = %q, want %q", got, "s 2;x -")
+	}
+	if !portsOut("listen tcp 127.0.0.1:0: bind: cannot assign requested address") || !portsOut("bind: address already in use") {
+		t.Fatal("portsOut did not match ephemeral port exhaustion errors")
+	}
+}
