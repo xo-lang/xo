@@ -11,6 +11,8 @@ the text of every entry is unchanged).
 
 - Improved (`xo check`, `@kernel_call`): MSL buffer signature parsing now recognizes Metal 4 `tensor<device [const] T, dextents<...>>` parameters (including `bfloat` / `bfloat16_t` and `@kernel_buf: const` enforcement) and persistent megakernel `device atomic_uint *` / `device atomic_int *` (`@kernel_buf: atomic`) buffers.
 
+## v0.67.0 (2026-12-28)
+
 - Fixed (`xo check`, `@kernel_call`): shadowed `let` bindings inside `if`/`match` expressions referencing an outer variable of the same name (`let x = ... x ...`) no longer cause infinite recursion in `kernels_of` or `kernel_buf_tag` (now resolved via `ident_obj` with visited-local and depth guards).
 
 - Added (`std/quant`): LBF11 / DFloat11 lossless ~11-bit BF16 weight codec (`Lbf11Compressed`, `lbf11_encode_bf16`, `lbf11_decode_bf16`, `bits_per_weight`) using canonical length-limited Huffman coding (`<= 8` bits + `0xFF` escape) with a 256-entry direct lookup table and 100% bit-exact BF16 parity.
