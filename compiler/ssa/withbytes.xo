@@ -17,34 +17,49 @@ use github.com/xo-lang/xo/compiler/check
 /// named (prelude.mutbytes_with_bytes[T, E]).
 pub const WITH_BYTES_CALL = "prelude.mutbytes_with_bytes["
 
+/// The name prefix of with_view's native lowering, as each instance is
+/// named (prelude.mutbytes_with_view[T, R, E]).
+pub const WITH_VIEW_CALL = "prelude.mutbytes_with_view["
+
+fn is_with_borrow_call(name: Str) -> Bool {
+  name.starts_with(WITH_BYTES_CALL) || name.starts_with(WITH_VIEW_CALL)
+}
+
 /// The XO0210 diagnostics of the module after run_passes: one per
-/// with_bytes call whose function may keep its Bytes, at the first use
-/// that may (else at the call).
+/// with_bytes or with_view call whose function may keep its borrowed
+/// Bytes/View past the call, at the first use that may (else at the call).
 pub fn withbytes_diags(m: Module) -> List[check.Diag] {
   var out: List[check.Diag] = []
-  if !m.funcs.any(fn(f) { f.name.starts_with(WITH_BYTES_CALL) }) {
-    // no instance of with_bytes: nothing calls it (one function list
+  if !m.funcs.any(fn(f) { is_with_borrow_call(f.name) }) {
+    // no instance of with_bytes/with_view: nothing calls it (one function list
     // scan, not a value scan, for every program that does not use it)
     return out
   }
   var seen: Map[Str, Bool] = {}
   for f in m.funcs {
-    if f.name.starts_with(WITH_BYTES_CALL) {
+    if is_with_borrow_call(f.name) {
       continue
     }
     for (v, x) in f.values.indexed() {
-      if x.op != Op.Call || !f.name_starts(x, WITH_BYTES_CALL) {
+      if x.op != Op.Call {
+        continue
+      }
+      let is_view = f.name_starts(x, WITH_VIEW_CALL)
+      if !is_view && !f.name_starts(x, WITH_BYTES_CALL) {
         continue
       }
       let args = f.args_copy(x.args)
-      if args.len() < 2 {
+      let fn_idx = if is_view { 3 } else { 1 }
+      if args.len() <= fn_idx {
         continue
       }
-      let fv = f.values[args[1]]
+      let fv = f.values[args[fn_idx]]
       let callee = if fv.op == Op.Closure { f.name_of(fv) } else { "" }
       let gi = if callee.is_empty() { -1 } else { m.func_index(callee) }
       if gi < 0 {
-        let d = wb_diag(f, v, "the function given to MutBytes.with_bytes is a function value the compiler cannot see into, so it may keep the Bytes past the call; pass a closure literal (fn(b) { ... })")
+        let what = if is_view { "MutBytes.with_view" } else { "MutBytes.with_bytes" }
+        let kind = if is_view { "View" } else { "Bytes" }
+        let d = wb_diag(f, v, "the function given to ${what} is a function value the compiler cannot see into, so it may keep the ${kind} past the call; pass a closure literal (fn(v) { ... })")
         let key = "${d.file}:${d.line}:${d.col}"
         if !seen.contains(key) {
           seen[key] = true
@@ -188,7 +203,7 @@ fn wb_diag(g: Func, u: Int, msg: Str) -> check.Diag {
 /// stops before the passes; a program that calls with_bytes runs them
 /// (only then, so no other program's check costs more).
 pub fn (var b: Builder) withbytes_check() -> List[check.Diag] {
-  if !b.m.funcs.any(fn(f) { f.name.starts_with(WITH_BYTES_CALL) }) {
+  if !b.m.funcs.any(fn(f) { is_with_borrow_call(f.name) }) {
     return []
   }
   b.run_passes()

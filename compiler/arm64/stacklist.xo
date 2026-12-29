@@ -687,12 +687,18 @@ fn stack_lists(var f: ssa.Func, m: ssa.Module) -> Bool {
         if let Some((rels, owned, views)) = stack_lit_ends(f, m, l, facts) {
           lits.push((lit, rels, owned, views))
         }
+      } else if scalar_list_type(m, ssa.ty_of(x.tb)) && m.pack_lists {
+        // Zero-alloc empty `view_of([])` (#2649): `list.new(0)` with 0 pushes
+        // passed directly to a non-escaping `view_of` call.
+        if let Some((rels, owned, views)) = stack_lit_ends(f, m, v, facts) {
+          lits.push((StackLit{new: v, pushes: [], mids: []}, rels, owned, views))
+        }
       }
     }
   }
   for (lit, rels, owned, views) in lits {
     let n = lit.pushes.len()
-    let l = lit.pushes[n - 1]
+    let l = if n == 0 { lit.new } else { lit.pushes[n - 1] }
     f.values[lit.new].aux = f.pack(ssa.Aux.S("rt.rl_stack ${n}"))
     f.set_args(lit.new, [])
     for (i, p) in lit.pushes.indexed() {
@@ -879,7 +885,7 @@ fn (var g: G) stack_list_op(v: Int, name: Str) {
     let t = ssa.ty_of(x.tb)
     let et = g.m.types[t].elems[0]
     let es = g.esize(et)
-    if es < 1 || k < 1 {
+    if es < 1 || k < 0 {
       g.fail("rl_stack of `${g.tname(t)}`")
     }
     let off = g.mem_bytes

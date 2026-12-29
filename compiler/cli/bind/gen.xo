@@ -1355,6 +1355,11 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
   if wide {
     sb.write("static void *xo_cffi_wide(const char *p, int64_t n, int unit, int64_t *wn) {\n\tvoid *w = calloc((size_t)(n > 0 ? n : 0) + 1, (size_t)unit);\n\tif (!w) {\n\t\tabort();\n\t}\n\tint64_t i = 0, k = 0;\n\twhile (i < n) {\n\t\tuint32_t c = (unsigned char)p[i];\n\t\tint64_t l = 1;\n\t\tif (c >= 0xC2 && c < 0xE0 && i + 1 < n && (p[i + 1] & 0xC0) == 0x80) {\n\t\t\tc = ((c & 0x1F) << 6) | (uint32_t)(p[i + 1] & 0x3F);\n\t\t\tl = 2;\n\t\t} else if (c >= 0xE0 && c < 0xF0 && i + 2 < n && (p[i + 1] & 0xC0) == 0x80 && (p[i + 2] & 0xC0) == 0x80) {\n\t\t\tc = ((c & 0x0F) << 12) | ((uint32_t)(p[i + 1] & 0x3F) << 6) | (uint32_t)(p[i + 2] & 0x3F);\n\t\t\tl = 3;\n\t\t} else if (c >= 0xF0 && c < 0xF5 && i + 3 < n && (p[i + 1] & 0xC0) == 0x80 && (p[i + 2] & 0xC0) == 0x80 && (p[i + 3] & 0xC0) == 0x80) {\n\t\t\tc = ((c & 0x07) << 18) | ((uint32_t)(p[i + 1] & 0x3F) << 12) | ((uint32_t)(p[i + 2] & 0x3F) << 6) | (uint32_t)(p[i + 3] & 0x3F);\n\t\t\tl = 4;\n\t\t} else if (c >= 0x80) {\n\t\t\tc = 0xFFFD;\n\t\t}\n\t\tif ((l == 3 && (c < 0x800 || (c >= 0xD800 && c < 0xE000))) || (l == 4 && (c < 0x10000 || c > 0x10FFFF))) {\n\t\t\tc = 0xFFFD;\n\t\t\tl = 1;\n\t\t}\n\t\ti += l;\n\t\tif (unit == 4) {\n\t\t\t((uint32_t *)w)[k++] = c;\n\t\t} else if (c >= 0x10000) {\n\t\t\t((uint16_t *)w)[k++] = (uint16_t)(0xD800 + ((c - 0x10000) >> 10));\n\t\t\t((uint16_t *)w)[k++] = (uint16_t)(0xDC00 + ((c - 0x10000) & 0x3FF));\n\t\t} else {\n\t\t\t((uint16_t *)w)[k++] = (uint16_t)c;\n\t\t}\n\t}\n\t*wn = k;\n\treturn w;\n}\nstatic int64_t xo_cffi_unwide(const void *w, int64_t n, int unit, int64_t lenp) {\n\tint64_t m = 0;\n\tif (w) {\n\t\twhile (m < n && (unit == 4 ? ((const uint32_t *)w)[m] : ((const uint16_t *)w)[m]) != 0) {\n\t\t\tm++;\n\t\t}\n\t}\n\tchar *s = malloc((size_t)m * 4 + 1);\n\tif (!s) {\n\t\tabort();\n\t}\n\tint64_t k = 0;\n\tfor (int64_t i = 0; i < m; i++) {\n\t\tuint32_t c = unit == 4 ? ((const uint32_t *)w)[i] : ((const uint16_t *)w)[i];\n\t\tif (unit == 2 && c >= 0xD800 && c < 0xDC00 && i + 1 < m && ((const uint16_t *)w)[i + 1] >= 0xDC00 && ((const uint16_t *)w)[i + 1] < 0xE000) {\n\t\t\tc = 0x10000 + ((c - 0xD800) << 10) + (uint32_t)(((const uint16_t *)w)[i + 1] - 0xDC00);\n\t\t\ti++;\n\t\t} else if ((c >= 0xD800 && c < 0xE000) || c > 0x10FFFF) {\n\t\t\tc = 0xFFFD;\n\t\t}\n\t\tif (c < 0x80) {\n\t\t\ts[k++] = (char)c;\n\t\t} else if (c < 0x800) {\n\t\t\ts[k++] = (char)(0xC0 | (c >> 6));\n\t\t\ts[k++] = (char)(0x80 | (c & 0x3F));\n\t\t} else if (c < 0x10000) {\n\t\t\ts[k++] = (char)(0xE0 | (c >> 12));\n\t\t\ts[k++] = (char)(0x80 | ((c >> 6) & 0x3F));\n\t\t\ts[k++] = (char)(0x80 | (c & 0x3F));\n\t\t} else {\n\t\t\ts[k++] = (char)(0xF0 | (c >> 18));\n\t\t\ts[k++] = (char)(0x80 | ((c >> 12) & 0x3F));\n\t\t\ts[k++] = (char)(0x80 | ((c >> 6) & 0x3F));\n\t\t\ts[k++] = (char)(0x80 | (c & 0x3F));\n\t\t}\n\t}\n\tint64_t r = xo_x_cffi_str((int64_t)(intptr_t)s, k, lenp);\n\tfree(s);\n\treturn r;\n}\n")
   }
+  // 2-scalar (<= 16 B) C struct direct return in ARM64 AAPCS64 (x0, x1) (#2649).
+  let has_pair = fns.any(fn(f) { f.ret.kind == "struct" && f.ret.st.fields.len() == 2 && f.fail_on.is_empty() && f.alloc.is_empty() })
+  if has_pair {
+    sb.write("#if defined(__aarch64__)\ntypedef struct { int64_t a, b; } xo_pair_t;\nstatic inline int64_t xo_f64_bits(double d) { int64_t u; memcpy(&u, &d, sizeof u); return u; }\n#endif\n")
+  }
   for f in fns {
     let sym = "xo_${bnd.prefix}${decl_name(f)}"
     // each function's adapter between marks: a windows/amd64 link drops
@@ -1748,6 +1753,43 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
         }
       }
       "struct" => {
+        if f.ret.st.fields.len() == 2 && outs.is_empty() && f.fail_on.is_empty() && f.alloc.is_empty() {
+          // ARM64 AAPCS64: return 2-scalar (<= 16 B) C struct directly in (x0, x1)
+          // with zero _Thread_local storage and 1 C call instead of 3 (#2649).
+          let st_ty = b.c_base("struct ${f.ret.st.tag}")
+          let fd0 = f.ret.st.fields[0]
+          let fd1 = f.ret.st.fields[1]
+          let e0 = if fd0.sc.float { "xo_f64_bits((double)${conv_out(fd0.sc, "xo_r.${fd0.c}")})" } else { "(int64_t)${conv_out(fd0.sc, "xo_r.${fd0.c}")}" }
+          let e1 = if fd1.sc.float { "xo_f64_bits((double)${conv_out(fd1.sc, "xo_r.${fd1.c}")})" } else { "(int64_t)${conv_out(fd1.sc, "xo_r.${fd1.c}")}" }
+          if params.is_empty() {
+            params = ["void"]
+          }
+          sb.write("\n#if defined(__aarch64__)\n// ${f.sig}\nxo_pair_t ${sym}(${params.join(", ")}) {\n")
+          for l in pre {
+            sb.write("\t${l}\n")
+          }
+          sb.write("\txo_c_enter();\n\t${st_ty} xo_r = ${call};\n\txo_c_leave();\n")
+          for l in post {
+            sb.write("\t${l}\n")
+          }
+          sb.write("\txo_pair_t xo_p;\n\txo_p.a = ${e0};\n\txo_p.b = ${e1};\n\treturn xo_p;\n}\n#else\n")
+          let slot = "${sym}_ret"
+          sb.write("static _Thread_local ${st_ty} ${slot};\n\n// ${f.sig}\nvoid ${sym}(${params.join(", ")}) {\n")
+          for l in pre {
+            sb.write("\t${l}\n")
+          }
+          sb.write("\txo_c_enter();\n\t${slot} = ${call};\n\txo_c_leave();\n")
+          for l in post {
+            sb.write("\t${l}\n")
+          }
+          sb.write("}\n")
+          for (i, fd) in f.ret.st.fields.indexed() {
+            let w = word_type(fd.sc)
+            sb.write("\n${w} ${sym}_r${i}(void) {\n\treturn (${w})${conv_out(fd.sc, "${slot}.${fd.c}")};\n}\n")
+          }
+          sb.write("#endif\n// xo:cgc end\n")
+          continue
+        }
         let slot = "${sym}_ret"
         sb.write("\nstatic _Thread_local ${b.c_base("struct ${f.ret.st.tag}")} ${slot};\n")
         body.push("xo_c_enter();")

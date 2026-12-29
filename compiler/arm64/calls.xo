@@ -2235,10 +2235,13 @@ fn (var g: G) inline_rt(v: Int) -> Bool {
     "rt.rs_stack" => {
       let (cap, _k) = g.const_int(g.f.arg(x.args, 0))
       let off = g.mem_bytes
-      g.mem_bytes += 16 + 8 * ((cap + 7) / 8)
+      // +8 bytes of slack so rs_push_word's 8-byte store stays within the frame slot.
+      g.mem_bytes += 16 + 8 * ((cap + 7) / 8) + 8
       let a = g.area_addr(off)
-      let im = g.def1(false, mov_imm(-9223372036854775807 - 1), [])
-      g.store("str $u0, [$u1, #0]", [im, a])
+      // STACK count (IMMORTAL + 1): ignored by rc.inc/rc.dec (bit 62 clear),
+      // recognized as unique-in-place by obj.reserve/rs_push_word.
+      let st = g.def1(false, mov_imm(-9223372036854775807), [])
+      g.store("str $u0, [$u1, #0]", [st, a])
       let c = g.def1(false, mov_imm(cap), [])
       g.store("str $u0, [$u1, #8]", [c, a])
       let z = g.def1(false, "mov $d0, #0", [])
@@ -5489,6 +5492,25 @@ fn (var g: G) rt_call(v: Int) {
       let o = g.rt(name, args + [framesrc()], [false])
       let n = g.def1(false, "ldr $d0, [sp, #$OUT]", [])
       g.set(v, [o[0], n])
+    }
+    Struct => {
+      // ARM64 AAPCS64 direct 2-scalar (<= 16 B) C struct return in (x0, x1) (#2649).
+      let rt = ssa.ty_of(x.tb)
+      if !g.x86 && name0.starts_with("rt.c_") && rt >= 0 && rt < g.m.types.len() && g.m.types[rt].fields.len() == 2 {
+        let r = g.rt(name, args, [false, false])
+        var ws: List[Int] = []
+        for (fi, fld) in g.m.types[rt].fields.indexed() {
+          if g.kind(fld.ty) == ssa.Kind.Float {
+            ws.push(g.def1(true, "fmov $d0, $u0", [r[fi]]))
+          } else {
+            ws.push(r[fi])
+          }
+        }
+        g.set(v, ws)
+      } else {
+        g.fail("the runtime call `${name0}` returns a `${g.tname(rt)}`")
+        g.set(v, g.zeros(rt))
+      }
     }
     _ => {
       g.fail("the runtime call `${name0}` returns a `${g.tname(ssa.ty_of(x.tb))}`")

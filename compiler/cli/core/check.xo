@@ -240,7 +240,7 @@ fn load_walked(os: Os, ctx: Ctx, dirs: List[Str], exact: Bool, overlay: Map[Str,
     // bodies, which a skipped module leaves as one block stubs (borrowing
     // by inference: BodyWriter.write passed, task #2224); a program that
     // names with_bytes is checked in full, std's bodies too (not lazy)
-    let wb = roots_name(os, ctx, dirs, "with_bytes")
+    let wb = roots_name(os, ctx, dirs, "with_bytes") || roots_name(os, ctx, dirs, "with_view")
     c.mod_skip_on = !wb
     // the runtime's bodies as a build checks them (decision 0247): when
     // the SSA builder needs them, so never in a plain check; not when a

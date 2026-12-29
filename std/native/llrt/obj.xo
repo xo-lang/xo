@@ -1183,8 +1183,11 @@ fn reserve(a: Int, an: Int, k: Int) -> Int {
     // an inline Str (decision 0370) is not a pointer: one test with the
     // view's, ahead of the loads, and the same blocks as the plain form so
     // that reserve stays inlinable; reserve_slow takes the inline case
-    if ((a & 1) | an >> 32) == 0 && rt.slot_load(a, 0, 0) == 1 && rt.mem_load(a, 8, 8) >= need {
-      return a
+    if ((a & 1) | an >> 32) == 0 {
+      let c0 = rt.slot_load(a, 0, 0)
+      if (c0 == 1 || c0 == STACK) && rt.mem_load(a, 8, 8) >= need {
+        return a
+      }
     }
     return reserve_slow(a, an, need)
   }
@@ -1193,7 +1196,8 @@ fn reserve(a: Int, an: Int, k: Int) -> Int {
   // data race (ThreadSanitizer, decision 0241); a view (an's high word not 0,
   // its sign bit set past 2 GiB, so not a signed `an > LEN_MASK`)
   // is never unique, whatever its count
-  if rt.slot_load(a, 0, 0) == 1 && rt.mem_load(a, 8, 8) >= need && an >> 32 == 0 {
+  let c0 = rt.slot_load(a, 0, 0)
+  if (c0 == 1 || c0 == STACK) && rt.mem_load(a, 8, 8) >= need && an >> 32 == 0 {
     return a
   }
   reserve_slow(a, an, need)
@@ -1336,7 +1340,8 @@ pub fn rs_push_word(a: Int, an: Int, w: Int) -> Int {
     return t
   }
   var s = a
-  if rt.slot_load(a, 0, 0) != 1 || an >> 32 != 0 || subw(rt.mem_load(a, 8, 8), an) < 8 {
+  let c0 = rt.slot_load(a, 0, 0)
+  if (c0 != 1 && c0 != STACK) || an >> 32 != 0 || subw(rt.mem_load(a, 8, 8), an) < 8 {
     s = push_slow(a, an, 8, 32)
   }
   rt.mem_store(addw(s, S_HDR), an & LEN_MASK, w, 8)
@@ -1366,7 +1371,8 @@ pub fn rs_push_words(a: Int, an: Int, w0: Int, w1: Int, w2: Int, w3: Int, lens: 
     return t
   }
   var s = a
-  if rt.slot_load(a, 0, 0) != 1 || an >> 32 != 0 || subw(rt.mem_load(a, 8, 8), an) < 32 {
+  let c0 = rt.slot_load(a, 0, 0)
+  if (c0 != 1 && c0 != STACK) || an >> 32 != 0 || subw(rt.mem_load(a, 8, 8), an) < 32 {
     s = push_slow(a, an, 32, 64)
   }
   var d = addw(addw(s, S_HDR), an & LEN_MASK)

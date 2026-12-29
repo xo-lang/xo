@@ -5057,7 +5057,7 @@ fn rv_c_objects(os: Os, o: Opts, c: check.Checker, dir: Str, host: Str, rvlevel:
 /// counting pass to judge: BodyWriter.write passed as borrowing, task
 /// #2224) is counted as `xo build` counts it.
 fn withbytes_support(bb: ssa.Builder, c: check.Checker) -> List[check.Diag] uses fs.read {
-  if !bb.m.funcs.any(fn(f) { f.name.starts_with(ssa.WITH_BYTES_CALL) }) {
+  if !bb.m.funcs.any(fn(f) { f.name.starts_with(ssa.WITH_BYTES_CALL) || f.name.starts_with(ssa.WITH_VIEW_CALL) }) {
     return []
   }
   var b = ssa.build_program(c, ".", false)

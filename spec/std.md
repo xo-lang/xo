@@ -9013,7 +9013,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-753 declarations.
+754 declarations.
 
 ### Range
 
@@ -9821,6 +9821,7 @@ fn (static: MutBytes) alloc(n: Int) -> MutBytes
 fn (b: MutBytes) to_bytes() -> Bytes
 fn (b: MutBytes) is_zero() -> Bool
 fn (b: MutBytes) with_bytes[T, E, fx: Effects](f: fn(Bytes) -> T ! E uses fx) -> T ! E uses fx
+fn (b: MutBytes) with_view[T: Packed, R, E, fx: Effects](offset_bytes: Int, count: Int, f: fn(View[T]) -> R ! E uses fx) -> R ! E uses fx
 ```
 
 ### File

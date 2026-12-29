@@ -1,0 +1,26 @@
+// Task #2649: MutBytes.with_view[T: Packed, R] zero-copy View[UInt32] / View[Float32]
+// borrow over unified-memory / MutBytes windows.
+
+fn main(os: Os) {
+  let m = MutBytes.alloc(32)
+  m.store_relaxed_u32(0, 10)
+  m.store_relaxed_u32(4, 20)
+  m.store_relaxed_u32(8, 30)
+  m.store_relaxed_f32(16, Float32(1.5))
+  m.store_relaxed_f32(20, Float32(2.5))
+  let sum_u = m.with_view(0, 3, fn(v: View[UInt32]) {
+    Int(v.at(0)) + Int(v.at(1)) + Int(v.at(2))
+  })
+  os.stdio.println("u32 sum: ${sum_u}")
+  let sum_f = m.with_view(16, 2, fn(v: View[Float32]) {
+    Float(v.at(0)) + Float(v.at(1))
+  })
+  os.stdio.println("f32 sum: ${sum_f}")
+  // Later store is visible immediately (zero-copy)
+  m.store_relaxed_u32(4, 99)
+  let updated = m.with_view(4, 1, fn(v: View[UInt32]) { Int(v.at(0)) })
+  os.stdio.println("updated u32: ${updated}")
+  // Empty view
+  let empty_n = m.with_view(0, 0, fn(v: View[UInt32]) { v.len() })
+  os.stdio.println("empty: ${empty_n}")
+}

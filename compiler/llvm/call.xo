@@ -2862,6 +2862,15 @@ fn (var g: Gen) rt_call(v: Int) {
       params.push("ptr")
       args.push("ptr ${slot}")
     }
+    Struct => {
+      let rt = ssa.ty_of(x.tb)
+      if name.starts_with("rt.c_") && rt >= 0 && rt < g.m.types.len() && g.m.types[rt].fields.len() == 2 {
+        ret = "{ i64, i64 }"
+      } else {
+        g.fail("the runtime call `${name}` returns a `${g.m.types[rt].name}`")
+        return
+      }
+    }
     _ => {
       g.fail("the runtime call `${name}` returns a `${g.m.types[ssa.ty_of(x.tb)].name}`")
       return
@@ -2932,6 +2941,28 @@ fn (var g: Gen) rt_call(v: Int) {
       g.raise(o, c)
       let n = g.def("load i64, ptr ${slot}")
       g.mk_str(v, o, n)
+    }
+    Struct => {
+      let rt = ssa.ty_of(x.tb)
+      let r = g.tmp()
+      g.raise(r, c)
+      let st_ty = g.ll(rt)
+      var agg = "undef"
+      for (fi, fld) in g.m.types[rt].fields.indexed() {
+        let w = g.def("extractvalue { i64, i64 } ${r}, ${fi}")
+        let fty = g.ll(fld.ty)
+        let fv = match g.kind(fld.ty) {
+          Bool => g.def("icmp ne i64 ${w}, 0")
+          Float => g.def("bitcast i64 ${w} to double")
+          Handle => g.def("inttoptr i64 ${w} to ptr")
+          _ => w
+        }
+        if fi == g.m.types[rt].fields.len() - 1 {
+          g.set(v, "insertvalue ${st_ty} ${agg}, ${fty} ${fv}, ${fi}")
+        } else {
+          agg = g.def("insertvalue ${st_ty} ${agg}, ${fty} ${fv}, ${fi}")
+        }
+      }
     }
     _ => g.raise(vname(v), c)
   }

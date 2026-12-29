@@ -2054,6 +2054,13 @@ fn (b: MutBytes) is_zero() -> Bool
 /// window (memory the program did not allocate) faults: copy it with
 /// to_bytes.
 fn (b: MutBytes) with_bytes[T, E, fx: Effects](f: fn(Bytes) -> T ! E uses fx) -> T ! E uses fx
+/// f's result, f reading `count` values of packed type `T` starting at
+/// `offset_bytes` in `b`'s memory as a zero-copy `View[T]` (for Xo-owned
+/// windows, or a bounded copy for raw C windows). The `View[T]` must not
+/// outlive the call (XO0210). Faults when `offset_bytes` or `count` is
+/// negative, `offset_bytes` is not aligned to `T`'s size, or the range
+/// exceeds `b.len()`.
+fn (b: MutBytes) with_view[T: Packed, R, E, fx: Effects](offset_bytes: Int, count: Int, f: fn(View[T]) -> R ! E uses fx) -> R ! E uses fx
 /// b[i] = b[i] + a * x[i] for every i, each product and sum rounded to
 /// Float32 and never fused. A fault when the lengths differ. SIMD where
 /// the target has it.

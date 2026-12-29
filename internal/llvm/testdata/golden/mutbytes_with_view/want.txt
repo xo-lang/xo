@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+u32 sum: 60
+f32 sum: 4.0
+updated u32: 99
+empty: 0
+--- stderr

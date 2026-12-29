@@ -1,5 +1,16 @@
 # prelude changes
 
+## 2026-12-29: feature: MutBytes.with_view zero-copy packed View borrow (task #2649)
+
+- Kind: feature
+- Commit: this push
+- Found by: task #2649 (0.69.0 zero-alloc decode hot path)
+- Go reference: none (Xo's no-escape MutBytes borrow)
+- Measured: no speed claim
+- Test: internal/llvm/testdata/golden/mutbytes_with_view/main.xo
+
+Added `MutBytes.with_view[T: Packed, R, E, fx: Effects](offset_bytes: Int, count: Int, f: fn(View[T]) -> R ! E uses fx) -> R ! E uses fx` to `std/prelude.xo` and `std/native/prelude.xo`, with bounds and alignment checks, zero-copy `View[T]` slicing over Xo-owned `MutBytes` (and bounded fallback copy for raw C windows), and compiler no-escape enforcement (`XO0210`).
+
 ## 2026-12-28: feature: CErr and Handle types for typed extern blocks (decision 0840, task #2628)
 
 - Kind: feature

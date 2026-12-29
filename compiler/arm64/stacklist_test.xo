@@ -112,3 +112,58 @@ test "frame_list_audit flags rt.rl_stack_view that escapes via Return" {
   m.funcs[0] = f
   expect(frame_list_audit(m).len()) == 1
 }
+
+test "empty view_of([]) scalar list literal is zero-alloc stack-allocated (#2649)" {
+  var m = ssa.Module{goarch: "arm64", pack_lists: true}
+  let t_int = m.types.len()
+  m.types.push(ssa.SType{kind: ssa.Kind.Int, name: "Int", bits: 64})
+  let t_bytes = m.types.len()
+  m.types.push(ssa.SType{kind: ssa.Kind.Str, name: "Bytes"})
+  let t_list = m.types.len()
+  m.types.push(ssa.SType{kind: ssa.Kind.List, name: "List[Int]", elems: [t_int]})
+  let t_view = m.types.len()
+  m.types.push(ssa.SType{
+    kind: ssa.Kind.Struct,
+    name: "View[Int]",
+    fields: [ssa.SField{name: "b", ty: t_bytes}, ssa.SField{name: "n", ty: t_int}],
+  })
+  let fi = m.new_func("f", [], [])
+  var f = m.funcs[fi]
+  let c0 = f.add(0, ssa.Op.Const, t_int, ssa.Aux.I(n: 0), [])
+  let l0 = f.add(0, ssa.Op.Call, t_list, ssa.Aux.S(s: "list.new"), [c0])
+  let vw = f.add(0, ssa.Op.Call, t_view, ssa.Aux.S(s: "prelude.view_of[Int]"), [l0])
+  let fb = f.add(0, ssa.Op.Field, t_bytes, ssa.Aux.I(n: 0), [vw])
+  let fn_ = f.add(0, ssa.Op.Field, t_int, ssa.Aux.I(n: 1), [vw])
+  let _c = f.add(0, ssa.Op.Call, t_int, ssa.Aux.S(s: "rt.c_test_empty"), [fb, fn_])
+  let _rel = f.add(0, ssa.Op.Release, -1, ssa.Aux.None, [fb])
+  let _r = f.add(0, ssa.Op.Return, -1, ssa.Aux.None, [])
+  expect(stack_lists(f, m)) == true
+  m.funcs[fi] = f
+  expect(frame_list_audit(m)) == []
+  let names = f.values.map(fn(v) { f.name_of(v) })
+  expect(names.contains("rt.rl_stack 0")) == true
+  expect(names.contains("rt.rl_stack_view 0")) == true
+}
+
+test "stack_small rewrites rs_with_cap with rs_push_word, bounded cap <= 64, and rt.c_* FFI call (#2649)" {
+  var m = ssa.Module{goarch: "arm64"}
+  let t_int = m.types.len()
+  m.types.push(ssa.SType{kind: ssa.Kind.Int, name: "Int", bits: 64})
+  let t_bytes = m.types.len()
+  m.types.push(ssa.SType{kind: ssa.Kind.Str, name: "Bytes"})
+  let fi = m.new_func("f", [t_int, t_int], [])
+  var f = m.funcs[fi]
+  // Dynamic cap bounded by BitAnd(p0, 31) <= 31 <= 64
+  let mask = f.add(0, ssa.Op.Const, t_int, ssa.Aux.I(n: 31), [])
+  let cap = f.add(0, ssa.Op.And, t_int, ssa.Aux.None, [0, mask])
+  let s0 = f.add(0, ssa.Op.Call, t_bytes, ssa.Aux.S(s: "rt.rs_with_cap"), [cap])
+  let c4 = f.add(0, ssa.Op.Const, t_int, ssa.Aux.I(n: 4), [])
+  let s1 = f.add(0, ssa.Op.Call, t_bytes, ssa.Aux.S(s: "rt.rs_push_word"), [s0, 1, c4])
+  let s2 = f.add(0, ssa.Op.Call, t_bytes, ssa.Aux.S(s: "rt.rs_push_byte"), [s1, 1])
+  let _c = f.add(0, ssa.Op.Call, t_int, ssa.Aux.S(s: "rt.c_metal_set_bytes"), [s2])
+  let _rel = f.add(0, ssa.Op.Release, -1, ssa.Aux.None, [s2])
+  let _r = f.add(0, ssa.Op.Return, -1, ssa.Aux.None, [])
+  expect(stack_small(f)) == true
+  expect(stack_small_violations(f)) == []
+  expect(f.name_of(f.values[s0])) == "rt.rs_stack"
+}

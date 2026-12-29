@@ -24,15 +24,16 @@ use github.com/xo-lang/xo/compiler/ssa
 const STACK_SMALL_MAX = 64
 
 /// Calls whose result is the same object as their first argument (its
-/// length set, its type relabelled, a view of it): the result is followed
-/// as the object.
+/// length set, its type relabelled, a view of it, or in-place write_le
+/// pushes that stay on the STACK buffer when within cap): the result is
+/// followed as the object.
 fn same_object_call(name: Str) -> Bool {
-  name is "rt.rs_set_len" | "rt.str_view" | "rt.str_borrow" || name.starts_with("rt.cast")
+  name is "rt.rs_set_len" | "rt.str_view" | "rt.str_borrow" | "rt.rs_push_word" | "rt.rs_push_byte" | "rt.rs_push_byte_fit" | "rt.rs_push_words" || name.starts_with("rt.cast")
 }
 
 /// Calls that read their arguments and keep nothing of them past the call.
 fn read_call(name: Str) -> Bool {
-  name is "Str.len" | "Bytes.len" | "bytes.index" | "table.word" | "str.index" | "str.eq" | "str.ne" | "bytes.eq" | "rt.bytes_word" | "rt.obj_addr" | "rt.mem_load" | "rt.mem_store" | "rt.mem_copy" | "rt.str_eq" | "rt.bytes_eq16" | "rt.bytes_high16" | "rt.bytes_any_eq32" | "rt.bytes_any_stop32" | "rt.bytes_count_eq32" | "rt.bytes_count_below32" | "rt.bytes_skip32" | "rt.count_eq_run32" | "rt.count_eq_run32_avx2" | "rt.bytes_any_high32" | "rt.mem_ne32" | "rt.mem_ne64" | "rt.mem_any_eq32" | "rt.utf8_valid"
+  name.starts_with("rt.c_") || name is "Str.len" | "Bytes.len" | "bytes.index" | "table.word" | "str.index" | "str.eq" | "str.ne" | "bytes.eq" | "rt.bytes_word" | "rt.obj_addr" | "rt.mem_load" | "rt.mem_store" | "rt.mem_copy" | "rt.str_eq" | "rt.bytes_eq16" | "rt.bytes_high16" | "rt.bytes_any_eq32" | "rt.bytes_any_stop32" | "rt.bytes_count_eq32" | "rt.bytes_count_below32" | "rt.bytes_skip32" | "rt.count_eq_run32" | "rt.count_eq_run32_avx2" | "rt.bytes_any_high32" | "rt.mem_ne32" | "rt.mem_ne64" | "rt.mem_any_eq32" | "rt.utf8_valid"
 }
 
 /// The facts the rule reads: each value's instruction uses, the edges
@@ -149,6 +150,159 @@ fn const_through(f: ssa.Func, v0: Int, fx: SsFacts) -> Int {
   -1
 }
 
+/// Static upper bound on non-negative integer SSA value `v0` at block `at_block`,
+/// or -1 when no bound <= STACK_SMALL_MAX can be proven (#2649).
+fn cap_upper_bound(f: ssa.Func, v0: Int, at_block: Int, fx: SsFacts) -> Int {
+  let c = const_through(f, v0, fx)
+  if c >= 0 {
+    return c
+  }
+  let ub = cap_ub_rec(f, v0, fx, 0)
+  if ub >= 0 && ub <= STACK_SMALL_MAX {
+    return ub
+  }
+  // Check dominating guard branch into `at_block` (e.g. `if cap <= 64 { ... }`).
+  cap_ub_guard(f, v0, at_block, fx)
+}
+
+fn cap_ub_rec(f: ssa.Func, v: Int, fx: SsFacts, depth: Int) -> Int {
+  if depth > 8 || v < 0 || v >= f.values.len() {
+    return -1
+  }
+  let x = f.values[v]
+  match x.op {
+    ssa.Op.Const => match x.aux {
+      ssa.AuxW.I(k) => if k >= 0 { k } else { -1 }
+      _ => -1
+    }
+    ssa.Op.And => {
+      if x.args.len() != 2 {
+        return -1
+      }
+      let a = const_through(f, f.arg(x.args, 0), fx)
+      let b = const_through(f, f.arg(x.args, 1), fx)
+      if a >= 0 && a <= STACK_SMALL_MAX {
+        return a
+      }
+      if b >= 0 && b <= STACK_SMALL_MAX {
+        return b
+      }
+      -1
+    }
+    ssa.Op.Add => {
+      if x.args.len() != 2 {
+        return -1
+      }
+      let a = cap_ub_rec(f, f.arg(x.args, 0), fx, depth + 1)
+      let b = cap_ub_rec(f, f.arg(x.args, 1), fx, depth + 1)
+      if a >= 0 && b >= 0 && a + b <= STACK_SMALL_MAX { a + b } else { -1 }
+    }
+    ssa.Op.Mul => {
+      if x.args.len() != 2 {
+        return -1
+      }
+      let a = cap_ub_rec(f, f.arg(x.args, 0), fx, depth + 1)
+      let b = cap_ub_rec(f, f.arg(x.args, 1), fx, depth + 1)
+      if a >= 0 && b >= 0 && a * b <= STACK_SMALL_MAX { a * b } else { -1 }
+    }
+    ssa.Op.Param => {
+      let b = ssa.block_of(x.tb)
+      if b < 0 || b >= f.blocks.len() {
+        return -1
+      }
+      let bl = f.blocks[b]
+      let k = bl.params.index_of(v) ?? -1
+      if k < 0 || bl.preds.is_empty() || fx.header[b] {
+        return -1
+      }
+      var mx = 0
+      for e in bl.preds {
+        if e < 0 || e >= f.edges.len() || k >= f.edges[e].args.len() {
+          return -1
+        }
+        let sub = cap_ub_rec(f, f.edges[e].args[k], fx, depth + 1)
+        if sub < 0 || sub > STACK_SMALL_MAX {
+          return -1
+        }
+        if sub > mx {
+          mx = sub
+        }
+      }
+      mx
+    }
+    _ => -1
+  }
+}
+
+/// Checks whether the single predecessor edge into `at_block` is a conditional
+/// branch proving `v0 <= K` or `v0 < K` with `K <= STACK_SMALL_MAX`.
+fn cap_ub_guard(f: ssa.Func, v0: Int, at_block: Int, fx: SsFacts) -> Int {
+  var b = at_block
+  for _ in 0..4 {
+    if b < 0 || b >= f.blocks.len() {
+      return -1
+    }
+    let bl = f.blocks[b]
+    if bl.preds.len() != 1 {
+      return -1
+    }
+    let e = bl.preds[0]
+    if e < 0 || e >= f.edges.len() {
+      return -1
+    }
+    let pb = f.edges[e].from
+    if pb < 0 || pb >= f.blocks.len() || f.blocks[pb].instrs.is_empty() {
+      return -1
+    }
+    let term_v = f.blocks[pb].instrs[f.blocks[pb].instrs.len() - 1]
+    let term = f.values[term_v]
+    if term.op == ssa.Op.Branch && term.args.len() >= 1 {
+      let succs = term.succs()
+      if succs.len() == 2 {
+        let on_true = succs[0] == e
+        let on_false = succs[1] == e
+        let cond = f.values[f.arg(term.args, 0)]
+        if (on_true || on_false) && cond.args.len() == 2 {
+          let lhs = f.arg(cond.args, 0)
+          let rhs = f.arg(cond.args, 1)
+          let rc = const_through(f, rhs, fx)
+          let lc = const_through(f, lhs, fx)
+          if lhs == v0 && rc >= 0 {
+            if on_true && cond.op == ssa.Op.Le && rc <= STACK_SMALL_MAX {
+              return rc
+            }
+            if on_true && cond.op == ssa.Op.Lt && rc - 1 >= 0 && rc - 1 <= STACK_SMALL_MAX {
+              return rc - 1
+            }
+            if on_false && cond.op == ssa.Op.Gt && rc <= STACK_SMALL_MAX {
+              return rc
+            }
+            if on_false && cond.op == ssa.Op.Ge && rc - 1 >= 0 && rc - 1 <= STACK_SMALL_MAX {
+              return rc - 1
+            }
+          }
+          if rhs == v0 && lc >= 0 {
+            if on_true && cond.op == ssa.Op.Ge && lc <= STACK_SMALL_MAX {
+              return lc
+            }
+            if on_true && cond.op == ssa.Op.Gt && lc - 1 >= 0 && lc - 1 <= STACK_SMALL_MAX {
+              return lc - 1
+            }
+            if on_false && cond.op == ssa.Op.Lt && lc <= STACK_SMALL_MAX {
+              return lc
+            }
+            if on_false && cond.op == ssa.Op.Le && lc - 1 >= 0 && lc - 1 <= STACK_SMALL_MAX {
+              return lc - 1
+            }
+          }
+        }
+      }
+    }
+    b = pb
+  }
+  -1
+}
+
 /// Rewrites f's small non-escaping rs_with_cap calls to rs_stack; whether
 /// it changed f.
 fn stack_small(var f: ssa.Func) -> Bool {
@@ -164,12 +318,21 @@ fn stack_small(var f: ssa.Func) -> Bool {
         fx = Some(ss_facts(f))
       }
       let facts = fx ?? ss_facts(f)
-      let cap = const_through(f, f.arg(x.args, 0), facts)
+      let cap_arg = f.arg(x.args, 0)
+      let exact_cap = const_through(f, cap_arg, facts)
+      let cap = if exact_cap >= 0 { exact_cap } else { cap_upper_bound(f, cap_arg, b, facts) }
       if cap < 0 || cap > STACK_SMALL_MAX {
         continue
       }
       if escapes(f, v, facts) {
         continue
+      }
+      if exact_cap < 0 {
+        let cap_ty = ssa.ty_of(f.values[cap_arg].tb)
+        let c_val = new_value(f, b, ssa.Op.Const, cap_ty, ssa.Aux.I(n: cap), [])
+        insert_before(f, v, c_val)
+        f.set_args(v, [c_val])
+        fx = None
       }
       f.values[v].aux = f.pack(ssa.Aux.S("rt.rs_stack"))
       changed = true

@@ -5597,6 +5597,28 @@ fn mutbytes_with_bytes[T, E, fx: Effects](b: MutBytes, f: fn(Bytes) -> T ! E use
   f(b.o[at..at + b.n])
 }
 
+/// Zero-copy View[T] borrow over a MutBytes window (#2649): enforces
+/// bounds and element-size alignment, and XO0210 prevents `View[T]` from
+/// outliving the call.
+fn mutbytes_with_view[T, R, E, fx: Effects](b: MutBytes, offset_bytes: Int, count: Int, f: fn(View[T]) -> R ! E uses fx) -> R ! E uses fx {
+  let es = rt.packed_size[T]()
+  if offset_bytes < 0 || count < 0 || offset_bytes % es != 0 {
+    view_fault("MutBytes.with_view: invalid offset_bytes ${offset_bytes} or count ${count} for element size ${es}")
+  }
+  let nb = count.wrapping_mul(es)
+  if (es > 0 && nb / es != count) || offset_bytes + nb > b.n {
+    view_fault("MutBytes.with_view: range ${offset_bytes}..${offset_bytes + nb} out of bounds for MutBytes of length ${b.n}")
+  }
+  if count == 0 {
+    return f(View[T]{b: b.o[0..0], n: 0})
+  }
+  if b.o.len() == 0 {
+    return f(View[T]{b: mutbytes_to_bytes(mutbytes_slice(b, offset_bytes, nb)), n: count})
+  }
+  let at = (b.p - raw.bytes_addr(b.o)) + offset_bytes
+  f(View[T]{b: b.o[at..at + nb], n: count})
+}
+
 /// Decision 0821: whether every byte of the window is 0: bytes up to an
 /// 8 byte boundary, then a word at a time, then the tail (plain loads).
 fn mutbytes_is_zero(b: MutBytes) -> Bool {

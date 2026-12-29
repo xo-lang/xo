@@ -2563,6 +2563,19 @@ fn (var b: Builder) c_call(x: Expr, ci: check.CallInfo) -> Int {
       return b.unit()
     }
     Struct => {
+      // ARM64 AAPCS64 direct 2-scalar (<= 16 B) C struct return in (x0, x1) (#2649).
+      if b.m.goarch == "arm64" && b.m.types[rt].fields.len() == 2 {
+        var pair_ok = true
+        for fl in b.m.types[rt].fields {
+          if !(b.tkind(fl.ty) is Kind.Int | Kind.Bool | Kind.Handle | Kind.Float) {
+            pair_ok = false
+            break
+          }
+        }
+        if pair_ok {
+          return b.rt(sym, rt, args)
+        }
+      }
       b.rt(sym, -1, args)
       var fs: List[Int] = []
       for (k, f) in b.m.types[rt].fields.indexed() {
