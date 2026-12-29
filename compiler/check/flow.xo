@@ -929,7 +929,7 @@ fn (var c: Checker) flow_body(b: BodyRef) {
   }
   c.lost_updates(sites, nodes)
   c.stored_updates(sites, nodes)
-  c.split_critical_sections(nodes)
+  c.split_critical_sections(b.body)
   c.dit_sections(nodes)
   c.undone_writes(nodes)
 }
@@ -1936,29 +1936,33 @@ fn (c: Checker) param_written(n: Node, p: Bytes) -> Bool {
 /// splitCriticalSections). A value a writing `with` returns (a reservation
 /// made under the lock, which a later `with` only undoes on failure) is not
 /// a stale read: its decision stands.
-fn (var c: Checker) split_critical_sections(nodes: List[Node]) {
+fn (var c: Checker) split_critical_sections(body: Block) {
   var tainted: Map[Int, Str] = {}
   // wrote[v]: the with that made v wrote its mutex's state
   var wrote: Map[Int, Bool] = {}
   // decided[m]: a stale value a branch already acted on
   var decided: Map[Str, Ident] = {}
-  for n in nodes {
-    match n {
-      NStmt(LetStmt(pattern: pattern, value: value, ..)) => {
-        let (mu, call) = c.mutex_with(value, true)
-        var taint = mu
-        var w = false
-        if mu.is_empty() {
-          if let Some(id) = c.tainted_ref(value, tainted, "") {
-            let src = c.ident_obj(id)
-            taint = tainted.get(src) ?? ""
-            w = wrote.get(src) ?? false
-          } else {
-            continue
-          }
-        } else {
-          w = c.with_writes(call)
+  c.split_cs_walk(Node.NBlock(body), tainted, wrote, decided)
+}
+
+fn (var c: Checker) split_cs_walk(n: Node, var tainted: Map[Int, Str], var wrote: Map[Int, Bool], var decided: Map[Str, Ident]) {
+  match n {
+    NStmt(LetStmt(pattern: pattern, value: value, ..)) => {
+      let (mu, call) = c.mutex_with(value, true)
+      var taint = mu
+      var w = false
+      var has_taint = !mu.is_empty()
+      if mu.is_empty() {
+        if let Some(id) = c.tainted_ref(value, tainted, "") {
+          let src = c.ident_obj(id)
+          taint = tainted.get(src) ?? ""
+          w = wrote.get(src) ?? false
+          has_taint = true
         }
+      } else {
+        w = c.with_writes(call)
+      }
+      if has_taint {
         // only a top level binding: walk.go visits no patterns below it
         if let BindPat(name: name, ..) = pattern {
           let v = c.ident_obj(name)
@@ -1968,71 +1972,115 @@ fn (var c: Checker) split_critical_sections(nodes: List[Node]) {
           }
         }
       }
-      NStmt(VarStmt(name: name, value: value, ..)) => {
-        let v = c.ident_obj(name)
-        if v >= 0 {
-          let (mu, call) = c.mutex_with(value, true)
-          if !mu.is_empty() {
-            tainted[v] = mu
-            wrote[v] = c.with_writes(call)
-          } else if let Some(id) = c.tainted_ref(value, tainted, "") {
-            let src = c.ident_obj(id)
-            tainted[v] = tainted.get(src) ?? ""
-            wrote[v] = wrote.get(src) ?? false
-          }
+      c.split_cs_walk(Node.NExpr(value), tainted, wrote, decided)
+      return
+    }
+    NStmt(VarStmt(name: name, value: value, ..)) => {
+      let v = c.ident_obj(name)
+      if v >= 0 {
+        let (mu, call) = c.mutex_with(value, true)
+        if !mu.is_empty() {
+          tainted[v] = mu
+          wrote[v] = c.with_writes(call)
+        } else if let Some(id) = c.tainted_ref(value, tainted, "") {
+          let src = c.ident_obj(id)
+          tainted[v] = tainted.get(src) ?? ""
+          wrote[v] = wrote.get(src) ?? false
         }
       }
-      NExpr(e) => {
-        match e {
-          IfExpr(e: ie) => {
-            let cond = ie.cond ?? ie.value
-            if let Some(cx) = cond {
-              if let Some(id) = c.tainted_ref(cx, tainted, "") {
-                let obj = c.ident_obj(id)
-                let mu = tainted.get(obj) ?? ""
-                if !(wrote.get(obj) ?? false) && !decided.contains(mu) {
-                  decided[mu] = id
-                }
+      c.split_cs_walk(Node.NExpr(value), tainted, wrote, decided)
+      return
+    }
+    NExpr(e) => {
+      match e {
+        FnLit(..) => {
+          // Nested closures inherit parent `decided`, but decisions made
+          // inside a closure do not leak into sibling closures (#2652).
+          let saved = decided
+          for ch in children(n) {
+            c.split_cs_walk(ch, tainted, wrote, decided)
+          }
+          decided = saved
+          return
+        }
+        IfExpr(e: ie) => {
+          let cond = ie.cond ?? ie.value
+          if let Some(cx) = cond {
+            c.split_cs_walk(Node.NExpr(cx), tainted, wrote, decided)
+            if let Some(id) = c.tainted_ref(cx, tainted, "") {
+              let obj = c.ident_obj(id)
+              let mu = tainted.get(obj) ?? ""
+              if !(wrote.get(obj) ?? false) && !decided.contains(mu) {
+                decided[mu] = id
               }
             }
           }
-          CallExpr(..) => {
-            let (mu, call) = c.mutex_with(e, false)
-            let key = c.expr_key(call)
-            if mu.is_empty() || c.split_warned.contains(key) {
-              continue
+          // Decisions inside `then` do not leak into `else` or after the `if`.
+          let after_cond = decided
+          c.split_cs_walk(Node.NBlock(ie.then), tainted, wrote, decided)
+          decided = after_cond
+          if let Some(els) = ie.els {
+            c.split_cs_walk(Node.NExpr(els), tainted, wrote, decided)
+            decided = after_cond
+          }
+          return
+        }
+        MatchExpr(subject: mx, arms: arms, ..) => {
+          c.split_cs_walk(Node.NExpr(mx), tainted, wrote, decided)
+          let saved_outer = decided
+          if let Some(id) = c.tainted_ref(mx, tainted, "") {
+            let obj = c.ident_obj(id)
+            let mu = tainted.get(obj) ?? ""
+            if !(wrote.get(obj) ?? false) && !decided.contains(mu) {
+              decided[mu] = id
             }
+          }
+          let after_scrut = decided
+          for arm in arms {
+            if let Some(g) = arm.guard {
+              c.split_cs_walk(Node.NExpr(g), tainted, wrote, decided)
+            }
+            if let Some(b) = arm.body {
+              c.split_cs_walk(Node.NStmt(b), tainted, wrote, decided)
+            }
+            decided = after_scrut
+          }
+          decided = saved_outer
+          return
+        }
+        CallExpr(..) => {
+          let (mu, call) = c.mutex_with(e, false)
+          let key = c.expr_key(call)
+          if !mu.is_empty() && !c.split_warned.contains(key) {
             if let Some(id) = decided.get(mu) {
               c.split_warned[key] = true
               // `// xo:allow XO0804 <reason>` on the line or the one above
               // (owner, 2026-11-15)
-              if c.allowed_here(parser.expr_span(call), "XO0804") {
-                continue
+              if !c.allowed_here(parser.expr_span(call), "XO0804") {
+                let d = c.warn("XO0804", parser.expr_span(call), "this `${mu}.with` acts on a decision about `${text(id.name)}`, which was read in an earlier `${mu}.with`")
+                c.note(d, "another task may have changed it since; do the check and the action in one `with` (core 5.4)")
               }
-              let d = c.warn("XO0804", parser.expr_span(call), "this `${mu}.with` acts on a decision about `${text(id.name)}`, which was read in an earlier `${mu}.with`")
-              c.note(d, "another task may have changed it since; do the check and the action in one `with` (core 5.4)")
-              continue
-            }
-            if let CallExpr(args: args, ..) = call {
+            } else if let CallExpr(args: args, ..) = call {
               for a in args {
                 if let Some(id) = c.tainted_ref(a.value, tainted, mu) {
                   c.split_warned[key] = true
-                  if c.allowed_here(id.span, "XO0804") {
-                    break
+                  if !c.allowed_here(id.span, "XO0804") {
+                    let d = c.warn("XO0804", id.span, "`${text(id.name)}` was read in an earlier `${mu}.with`; another task may have changed it since")
+                    c.note(d, "do the read and the update in one `with` so the check and the action are atomic (core 5.4); when the gap is safe, `// xo:allow XO0804 <reason>` on the line or the line above")
                   }
-                  let d = c.warn("XO0804", id.span, "`${text(id.name)}` was read in an earlier `${mu}.with`; another task may have changed it since")
-                  c.note(d, "do the read and the update in one `with` so the check and the action are atomic (core 5.4); when the gap is safe, `// xo:allow XO0804 <reason>` on the line or the line above")
                   break
                 }
               }
             }
           }
-          _ => {}
         }
+        _ => {}
       }
-      NBlock(_) => {}
-      _ => {}
     }
+    NBlock(_) | NStmt(_) => {}
+  }
+  for ch in children(n) {
+    c.split_cs_walk(ch, tainted, wrote, decided)
   }
 }
 

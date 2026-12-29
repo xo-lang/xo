@@ -1,0 +1,82 @@
+// Tests for XO0804 split_critical_sections scoping across sibling closures and branches (#2652).
+
+use std/testing
+
+fn scs_check(os: testing.TestOs, body: Str) -> List[Diag] ! FsErr {
+  let prelude = """
+${PRELUDE}
+struct Mutex[T] { val: T }
+fn (m: Mutex[T]) with[R](f: fn(var T) -> R) -> R {
+  var v = m.val
+  f(v)
+}
+"""
+  let src = """
+fn reg(f: fn()) {}
+
+fn run(m: Mutex[Int], flag: Bool) {
+${body}
+}
+"""
+  os.fs.create_dir_all("std")?
+  os.fs.write("std/prelude.xo", prelude.bytes())?
+  os.fs.write("std/testing.xo", b"")?
+  os.fs.create_dir_all("app")?
+  os.fs.write("app/main.xo", src.bytes())?
+  var c = new_checker(os.fs, "std")
+  let _ = c.check_dirs(["app"]).ignore_err("inspect diagnostics directly")
+  Ok(c.diags)
+}
+
+test "split_critical_sections: sibling closures do not leak decided state (no XO0804) (#2652)" {
+  let ds = scs_check(os, """
+    reg(fn() {
+      let cur = m.with(fn(var v) { v })
+      if cur > 0 {
+        let _x = cur
+      }
+    })
+    reg(fn() {
+      m.with(fn(var v) { v = v + 1 })
+    })
+  """)?
+  expect(ds.filter(fn(d) { d.code == "XO0804" }).map(fn(d) { d.code })) == []
+}
+
+test "split_critical_sections: read + branch + with in one closure still warns XO0804 (#2652)" {
+  let ds = scs_check(os, """
+    reg(fn() {
+      let cur = m.with(fn(var v) { v })
+      if cur > 0 {
+        m.with(fn(var v) { v = v + 1 })
+      }
+    })
+  """)?
+  expect(ds.filter(fn(d) { d.code == "XO0804" }).map(fn(d) { d.code })) == ["XO0804"]
+}
+
+test "split_critical_sections: read + branch outside with nested closure calling with still warns XO0804 (#2652)" {
+  let ds = scs_check(os, """
+    let cur = m.with(fn(var v) { v })
+    if cur > 0 {
+      reg(fn() {
+        m.with(fn(var v) { v = v + 1 })
+      })
+    }
+  """)?
+  expect(ds.filter(fn(d) { d.code == "XO0804" }).map(fn(d) { d.code })) == ["XO0804"]
+}
+
+test "split_critical_sections: sibling if/else branches do not leak decided state (#2652)" {
+  let ds = scs_check(os, """
+    if flag {
+      let cur = m.with(fn(var v) { v })
+      if cur > 0 {
+        let _x = cur
+      }
+    } else {
+      m.with(fn(var v) { v = v + 1 })
+    }
+  """)?
+  expect(ds.filter(fn(d) { d.code == "XO0804" }).map(fn(d) { d.code })) == []
+}
