@@ -193,3 +193,10 @@ fn dbg_resume(h: Int, alone: Bool) -> Bool uses proc
 fn dbg_wait(h: Int, ms: Int) -> List[Int] uses proc
 fn dbg_kill(h: Int) uses proc
 fn dbg_close(h: Int)
+
+/// Contiguous 64-bit OS `mmap` region primitives for `std/mmap.MappedRegion`
+/// (no 4 GiB cap). `mmap_raw_open` returns `[base_addr, data_addr, map_len, data_len]`.
+fn mmap_raw_open(f: Fs, path: Str, offset: Int, len: Int) -> List[Int] ! FsErr uses fs.read
+fn mmap_raw_unmap(base_addr: Int, map_len: Int)
+fn mmap_raw_willneed(f: Fs, path: Str, addr: Int, len: Int, file_offset: Int) -> Int uses fs.read
+fn mmap_raw_read_bytes(addr: Int, len: Int) -> Bytes

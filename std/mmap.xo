@@ -13,6 +13,7 @@
 // back to `read_mapped_at`'s buffered read while larger files return an error.
 
 use std/binary
+use std/internal
 
 /// Size of one mapping chunk (1 GiB). Slices within one chunk are zero-copy.
 pub const CHUNK: Int = 1073741824
@@ -218,4 +219,143 @@ pub fn (m: Mmap) u64_le(offset: Int) -> UInt64 ! Str {
 pub fn (m: Mmap) f32_le(offset: Int) -> Float32 ! Str {
   let v = m.view[Float32](offset, 1)?
   Ok(v[0])
+}
+
+/// A contiguous 64-bit read-only OS memory-mapped file region with no 4 GiB
+/// cap, exposing its raw virtual address (`raw_ptr() -> UInt64`) for zero-copy
+/// GPU/FFI interop (e.g. Metal `newBufferWithBytesNoCopy`).
+///
+/// Supported on 64-bit macOS and Linux with a real `Fs` (`os.fs` or
+/// `os.fs.read_only()`). Returns an `FsErr` on unsupported platforms (wasm,
+/// Windows, FreeBSD, virtual/mock `Fs`). Always call `close()` (or `defer r.close()`)
+/// to unmap the region deterministically.
+pub struct MappedRegion {
+  base_addr: Int
+  data_addr: Int
+  map_len: Int
+  data_len: Int
+  file_path: Str
+  file_offset: Int
+  closed: Bool
+}
+
+/// Maps the entire file at `path` into a single contiguous 64-bit read-only
+/// `MappedRegion` (`uses fs.read`), supporting files larger than 4 GiB.
+pub fn open_region(fs: Fs, path: Str) -> MappedRegion ! FsErr uses fs.read {
+  let r = internal.mmap_raw_open(fs, path, 0, -1)?
+  Ok(MappedRegion{
+    base_addr: r[0],
+    data_addr: r[1],
+    map_len: r[2],
+    data_len: r[3],
+    file_path: path,
+    file_offset: 0,
+    closed: false,
+  })
+}
+
+/// Maps `[offset, offset + len)` bytes of `path` into a single contiguous
+/// 64-bit read-only `MappedRegion` (`uses fs.read`), supporting lengths larger
+/// than 4 GiB. Fails if `offset` or `len` is negative or extends past EOF.
+pub fn open_region_range(fs: Fs, path: Str, offset: Int, len: Int) -> MappedRegion ! FsErr uses fs.read {
+  if offset < 0 || len < 0 {
+    return Err(FsErr.Io(path: path, msg: "mmap: negative offset (${offset}) or length (${len})"))
+  }
+  let r = internal.mmap_raw_open(fs, path, offset, len)?
+  Ok(MappedRegion{
+    base_addr: r[0],
+    data_addr: r[1],
+    map_len: r[2],
+    data_len: r[3],
+    file_path: path,
+    file_offset: offset,
+    closed: false,
+  })
+}
+
+/// Deterministically unmaps the region via `munmap`. Safe to call multiple
+/// times (including via `defer r.close()`). Any raw pointer previously
+/// obtained from `raw_ptr()` must not be dereferenced after `close()`.
+pub fn (var r: MappedRegion) close() {
+  if !r.closed && r.base_addr != 0 && r.map_len > 0 {
+    internal.mmap_raw_unmap(r.base_addr, r.map_len)
+  }
+  r.base_addr = 0
+  r.data_addr = 0
+  r.map_len = 0
+  r.data_len = 0
+  r.closed = true
+}
+
+/// Returns the contiguous virtual address of the mapped region's first byte
+/// for zero-copy FFI/GPU interop, or `0` if the region is empty or closed.
+pub fn (r: MappedRegion) raw_ptr() -> UInt64 {
+  if r.closed || r.data_len == 0 || r.data_addr == 0 {
+    return UInt64(0)
+  }
+  UInt64(r.data_addr)
+}
+
+/// Mapped byte length (full 64-bit `Int`; `0` after `close()`).
+pub fn (r: MappedRegion) len() -> Int { r.data_len }
+
+/// Reports whether the mapped length is zero.
+pub fn (r: MappedRegion) is_empty() -> Bool { r.data_len == 0 }
+
+/// Reports whether `close()` has been called on this region.
+pub fn (r: MappedRegion) is_closed() -> Bool { r.closed }
+
+/// Original file path passed to `open_region` / `open_region_range`.
+pub fn (r: MappedRegion) path() -> Str { r.file_path }
+
+/// Starting byte offset in the underlying file.
+pub fn (r: MappedRegion) offset() -> Int { r.file_offset }
+
+fn (r: MappedRegion) check_range(offset: Int, len: Int) -> () ! Str {
+  if r.closed {
+    return Err("mmap: region for `${r.file_path}` is closed")
+  }
+  if offset < 0 || len < 0 || offset > r.data_len || len > r.data_len - offset {
+    let over = (len > 0 && offset > Int.max - len) || (len < 0 && offset < Int.min - len)
+    let end = if over { "past Int's range" } else { "${offset + len}" }
+    return Err("mmap: range [${offset}, ${end}) out of bounds for size ${r.data_len}")
+  }
+  Ok(())
+}
+
+/// Advises the OS kernel to prefetch the entire mapped region into RAM
+/// (`MADV_WILLNEED`, plus `F_RDADVISE` on macOS in 1 GiB chunks).
+pub fn (r: MappedRegion) advise_willneed(fs: Fs) -> () ! Str uses fs.read {
+  if r.closed {
+    return Err("mmap: region for `${r.file_path}` is closed")
+  }
+  if r.data_len == 0 {
+    return Ok(())
+  }
+  let _rc = internal.mmap_raw_willneed(fs, r.file_path, r.data_addr, r.data_len, r.file_offset)
+  Ok(())
+}
+
+/// Advises the OS kernel to prefetch `[offset, offset + len)` of this mapped
+/// region into RAM (`MADV_WILLNEED`, plus `F_RDADVISE` on macOS).
+pub fn (r: MappedRegion) advise_willneed_range(fs: Fs, offset: Int, len: Int) -> () ! Str uses fs.read {
+  r.check_range(offset, len)?
+  if len == 0 {
+    return Ok(())
+  }
+  let _rc = internal.mmap_raw_willneed(fs, r.file_path, r.data_addr + offset, len, r.file_offset + offset)
+  Ok(())
+}
+
+/// Copies `len` bytes starting at `offset` out of the mapped region into a
+/// `Bytes` value (bounds-checked; `len` must fit `Bytes`).
+pub fn (r: MappedRegion) read_bytes(offset: Int, len: Int) -> Bytes ! Str {
+  r.check_range(offset, len)?
+  if len >= 4294967296 {
+    return Err("mmap: ${len} bytes exceed maximum Bytes length")
+  }
+  if len == 0 {
+    return Ok(b"")
+  }
+  Ok(internal.mmap_raw_read_bytes(r.data_addr + offset, len))
 }

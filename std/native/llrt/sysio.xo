@@ -209,6 +209,147 @@ fn mmap_file(h: Int, size: Int, flags: Int, fd: Int, off: Int) -> Int {
   }
 }
 
+/// Page-alignment granule (64 KiB) for raw contiguous mappings: a multiple of
+/// every OS page size (4 KiB, 16 KiB, 64 KiB).
+const REGION_PAGE = 65536
+
+/// Maximum chunk passed to macOS F_RDADVISE (`int ra_count`, signed 32-bit):
+/// 1 GiB per ioctl/fcntl call so multi-GiB files advise without overflow.
+const RDADVISE_CHUNK = 1073741824
+
+/// Whether contiguous 64-bit raw OS file mappings (`MappedRegion`) are
+/// supported on this target and runtime.
+pub fn mmap_raw_supported() -> Bool {
+  let l = layer()
+  target.arch != TargetArch.Wasm32 && (l == 1 || l == 2) && !twflags.fake(1)
+}
+
+/// Maps `[offset, offset + req_len)` (or to EOF when `req_len < 0`) of `op`
+/// into a single contiguous 64-bit read-only OS `mmap` region with no 4 GiB
+/// cap. Returns `[status, base_addr, data_addr, map_len, data_len]`: on
+/// success `status == 0` (and `base_addr == 0` when `data_len == 0`); on
+/// failure `status != 0` and `set_err` holds the FsErr status and message.
+pub fn mmap_raw_open(op: Str, offset: Int, req_len: Int) -> List[Int] {
+  let l = layer()
+  if !mmap_raw_supported() {
+    set_err(7, op, "mmap: contiguous raw region mapping is not supported on this platform")
+    return [7, 0, 0, 0, 0]
+  }
+  if offset < 0 {
+    set_err(7, op, "mmap: negative offset (${offset})")
+    return [7, 0, 0, 0, 0]
+  }
+  var fd = open_read(l, op)
+  while fd == -linux.EINTR {
+    fd = open_read(l, op)
+  }
+  if fd < 0 {
+    let e = -fd
+    let st = fs_status(l, e)
+    set_err(st, op, err_msg(l, e))
+    return [st, 0, 0, 0, 0]
+  }
+  let size = file_size(l, fd)
+  if size < 0 {
+    let _c = close(l, fd)
+    set_err(7, op, "mmap: cannot determine file size")
+    return [7, 0, 0, 0, 0]
+  }
+  let data_len = if req_len < 0 {
+    if offset > size { -1 } else { size - offset }
+  } else {
+    req_len
+  }
+  if data_len < 0 || offset > size || data_len > size - offset {
+    let _c = close(l, fd)
+    set_err(7, op, "mmap: range exceeds file size ${size}")
+    return [7, 0, 0, 0, 0]
+  }
+  if data_len == 0 {
+    let _c = close(l, fd)
+    set_err(0, "", "")
+    return [0, 0, 0, 0, 0]
+  }
+  let aligned_off = offset / REGION_PAGE * REGION_PAGE
+  let lead = offset - aligned_off
+  let map_len = lead + data_len
+  // PROT_READ (1), MAP_PRIVATE (2)
+  let a = mmap_file(0, map_len, 2, fd, aligned_off)
+  let _c = close(l, fd)
+  if a <= 0 && a > -4096 {
+    let e = if a < -1 { -a } else { 12 }
+    set_err(7, op, "mmap failed: ${err_msg(l, e)}")
+    return [7, 0, 0, 0, 0]
+  }
+  maptab.record(a, map_len, maptab.FILE)
+  set_err(0, "", "")
+  [0, a, a + lead, map_len, data_len]
+}
+
+/// Unmaps a contiguous raw region previously returned by `mmap_raw_open`.
+pub fn mmap_raw_unmap(base_addr: Int, map_len: Int) {
+  if base_addr == 0 || map_len <= 0 {
+    return
+  }
+  maptab.remove(base_addr)
+  if target.os == TargetOs.Darwin && target.arch != TargetArch.Wasm32 {
+    let _d = sys_darwin.munmap(base_addr, map_len)
+  } else if target.os == TargetOs.Linux && target.arch != TargetArch.Wasm32 {
+    let _l = linux.munmap(base_addr, map_len)
+  }
+}
+
+/// Advises the OS kernel to prefetch `[addr, addr + len)` (`MADV_WILLNEED`,
+/// plus `F_RDADVISE` on macOS in 1 GiB chunks). Returns 0 on success or
+/// advisory no-op, or positive errno on madvise failure.
+pub fn mmap_raw_willneed(addr: Int, len: Int, op: Str, file_offset: Int) -> Int {
+  if len <= 0 || addr == 0 {
+    return 0
+  }
+  let lead = addr & (REGION_PAGE - 1)
+  let base = addr - lead
+  let adv_len = len + lead
+  if target.os == TargetOs.Darwin && target.arch != TargetArch.Wasm32 {
+    let _m = sys_darwin.madvise(base, adv_len, 3)
+    var fd = open_read(2, op)
+    while fd == -linux.EINTR {
+      fd = open_read(2, op)
+    }
+    if fd >= 0 {
+      // struct radvisory { off_t ra_offset; int ra_count; } (16 bytes)
+      let buf = obj.alloc_obj(16)
+      var done = 0
+      while done < len {
+        let left = len - done
+        let chunk = if left > RDADVISE_CHUNK { RDADVISE_CHUNK } else { left }
+        rt.mem_store(buf, 0, file_offset + done, 8)
+        rt.mem_store(buf, 8, chunk, 4)
+        rt.mem_store(buf, 12, 0, 4)
+        let _f = sys_darwin.fcntl(fd, 44, buf)
+        done += chunk
+      }
+      obj.free_obj(buf)
+      let _c = close(2, fd)
+    }
+    return 0
+  }
+  if target.os == TargetOs.Linux && target.arch != TargetArch.Wasm32 {
+    let r = linux.madvise(base, adv_len, 3)
+    return if r < 0 { -r } else { 0 }
+  }
+  0
+}
+
+/// Copies `len` bytes starting at `addr` into a new `Bytes` value.
+pub fn mmap_raw_read_bytes(addr: Int, len: Int) -> Bytes {
+  if len <= 0 || addr == 0 {
+    return b""
+  }
+  let buf = raw.bytes_buf(len)
+  rt.mem_copy(raw.bytes_addr(buf), addr, len)
+  raw.bytes_len(buf, len)
+}
+
 /// The view's offset of map_range's object o of size bytes: from its
 /// header to the file's first byte.
 fn view_off(o: Int, size: Int) -> Int {

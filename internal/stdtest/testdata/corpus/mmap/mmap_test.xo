@@ -31,4 +31,23 @@ test "corpus: std/mmap public API" {
   var mr = mmap.open_range(fs, path, 0, 8)?
   expect(mr.len()) == 8
   mr.close()
+
+  if maps_files(fs) {
+    var reg = mmap.open_region(fs, path)?
+    expect(reg.is_closed()) == false
+    expect(reg.is_empty()) == false
+    expect(reg.path()) == path
+    expect(reg.offset()) == 0
+    expect(reg.len()) == 20
+    expect(reg.raw_ptr() != UInt64(0)) == true
+    reg.advise_willneed(fs)?
+    reg.advise_willneed_range(fs, 0, 8)?
+    expect(reg.read_bytes(0, 8)?.len()) == 8
+    reg.close()
+    expect(reg.is_closed()) == true
+
+    var rr = mmap.open_region_range(fs, path, 4, 8)?
+    expect(rr.len()) == 8
+    rr.close()
+  }
 }

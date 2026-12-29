@@ -161,3 +161,80 @@ test "mmap: open maps the whole file in one call, as open_range does (task #1869
     Err(err) => expect(err is FsErr.NotFound(..)) == true
   }
 }
+
+test "mmap: MappedRegion contiguous raw_ptr, advise_willneed, range, and close (#2650)" {
+  let fs = os.fs
+  if !maps_files(fs) {
+    return
+  }
+  let path = "/tmp/xo_mmap_region_2650.bin"
+  defer { fs.remove(path).ignore_err("cleanup test file") }
+
+  var bb = BytesBuilder.with_capacity(80000)
+  for i in 0..80000 {
+    bb.write_byte(UInt8((i * 13 + 7) % 251))
+  }
+  let want = bb.freeze()
+  fs.write(path, want)?
+
+  var r = open_region(fs, path)?
+  defer r.close()
+  expect(r.is_closed()) == false
+  expect(r.is_empty()) == false
+  expect(r.path()) == path
+  expect(r.offset()) == 0
+  expect(r.len()) == 80000
+  expect(r.raw_ptr() != UInt64(0)) == true
+  expect(r.read_bytes(0, 16)?) == want[0..16]
+  expect(r.read_bytes(65530, 32)?) == want[65530..65562]
+  expect(r.read_bytes(79984, 16)?) == want[79984..80000]
+  expect(r.read_bytes(0, 0)?) == b""
+
+  // Prefetch hints (MADV_WILLNEED + macOS F_RDADVISE)
+  r.advise_willneed(fs)?
+  r.advise_willneed_range(fs, 4096, 16384)?
+  expect(r.advise_willneed_range(fs, -1, 16).is_err()) == true
+  expect(r.advise_willneed_range(fs, 79990, 16).is_err()) == true
+
+  // Non-page-aligned range open_region_range
+  var rr = open_region_range(fs, path, 70000, 5000)?
+  defer rr.close()
+  expect(rr.offset()) == 70000
+  expect(rr.len()) == 5000
+  expect(rr.raw_ptr() != UInt64(0)) == true
+  expect(rr.read_bytes(0, 5000)?) == want[70000..75000]
+  rr.advise_willneed(fs)?
+
+  // Bounds errors on open_region_range and read_bytes
+  expect(open_region_range(fs, path, -1, 10).is_err()) == true
+  expect(open_region_range(fs, path, 0, 90000).is_err()) == true
+  expect(r.read_bytes(-1, 4).is_err()) == true
+  expect(r.read_bytes(Int.max, 1).is_err()) == true
+
+  // Empty file
+  let empty = "/tmp/xo_mmap_region_2650_empty.bin"
+  defer { fs.remove(empty).ignore_err("cleanup empty test file") }
+  fs.write(empty, b"")?
+  var re = open_region(fs, empty)?
+  defer re.close()
+  expect(re.len()) == 0
+  expect(re.is_empty()) == true
+  expect(re.raw_ptr()) == UInt64(0)
+  re.advise_willneed(fs)?
+
+  // Missing file returns FsErr.NotFound
+  match open_region(fs, "/tmp/xo_mmap_region_2650_missing.bin") {
+    Ok(_) => expect("opened") == "NotFound"
+    Err(err) => expect(err is FsErr.NotFound(..)) == true
+  }
+
+  // Deterministic close() is idempotent and clears raw_ptr/len
+  r.close()
+  expect(r.is_closed()) == true
+  expect(r.len()) == 0
+  expect(r.raw_ptr()) == UInt64(0)
+  expect(r.read_bytes(0, 1).is_err()) == true
+  expect(r.advise_willneed(fs).is_err()) == true
+  r.close()
+  expect(r.is_closed()) == true
+}

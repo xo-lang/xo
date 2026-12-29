@@ -1,5 +1,15 @@
 # std/mmap changes
 
+## 2026-12-29: added: contiguous 64-bit `MappedRegion` (> 4 GiB) for zero-copy FFI/GPU interop (#2650)
+
+- Kind: added
+- Commit: this push
+- Found by: task #2650 (0.69.0 P0: Metal `newBufferWithBytesNoCopy` for multi-GiB model weights)
+- Reference: POSIX `mmap`/`munmap`/`madvise(MADV_WILLNEED)` and macOS `fcntl(F_RDADVISE)`
+- Measured: no speed claim
+- Added `MappedRegion`, `open_region(fs, path)`, `open_region_range(fs, path, offset, len)`, `raw_ptr() -> UInt64`, `len() -> Int`, `is_empty()`, `is_closed()`, `path()`, `offset()`, `advise_willneed(fs)`, `advise_willneed_range(fs, offset, len)`, `read_bytes(offset, len)`, and `close()`. Maps a single contiguous 64-bit read-only OS window with no 4 GiB cap on 64-bit macOS and Linux; returns `FsErr` cleanly on wasm, Windows, FreeBSD, and virtual/mock `Fs`.
+- Test: `std/mmap_test.xo` ("mmap: MappedRegion contiguous raw_ptr, advise_willneed, range, and close (#2650)").
+
 ## 2026-12-17: test: the feature audit (std/evidence/mmap/features.md)
 
 - Kind: test

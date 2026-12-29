@@ -19,6 +19,8 @@
 # Task #2645 (2026-12-28): ADR 0842 Stage B removed 17 Tier-2 std modules
 # (moved to github.com/xo-lang/x), removing their sample goldens and callers
 # on riscv64/darwin-amd64/windows-arm64/freebsd.
+# Task #2650 (2026-12-29): std/mmap importing std/internal linked one more
+# wasi/wasm32 target arm.
 linux/arm64 2
 linux/amd64 2
 linux/riscv64 18
@@ -28,4 +30,4 @@ windows/amd64 21
 windows/arm64 33
 freebsd/amd64 22
 freebsd/arm64 21
-wasi/wasm32 132
+wasi/wasm32 131

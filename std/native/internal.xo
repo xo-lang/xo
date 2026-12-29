@@ -34,6 +34,8 @@ use native/llrt/sha256
 use native/llrt/sha3
 use native/llrt/sock
 use native/llrt/sysio
+use native/llrt/testworld
+use native/llrt/userfs
 use native/llrt/x509cert as x509
 use native/llrt/x25519
 use native/llrt/tls12
@@ -957,4 +959,44 @@ fn dbg_kill(h: Int) uses proc {
 
 fn dbg_close(h: Int) {
   if dbg_mac() { dbgmac.close(h) } else if dbg_win() { dbgwin.close(h) } else if dbg_bsd() { dbgfreebsd.close(h) } else { dbglinux.close(h) }
+}
+
+fn mmap_raw_open(f: Fs, path: Str, offset: Int, len: Int) -> List[Int] ! FsErr uses fs.read {
+  if (rt.fs_mode(f) & 5) != 0 || rt.fs_root(f) != "" {
+    return Err(FsErr.Denied(path: path))
+  }
+  if rt.fs_canceled() {
+    return Err(FsErr.Canceled)
+  }
+  if userfs.user(f) is Some(_) || testworld.on() {
+    return Err(FsErr.Io(path: path, msg: "mmap: contiguous raw region mapping is not supported on virtual Fs"))
+  }
+  let r = sysio.mmap_raw_open(path, offset, len)
+  match r[0] {
+    0 => Ok([r[1], r[2], r[3], r[4]])
+    1 => Err(FsErr.NotFound(path: path))
+    4 => Err(FsErr.NotDir(path: path))
+    5 => Err(FsErr.IsDir(path: path))
+    6 => Err(FsErr.Denied(path: path))
+    7 => Err(FsErr.Io(path: path, msg: sysio.msg()[1]))
+    _ => Err(FsErr.Canceled)
+  }
+}
+
+fn mmap_raw_unmap(base_addr: Int, map_len: Int) {
+  sysio.mmap_raw_unmap(base_addr, map_len)
+}
+
+fn mmap_raw_willneed(f: Fs, path: Str, addr: Int, len: Int, file_offset: Int) -> Int uses fs.read {
+  if (rt.fs_mode(f) & 5) != 0 || rt.fs_root(f) != "" || rt.fs_canceled() {
+    return -1
+  }
+  if userfs.user(f) is Some(_) || testworld.on() {
+    return 0
+  }
+  sysio.mmap_raw_willneed(addr, len, path, file_offset)
+}
+
+fn mmap_raw_read_bytes(addr: Int, len: Int) -> Bytes {
+  sysio.mmap_raw_read_bytes(addr, len)
 }
