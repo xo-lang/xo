@@ -2028,14 +2028,6 @@ fn (var c: Checker) split_cs_walk(n: Node, var tainted: Map[Int, Str], var wrote
         MatchExpr(subject: mx, arms: arms, ..) => {
           c.split_cs_walk(Node.NExpr(mx), tainted, wrote, decided)
           let saved_outer = decided
-          if let Some(id) = c.tainted_ref(mx, tainted, "") {
-            let obj = c.ident_obj(id)
-            let mu = tainted.get(obj) ?? ""
-            if !(wrote.get(obj) ?? false) && !decided.contains(mu) {
-              decided[mu] = id
-            }
-          }
-          let after_scrut = decided
           for arm in arms {
             if let Some(g) = arm.guard {
               c.split_cs_walk(Node.NExpr(g), tainted, wrote, decided)
@@ -2043,9 +2035,8 @@ fn (var c: Checker) split_cs_walk(n: Node, var tainted: Map[Int, Str], var wrote
             if let Some(b) = arm.body {
               c.split_cs_walk(Node.NStmt(b), tainted, wrote, decided)
             }
-            decided = after_scrut
+            decided = saved_outer
           }
-          decided = saved_outer
           return
         }
         CallExpr(..) => {
