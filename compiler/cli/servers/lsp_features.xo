@@ -622,7 +622,7 @@ fn (var s: Session) std_extra(os: Os, tg: LspTarget) -> List[(Session, LspTarget
       let x = if k == "std" {
         check_view_excluding(os, s.std_dir, s.wd, s.std_overlay(), [s.std_dir], [], [], false, [word], false, s.native)
       } else {
-        let (r, _) = check_root_view(os, s.std_dir, s.wd, s.overlay(), s.wd, s.preload, false, [word], false, s.native)
+        let (r, _) = check_root_view(os, s.std_dir, s.wd, s.overlay(), s.wd, s.preload, false, [word], false, s.native, s.chk)
         r
       }
       if x.err.is_empty() && x.stopped.is_empty() && !x.res.is_empty() {
@@ -681,7 +681,7 @@ fn (var s: Session) wide_check(os: Os, tg: LspTarget, m: Int, word: Str, def_abs
     if !def_abs.starts_with("${s.wd.trim_suffix("/")}/") || too_wide(os, s.wd).is_some() {
       return none
     }
-    check_root_view(os, s.std_dir, s.wd, s.overlay(), s.wd, s.preload, false, [word], false, s.native)
+    check_root_view(os, s.std_dir, s.wd, s.overlay(), s.wd, s.preload, false, [word], false, s.native, s.chk)
   }
   v
 }

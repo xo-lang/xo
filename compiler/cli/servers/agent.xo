@@ -807,8 +807,8 @@ fn std_session(os: Os, std: Str, preload: List[Str], decls_only: Bool) -> Sessio
 /// c` binding is missing, which stops the whole check (the xo checkout's
 /// examples/realtime-control): `xo refs` and the editor's references and
 /// rename (lsp_features.xo wide_session).
-fn check_root_view(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], d: Str, preload: List[Str], testdata: Bool, words: List[Str], decls_only: Bool, native: Bool) -> (View, List[Str]) uses (fs, env) {
-  var v = check_view_excluding(os, std_dir, wd, overlay, [d], preload, [], testdata, words, decls_only, native)
+fn check_root_view(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], d: Str, preload: List[Str], testdata: Bool, words: List[Str], decls_only: Bool, native: Bool, chk: (Str, Str) = ("", "")) -> (View, List[Str]) uses (fs, env) {
+  var v = check_view_walk(os, std_dir, wd, overlay, [d], preload, [], testdata, words, decls_only, true, chk, native, false)
   var skipped: List[Str] = []
   var tries = 0
   while v.err.is_empty() && !v.stopped.is_empty() && tries < 8 {
@@ -824,7 +824,7 @@ fn check_root_view(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], d: S
     }
     skipped = skipped + more
     tries += 1
-    v = check_view_excluding(os, std_dir, wd, overlay, [d], preload, skipped, testdata, words, decls_only, native)
+    v = check_view_walk(os, std_dir, wd, overlay, [d], preload, skipped, testdata, words, decls_only, true, chk, native, false)
   }
   (v, skipped)
 }

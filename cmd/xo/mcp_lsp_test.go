@@ -431,8 +431,13 @@ func TestMCPFirstRefsLazyStd(t *testing.T) {
 	lazy := first()
 	eager := first("XO_CHECK_EAGER=1")
 	t.Logf("resident MB after the first refs: %d with std's record, %d with XO_CHECK_EAGER=1", lazy, eager)
-	if lazy*4 > eager*3 {
-		t.Errorf("the first refs held %d MB against the eager check's %d MB, want at most three quarters: xo mcp's checks do not read std's record", lazy, eager)
+	// Before #2512 made ALL, WORKSPACE and wide_check use lazy std/stdx,
+	// lazy was ~1,138 MB against ~1,806 MB eager; after, it is ~186 MB.
+	if lazy*4 > eager {
+		t.Errorf("the first refs held %d MB against the eager check's %d MB, want at most one quarter: ALL/WORKSPACE/wide_check did not use std's record", lazy, eager)
+	}
+	if lazy > 512 {
+		t.Errorf("the first refs held %d MB with std's record, want at most 512 MB", lazy)
 	}
 }
 

@@ -183,7 +183,7 @@ fn patched_check(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], dirs: 
   // as the diagnostics check: lazy runtime bodies and std's declarations
   // from xo check's record; an eager check was about 850 ms a completion
   // after `x.` on a one-file module (task #2472)
-  use_check_cache(os, c, std_dir, dirs, [], chk)
+  use_check_cache(os, c, std_dir, dirs, [], chk, true)
   if c.check_dirs(dirs).is_err() {
     return []
   }
