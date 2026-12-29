@@ -587,10 +587,23 @@ fn (var p: Printer) list(open: Str, close: Str, open_off: Int, items: List[Item]
 // ---------------------------------------------------------------------------
 // File and declarations
 
-/// A top level node: a `use` or a declaration.
+/// A top level node: a `use`, a declaration, or a grouped `extern` block.
 enum TopNode {
   UseN(u: parser.UseDecl)
   DeclN(d: parser.Decl)
+  ExternN(fns: List[parser.FnDecl])
+}
+
+fn extern_block_span(d: parser.Decl) -> Span? {
+  match d {
+    FnDecl(fd) => {
+      if let Some(es) = fd.extern_spec {
+        return Some(es.block_span)
+      }
+      None
+    }
+    _ => None
+  }
 }
 
 fn decl_span(d: parser.Decl) -> Span {
@@ -611,22 +624,127 @@ fn (var p: Printer) file(f: parser.File) {
   for u in f.imports {
     nodes.push(TopNode.UseN(u))
   }
-  for d in f.decls {
-    nodes.push(TopNode.DeclN(d))
+  var di = 0
+  while di < f.decls.len() {
+    let d = f.decls[di]
+    if let Some(bsp) = extern_block_span(d) {
+      var group: List[parser.FnDecl] = []
+      while di < f.decls.len() {
+        match f.decls[di] {
+          FnDecl(fd) => {
+            if let Some(es) = fd.extern_spec {
+              if es.block_span.start.offset == bsp.start.offset && es.block_span.end.offset == bsp.end.offset {
+                group.push(fd)
+                di += 1
+                continue
+              }
+            }
+            break
+          }
+          _ => break
+        }
+      }
+      nodes.push(TopNode.ExternN(group))
+    } else {
+      nodes.push(TopNode.DeclN(d))
+      di += 1
+    }
   }
   for (i, n) in nodes.indexed() {
     let sp = match n {
       UseN(u) => u.span
       DeclN(d) => decl_span(d)
+      ExternN(fns) => {
+        match fns[0].extern_spec {
+          Some(es) => es.block_span
+          None => fns[0].span
+        }
+      }
     }
     p.start_line(off(sp), i == 0)
     match n {
       UseN(u) => p.use_decl(u)
       DeclN(d) => p.decl(d)
+      ExternN(fns) => p.extern_block(fns)
     }
     p.done(end_off(sp))
   }
   p.flush(p.src.len() + 1, nodes.is_empty())
+}
+
+fn (var p: Printer) extern_block(fns: List[parser.FnDecl]) {
+  if fns.is_empty() {
+    return
+  }
+  let es = match fns[0].extern_spec {
+    Some(x) => x
+    None => return
+  }
+  let bsp = es.block_span
+  p.w("extern " + go_quote(text_of(es.os)) + " " + go_quote(text_of(es.lib)) + " ")
+  let open_off = p.find(off(bsp), '{')
+  p.w("{")
+  if open_off >= 0 {
+    p.done(open_off + 1)
+  }
+  p.indent += 1
+  for (i, fd) in fns.indexed() {
+    p.start_line(off(fd.span), i == 0)
+    p.fn_decl(fd)
+    p.done(end_off(fd.span))
+  }
+  let close_off = p.next(end_off(fns[fns.len() - 1].span))
+  p.flush(close_off, fns.is_empty())
+  p.indent -= 1
+  p.nl()
+  p.w("}")
+  p.done(end_off(bsp))
+}
+
+fn is_ident_byte(c: UInt8) -> Bool {
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+fn (p: Printer) has_word(a: Int, b: Int, word: Bytes) -> Bool {
+  if a < 0 || b > p.src.len() || a >= b || word.is_empty() {
+    return false
+  }
+  var i = a
+  while i < b {
+    let c = p.src[i]
+    if c == '/' && i + 1 < b && p.src[i + 1] == '/' {
+      while i < b && p.src[i] != '\n' {
+        i += 1
+      }
+      continue
+    }
+    if c == '"' {
+      i += 1
+      while i < b && p.src[i] != '"' {
+        if p.src[i] == '\\' && i + 1 < b {
+          i += 2
+        } else {
+          i += 1
+        }
+      }
+      if i < b {
+        i += 1
+      }
+      continue
+    }
+    if is_ident_byte(c) {
+      let s = i
+      while i < b && is_ident_byte(p.src[i]) {
+        i += 1
+      }
+      if i - s == word.len() && p.src[s..i] == word {
+        return true
+      }
+      continue
+    }
+    i += 1
+  }
+  false
 }
 
 fn (var p: Printer) use_decl(u: parser.UseDecl) {
@@ -829,6 +947,33 @@ fn (var p: Printer) fn_decl(fd: parser.FnDecl) {
     p.clause(cl)
     header_end = end_off(csp)
     p.done(header_end)
+  }
+  if let Some(es) = fd.extern_spec {
+    var parts: List[Str] = []
+    let span_end = end_off(fd.span)
+    let has_sym = es.sym != fd.name.name || p.has_word(header_end, span_end, b"sym")
+    if has_sym {
+      parts.push("sym " + go_quote(text_of(es.sym)))
+    }
+    if !es.fails.is_empty() {
+      parts.push("fails " + text_of(es.fails))
+    }
+    if es.out_count < 0 {
+      parts.push("out")
+    } else if es.out_count > 0 {
+      parts.push("out ${es.out_count}")
+    }
+    if !parts.is_empty() {
+      let attr_start = p.next(header_end)
+      if header_end < span_end && attr_start < span_end && p.has_nl(header_end, attr_start) {
+        p.indent = base + 1
+        p.start_line(attr_start, true)
+      } else {
+        p.w(" ")
+      }
+      p.w(parts.join(" "))
+      p.done(span_end)
+    }
   }
   p.indent = base
   let body = match fd.body {

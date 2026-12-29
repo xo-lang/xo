@@ -1,0 +1,117 @@
+// Round-trip tests for formatting `extern "<os>" "<lib>" { ... }` blocks (ADR 0840).
+
+use github.com/xo-lang/xo/compiler/parser
+
+fn fmt_str(src: Str) -> Str {
+  match format_source("test.xo", src.bytes()) {
+    Formatted.Ok(out) => out.to_str() ?? ""
+    Formatted.SyntaxErrors(diags) => "SYNTAX_ERROR(${diags.len()})"
+  }
+}
+
+test "format extern block round-trip with multi-line attributes" {
+  let src = """
+// Generated bindings
+pub const WAIT_TIMEOUT: UInt32 = 258
+
+extern "windows" "kernel32.dll" {
+  /// Closes an open object handle.
+  pub fn close_handle(h_object: Handle?) -> () ! CErr
+    sym "CloseHandle" fails last_error
+
+  pub fn get_current_process_id() -> UInt32 ! CErr
+    sym "GetCurrentProcessId"
+  pub fn get_console_mode(h_console_handle: Handle?) -> UInt32 ! CErr
+    sym "GetConsoleMode" fails last_error out
+  pub fn query_pair(h: Handle?) -> (UInt32, UInt32) ! CErr
+    sym "QueryPair" fails zero out 2
+}
+"""
+  let got = fmt_str(src)
+  expect(got == src + "\n")
+  expect(fmt_str(got) == got)
+}
+
+test "format extern block preserves inline attrs, comments, and multiple blocks" {
+  let src = """
+// POSIX externs
+extern "darwin" "libSystem.B.dylib" {
+  pub fn getpid() -> Int32 ! CErr // implicit sym
+  pub fn mac_getpid() -> Int32 ! CErr sym "getpid"
+  pub fn access(path: Str, mode: Int32) -> () ! CErr sym "access" fails negative
+  // trailing comment inside block
+}
+
+extern "linux" "libc.so.6" {
+  pub fn getpid() -> Int32 ! CErr
+    sym "getpid"
+  pub fn getenv(name: Str) -> Str ! CErr
+    sym "getenv" fails errno
+}
+"""
+  let got = fmt_str(src)
+  expect(got == src + "\n")
+  expect(fmt_str(got) == got)
+}
+
+test "format extern block normalizes indentation and blank lines" {
+  let messy = """
+extern "linux" "libc.so.6" {
+
+
+    pub fn   getpid( ) -> Int32 ! CErr
+        sym "getpid"
+
+
+    pub fn access(path: Str, mode: Int32) -> () ! CErr
+      sym "access"   fails   negative
+}
+"""
+  let want = """
+extern "linux" "libc.so.6" {
+  pub fn getpid() -> Int32 ! CErr
+    sym "getpid"
+
+  pub fn access(path: Str, mode: Int32) -> () ! CErr
+    sym "access" fails negative
+}
+"""
+  let got = fmt_str(messy)
+  expect(got == want + "\n")
+  expect(fmt_str(got) == got)
+}
+
+test "format extern block mixed with use, const, fn, and trailing comments" {
+  let src = """
+use std/os
+
+const FLAG: UInt32 = 1
+
+extern "darwin" "CoreFoundation.framework" {
+  /// Returns the CFString type ID.
+  pub fn cf_string_get_type_id() -> UInt64 ! CErr // framework sym
+    sym "CFStringGetTypeID"
+}
+
+pub fn wrapper() -> UInt64 ! CErr uses ffi {
+  cf_string_get_type_id()
+}
+"""
+  let got = fmt_str(src)
+  expect(got == src + "\n")
+  expect(fmt_str(got) == got)
+}
+
+test "format_decl preserves extern attributes" {
+  let src = """
+extern "windows" "kernel32.dll" {
+  pub fn close_handle(h: Handle?) -> () ! CErr
+    sym "CloseHandle" fails last_error
+}
+"""
+  let r = parser.parse_file(b"test.xo", src.bytes(), false)
+  expect(r.diags.is_empty())
+  expect(r.file.decls.len() == 1)
+  let sig = format_decl(r.file.decls[0], src.bytes(), true)
+  expect(sig == "pub fn close_handle(h: Handle?) -> () ! CErr\n  sym \"CloseHandle\" fails last_error")
+}
