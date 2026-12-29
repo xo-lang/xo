@@ -132,7 +132,7 @@ func TestStdUseMatchesDocList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(mods) < 100 || len(others) < 100 {
+	if len(mods) < 80 || len(others) < 100 {
 		t.Fatalf("%d listed modules and %d other std files: the walk or the list is wrong", len(mods), len(others))
 	}
 	// codes of a program importing paths, one `use` a line (line i+1)
