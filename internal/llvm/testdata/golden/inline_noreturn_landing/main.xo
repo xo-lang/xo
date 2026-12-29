@@ -4,9 +4,10 @@
 // calls landed nowhere while the transaction was held: the inlined module
 // did not verify (XO_INLINE_STRICT=1, which goldens set).
 use std/backoff
-use std/grpc
 use std/sql
 use std/sqlite
+
+struct RpcStatus { code: Int, message: Str }
 
 struct Empty {}
 
@@ -52,19 +53,19 @@ fn (bus: Bus) claim(req: LeaseRequest) -> JobLease? ! sql.SqlErr uses (fs, net.d
 
 const RETRY = backoff.Backoff{initial: 250ms, multiplier: 2.0, randomization: 0.15}
 
-fn invalid(message: Str) -> grpc.Status {
-  grpc.Status{code: grpc.Code.InvalidArgument, message: message}
+fn invalid(message: Str) -> RpcStatus {
+  RpcStatus{code: 3, message: message}
 }
 
-fn db_error(e: sql.SqlErr) -> grpc.Status {
-  grpc.Status{code: grpc.Code.Internal, message: e.display()}
+fn db_error(e: sql.SqlErr) -> RpcStatus {
+  RpcStatus{code: 13, message: e.display()}
 }
 
 fn valid_name(value: Str) -> Bool {
   value != "" && value == value.trim()
 }
 
-fn (bus: Bus) finish(id: Int, token: Str, reason: Str?) -> Empty ! grpc.Status uses (fs, net.dial, clock, rand) {
+fn (bus: Bus) finish(id: Int, token: Str, reason: Str?) -> Empty ! RpcStatus uses (fs, net.dial, clock, rand) {
   if id <= 0 || !valid_name(token) { return Err(invalid("id and lease_token required")) }
   let tx = bus.db.begin().map_err(db_error)?
   defer { tx.rollback().ignore_err("transaction already finished") }
@@ -74,7 +75,7 @@ fn (bus: Bus) finish(id: Int, token: Str, reason: Str?) -> Empty ! grpc.Status u
     [sql.int(id), sql.str(token), sql.int(now)],
   ).map_err(db_error)?
   if rows.len() == 0 {
-    return Err(grpc.Status{code: grpc.Code.FailedPrecondition, message: "lease is no longer active"})
+    return Err(RpcStatus{code: 9, message: "lease is no longer active"})
   }
   var state = "done"
   var due = now

@@ -4,8 +4,6 @@
 // The JSON bytes are encoding/json's for the same Go struct tags.
 use std/json
 use std/cbor
-use std/yaml
-use std/protobuf
 use std/sql
 
 struct Call {
@@ -14,13 +12,7 @@ struct Call {
   null_fields as "-": List[Str]
   dash as "-,": Int
   secret json "-": Str = "unset"
-} derive Json, Cbor, Yaml
-
-struct Msg {
-  id proto "1": Int
-  note proto "-": Str = "kept"
-  extra proto "-": List[Int]
-} derive Proto
+} derive Json, Cbor
 
 struct Row {
   id: Int
@@ -40,17 +32,6 @@ fn main(os: Os) uses (stdio, net.dial) {
   match cbor.unmarshal[Call](cb, true) {
     Ok(d) => os.stdio.println("cbor back ${d.id} ${d.force_send_fields.len()} ${d.dash} ${d.secret}")
     Err(e) => os.stdio.println("cbor err ${e}")
-  }
-  let yt = yaml.encode_value(c).ok() ?? "ERR"
-  os.stdio.print("yaml ${yt}")
-  match yaml.decode[Call](yt) {
-    Ok(d) => os.stdio.println("yaml back ${d.id} ${d.force_send_fields.len()} ${d.dash} ${d.secret}")
-    Err(e) => os.stdio.println("yaml err ${e}")
-  }
-  let pb = protobuf.marshal(Msg{id: 5, note: "n", extra: [1]})
-  match protobuf.unmarshal[Msg](pb) {
-    Ok(m) => os.stdio.println("proto ${pb.len()} ${m.id} ${m.note} ${m.extra.len()}")
-    Err(e) => os.stdio.println("proto err ${e}")
   }
   let db = sql.memory("CREATE TABLE r (id INT, cache TEXT, label TEXT)").ok() ?? fault("schema")
   let _n = db.exec("INSERT INTO r (id, cache, label) VALUES (7, 'c', 'l')").ok() ?? fault("insert")

@@ -16,13 +16,16 @@
 # Task #2568 (2026-12-22): wasi/wasm32 132, not 131: Fs.sub symlink
 # confinement added a native target.os arm in fsops.xo that wasi/wasm32
 # does not link.
+# Task #2645 (2026-12-28): ADR 0842 Stage B removed 17 Tier-2 std modules
+# (moved to github.com/xo-lang/x), removing their sample goldens and callers
+# on riscv64/darwin-amd64/windows-arm64/freebsd.
 linux/arm64 2
 linux/amd64 2
-linux/riscv64 16
+linux/riscv64 18
 darwin/arm64 3
-darwin/amd64 24
+darwin/amd64 26
 windows/amd64 21
-windows/arm64 31
-freebsd/amd64 21
-freebsd/arm64 20
+windows/arm64 33
+freebsd/amd64 22
+freebsd/arm64 21
 wasi/wasm32 132

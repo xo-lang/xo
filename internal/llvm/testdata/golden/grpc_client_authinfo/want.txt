@@ -1,5 +1,0 @@
-exit 0
---- stdout
-client: insecure NoSecurity tls false
-server: insecure NoSecurity
---- stderr

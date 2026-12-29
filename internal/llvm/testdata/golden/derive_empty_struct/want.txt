@@ -6,7 +6,6 @@ decode list false
 encode 2
 generic true
 nested 3 true
-proto 0 true
 eq true lt false le true
 set 1
 debug E{} W{e: E{}, n: 1}

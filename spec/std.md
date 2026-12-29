@@ -15,6 +15,15 @@ The Go backend (std/rt) was removed in 0.56 (decision 0746 stage 4,
 go_proto_free.txt) records how a module was built before then, not a
 backend a program can choose now.
 
+In 0.68 (ADR 0842 Stage B, 2026-12-28), 17 Tier-2 packages were migrated out of
+`std/` into independent first-party modules under `github.com/xo-lang/x/<pkg>`:
+`amqp` (+ `amqptest` -> `x/amqp`), `gguf` (`x/gguf`), `grpc` (+ `grpchealth`,
+`grpcreflect` -> `x/grpc`), `otlp` (`x/otlp`), `protobuf` (+ `protodesc`,
+`protojson`, `protoparse`, `prototext`, `protowire`, `protowkt` ->
+`x/protobuf`), `safetensors` (`x/safetensors`), `ui` (`x/ui`), and `yaml`
+(`x/yaml`). `derive Proto` and `derive Yaml` now target
+`github.com/xo-lang/x/protobuf` and `github.com/xo-lang/x/yaml`.
+
 ## 0. Conventions
 
 - **Capabilities and fakes are handles.** Copying a `Net`, `Fs`, `Clock`, ...

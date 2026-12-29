@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- **Breaking** (`std/`, ADR 0842 Stage B): migrated 17 Tier-2 packages out of `std/` into independent first-party modules under `github.com/xo-lang/x/<pkg>`: `amqp` (+ `amqptest` -> `x/amqp`), `gguf` (`x/gguf`), `grpc` (+ `grpchealth`, `grpcreflect` -> `x/grpc`), `otlp` (`x/otlp`), `protobuf` (+ `protodesc`, `protojson`, `protoparse`, `prototext`, `protowire`, `protowkt` -> `x/protobuf`), `safetensors` (`x/safetensors`), `ui` (`x/ui`), and `yaml` (`x/yaml`). Updated `derive Proto` and `derive Yaml` (and `xo proto gen`) to target `github.com/xo-lang/x/protobuf` and `github.com/xo-lang/x/yaml`.
+
 - Improved (`xo mcp`, `xo lsp`): `ALL` (references/rename/call hierarchy), `WORKSPACE`, and `wide_check` views now load std's cached export record (`stdx`) lazily instead of eagerly parsing and checking all of `std` and `std/native/llrt`, cutting first-`refs` resident memory on a small module from ~1.8 GB (and ~1.1 GB after the directory-view cache fix) to ~186 MB.
 
 - Added (language, `xo bind`, Phase 3 of ADR 0840): extended typed `extern "<os>" "<lib>" { ... }` lowering and `xo bind --emit`/`--check` to `"darwin"` (libc/`libSystem.B.dylib` and macOS `.framework` bundles via `dlopen`/`dlsym`) and `"linux"` (libc/`libc.so.6` and shared libraries via weak glibc `dlopen`/`dlsym` with automatic dynamic libc linking), with UTF-8 C string marshaling, LP64 `long` mapping, up to 6-argument calls (`rt.call_c6`), `fails errno`/`negative`/`zero`/`nonzero`, and `Err(CErr{ENOSYS})` on non-matching targets including WebAssembly.

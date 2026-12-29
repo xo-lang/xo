@@ -194,8 +194,6 @@ var componentGoldensNotRun = map[string]string{
 	"http_proxy_body_next_race":     "a raw socket client pipelines a second request behind a streamed body on one kept connection, which the host's incoming-handler owns",
 	"http_tls_keys":                 "TLS, which the host owns",
 	"http_tls_state":                "TLS, which the host owns",
-	"otlp_export":                   "an in process collector on a listener, which a wasi component does not have",
-	"otlp_options":                  "an in process collector on a listener, which a wasi component does not have",
 	"tls_verify_conn":               "TLS, which the host owns",
 	"http_trailers":                 "trailers are not decided",
 	"metrics_text":                  "its router is in main, over registries it prints; its handlers' effects are stdout's",
@@ -215,7 +213,6 @@ var componentGoldensNotRun = map[string]string{
 	"websocket_stop":                "an upgrade, which wasi:http 0.2 has no way to take",
 	"websocket_tls":                 "an upgrade, which wasi:http 0.2 has no way to take",
 	"websocket_tls_deadline":        "an upgrade, which wasi:http 0.2 has no way to take",
-	"amqp_tls_hostname":             "TLS, which the host owns, and an amqps dial over a socket",
 }
 
 var goldenMain = regexp.MustCompile(`(?ms)^fn main\(.*?^}\n`)

@@ -85,7 +85,6 @@
 47 TestFrontCacheSitesThunks
 46 TestStdStoreBuilds
 44 TestBackendCacheModuleFacts
-41 TestFrontCacheClosureReadDropList
 39 TestFrontCacheClosureReadHandle
 37 TestFrontCacheClosureReadMadeType
 37 TestFrontCacheReplayMadeInterface

@@ -6,7 +6,6 @@ std/smtp
 std/cookiejar
 std/timego
 std/xmlcodec
-std/amqptest
 std/deque
 std/heap
 std/tabwriter
@@ -16,9 +15,7 @@ std/bcrypt
 std/charset
 std/jwt
 std/mail
-std/grpc
 std/base64
-std/protoparse
 std/path
 std/mime
 std/multipart
@@ -27,11 +24,6 @@ std/htmlent
 std/html
 std/htmltok
 std/url
-std/protowire
-std/protodesc
-std/protowkt
-std/protojson
-std/prototext
 std/regexp
 std/textproto
 std/uniclass
@@ -47,15 +39,12 @@ std/bufio
 std/png
 std/jpeg
 std/htmlparse
-std/amqp
 std/fnv
 std/crc64
 std/adler32
 std/asn1
 std/sse
 std/region
-std/safetensors
-std/gguf
 std/float16
 std/jsonrpc
 std/random
@@ -64,10 +53,7 @@ std/httpproxy
 std/publicsuffix
 std/hpke
 std/migrate
-std/ui
 std/brotli
-std/grpchealth
-std/grpcreflect
 std/ndarray
 std/mmap
 std/quant

@@ -7,7 +7,7 @@
 fs_files
 pty_own_terminal
 term_stdio
-amqp_tls_hostname
+env_hostname
 debug_routes
 file_seek
 host_disk

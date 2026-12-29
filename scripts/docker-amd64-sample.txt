@@ -95,6 +95,5 @@ os_literal_omitted
 term_stdio
 dns_records
 dns_no_tasks
-grpc_balance
 http_ipv6_url
 net_only

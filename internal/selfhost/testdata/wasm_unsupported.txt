@@ -23,12 +23,7 @@ cmd_inherit # wasip1 wasip2 # processes: XO1515: no processes in a WASI 0.2 worl
 conn_close_write # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 conn_set_linger # wasip1 wasip2 # network: preview 1 has no sockets, and wasi:sockets (preview 2) has no linger, so set_linger fails with Io (task #2144)
 copy_stream # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
-grpc_connect # wasip1 wasip2 # network: the network (`rt.net_listen`): WASI preview1 has no sockets; a WASI 0.2 component's HTTP goes through wasi:http, which opens no HTTP/2 connection of its own for Client.connect (h2_connect: "needs the real network", task #1879)
-grpc_creds # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
-grpc_status_md # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_stopper # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
-grpc_client_authinfo # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
-h2_shared_lock_wasm # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_h2_client_bad_settings # wasip1 # network: WASI preview1 has no sockets
 http_h2c_sniff_header_timeout # wasip1 # network: WASI preview1 has no sockets
 http_set_header # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
@@ -183,15 +178,6 @@ websocket_tls_deadline # wasip1 # network: the network (`rt.net_listen`): WASI p
 websocket_tls # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 conn_deadline_move # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_duplex # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
-grpc_calls # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
-grpcreflect_calls # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
-grpc_hooks # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
-grpc_balance # wasip1 # network: WASI preview1 has no sockets
-grpc_msgicpt # wasip1 # network: WASI preview1 has no sockets
-grpc_stats # wasip1 # network: WASI preview1 has no sockets
-grpc_health_watch # wasip1 # network: WASI preview1 has no sockets
-grpchealth_calls # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
-grpc_send_header # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_duplex_h2tls # wasip1 # network: the network
 http_ipv6_url # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 host_usage # wasip1 wasip2 # processes: XO1515: no processes in a WASI 0.2 world (proc.run)
@@ -202,11 +188,7 @@ http_proxy_body_next_race # wasip1 # network: the network
 http_expect_continue # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_stop_keepalive # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_client_raw_header_names # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
-amqptest_broker # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
-amqp_tls_hostname # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 tls_verify_conn # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
-otlp_export # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
-otlp_options # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 os_literal_omitted # wasip1 wasip2 # processes: the `proc.run` of an omitted field: no processes in either WASI world (XO1515 on wasip2), and preview1 has no sockets for its denied dial
 proc_read_deadline # wasip1 wasip2 # processes: XO1515: no processes in a WASI 0.2 world (proc.spawn)
 http_client_proxy # wasip1 wasip2 # network: WASI preview1 has no sockets, and a CONNECT tunnel is not supported on wasm (decision 0617 B)

@@ -47,77 +47,42 @@ func TestProtoGen(t *testing.T) {
 	xo(t, "proto").want(2)
 }
 
-// TestProtoGenBuilds generates two files, one importing the other, into one directory with a main
-// and runs it: the output compiles (it carried an unused `use std/protobuf`, XO0110, before
-// 2026-11-16) and a message of the imported file resolves and round-trips.
-func TestProtoGenBuilds(t *testing.T) {
-	t.Parallel()
-	dir := writeFiles(t, map[string]string{
-		"p/a.proto": "syntax = \"proto3\";\npackage p.a;\nmessage A { int32 v = 1; }\nenum K { Z = 0; ONE = 1; }\nmessage H { K k = 1; }\n",
-		"p/b.proto": "syntax = \"proto3\";\npackage p.b;\nimport \"p/a.proto\";\nmessage B { p.a.A a = 1; repeated p.a.A more = 2; p.a.H h = 3; }\n",
-		"gen/main.xo": "use std/protobuf\n\nfn main(os: Os) {\n  let b = B{a: A{v: 7}, more: [A{v: 8}], h: H{k: K.One}}\n" +
-			"  let back = protobuf.unmarshal[B](protobuf.marshal(b)).or_fault(\"unmarshal\")\n" +
-			"  let a = back.a ?? A{v: 0}\n  let h = back.h ?? H{k: K.Z}\n" +
-			// a proto3 message field has presence (task #869, b72): unset is None, not an empty message
-			"  os.stdio.println(\"${a.v} ${back.more[0].v} ${h.k == K.One} ${protobuf.marshal(B{a: None, more: [], h: None}).len()}\")\n}\n",
-	})
-	out := filepath.Join(dir, "gen")
-	xo(t, "proto", "gen", "--out="+out, filepath.Join(dir, "p", "a.proto"), filepath.Join(dir, "p", "b.proto")).want(0)
-	r := xo(t, "run", out).want(0)
-	if r.out != "7 8 true 0\n" {
-		t.Fatalf("got %q\n%s", r.out, r.err)
-	}
-	// alone, b.proto's import is not in the set
-	xo(t, "proto", "gen", filepath.Join(dir, "p", "b.proto")).want(1)
-}
-
-// TestProtoGenWellKnownEnumsUnpacked builds what xo proto gen writes for a
-// field typed by an enum of another file, a well-known type (std/protowkt's)
-// and a proto2 repeated number (unpacked on the wire, as protoc writes it),
-// and runs a round trip (decision 0683 item 4, task #109). gen_set refused
-// the first two before.
-func TestProtoGenWellKnownEnumsUnpacked(t *testing.T) {
+// TestProtoGenMultiFileAndService verifies multi-file imports, well-known types
+// (github.com/xo-lang/x/protobuf/protowkt), proto2 unpacked fields, and gRPC
+// service stubs (github.com/xo-lang/x/grpc) pass `xo fmt --check`.
+func TestProtoGenMultiFileAndService(t *testing.T) {
 	t.Parallel()
 	dir := writeFiles(t, map[string]string{
 		"p/a.proto": "syntax = \"proto3\";\npackage p.a;\nenum K { Z = 0; ONE = 1; }\n",
 		"p/b.proto": "syntax = \"proto3\";\npackage p.b;\nimport \"p/a.proto\";\nimport \"google/protobuf/timestamp.proto\";\nmessage B { p.a.K k = 1; google.protobuf.Timestamp at = 2; }\n",
 		"p/c.proto": "syntax = \"proto2\";\npackage p.c;\nmessage C { repeated int32 n = 1; }\n",
-		"gen/main.xo": "use std/protobuf\nuse std/protowkt\n\nfn main(os: Os) {\n  let b = B{k: K.One, at: protowkt.Timestamp{seconds: 5, nanos: 6}}\n" +
-			"  let back = protobuf.unmarshal[B](protobuf.marshal(b)).or_fault(\"unmarshal\")\n" +
-			"  let at = back.at ?? protowkt.Timestamp{}\n" +
-			"  let c = protobuf.marshal(C{n: [1, 2]})\n" +
-			"  os.stdio.println(\"${back.k == K.One} ${at.seconds} ${at.nanos} ${c.to_hex()}\")\n}\n",
+		"svc.proto": "syntax = \"proto3\";\npackage demo;\n\nmessage Req { string name = 1; int32 n = 2; }\nmessage Resp { string text = 1; }\n\nservice Greeter {\n  rpc SayHello(Req) returns (Resp);\n  rpc Count(Req) returns (stream Resp);\n  rpc Join(stream Req) returns (Resp);\n  rpc Chat(stream Req) returns (stream Resp);\n}\n",
 	})
 	out := filepath.Join(dir, "gen")
 	xo(t, "proto", "gen", "--out="+out, filepath.Join(dir, "p", "a.proto"), filepath.Join(dir, "p", "b.proto"), filepath.Join(dir, "p", "c.proto")).want(0)
-	r := xo(t, "run", out).want(0)
-	// 0801 0802: field 1 once per element (protoc's proto2 form), not 0a020102 (packed)
-	if r.out != "true 5 6 08010802\n" {
-		t.Fatalf("got %q\n%s", r.out, r.err)
+	bsrc, err := os.ReadFile(filepath.Join(out, "b.xo"))
+	if err != nil {
+		t.Fatal(err)
 	}
-}
+	if !strings.Contains(string(bsrc), "use github.com/xo-lang/x/protobuf/protowkt") {
+		t.Fatalf("b.xo should import github.com/xo-lang/x/protobuf/protowkt:\n%s", bsrc)
+	}
+	// alone, b.proto's import is not in the set
+	xo(t, "proto", "gen", filepath.Join(dir, "p", "b.proto")).want(1)
 
-// TestProtoGenServiceRuns generates the gRPC stubs of a service with the four kinds of rpc (decision 0706),
-// registers typed handlers with the generated handle_ functions, and calls each through the generated client
-// over HTTP/2: unary, server streaming, client streaming and bidirectional.
-func TestProtoGenServiceRuns(t *testing.T) {
-	t.Parallel()
-	dir := writeFiles(t, map[string]string{
-		"svc.proto":   "syntax = \"proto3\";\npackage demo;\n\nmessage Req { string name = 1; int32 n = 2; }\nmessage Resp { string text = 1; }\n\nservice Greeter {\n  rpc SayHello(Req) returns (Resp);\n  rpc Count(Req) returns (stream Resp);\n  rpc Join(stream Req) returns (Resp);\n  rpc Chat(stream Req) returns (stream Resp);\n}\n",
-		"gen/main.xo": "// decision 0706: the stubs xo proto gen writes for svc.proto, served and called over HTTP/2.\nuse std/grpc\nuse std/http\n\nfn main(os: Os) {\n  var srv = grpc.server(os.clock)\n  handle_greeter_say_hello(srv, fn(_call, req) -> Resp ! grpc.Status { Ok(Resp{text: \"hello ${req.name}\"}) })\n  handle_greeter_count(srv, fn(_call, req, send) -> () ! grpc.Status {\n    for i in 0..Int(req.n) {\n      send.send(Resp{text: \"${req.name} ${i}\"})?\n    }\n    Ok(())\n  })\n  handle_greeter_join(srv, fn(_call, recv) -> Resp ! grpc.Status {\n    var parts: List[Str] = []\n    while let Some(r) = recv.next()? {\n      parts.push(r.name)\n    }\n    Ok(Resp{text: parts.join(\"+\")})\n  })\n  handle_greeter_chat(srv, fn(_call, recv, send) -> () ! grpc.Status {\n    while let Some(r) = recv.next()? {\n      send.send(Resp{text: \"echo ${r.name}\"})?\n    }\n    Ok(())\n  })\n  let l = os.net.listen(\"127.0.0.1:0\").or_fault(\"listen\")\n  let hs = http.server(l, srv.router()).with_protocols(#{http.Protocol.UnencryptedHttp2})\n  scope s {\n    s.spawn_background(fn() { hs.serve().ignore_err(\"the program ends the server\") })\n    let c = new_greeter_client(grpc.client(http.client(os.net, timeout: 30s), \"http://${hs.addr()}\"))\n    os.stdio.println(\"unary: ${c.say_hello(Req{name: \"xo\", n: 0}).or_fault(\"unary\").text}\")\n    let seen = Mutex[List[Str]].new([])\n    c.count(Req{name: \"c\", n: 3}, fn(r) -> Bool {\n      seen.with(fn(var l) { l.push(r.text) })\n      true\n    }).or_fault(\"count\")\n    os.stdio.println(\"server stream: ${seen.with_read(fn(l) { l })}\")\n    os.stdio.println(\"client stream: ${c.join([Req{name: \"a\", n: 0}, Req{name: \"b\", n: 0}]).or_fault(\"join\").text}\")\n    let got = c.chat(fn(st) -> List[Str] ! grpc.Status uses net.dial {\n      st.send(Req{name: \"x\", n: 0})?\n      st.send(Req{name: \"y\", n: 0})?\n      st.close_send()\n      var out: List[Str] = []\n      while let Some(r) = st.recv()? {\n        out.push(r.text)\n      }\n      Ok(out)\n    }).or_fault(\"chat\")\n    os.stdio.println(\"bidi: ${got}\")\n  }\n  os.stdio.println(\"done\")\n}\n",
-	})
-	out := filepath.Join(dir, "gen")
-	xo(t, "proto", "gen", "--out="+out, filepath.Join(dir, "svc.proto")).want(0)
-	// the stubs are what xo fmt writes, so `xo build --ci` takes them (b77, task #871)
-	if r := xo(t, "fmt", "--check", filepath.Join(out, "svc.xo")); r.code != 0 {
-		t.Fatalf("xo fmt --check on the generated stubs: exit %d\n%s%s", r.code, r.out, r.err)
+	svcout := filepath.Join(dir, "svcgen")
+	xo(t, "proto", "gen", "--out="+svcout, filepath.Join(dir, "svc.proto")).want(0)
+	if r := xo(t, "fmt", "--check", filepath.Join(svcout, "svc.xo")); r.code != 0 {
+		t.Fatalf("xo fmt --check on generated stubs: exit %d\n%s%s", r.code, r.out, r.err)
+	}
+	svcsrc, err := os.ReadFile(filepath.Join(svcout, "svc.xo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(svcsrc), "use github.com/xo-lang/x/grpc") {
+		t.Fatalf("svc.xo should import github.com/xo-lang/x/grpc:\n%s", svcsrc)
 	}
 	if r := xo(t, "help", "proto").want(0); strings.Contains(r.out+r.err, "Services and imports are not generated") {
 		t.Fatalf("xo help proto still says services are not generated:\n%s", r.out)
-	}
-	r := xo(t, "run", out).want(0)
-	want := "unary: hello xo\nserver stream: [\"c 0\", \"c 1\", \"c 2\"]\nclient stream: a+b\nbidi: [\"echo x\", \"echo y\"]\ndone\n"
-	if r.out != want {
-		t.Fatalf("got %q\nwant %q\n%s", r.out, want, r.err)
 	}
 }

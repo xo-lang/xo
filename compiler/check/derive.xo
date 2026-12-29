@@ -3195,11 +3195,12 @@ fn (var c: Checker) expand_derives(file: Int, f: parser.File) -> (Str, List[Span
     codecs.push("std/xml")
     codecs.push("std/xmlcodec")
   }
+  let in_std = self_path.starts_with("std/") || self_path.starts_with("native/")
   if any_yaml {
-    codecs.push("std/yaml")
+    codecs.push(if in_std { "std/yaml" } else { "github.com/xo-lang/x/yaml" })
   }
   if any_proto {
-    codecs.push("std/protobuf")
+    codecs.push(if in_std { "std/protobuf" } else { "github.com/xo-lang/x/protobuf" })
   }
   if any_cbor {
     codecs.push("std/cbor")
@@ -3210,7 +3211,11 @@ fn (var c: Checker) expand_derives(file: Int, f: parser.File) -> (Str, List[Span
   for cp in codecs {
     seen[cp] = true
     if cp == self_path {
-      let q = "${cp.trim_prefix("std/")}."
+      let seg = match cp.rfind("/") {
+        Some(idx) => cp[idx + 1..]
+        None => cp
+      }
+      let q = "${seg}."
       lines = lines.map(fn(l: Str) -> Str { unqualify(l, q) })
     } else {
       head.push("use ${cp}")
@@ -3310,9 +3315,9 @@ fn (var c: Checker) rewrite_xml_calls(from: Int) {
       dname = "Asn1"
     } else if cbor {
       dname = "Cbor"
-    } else if mpath == "std/protobuf" {
+    } else if mpath == "github.com/xo-lang/x/protobuf" || mpath == "std/protobuf" {
       dname = "Proto"
-    } else if mpath == "std/yaml" {
+    } else if mpath == "github.com/xo-lang/x/yaml" || mpath == "std/yaml" {
       dname = "Yaml"
     }
     if c.tys[t].kind == TyKind.Named && !c.derives(c.tys[t].obj, dname) {

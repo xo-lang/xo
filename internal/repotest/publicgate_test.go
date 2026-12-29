@@ -111,7 +111,7 @@ func TestPublicGateNeedsRuns(t *testing.T) {
 			t.Fatalf("git %v: %v\n%s", a, err, out)
 		}
 	}
-	changed := "compiler/check/check.xo\nstd/json.xo\nstd/yaml.xo\nREADME.md\n"
+	changed := "compiler/check/check.xo\nstd/json.xo\nstd/toml.xo\nREADME.md\n"
 	steps := func(dir string) string {
 		c := exec.Command("bash", "-c", cmd)
 		c.Dir = dir

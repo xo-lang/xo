@@ -1,4 +1,0 @@
-exit 0
---- stdout
-4 calls, lengths sum 10
---- stderr

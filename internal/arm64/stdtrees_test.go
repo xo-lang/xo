@@ -477,11 +477,12 @@ func TestStdTreesRebuildDerived(t *testing.T) {
 		}
 		return string(msgs), string(got)
 	}
-	// the declaring build: std's record holds otlp and its derived file
-	build("decl", `use std/otlp
+	// the declaring build: std's record holds trace and its derived file
+	build("decl", `use std/json
+use std/trace
 
 fn main(os: Os) {
-  let b = otlp.encode_traces(otlp.Resource{service: "svc"}, [])
+  let b = json.encode(trace.Span{id: "1", name: "req", start_ms: 1, micros: 2, status: 200})
   os.stdio.println("${b.len() > 0}")
 }
 `)

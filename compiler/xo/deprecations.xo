@@ -171,6 +171,12 @@ fn dep_check(os: Os, top: Str, rev: Str) -> Int {
       // the whole module was marked: any of it may go
       continue
     }
+    if dep_adr0842_moved(rel) {
+      // ADR 0842 Stage B (owner-approved 2026-12-28): Tier-2 std modules
+      // moved to github.com/xo-lang/x/<pkg> in v0.68.0 without a prior
+      // deprecation release.
+      continue
+    }
     var marked: Set[Str] = #{}
     for d in old {
       if !d.dep.is_empty() {
@@ -208,4 +214,10 @@ fn dep_check(os: Os, top: Str, rev: Str) -> Int {
     }
   }
   if bad > 0 { 1 } else { 0 }
+}
+
+/// Modules moved from std/ to github.com/xo-lang/x/<pkg> in v0.68.0 under
+/// ADR 0842 Stage B (owner-approved 2026-12-28).
+fn dep_adr0842_moved(rel: Str) -> Bool {
+  rel is "std/amqp" | "std/amqptest" | "std/gguf" | "std/grpc" | "std/grpchealth" | "std/grpcreflect" | "std/otlp" | "std/protobuf" | "std/protodesc" | "std/protojson" | "std/protoparse" | "std/prototext" | "std/protowire" | "std/protowkt" | "std/safetensors" | "std/ui" | "std/yaml"
 }
