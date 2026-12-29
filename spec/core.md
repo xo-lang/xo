@@ -1,6 +1,6 @@
 # Xo language specification (core)
 
-Status: draft 0.68 (0.67 tagged as toolchain v0.67.0)
+Status: draft 0.69 (0.68 tagged as toolchain v0.68.0)
 Edition: preview (the only edition before 1.0)
 Companion: `spec/std.md` (prelude methods and standard library surface)
 Changes: `spec/changes.md` (what each draft changed)
