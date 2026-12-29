@@ -88,6 +88,9 @@ pub fn edges_of(os: Os, dir: Str, impls: Bool, preload: List[Str]) -> Edges ! St
       continue
     }
     for (_, imp) in f.imports.entries() {
+      if imp.module < 0 {
+        continue
+      }
       let im = cm.mods[imp.module]
       if im.std_tree && im.path.starts_with("std/") {
         let n = im.path.trim_prefix("std/")
