@@ -31,7 +31,7 @@ sepcomp 4500
 riscv64 2800
 short 11800
 corpora-all 14500
-cmd 21600
+cmd 22800
 arm64 15600
 devllvm 19600
 llvm 30300
@@ -44,7 +44,7 @@ checkall 4000
 vetcost 3500
 tracebacks 2700
 inputs 100
-stdwasmnew 500
+stdwasmnew 700
 darwin 100
 record 5200
 xounitoff 1100
