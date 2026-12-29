@@ -404,8 +404,22 @@ func TestTextCost(t *testing.T) {
 				if bUser <= 0 {
 					t.Fatalf("two-pass form reported no user CPU time")
 				}
+				// On a shared CI runner (e.g. GitHub Actions arm64-1, #2614), a
+				// single run can suffer transient CPU jitter (0.963 vs 0.96
+				// ceiling while the instruction ratio is 0.910). Retry both
+				// forms keeping each form's least user CPU time, matching the
+				// maxCPURatio retry loop above.
+				for range 5 {
+					if float64(user) <= c.maxRatio*float64(bUser) {
+						break
+					}
+					_, u, _ := run(c.prog, 1)
+					_, bu, _ := run(c.baseProg, 1)
+					user, bUser = min(user, u), min(bUser, bu)
+					runs++
+				}
 				ratio := float64(user) / float64(bUser)
-				t.Logf("%v of user CPU time (two-pass %v, ratio %.3f, ceiling %.2f)", user, bUser, ratio, c.maxRatio)
+				t.Logf("%v of user CPU time (two-pass %v, ratio %.3f, ceiling %.2f; least of %d runs)", user, bUser, ratio, c.maxRatio, runs)
 				if ratio > c.maxRatio {
 					t.Errorf("%.3f of the two-pass form's user CPU time, over the %.2f ceiling: %s", ratio, c.maxRatio, c.what)
 				}
