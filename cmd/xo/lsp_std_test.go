@@ -392,3 +392,26 @@ func TestLSPStdRefsTestsAndPrograms(t *testing.T) {
 		}
 	}
 }
+
+// TestRefsRealtimeLazyBody: refs (body_words lazy parsing) on a workspace
+// holding duplicate or unparsed `uses realtime` functions must not fault
+// in check_realtime() on LazyStmt (task #2647).
+func TestRefsRealtimeLazyBody(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "xo.mod"), []byte("module rtdup\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src := "fn dup() -> Int uses realtime { 1 }\nfn dup() -> Int uses realtime { 2 }\nfn other() -> Int { 3 }\n"
+	if err := os.WriteFile(filepath.Join(dir, "a.xo"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := command(t, xoBin(t), "refs", "--dir="+dir, "other")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("xo refs on workspace with duplicate uses realtime failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "a.xo:3:") {
+		t.Fatalf("expected declaration of other at a.xo:3:, got:\n%s", out)
+	}
+}

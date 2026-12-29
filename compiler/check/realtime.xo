@@ -45,6 +45,11 @@ fn (var c: Checker) check_realtime() {
       continue
     }
     let fd = c.objs[fo].fn_decl[0]
+    if fd.lazy.is_some() || c.lazy_fns.contains(fo) {
+      // lazily parsed (body_words / decls_only / duplicate decl / lazy_fns):
+      // never walk an unparsed LazyStmt (task #2647)
+      continue
+    }
     let body = match fd.body {
       Some(b) => b
       None => continue
