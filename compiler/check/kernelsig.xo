@@ -34,6 +34,14 @@ pub struct KernelSig {
   /// when none is (an integer), `?` when both occur or the word is not
   /// read. Empty when the reads cannot be told apart (msl_kinds).
   pub kinds: Str = ""
+  /// Total bytes of static `threadgroup T arr[N]` declarations in the kernel body.
+  pub tg_bytes: Int = 0
+  /// Declared threadgroup size from `// xo:tg_size N` or
+  /// `[[max_total_threads_per_threadgroup(N)]]` (0 when not declared).
+  pub tg_size: Int = 0
+  /// True when `tg_size` came from `// xo:tg_size N` (exact width),
+  /// false when from `[[max_total_threads_per_threadgroup(N)]]` (upper bound).
+  pub tg_size_exact: Bool = false
 }
 
 /// The signatures of every kernel a Metal source declares, by the names
@@ -43,12 +51,17 @@ pub struct KernelSig {
 pub fn metal_kernel_sigs(src: Str) -> List[KernelSig] {
   var out: List[KernelSig] = []
   // the parameter words each definition's body reads, by its name, and
-  // how it reads each
+  // how it reads each, plus static threadgroup memory and tg_size
   var words: Map[Str, Int] = {}
   var kinds: Map[Str, Str] = {}
+  var tg_bytes_map: Map[Str, Int] = {}
+  var tg_size_map: Map[Str, Int] = {}
+  var tg_exact_map: Map[Str, Bool] = {}
   // macros that stand for buffer parameters (`QW_POOL(0)`), expanded in
   // each parameter list
   let pmacros = msl_param_macros(src)
+  let int_consts = msl_int_consts(src)
+  let helpers = msl_helpers(src)
   let parts = src.split("kernel void ")
   for (i, part) in parts.indexed() {
     if i == 0 {
@@ -60,10 +73,15 @@ pub fn metal_kernel_sigs(src: Str) -> List[KernelSig] {
     }
     let (head0, body) = msl_cut(part)
     let head = msl_expand(head0, pmacros)
-    // a count the source declares stands for the one read from the body
-    let said = msl_declared(parts[i - 1])
-    words[name] = if said >= 0 { said } else { msl_words(msl_bufs(head), body) }
-    kinds[name] = msl_kinds(msl_bufs(head), body)
+    let all_bufs = msl_bufs(head)
+    // a count (and optional types=...) the source declares stands for the one read from the body
+    let (said, said_kinds) = msl_declared_params(parts[i - 1])
+    words[name] = if said >= 0 { said } else { msl_words_with(all_bufs, body, helpers) }
+    kinds[name] = if !said_kinds.is_empty() { said_kinds } else { msl_kinds_with(all_bufs, body, helpers) }
+    tg_bytes_map[name] = msl_tg_bytes(body, int_consts)
+    let (tgs, tge) = msl_tg_size(parts[i - 1])
+    tg_size_map[name] = tgs
+    tg_exact_map[name] = tge
   }
   for (i, part) in parts.indexed() {
     if i == 0 {
@@ -91,7 +109,7 @@ pub fn metal_kernel_sigs(src: Str) -> List[KernelSig] {
         if u > 0 {
           let kn = use_.split(",")[0].split(")")[0].trim()
           if !kn.is_empty() && kn != name {
-            out.push(KernelSig{name: kn, bufs: bufs, params: words.get(name) ?? -1, kinds: kinds.get(name) ?? ""})
+            out.push(KernelSig{name: kn, bufs: bufs, params: words.get(name) ?? -1, kinds: kinds.get(name) ?? "", tg_bytes: tg_bytes_map.get(name) ?? 0, tg_size: tg_size_map.get(name) ?? 0, tg_size_exact: tg_exact_map.get(name) ?? false})
           }
         }
       }
@@ -101,34 +119,117 @@ pub fn metal_kernel_sigs(src: Str) -> List[KernelSig] {
       let h = before.split("host_name(\"")
       if h.len() > 1 {
         let base = name.split("<")[0]
-        out.push(KernelSig{name: h[h.len() - 1].split("\"")[0], bufs: bufs, params: words.get(base) ?? -1, kinds: kinds.get(base) ?? ""})
+        let (inst_tgs, inst_tge) = msl_tg_size(before)
+        let tgs = if inst_tgs > 0 { inst_tgs } else { tg_size_map.get(base) ?? 0 }
+        let tge = if inst_tgs > 0 { inst_tge } else { tg_exact_map.get(base) ?? false }
+        out.push(KernelSig{name: h[h.len() - 1].split("\"")[0], bufs: bufs, params: words.get(base) ?? -1, kinds: kinds.get(base) ?? "", tg_bytes: tg_bytes_map.get(base) ?? 0, tg_size: tgs, tg_size_exact: tge})
       }
     } else if !before.ends_with(">") {
-      out.push(KernelSig{name: name, bufs: bufs, params: words.get(name) ?? -1, kinds: kinds.get(name) ?? ""})
+      out.push(KernelSig{name: name, bufs: bufs, params: words.get(name) ?? -1, kinds: kinds.get(name) ?? "", tg_bytes: tg_bytes_map.get(name) ?? 0, tg_size: tg_size_map.get(name) ?? 0, tg_size_exact: tg_exact_map.get(name) ?? false})
     }
   }
   out
 }
 
-/// The parameter word count a kernel's source declares for it: a line
-/// `// xo:params N` among the comment lines directly above the kernel
-/// (above its `template <...>` line, when it has one). -1 when there is
-/// none. It is for a kernel that indexes its parameter buffer by a
-/// computed value, whose count the reader cannot know.
-fn msl_declared(before: Str) -> Int {
+/// Parses `// xo:params N` or `// xo:params N types=u,u,f,u` (or `types=uufu`)
+/// among the comment/attribute lines directly above a kernel.
+/// Returns `(-1, "")` when no `// xo:params` line is present.
+fn msl_declared_params(before: Str) -> (Int, Str) {
   let lines = before.trim_end().split("\n")
   var k = lines.len() - 1
   while k >= 0 {
     let l = lines[k].trim()
-    if let Some(n) = l.cut_prefix("// xo:params ") {
-      return Int.parse(n.trim()) ?? -1
+    if let Some(rest) = l.cut_prefix("// xo:params ") {
+      let toks = rest.trim().split(" ").filter(fn(s) { !s.is_empty() })
+      if toks.is_empty() {
+        return (-1, "")
+      }
+      let n = Int.parse(toks[0]) ?? -1
+      var ks = ""
+      for t in toks[1..] {
+        if let Some(raw_types) = t.cut_prefix("types=") {
+          ks = msl_parse_param_types(raw_types)
+        }
+      }
+      return (n, ks)
     }
-    if !(l.starts_with("//") || l.starts_with("template")) {
-      return -1
+    if !(l.starts_with("//") || l.starts_with("template") || l.starts_with("[[")) {
+      return (-1, "")
     }
     k -= 1
   }
-  -1
+  (-1, "")
+}
+
+/// Parses `types=u,u,f,u`, `types=uint,float,?`, or compact `types=uufu`
+/// into a `KernelSig.kinds` string (`u`, `f`, `?`).
+fn msl_parse_param_types(raw: Str) -> Str {
+  let s = raw.trim()
+  if s.is_empty() {
+    return ""
+  }
+  var b = StrBuilder.new()
+  if s.contains(",") {
+    for part in s.split(",") {
+      let p = part.trim()
+      if p is "f" | "float" | "f32" | "F32" {
+        b.write("f")
+      } else if p is "u" | "uint" | "int" | "u32" | "i32" | "U32" | "I32" {
+        b.write("u")
+      } else {
+        b.write("?")
+      }
+    }
+    return b.freeze()
+  }
+  if s is "float" | "f32" | "F32" {
+    return "f"
+  }
+  if s is "uint" | "int" | "u32" | "i32" | "U32" | "I32" {
+    return "u"
+  }
+  for ch in s.bytes() {
+    if ch == 'f' || ch == 'F' {
+      b.write("f")
+    } else if ch == 'u' || ch == 'U' || ch == 'i' || ch == 'I' {
+      b.write("u")
+    } else {
+      b.write("?")
+    }
+  }
+  b.freeze()
+}
+
+/// Parses `// xo:tg_size N` (exact width) or `[[max_total_threads_per_threadgroup(N)]]`
+/// (upper bound) from the lines directly above a kernel.
+fn msl_tg_size(before: Str) -> (Int, Bool) {
+  let lines = before.trim_end().split("\n")
+  var k = lines.len() - 1
+  var max_tg = 0
+  while k >= 0 {
+    let l = lines[k].trim()
+    if let Some(rest) = l.cut_prefix("// xo:tg_size ") {
+      let tok = rest.trim().split(" ")[0]
+      if let Some(n) = Int.parse(tok) {
+        if n > 0 {
+          return (n, true)
+        }
+      }
+    }
+    if let Some((_, after)) = l.cut("max_total_threads_per_threadgroup(") {
+      let num = after.split(")")[0].trim()
+      if let Some(n) = Int.parse(num) {
+        if n > 0 {
+          max_tg = n
+        }
+      }
+    }
+    if !(l.starts_with("//") || l.starts_with("template") || l.starts_with("[[")) {
+      break
+    }
+    k -= 1
+  }
+  (max_tg, false)
 }
 
 /// Buffer shape contracts declared directly above a Metal kernel via
@@ -330,6 +431,30 @@ fn msl_norm_elem(raw: Str) -> Str {
   if s == "bfloat16_t" || s == "bfloat" {
     return "bfloat"
   }
+  if s == "uint32_t" || s == "uint" {
+    return "uint"
+  }
+  if s == "int32_t" || s == "int" {
+    return "int"
+  }
+  if s == "uint16_t" || s == "ushort" {
+    return "ushort"
+  }
+  if s == "int16_t" || s == "short" {
+    return "short"
+  }
+  if s == "uint8_t" || s == "uchar" {
+    return "uchar"
+  }
+  if s == "int8_t" || s == "char" {
+    return "char"
+  }
+  if s == "uint64_t" || s == "ulong" {
+    return "ulong"
+  }
+  if s == "int64_t" || s == "long" {
+    return "long"
+  }
   if s == "atomic<uint>" || s == "metal::atomic<uint>" || s == "atomic_uint" {
     return "atomic_uint"
   }
@@ -432,10 +557,163 @@ fn msl_bufs(head: Str) -> List[KernelBuf] {
   out.sort_by(fn(b: KernelBuf) -> Int { b.index })
 }
 
+/// An inline helper function parsed from MSL source for tracing `p[i]` reads.
+struct MslHelper {
+  params: List[Str]
+  body: Str
+}
+
+/// Parses `static inline` / `inline` helper functions from an MSL source file
+/// so `msl_words_with` and `msl_kinds_with` can trace `p[i]` reads when a kernel
+/// passes its parameter buffer `p` to a helper.
+fn msl_helpers(src: Str) -> Map[Str, MslHelper] {
+  var out: Map[Str, MslHelper] = {}
+  let parts = src.split("inline ")
+  for (i, part) in parts.indexed() {
+    if i == 0 {
+      continue
+    }
+    // Must not be part of a longer identifier (e.g. `my_inline `)
+    let prev = parts[i - 1]
+    if !prev.is_empty() && msl_ident(prev.bytes()[prev.len() - 1]) {
+      continue
+    }
+    let (head_raw, body) = msl_cut(part)
+    if body.is_empty() {
+      continue
+    }
+    let (before_paren, params_raw) = match head_raw.cut("(") {
+      Some(x) => x
+      None => continue
+    }
+    // Function name is the last identifier token before `(` (strip template `<...>`)
+    let clean_pre = before_paren.split("<")[0].trim()
+    let toks = clean_pre.split(" ").filter(fn(s) { !s.is_empty() })
+    if toks.is_empty() {
+      continue
+    }
+    let fname = toks[toks.len() - 1].trim_prefix("*").trim_prefix("&").trim()
+    if fname.is_empty() || fname == "void" || fname == "kernel" {
+      continue
+    }
+    var pnames: List[Str] = []
+    for raw_p in msl_split_top_commas(params_raw) {
+      let pn = msl_param_name(raw_p)
+      pnames.push(pn)
+    }
+    out[fname] = MslHelper{params: pnames, body: body}
+  }
+  out
+}
+
+/// Splits `s` by commas outside `<...>` and `(...)`.
+fn msl_split_top_commas(s: Str) -> List[Str] {
+  var out: List[Str] = []
+  let bs = s.bytes()
+  var angle = 0
+  var paren = 0
+  var start = 0
+  for i in 0..bs.len() {
+    let c = bs[i]
+    if c == '<' {
+      angle += 1
+    } else if c == '>' {
+      if angle > 0 { angle -= 1 }
+    } else if c == '(' {
+      paren += 1
+    } else if c == ')' {
+      if paren > 0 { paren -= 1 }
+    } else if c == ',' && angle == 0 && paren == 0 {
+      out.push(s[start..i].trim())
+      start = i + 1
+    }
+  }
+  let tail = s[start..].trim()
+  if !tail.is_empty() {
+    out.push(tail)
+  }
+  out
+}
+
+/// Extracts the parameter variable name from an MSL parameter declaration.
+fn msl_param_name(decl: Str) -> Str {
+  // Strip `[[...]]` attributes and default `= ...`
+  var s = decl.split("[[")[0].split("=")[0].trim()
+  if let Some((_, after)) = s.cut("*") {
+    s = after.trim()
+  }
+  let toks = s.split(" ").filter(fn(x) { !x.is_empty() })
+  if toks.is_empty() {
+    return ""
+  }
+  toks[toks.len() - 1].trim_prefix("*").trim_prefix("&").trim()
+}
+
+/// Checks whether a use of `pname` (whose preceding text is `lead` and following
+/// text is `u`) is passed as a bare argument to a known helper function.
+/// Returns `Some((helper_name, arg_index))` if so.
+fn msl_helper_call_arg(lead: Str, u: Str, helpers: Map[Str, MslHelper]) -> (Str, Int)? {
+  let u_trim = u.trim_start()
+  if !(u_trim.starts_with(",") || u_trim.starts_with(")")) {
+    return None
+  }
+  // Walk backwards in `lead` to find the enclosing unmatched `(` and count top-level commas.
+  let bs = lead.bytes()
+  var depth = 0
+  var commas = 0
+  var open_idx = -1
+  var i = bs.len() - 1
+  while i >= 0 {
+    let c = bs[i]
+    if c == ')' {
+      depth += 1
+    } else if c == '(' {
+      if depth == 0 {
+        open_idx = i
+        break
+      }
+      depth -= 1
+    } else if c == ',' && depth == 0 {
+      commas += 1
+    }
+    i -= 1
+  }
+  if open_idx <= 0 {
+    return None
+  }
+  // Extract identifier immediately before `(` (skipping optional `<...>` template args).
+  var end_id = open_idx
+  while end_id > 0 && (bs[end_id - 1] == ' ' || bs[end_id - 1] == '\t') {
+    end_id -= 1
+  }
+  if end_id > 0 && bs[end_id - 1] == '>' {
+    var adepth = 1
+    end_id -= 1
+    while end_id > 0 && adepth > 0 {
+      end_id -= 1
+      if bs[end_id] == '>' {
+        adepth += 1
+      } else if bs[end_id] == '<' {
+        adepth -= 1
+      }
+    }
+  }
+  var start_id = end_id
+  while start_id > 0 && msl_ident(bs[start_id - 1]) {
+    start_id -= 1
+  }
+  let fname = lead[start_id..end_id]
+  if fname.is_empty() || !helpers.contains(fname) {
+    return None
+  }
+  Some((fname, commas))
+}
+
 /// The parameter words a body reads: the highest constant index of the
 /// parameter buffer's name plus one. 0 when the kernel has no parameter
-/// buffer; -1 when the name is used any other way.
-fn msl_words(all: List[KernelBuf], body: Str) -> Int {
+/// buffer; -1 when the name is used any other way. Traces `p` into
+/// inline helper functions in the same source file.
+fn msl_words_with(all: List[KernelBuf], body: Str, helpers: Map[Str, MslHelper]) -> Int {
   var pname = ""
   for b in all {
     if b.index == METAL_PARAM_SLOT {
@@ -445,30 +723,56 @@ fn msl_words(all: List[KernelBuf], body: Str) -> Int {
   if pname.is_empty() {
     return 0
   }
+  msl_words_body(pname, body, helpers, 0)
+}
+
+fn msl_words_body(pname: Str, body: Str, helpers: Map[Str, MslHelper], depth: Int) -> Int {
+  if depth > 4 || pname.is_empty() {
+    return -1
+  }
   var n = 0
   let hits = body.split(pname)
+  var before = ""
   for (k, u) in hits.indexed() {
     if k == 0 {
+      before = u
       continue
     }
-    // a longer name that only ends or starts with pname is no use of it
     let prev = hits[k - 1]
+    let lead = before
+    before = "${before}${pname}${u}"
+    // a longer name that only ends or starts with pname is no use of it
     if !prev.is_empty() && msl_ident(prev.bytes()[prev.len() - 1]) {
       continue
     }
     if !u.is_empty() && msl_ident(u.bytes()[0]) {
       continue
     }
-    let at = match u.cut_prefix("[") {
-      Some(rest) => Int.parse(rest.split("]")[0].trim()) ?? -1
-      None => -1
+    if let Some(rest) = u.cut_prefix("[") {
+      let at = Int.parse(rest.split("]")[0].trim()) ?? -1
+      if at < 0 {
+        return -1
+      }
+      if at + 1 > n {
+        n = at + 1
+      }
+      continue
     }
-    if at < 0 {
-      return -1
+    if let Some((hname, arg_i)) = msl_helper_call_arg(lead, u, helpers) {
+      if let Some(h) = helpers.get(hname) {
+        if arg_i >= 0 && arg_i < h.params.len() {
+          let sub = msl_words_body(h.params[arg_i], h.body, helpers, depth + 1)
+          if sub < 0 {
+            return -1
+          }
+          if sub > n {
+            n = sub
+          }
+          continue
+        }
+      }
     }
-    if at + 1 > n {
-      n = at + 1
-    }
+    return -1
   }
   n
 }
@@ -477,8 +781,8 @@ fn msl_words(all: List[KernelBuf], body: Str) -> Int {
 /// a read written `as_type<float>(p[i])` takes the word as a float's
 /// bits, any other read as an integer (`float(p[i])` converts an
 /// integer). "" with no parameter buffer, or when the buffer's name is
-/// used other than with a constant index.
-fn msl_kinds(all: List[KernelBuf], body: Str) -> Str {
+/// used other than with a constant index. Traces `p` into inline helpers.
+fn msl_kinds_with(all: List[KernelBuf], body: Str, helpers: Map[Str, MslHelper]) -> Str {
   var pname = ""
   for b in all {
     if b.index == METAL_PARAM_SLOT {
@@ -488,11 +792,22 @@ fn msl_kinds(all: List[KernelBuf], body: Str) -> Str {
   if pname.is_empty() {
     return ""
   }
-  // per word: 0 not read, 1 integer reads only, 2 float reads only, 3 both
   var seen: List[Int] = []
+  if !msl_kinds_body(pname, body, helpers, 0, seen) {
+    return ""
+  }
+  var s = StrBuilder.new()
+  for v in seen {
+    s.write(if v == 1 { "u" } else if v == 2 { "f" } else { "?" })
+  }
+  s.freeze()
+}
+
+fn msl_kinds_body(pname: Str, body: Str, helpers: Map[Str, MslHelper], depth: Int, var seen: List[Int]) -> Bool {
+  if depth > 4 || pname.is_empty() {
+    return false
+  }
   let hits = body.split(pname)
-  // the body up to this use: a piece alone may start inside a word that
-  // holds the name (`as_type` with a buffer named p)
   var before = ""
   for (k, u) in hits.indexed() {
     if k == 0 {
@@ -508,24 +823,246 @@ fn msl_kinds(all: List[KernelBuf], body: Str) -> Str {
     if !u.is_empty() && msl_ident(u.bytes()[0]) {
       continue
     }
-    let at = match u.cut_prefix("[") {
-      Some(rest) => Int.parse(rest.split("]")[0].trim()) ?? -1
-      None => -1
+    if let Some(rest) = u.cut_prefix("[") {
+      let at = Int.parse(rest.split("]")[0].trim()) ?? -1
+      if at < 0 || at > 255 {
+        return false
+      }
+      while seen.len() <= at {
+        seen.push(0)
+      }
+      let bit = if lead.trim_end().ends_with("as_type<float>(") { 2 } else { 1 }
+      seen[at] = seen[at] | bit
+      continue
     }
-    if at < 0 || at > 255 {
-      return ""
+    if let Some((hname, arg_i)) = msl_helper_call_arg(lead, u, helpers) {
+      if let Some(h) = helpers.get(hname) {
+        if arg_i >= 0 && arg_i < h.params.len() {
+          if !msl_kinds_body(h.params[arg_i], h.body, helpers, depth + 1, seen) {
+            return false
+          }
+          continue
+        }
+      }
     }
-    while seen.len() <= at {
-      seen.push(0)
-    }
-    let bit = if lead.trim_end().ends_with("as_type<float>(") { 2 } else { 1 }
-    seen[at] = seen[at] | bit
+    return false
   }
-  var s = StrBuilder.new()
-  for v in seen {
-    s.write(if v == 1 { "u" } else if v == 2 { "f" } else { "?" })
+  true
+}
+
+/// Extracts simple compile-time integer constants (`#define NAME N` and
+/// `constant constexpr T NAME = N;`) from MSL source for sizing static
+/// `threadgroup T arr[N]` arrays.
+fn msl_int_consts(src: Str) -> Map[Str, Int] {
+  var out: Map[Str, Int] = {}
+  for raw_line in src.split("\n") {
+    let l = raw_line.split("//")[0].trim()
+    if let Some(rest) = l.cut_prefix("#define ") {
+      let toks = rest.trim().split(" ").filter(fn(s) { !s.is_empty() })
+      if toks.len() >= 2 && !toks[0].contains("(") {
+        let expr_s = toks[1..].join(" ").trim()
+        if let Some(v) = msl_eval_int(expr_s, out) {
+          out[toks[0]] = v
+        }
+      }
+    } else if l.contains("constexpr ") && l.contains("=") {
+      let (lhs, rhs) = match l.cut("=") {
+        Some(x) => x
+        None => continue
+      }
+      let ltoks = lhs.trim().split(" ").filter(fn(s) { !s.is_empty() })
+      if ltoks.is_empty() {
+        continue
+      }
+      let cname = ltoks[ltoks.len() - 1]
+      let rval = rhs.split(";")[0].trim().trim_suffix("u").trim_suffix("U")
+      if let Some(v) = msl_eval_int(rval, out) {
+        out[cname] = v
+      }
+    }
   }
-  s.freeze()
+  out
+}
+
+/// Evaluates a simple constant integer expression (literals, known consts,
+/// parentheses, `*`, `/`, `+`, `-`).
+fn msl_eval_int(raw: Str, consts: Map[Str, Int]) -> Int? {
+  var s = raw.trim()
+  while s.starts_with("(") && s.ends_with(")") && msl_outer_parens(s) {
+    s = s[1..s.len() - 1].trim()
+  }
+  if s.is_empty() {
+    return None
+  }
+  // Lowest precedence: + / - outside parentheses (right-to-left)
+  let bs = s.bytes()
+  var depth = 0
+  var i = bs.len() - 1
+  while i > 0 {
+    let c = bs[i]
+    if c == ')' {
+      depth += 1
+    } else if c == '(' {
+      depth -= 1
+    } else if depth == 0 && (c == '+' || c == '-') {
+      let l = msl_eval_int(s[0..i], consts)?
+      let r = msl_eval_int(s[i + 1..], consts)?
+      return Some(if c == '+' { l + r } else { l - r })
+    }
+    i -= 1
+  }
+  // Higher precedence: * / / outside parentheses (right-to-left)
+  depth = 0
+  i = bs.len() - 1
+  while i > 0 {
+    let c = bs[i]
+    if c == ')' {
+      depth += 1
+    } else if c == '(' {
+      depth -= 1
+    } else if depth == 0 && (c == '*' || c == '/') {
+      let l = msl_eval_int(s[0..i], consts)?
+      let r = msl_eval_int(s[i + 1..], consts)?
+      if c == '/' {
+        if r == 0 {
+          return None
+        }
+        return Some(l / r)
+      }
+      return Some(l * r)
+    }
+    i -= 1
+  }
+  let clean = s.trim_suffix("u").trim_suffix("U")
+  if let Some(v) = Int.parse(clean) {
+    return Some(v)
+  }
+  consts.get(clean)
+}
+
+/// True when the leading `(` of `s` matches the trailing `)`.
+fn msl_outer_parens(s: Str) -> Bool {
+  let bs = s.bytes()
+  var depth = 0
+  for i in 0..bs.len() {
+    if bs[i] == '(' {
+      depth += 1
+    } else if bs[i] == ')' {
+      depth -= 1
+      if depth == 0 && i < bs.len() - 1 {
+        return false
+      }
+    }
+  }
+  depth == 0
+}
+
+/// Byte size of an MSL scalar or vector type for static threadgroup sizing.
+fn msl_type_bytes(raw: Str) -> Int {
+  let s = raw.trim()
+  if s is "char" | "uchar" | "int8_t" | "uint8_t" | "bool" {
+    return 1
+  }
+  if s is "short" | "ushort" | "int16_t" | "uint16_t" | "half" | "bfloat" | "bfloat16_t" {
+    return 2
+  }
+  if s is "int" | "uint" | "int32_t" | "uint32_t" | "float" | "atomic_uint" | "atomic_int" {
+    return 4
+  }
+  if s is "long" | "ulong" | "int64_t" | "uint64_t" | "double" {
+    return 8
+  }
+  // Vector types: float2/float3/float4, half2/half4, uint4, etc.
+  if s.len() > 1 {
+    let last = s.bytes()[s.len() - 1]
+    if last == '2' || last == '3' || last == '4' {
+      let base = msl_type_bytes(s[0..s.len() - 1])
+      if base > 0 {
+        // In MSL, 3-component vectors have 4-component alignment/stride.
+        let lanes = if last == '2' { 2 } else { 4 }
+        return base * lanes
+      }
+    }
+  }
+  0
+}
+
+/// Sums the byte sizes of all static `threadgroup T arr[N]` (including
+/// multidimensional `arr[M][N]` and comma-separated `a[N], b[M]`) declarations
+/// in an MSL kernel body.
+fn msl_tg_bytes(body: Str, consts: Map[Str, Int]) -> Int {
+  var total = 0
+  for raw_line in body.split("\n") {
+    let line = raw_line.split("//")[0].trim()
+    let hits = line.split("threadgroup ")
+    if hits.len() < 2 {
+      continue
+    }
+    for (hi, after_tg) in hits.indexed() {
+      if hi == 0 {
+        continue
+      }
+      let prev = hits[hi - 1]
+      if !prev.is_empty() && msl_ident(prev.bytes()[prev.len() - 1]) {
+        continue
+      }
+      let stmt = after_tg.split(";")[0].trim()
+      if stmt.contains("*") || !stmt.contains("[") {
+        continue
+      }
+      // First non-qualifier token is the element type.
+      let toks = stmt.split(" ").filter(fn(s) { !s.is_empty() })
+      var elem_ty = ""
+      var rest_idx = 0
+      for (ti, t) in toks.indexed() {
+        if t == "const" || t == "volatile" || t == "unsigned" || t == "signed" {
+          continue
+        }
+        elem_ty = t
+        rest_idx = ti + 1
+        break
+      }
+      let elem_sz = msl_type_bytes(elem_ty)
+      if elem_sz <= 0 || rest_idx >= toks.len() {
+        continue
+      }
+      let decls_str = toks[rest_idx..].join(" ")
+      for item in decls_str.split(",") {
+        let it = item.trim()
+        if !it.contains("[") {
+          continue
+        }
+        var count = 1
+        var ok = false
+        let bparts = it.split("[")
+        for (bi, bp) in bparts.indexed() {
+          if bi == 0 {
+            continue
+          }
+          let dim_s = bp.split("]")[0].trim()
+          match msl_eval_int(dim_s, consts) {
+            Some(d) => {
+              if d > 0 {
+                count *= d
+                ok = true
+              } else {
+                ok = false
+                break
+              }
+            }
+            None => {
+              ok = false
+              break
+            }
+          }
+        }
+        if ok {
+          total += elem_sz * count
+        }
+      }
+    }
+  }
+  total
 }
 
 /// Whether byte c can be part of an identifier.

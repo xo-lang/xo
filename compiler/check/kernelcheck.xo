@@ -98,10 +98,61 @@ fn (c: Checker) kernel_made(e: Expr) -> Str? {
   }
 }
 
-/// Resolves a direct-embed `@kernel_new` call (e.g. Vulkan `load_pipe(..., SPV_RMSNORM, ...)`)
-/// whose arguments contain an embedded `.comp`/`.glsl`/`.spv` constant in `kernel_srcs`,
-/// returning `(entry_name, embed_key)`. Used when the struct does not name sources via
-/// `@kernel_source:` or the shader entry point is `"main"`.
+/// Resolves an expression (identifier, immutable `let` binding, wrapper call
+/// such as `compile_lib(K_SRC)`, or selector) to a key in `c.kernel_srcs`.
+/// Returns `""` when no embedded kernel source is reachable.
+fn (c: Checker) kernel_src_key_of(e: Expr, seen: List[Int], depth: Int) -> Str {
+  if depth > 16 {
+    return ""
+  }
+  match kernel_bare(e) {
+    Ident(aid) => {
+      let k = "${c.cur_mod}\n${text(aid.name)}"
+      if c.kernel_srcs.contains(k) {
+        return k
+      }
+      let v = c.ident_obj(aid)
+      if v >= 0 && !seen.contains(v) && c.objs[v].local == "let" && !c.objs[v].let_value.is_empty() {
+        return c.kernel_src_key_of(c.objs[v].let_value[0], seen + [v], depth + 1)
+      }
+      ""
+    }
+    CallExpr(args: cargs, ..) => {
+      for ca in cargs {
+        let k = c.kernel_src_key_of(ca.value, seen, depth + 1)
+        if !k.is_empty() {
+          return k
+        }
+      }
+      ""
+    }
+    SelectorExpr(x: rx, ..) => c.kernel_src_key_of(rx, seen, depth + 1)
+    _ => ""
+  }
+}
+
+/// True when `e` is a call to a module function documented `@kernel_new`.
+fn (c: Checker) is_kernel_new_call(e: Expr) -> Bool {
+  match kernel_bare(e) {
+    CallExpr(fun: fun, args: args, ..) => {
+      match fun {
+        Ident(id) => {
+          if args.is_empty() || c.lookup_local(id.name) >= 0 {
+            return false
+          }
+          let o = c.lookup_module_obj(c.cur_mod, id.name)
+          doc_has(c.kernel_doc(o), "@kernel_new")
+        }
+        _ => false
+      }
+    }
+    _ => false
+  }
+}
+
+/// Resolves a direct-embed `@kernel_new` call (e.g. Vulkan `load_pipe(..., SPV_RMSNORM, ...)`
+/// or Metal `mk_kern(lib, "foo")` where `lib` is an immutable `let` derived from
+/// `embed("*.metal")` / `embed("*.metallib")`), returning `(entry_name, embed_key)`.
 fn (c: Checker) kernel_made_direct(e: Expr) -> (Str, Str)? {
   match kernel_bare(e) {
     CallExpr(fun: fun, args: args, ..) => {
@@ -123,11 +174,9 @@ fn (c: Checker) kernel_made_direct(e: Expr) -> (Str, Str)? {
           want_name = Some(lit)
         }
         if src_key.is_empty() {
-          if let Ident(aid) = kernel_bare(a.value) {
-            let k = "${c.cur_mod}\n${text(aid.name)}"
-            if c.kernel_srcs.contains(k) {
-              src_key = k
-            }
+          let k = c.kernel_src_key_of(a.value, [], 0)
+          if !k.is_empty() {
+            src_key = k
           }
         }
       }
@@ -144,6 +193,9 @@ fn (c: Checker) kernel_made_direct(e: Expr) -> (Str, Str)? {
             return Some((wn, src_key))
           }
         }
+        // Explicit kernel name not found in the resolved direct source:
+        // report XO1522 via caller by returning (wn, src_key).
+        return Some((wn, src_key))
       }
       if kf.sigs.len() == 1 {
         return Some((kf.sigs[0].name, src_key))
@@ -159,40 +211,99 @@ fn (c: Checker) kernel_made_direct(e: Expr) -> (Str, Str)? {
   }
 }
 
+/// Checks static threadgroup memory limit (> 32768 bytes) for a resolved kernel
+/// signature, reporting XO1536 at `sp`.
+fn (var c: Checker) kernel_tg_mem_check(sig: KernelSig, file: Str, sp: Span) {
+  if sig.tg_bytes > 32768 {
+    let d = c.error("XO1536", sp, "kernel `${sig.name}` in `${file}` declares ${sig.tg_bytes} bytes of static `threadgroup` memory, exceeding the 32768 byte limit")
+    c.note(d, "Apple Silicon Metal threadgroup memory is limited to 32768 bytes per threadgroup (decision 0770)")
+  }
+}
+
 /// After a struct literal of struct object obj is checked: its fields
 /// made by `@kernel_new` calls are kernel fields, and a field that is a
 /// list literal of such calls is a kernel list. A name none of the
 /// struct's sources declares is an error here, where it is written.
+/// Emits XO1535 if `@kernel_new` fields are initialized without resolving
+/// at least one kernel source (preventing silent kernelcheck bypass).
 fn (var c: Checker) kernel_struct_lit(obj: Int, fields: List[parser.FieldInit]) {
   let sources = c.kernel_sources_of(obj)
+  let has_struct_src = sources.any(fn(s) { c.kernel_srcs.contains(s) })
+  var any_kn = false
+  var any_resolved = false
+  var first_kn_span: Span? = None
   for f in fields {
     let key = "${obj}\n${text(f.name.name)}"
-    if let Some(name) = c.kernel_made(f.value) {
-      c.kernel_fields[key] = name
-      c.kernel_field_mods[key] = c.cur_mod
-      c.kernel_declared(name, sources, parser.expr_span(f.value))
-      continue
-    }
-    if let Some((name, sk)) = c.kernel_made_direct(f.value) {
-      c.kernel_fields[key] = name
-      c.kernel_field_mods[key] = c.cur_mod
-      c.kernel_field_srcs[key] = sk
+    if c.is_kernel_new_call(f.value) {
+      if !any_kn {
+        any_kn = true
+        first_kn_span = Some(parser.expr_span(f.value))
+      }
+      if !has_struct_src {
+        if let Some((name, sk)) = c.kernel_made_direct(f.value) {
+          c.kernel_fields[key] = name
+          c.kernel_field_mods[key] = c.cur_mod
+          c.kernel_field_srcs[key] = sk
+          c.kernel_declared(name, [sk], parser.expr_span(f.value))
+          any_resolved = true
+          continue
+        }
+      }
+      if let Some(name) = c.kernel_made(f.value) {
+        c.kernel_fields[key] = name
+        c.kernel_field_mods[key] = c.cur_mod
+        if has_struct_src {
+          c.kernel_declared(name, sources, parser.expr_span(f.value))
+          any_resolved = true
+        }
+        continue
+      }
+      if let Some((name, sk)) = c.kernel_made_direct(f.value) {
+        c.kernel_fields[key] = name
+        c.kernel_field_mods[key] = c.cur_mod
+        c.kernel_field_srcs[key] = sk
+        c.kernel_declared(name, [sk], parser.expr_span(f.value))
+        any_resolved = true
+        continue
+      }
       continue
     }
     match kernel_bare(f.value) {
       ListLit(elems: elems, rest: rest, ..) => {
         var made = 0
         for (i, e) in elems.indexed() {
-          if let Some(name) = c.kernel_made(e) {
-            c.kernel_fields["${key}\n${i}"] = name
-            c.kernel_field_mods["${key}\n${i}"] = c.cur_mod
-            c.kernel_declared(name, sources, parser.expr_span(e))
-            made += 1
-          } else if let Some((name, sk)) = c.kernel_made_direct(e) {
-            c.kernel_fields["${key}\n${i}"] = name
-            c.kernel_field_mods["${key}\n${i}"] = c.cur_mod
-            c.kernel_field_srcs["${key}\n${i}"] = sk
-            made += 1
+          if c.is_kernel_new_call(e) {
+            if !any_kn {
+              any_kn = true
+              first_kn_span = Some(parser.expr_span(e))
+            }
+            if !has_struct_src {
+              if let Some((name, sk)) = c.kernel_made_direct(e) {
+                c.kernel_fields["${key}\n${i}"] = name
+                c.kernel_field_mods["${key}\n${i}"] = c.cur_mod
+                c.kernel_field_srcs["${key}\n${i}"] = sk
+                c.kernel_declared(name, [sk], parser.expr_span(e))
+                any_resolved = true
+                made += 1
+                continue
+              }
+            }
+            if let Some(name) = c.kernel_made(e) {
+              c.kernel_fields["${key}\n${i}"] = name
+              c.kernel_field_mods["${key}\n${i}"] = c.cur_mod
+              if has_struct_src {
+                c.kernel_declared(name, sources, parser.expr_span(e))
+                any_resolved = true
+              }
+              made += 1
+            } else if let Some((name, sk)) = c.kernel_made_direct(e) {
+              c.kernel_fields["${key}\n${i}"] = name
+              c.kernel_field_mods["${key}\n${i}"] = c.cur_mod
+              c.kernel_field_srcs["${key}\n${i}"] = sk
+              c.kernel_declared(name, [sk], parser.expr_span(e))
+              any_resolved = true
+              made += 1
+            }
           }
         }
         // a list every element of which is a kernel made by name: its
@@ -203,6 +314,13 @@ fn (var c: Checker) kernel_struct_lit(obj: Int, fields: List[parser.FieldInit]) 
         }
       }
       _ => {}
+    }
+  }
+  if any_kn && !any_resolved {
+    if let Some(sp) = first_kn_span {
+      let sname = if obj >= 0 && obj < c.objs.len() { text(c.objs[obj].name) } else { "" }
+      let d = c.error("XO1535", sp, "struct `${sname}` initializes `@kernel_new` fields without any resolved kernel source")
+      c.note(d, "add `/// @kernel_source: CONST` on `${sname}` or pass an embedded `.metal`/`.metallib`/`.comp`/`.glsl`/`.spv` constant (or a `let` derived from one) to `@kernel_new` (decision 0770)")
     }
   }
 }
@@ -262,8 +380,9 @@ fn (var c: Checker) kernel_declared(name: Str, sources: List[Str], sp: Span) {
       None => return
     }
   }
-  if c.kernel_sig(name, sources) != None {
+  if let Some((sig, file)) = c.kernel_sig(name, sources) {
     c.kernel_one_shape(name, sources, sp)
+    c.kernel_tg_mem_check(sig, file, sp)
     return
   }
   let d = c.error("XO1522", sp, "no kernel `${name}` in ${files.map(fn(p) { "`${p}`" }).join(", ")}")
@@ -678,6 +797,27 @@ fn (var c: Checker) kernel_call_check(fo: Int, call: Expr) {
         if exact && n < sig.params {
           let d = c.error("XO1524", parser.expr_span(pe), "kernel `${k.name}` reads ${sig.params} parameter word(s), and this call passes ${n}")
           c.note(d, "the count is the highest constant index of its parameter buffer in `${file}`, plus one (decision 0770)")
+        }
+      }
+    }
+    // Check declared `// xo:tg_size N` or `[[max_total_threads_per_threadgroup(N)]]`
+    // against a constant `group_width` argument (optional 4th param in `@kernel_call:`
+    // or a parameter named `group_width` / `tg_size` / `threads_per_group` / `tg`).
+    if sig.tg_size > 0 {
+      let gwe = if names.len() > 3 {
+        kernel_arg(fd, args, names[3])
+      } else {
+        kernel_arg(fd, args, "group_width") ?? kernel_arg(fd, args, "tg_size") ?? kernel_arg(fd, args, "threads_per_group") ?? kernel_arg(fd, args, "tg")
+      }
+      if let Some(ge) = gwe {
+        if let Some(gw) = c.const_int(c.cur_file, ge, 0) {
+          if sig.tg_size_exact && gw != sig.tg_size {
+            let d = c.error("XO1536", parser.expr_span(ge), "kernel `${k.name}` declares `// xo:tg_size ${sig.tg_size}`, and this call passes group width ${gw}")
+            c.note(d, "`${file}` declares the required threadgroup width via `// xo:tg_size` (decision 0770)")
+          } else if !sig.tg_size_exact && gw > sig.tg_size {
+            let d = c.error("XO1536", parser.expr_span(ge), "kernel `${k.name}` declares `max_total_threads_per_threadgroup(${sig.tg_size})`, and this call passes group width ${gw}")
+            c.note(d, "`${file}` limits the threadgroup width to at most ${sig.tg_size} (decision 0770)")
+          }
         }
       }
     }
@@ -1188,23 +1328,72 @@ fn kernel_pend_count(p: KernelPend, param: Str, n: Int, exact: Bool) -> (Int, Bo
   (0, false)
 }
 
+/// Normalizes a `@kernel_buf:` element type spelling (including packed integer
+/// weight tags `U32`/`u32`/`U16`/`u16`/`U8`/`u8`/`packed_u32`/etc.) to the
+/// canonical MSL scalar type name used in `KernelBuf.elem`.
+fn kernel_norm_elem(raw: Str) -> Str {
+  let s = raw.trim()
+  if s is "u32" | "U32" | "uint32_t" | "packed_u32" | "packed_U32" {
+    return "uint"
+  }
+  if s is "u16" | "U16" | "uint16_t" | "packed_u16" | "packed_U16" {
+    return "ushort"
+  }
+  if s is "u8" | "U8" | "uint8_t" | "packed_u8" | "packed_U8" {
+    return "uchar"
+  }
+  if s is "i32" | "I32" | "int32_t" {
+    return "int"
+  }
+  if s is "i16" | "I16" | "int16_t" {
+    return "short"
+  }
+  if s is "i8" | "I8" | "int8_t" {
+    return "char"
+  }
+  if s is "u64" | "U64" | "uint64_t" {
+    return "ulong"
+  }
+  if s is "i64" | "I64" | "int64_t" {
+    return "long"
+  }
+  if s is "f32" | "F32" {
+    return "float"
+  }
+  if s is "f16" | "F16" {
+    return "half"
+  }
+  if s is "bf16" | "BF16" | "bfloat16_t" {
+    return "bfloat"
+  }
+  if s is "f64" | "F64" {
+    return "double"
+  }
+  s
+}
+
 /// The element types a `@kernel_buf:` tag and a kernel slot are compared
 /// by: the scalar types Metal's kernels declare their buffers with. A
 /// slot of another type (a template parameter, a struct) is not compared.
 fn kernel_elem_known(t: Str) -> Bool {
-  t is "float" | "half" | "bfloat" | "double" | "uint" | "int" | "ushort" | "short" | "uchar" | "char" | "ulong" | "long" | "bool" | "atomic" | "atomic_uint" | "atomic_int"
+  let n = kernel_norm_elem(t)
+  n is "float" | "half" | "bfloat" | "double" | "uint" | "int" | "ushort" | "short" | "uchar" | "char" | "ulong" | "long" | "bool" | "atomic" | "atomic_uint" | "atomic_int"
 }
 
 /// Whether a `@kernel_buf:` element tag matches a kernel slot's element type.
-/// `@kernel_buf: atomic` matches both `atomic_uint` and `atomic_int` slots (#2629).
+/// `@kernel_buf: atomic` matches both `atomic_uint` and `atomic_int` slots (#2629);
+/// packed integer weight tags (`u32`/`U32`/`u16`/`U16`/`u8`/`U8`) normalize to
+/// `uint`/`ushort`/`uchar`.
 fn kernel_elem_matches(tag: Str, slot: Str) -> Bool {
-  if tag == slot {
+  let nt = kernel_norm_elem(tag)
+  let ns = kernel_norm_elem(slot)
+  if nt == ns {
     return true
   }
-  if tag == "atomic" && (slot == "atomic_uint" || slot == "atomic_int") {
+  if nt == "atomic" && (ns == "atomic_uint" || ns == "atomic_int") {
     return true
   }
-  if slot == "atomic" && (tag == "atomic_uint" || tag == "atomic_int") {
+  if ns == "atomic" && (nt == "atomic_uint" || nt == "atomic_int") {
     return true
   }
   false
@@ -1505,40 +1694,56 @@ fn (var c: Checker) kernel_elem_through(kname: Str, sig: KernelSig, file: Str, i
 }
 
 /// The kind of parameter word expression e makes: "float" or "uint" when
-/// e is a call of a function of this module documented `@kernel_word:`
-/// with that word, "" for anything else. A call whose one argument is
-/// the literal 0 says nothing: zero is the same word either way.
+/// e is a call of a function (or qualified/method call) documented `@kernel_word:`
+/// with that word, or an immutable `let` local bound to one; "" for anything else.
+/// A call whose one argument is the literal 0 says nothing: zero is the same word either way.
 fn (c: Checker) kernel_word_kind(e: Expr) -> Str {
+  c.kernel_word_kind_seen(e, [], 0)
+}
+
+fn (c: Checker) kernel_word_kind_seen(e: Expr, seen: List[Int], depth: Int) -> Str {
+  if depth > 16 {
+    return ""
+  }
   match kernel_bare(e) {
+    Ident(id) => {
+      let v = c.ident_obj(id)
+      if v < 0 || seen.contains(v) || c.objs[v].local != "let" || c.objs[v].let_value.is_empty() {
+        return ""
+      }
+      c.kernel_word_kind_seen(c.objs[v].let_value[0], seen + [v], depth + 1)
+    }
     CallExpr(fun: fun, args: args, ..) => {
-      match fun {
-        Ident(id) => {
-          if c.lookup_local(id.name) >= 0 {
-            return ""
-          }
-          let o = c.lookup_module_obj(c.cur_mod, id.name)
-          let doc = c.kernel_doc(o)
-          if !doc_has(doc, "@kernel_word:") {
-            return ""
-          }
-          if args.len() == 1 {
-            match kernel_bare(args[0].value) {
-              IntLit(raw: raw, ..) => {
-                if text(raw) == "0" {
-                  return ""
-                }
-              }
-              _ => {}
+      if args.len() == 1 {
+        match kernel_bare(args[0].value) {
+          IntLit(raw: raw, ..) => {
+            if text(raw) == "0" {
+              return ""
             }
           }
-          let w = doc_after(doc, "@kernel_word:").split(" ")[0]
-          if w is "float" | "uint" {
-            return w
-          }
-          ""
+          _ => {}
         }
-        _ => ""
       }
+      let o = match fun {
+        Ident(id) => {
+          if c.lookup_local(id.name) >= 0 {
+            -1
+          } else {
+            c.lookup_module_obj(c.cur_mod, id.name)
+          }
+        }
+        SelectorExpr(sel: sel, ..) => c.ident_obj(sel)
+        _ => -1
+      }
+      let doc = c.kernel_doc(o)
+      if !doc_has(doc, "@kernel_word:") {
+        return ""
+      }
+      let w = doc_after(doc, "@kernel_word:").split(" ")[0]
+      if w is "float" | "uint" {
+        return w
+      }
+      ""
     }
     _ => ""
   }

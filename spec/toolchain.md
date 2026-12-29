@@ -603,6 +603,8 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO1533` | error | build | `xo cover`: the coverage profile names a source file that is not under the directory (positional or `--dir=DIR`, default the working directory) or the std in use (decision 0808) |
 | `XO1532` | error | checker | invalid static `reshape`, `permute`, axis index, or element count on a `std/ndarray` operation (decision 0794) |
 | `XO1534` | error | bench | `xo bench --ab`: `--runtime` without a wasm `--targets`, a target other than `wasip1/wasm` or `wasip2/wasm`, or `--runtime=node` with `wasip2/wasm` (decision 0835) |
+| `XO1535` | error | checker | a struct literal initializes `@kernel_new` fields without resolving at least one embedded kernel source via `@kernel_source:` or a direct embed argument (decision 0770) |
+| `XO1536` | error | checker | an MSL kernel's static `threadgroup` memory exceeds 32768 bytes, or a `@kernel_call` passes a constant `group_width` that violates `// xo:tg_size N` or `[[max_total_threads_per_threadgroup(N)]]` (decision 0770) |
 | `XO1521` | error | build | a Linux program linked with no C library (no `use c`, decision 0206), built with the LLVM backend and `$XO_CLANG`, whose link adds an object (a clang wrapper's) that calls a symbol such a link does not define; found before the compile by a probe link through that clang, and names the object and the symbol (`XO_NOLIBC=0` links the C library) |
 
 `XO1001` is reserved: no `std/sys/<os>` module exists yet (14), so it is

@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Improved (`xo check`, `@kernel_call`): fixed silent kernelcheck bypass by following immutable `let` bindings and wrapper calls to embedded `.metal`/`.metallib` sources in `kernel_made_direct` and emitting `XO1535` when a struct initializes `@kernel_new` fields with no resolved kernel source; mapped `embed("*.metallib")` (`Bytes`) to sibling `.metal` sources; added static `threadgroup` memory sum checking (`> 32768` bytes -> `XO1536`) and `// xo:tg_size N` / `[[max_total_threads_per_threadgroup(N)]]` checks against constant `group_width` (`XO1536`); added `// xo:params N types=...` and inline helper `p[i]` tracing, packed integer `@kernel_buf:` aliases (`u32`/`U32`/`u16`/`U16`/`u8`/`U8`), and `let`/qualified `@kernel_word:` tracking.
+
 - **Breaking** (`std/`, ADR 0842 Stage B): migrated 17 Tier-2 packages out of `std/` into independent first-party modules under `github.com/xo-lang/x/<pkg>`: `amqp` (+ `amqptest` -> `x/amqp`), `gguf` (`x/gguf`), `grpc` (+ `grpchealth`, `grpcreflect` -> `x/grpc`), `otlp` (`x/otlp`), `protobuf` (+ `protodesc`, `protojson`, `protoparse`, `prototext`, `protowire`, `protowkt` -> `x/protobuf`), `safetensors` (`x/safetensors`), `ui` (`x/ui`), and `yaml` (`x/yaml`). Updated `derive Proto` and `derive Yaml` (and `xo proto gen`) to target `github.com/xo-lang/x/protobuf` and `github.com/xo-lang/x/yaml`.
 
 - Improved (`xo mcp`, `xo lsp`): `ALL` (references/rename/call hierarchy), `WORKSPACE`, and `wide_check` views now load std's cached export record (`stdx`) lazily instead of eagerly parsing and checking all of `std` and `std/native/llrt`, cutting first-`refs` resident memory on a small module from ~1.8 GB (and ~1.1 GB after the directory-view cache fix) to ~186 MB.

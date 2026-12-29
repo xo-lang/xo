@@ -255,3 +255,259 @@ test "kernelcheck: Metal 4 tensor<device [const] T, dextents<...>> and atomic_ui
   """)?
   expect(ds_aty.filter(fn(d) { !d.warning }).map(fn(d) { d.code })) == ["XO1526"]
 }
+
+test "kernelcheck: silent bypass emits XO1535, let-bound embed resolves, packed U32/U16/U8 tags work (#2648)" {
+  // 1. Struct initializing @kernel_new fields without any resolved kernel source -> XO1535
+  let src_bypass = """
+  /// @kernel_new
+  fn mk_kern(src: Str, name: Str) -> Int { 1 }
+
+  struct Unresolved {
+    k: Int
+  }
+
+  fn make(raw: Str) -> Unresolved {
+    Unresolved{k: mk_kern(raw, "foo")}
+  }
+  """
+  os.fs.create_dir_all("std")?
+  os.fs.write("std/prelude.xo", PRELUDE.bytes())?
+  os.fs.write("std/testing.xo", b"")?
+  os.fs.create_dir_all("app_bypass")?
+  os.fs.write("app_bypass/main.xo", src_bypass.bytes())?
+  var c1 = new_checker(os.fs, "std")
+  let _ = c1.check_dirs(["app_bypass"]).ignore_err("inspect diagnostics")
+  expect(c1.diags.filter(fn(d) { !d.warning }).map(fn(d) { d.code })) == ["XO1535"]
+
+  // 2. No @kernel_source on struct, but @kernel_new receives a `let lib = compile_lib(K_SRC)`
+  //    derived from embed("*.metal"), plus packed integer weight buffers U32/U16/U8.
+  let msl_packed = """
+  kernel void q4_gemv(
+    device const uint32_t *w_u32 [[buffer(0)]],
+    device const uint16_t *scales_u16 [[buffer(1)]],
+    device const uint8_t *q_u8 [[buffer(2)]],
+    device float *out [[buffer(3)]],
+    constant uint *p [[buffer(30)]],
+    uint gid [[thread_position_in_grid]]) {
+    out[gid] = float(w_u32[gid]) + float(scales_u16[gid]) + float(q_u8[gid]) + float(p[0]);
+  }
+  """
+  let src_let = """
+  const K_SRC: Str = embed("packed.metal")
+
+  fn compile_lib(s: Str) -> Int { 1 }
+
+  /// @kernel_new
+  fn mk_kern(lib: Int, name: Str) -> Int { lib }
+
+  /// @kernel_call: k bufs ps
+  fn dispatch(k: Int, bufs: List[Int], ps: List[Int]) {}
+
+  struct Pipes {
+    q4: Int
+  }
+
+  struct Weights {
+    /// @kernel_buf: const U32
+    w32: Int
+    /// @kernel_buf: const U16
+    w16: Int
+    /// @kernel_buf: const U8
+    w8: Int
+    /// @kernel_buf: float
+    out: Int
+  }
+
+  fn run(w: Weights) {
+    let lib = compile_lib(K_SRC)
+    let pipes = Pipes{q4: mk_kern(lib, "q4_gemv")}
+    // Valid call: packed U32/U16/U8 match uint32_t/uint16_t/uint8_t
+    dispatch(pipes.q4, [w.w32, w.w16, w.w8, w.out], [1])
+    // Wrong slot type (U8 passed to uint32_t slot 0) -> XO1526
+    dispatch(pipes.q4, [w.w8, w.w16, w.w8, w.out], [1])
+    // Const weight passed to writable out slot 3 -> XO1528 + XO1526
+    dispatch(pipes.q4, [w.w32, w.w16, w.w8, w.w32], [1])
+  }
+  """
+  os.fs.create_dir_all("app_let")?
+  os.fs.write("app_let/packed.metal", msl_packed.bytes())?
+  os.fs.write("app_let/main.xo", src_let.bytes())?
+  var c2 = new_checker(os.fs, "std")
+  let _ = c2.check_dirs(["app_let"]).ignore_err("inspect diagnostics")
+  expect(c2.diags.filter(fn(d) { !d.warning }).map(fn(d) { d.code })) == ["XO1526", "XO1528", "XO1526"]
+}
+
+test "kernelcheck: embed .metallib resolves sibling .metal source (#2648)" {
+  let src_lib = """
+  const LIB_BIN: Bytes = embed("k.metallib")
+
+  fn load_lib(b: Bytes) -> Int { 1 }
+
+  /// @kernel_new
+  fn mk_kern(lib: Int, name: Str) -> Int { lib }
+
+  /// @kernel_call: k bufs ps
+  fn kadd(k: Int, bufs: List[Int], ps: List[Int]) {}
+
+  struct Pipes {
+    ka: Int
+  }
+
+  fn run() {
+    let lib = load_lib(LIB_BIN)
+    let p = Pipes{ka: mk_kern(lib, "k_a")}
+    kadd(p.ka, [1, 2], [1])
+    kadd(p.ka, [1], [1])
+  }
+  """
+  os.fs.create_dir_all("std")?
+  os.fs.write("std/prelude.xo", PRELUDE.bytes())?
+  os.fs.write("std/testing.xo", b"")?
+  os.fs.create_dir_all("app_mlib")?
+  os.fs.write("app_mlib/k.metallib", b"MTLB\x00\x01")?
+  os.fs.write("app_mlib/k.metal", KC_MSL.bytes())?
+  os.fs.write("app_mlib/main.xo", src_lib.bytes())?
+  var c = new_checker(os.fs, "std")
+  let _ = c.check_dirs(["app_mlib"]).ignore_err("inspect diagnostics")
+  expect(c.diags.filter(fn(d) { !d.warning }).map(fn(d) { d.code })) == ["XO1523"]
+}
+
+test "kernelcheck: static threadgroup memory > 32768 and tg_size / max_total_threads checks (#2648)" {
+  let msl_tg = """
+  #define TILE 64
+
+  // xo:tg_size 256
+  kernel void ok_tg(
+    device float *out [[buffer(0)]],
+    uint gid [[thread_position_in_grid]]) {
+    threadgroup float smem[TILE * 32];
+    out[gid] = smem[0];
+  }
+
+  [[max_total_threads_per_threadgroup(128)]]
+  kernel void capped_tg(
+    device float *out [[buffer(0)]],
+    uint gid [[thread_position_in_grid]]) {
+    threadgroup half smem[1024];
+    out[gid] = float(smem[0]);
+  }
+
+  kernel void big_tg(
+    device float *out [[buffer(0)]],
+    uint gid [[thread_position_in_grid]]) {
+    threadgroup float a[4096];
+    threadgroup float b[4097];
+    out[gid] = a[0] + b[0];
+  }
+  """
+  let src_tg = """
+  const K_TG: Str = embed("tg.metal")
+
+  /// @kernel_new
+  fn mk_kern(s: Str, name: Str) -> Int { 1 }
+
+  /// @kernel_call: k bufs ps group_width
+  fn dispatch(k: Int, bufs: List[Int], ps: List[Int], group_width: Int) {}
+
+  /// @kernel_source: K_TG
+  struct Ks {
+    ok: Int
+    capped: Int
+    big: Int
+  }
+
+  fn run() {
+    let ks = Ks{ok: mk_kern(K_TG, "ok_tg"), capped: mk_kern(K_TG, "capped_tg"), big: mk_kern(K_TG, "big_tg")}
+    // ok_tg expects exact tg_size 256
+    dispatch(ks.ok, [1], [], 256)
+    dispatch(ks.ok, [1], [], 128)
+    // capped_tg allows <= 128
+    dispatch(ks.capped, [1], [], 64)
+    dispatch(ks.capped, [1], [], 256)
+  }
+  """
+  os.fs.create_dir_all("std")?
+  os.fs.write("std/prelude.xo", PRELUDE.bytes())?
+  os.fs.write("std/testing.xo", b"")?
+  os.fs.create_dir_all("app_tg")?
+  os.fs.write("app_tg/tg.metal", msl_tg.bytes())?
+  os.fs.write("app_tg/main.xo", src_tg.bytes())?
+  var c = new_checker(os.fs, "std")
+  let _ = c.check_dirs(["app_tg"]).ignore_err("inspect diagnostics")
+  // 1) big_tg exceeds 32768 B (32772 B) -> XO1536
+  // 2) ok_tg with group_width 128 != 256 -> XO1536
+  // 3) capped_tg with group_width 256 > 128 -> XO1536
+  expect(c.diags.filter(fn(d) { !d.warning }).map(fn(d) { d.code })) == ["XO1536", "XO1536", "XO1536"]
+}
+
+test "kernelcheck: // xo:params N types=... and inline helper p[i] tracing + let @kernel_word (#2648)" {
+  let msl_p = """
+  static inline float read_scale(constant uint *params) {
+    uint n = params[0];
+    float eps = as_type<float>(params[1]);
+    return float(n) + eps;
+  }
+
+  kernel void helper_kern(
+    device float *out [[buffer(0)]],
+    constant uint *p [[buffer(30)]],
+    uint gid [[thread_position_in_grid]]) {
+    out[gid] = read_scale(p);
+  }
+
+  // xo:params 3 types=u,f,u
+  kernel void dyn_kern(
+    device float *out [[buffer(0)]],
+    constant uint *p [[buffer(30)]],
+    uint gid [[thread_position_in_grid]]) {
+    out[gid] = float(p[gid]);
+  }
+  """
+  let src_p = """
+  const K_P: Str = embed("p.metal")
+
+  /// @kernel_new
+  fn mk_kern(s: Str, name: Str) -> Int { 1 }
+
+  /// @kernel_call: k bufs ps
+  fn dispatch(k: Int, bufs: List[Int], ps: List[Int]) {}
+
+  /// @kernel_word: uint
+  fn wu(n: Int) -> Int { n }
+
+  /// @kernel_word: float
+  fn wf(x: Float) -> Int { 1 }
+
+  /// @kernel_source: K_P
+  struct Ks {
+    hk: Int
+    dk: Int
+  }
+
+  fn run() {
+    let ks = Ks{hk: mk_kern(K_P, "helper_kern"), dk: mk_kern(K_P, "dyn_kern")}
+    let eps_w = wf(1.0)
+    let dim_w = wu(64)
+    // Valid calls
+    dispatch(ks.hk, [1], [dim_w, eps_w])
+    dispatch(ks.dk, [1], [dim_w, eps_w, wu(8)])
+    // Wrong word kind via let local in helper_kern (slot 1 expects float, got uint) -> XO1529
+    dispatch(ks.hk, [1], [dim_w, dim_w])
+    // Too few params for helper_kern -> XO1524
+    dispatch(ks.hk, [1], [dim_w])
+    // Wrong word kind in dyn_kern via // xo:params 3 types=u,f,u -> XO1529
+    dispatch(ks.dk, [1], [eps_w, eps_w, dim_w])
+    // Too few params in dyn_kern -> XO1524
+    dispatch(ks.dk, [1], [dim_w, eps_w])
+  }
+  """
+  os.fs.create_dir_all("std")?
+  os.fs.write("std/prelude.xo", PRELUDE.bytes())?
+  os.fs.write("std/testing.xo", b"")?
+  os.fs.create_dir_all("app_p")?
+  os.fs.write("app_p/p.metal", msl_p.bytes())?
+  os.fs.write("app_p/main.xo", src_p.bytes())?
+  var c = new_checker(os.fs, "std")
+  let _ = c.check_dirs(["app_p"]).ignore_err("inspect diagnostics")
+  expect(c.diags.filter(fn(d) { !d.warning }).map(fn(d) { d.code })) == ["XO1529", "XO1524", "XO1529", "XO1524"]
+}
