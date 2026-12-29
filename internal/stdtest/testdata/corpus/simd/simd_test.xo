@@ -159,6 +159,17 @@ test "simd U16x8, F16x8, BF16x8, and U8x16" {
   expect(u8l.high_mask() != 0) == true
   expect(u8b.any_eq(UInt8(97))) == true
   expect(u8l.any_non_ascii()) == true
+  let cmp_eq = u8b.eq(u8b)
+  let cmp_ge = u8b.ge(simd.U8x16.splat(UInt8(48)))
+  let cmp_le = u8b.le(simd.U8x16.splat(UInt8(57)))
+  let digits = cmp_ge.bit_and(cmp_le)
+  expect(cmp_eq.bitmask()) == 0xffff
+  expect(digits.bitmask()) == 0x03ff
+  expect(digits.bit_or(digits.bit_not()).bitmask()) == 0xffff
+  expect(digits.bit_xor(digits).bitmask()) == 0
+  let idx = simd.U8x16.load_bytes(b"\x0f\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e", 0)
+  expect(u8b.tbl(idx).lane(0)) == UInt8('f')
+  expect(u8b.shuffle(idx).lane(0)) == UInt8('f')
 }
 
 test "simd bulk math, quantization, and byte search" {
@@ -197,6 +208,8 @@ test "simd bulk math, quantization, and byte search" {
   expect(qg.at(0)) == Float32(1.0)
 
   let text = b"hello world\xc3\xa9!!!!!"
+  expect(simd.is_ascii(b"hello world")) == true
+  expect(simd.is_ascii(text)) == false
   expect(simd.find_non_ascii(text, 0)) == 11
   expect(simd.find_byte(text, UInt8(119), 0)) == 6
   expect(simd.find_any_byte2(text, UInt8(119), UInt8(111), 0)) == 4

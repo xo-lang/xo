@@ -1,5 +1,15 @@
 # std/simd changes
 
+## 2026-12-29: feature: U8x16 lane comparisons, bitmask, tbl/shuffle, and simd.is_ascii (#2651)
+
+- Kind: feature
+- Commit: this push
+- Found by: task #2651 (0.69.0 P1: SIMD byte classification and table lookup for tokenizers/UTF-8 scanning)
+- Reference: ARM NEON (`CMEQ`/`CMHS`/`CMLS`/`TBL`), x86 SSE2/SSSE3 (`PCMPEQB`/`PMOVMSKB`/`PSHUFB`), WASM SIMD (`i8x16.swizzle`)
+- Measured: no speed claim
+- Added `U8x16.eq`, `U8x16.ge`, `U8x16.le`, `U8x16.bit_and`, `U8x16.bit_or`, `U8x16.bit_xor`, `U8x16.bit_not`, `U8x16.bitmask`, `U8x16.tbl`, `U8x16.shuffle`, and `simd.is_ascii(bs: Bytes) -> Bool` across arm64/amd64/wasm/llvm; also fixed `U8x16.splat(b)` signed overflow for `b >= 0x80` via `wrapping_mul`.
+- Test: `std/simd_test.xo` ("U8x16 splat (>= 0x80), eq, ge, le, bitwise, bitmask, tbl/shuffle, and is_ascii (#2651)" and "Rune Unicode General Categories: is_upper, is_lower, is_title, is_mark >= U+0100 (#2651)").
+
 ## 2026-12-14: perf: add_f32 and sub_f32 run one lane operation a step (task #2220)
 
 - Kind: perf

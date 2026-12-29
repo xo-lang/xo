@@ -112,6 +112,108 @@ test "U8x16 bitmasks and byte scanning kernels match scalar across edge lengths"
   expect(bytes_eq_mask16(b, 0, UInt8('l'))) == ((1 << 2) | (1 << 3) | (1 << 10))
 }
 
+test "U8x16 splat (>= 0x80), eq, ge, le, bitwise, bitmask, tbl/shuffle, and is_ascii (#2651)" {
+  // splat for high bytes (>= 0x80) must not overflow signed Int
+  let s80 = U8x16.splat(UInt8(0x80))
+  let sff = U8x16.splat(UInt8(0xFF))
+  expect(s80.lane(0)) == UInt8(0x80)
+  expect(s80.lane(15)) == UInt8(0x80)
+  expect(s80.bitmask()) == 0xFFFF
+  expect(sff.lane(7)) == UInt8(0xFF)
+  expect(sff.lane(15)) == UInt8(0xFF)
+  expect(sff.bitmask()) == 0xFFFF
+  expect(U8x16.splat(UInt8(0x7F)).bitmask()) == 0
+
+  // eq, ge, le across unsigned boundary bytes (0x00, 0x01, 0x7F, 0x80, 0xFE, 0xFF)
+  let a = U8x16.load_bytes(b"\x00\x01\x7f\x80\xfe\xff\x30\x39\x41\x5a\x61\x7a\x00\x80\x7f\xff", 0)
+  let b = U8x16.load_bytes(b"\x00\x00\x80\x7f\xff\xfe\x30\x38\x42\x5a\x60\x7b\x01\x80\x7f\x00", 0)
+  let eq_v = a.eq(b)
+  let ge_v = a.ge(b)
+  let le_v = a.le(b)
+  for k in 0..16 {
+    let ak = a.lane(k)
+    let bk = b.lane(k)
+    expect(eq_v.lane(k)) == (if ak == bk { UInt8(0xFF) } else { UInt8(0) })
+    expect(ge_v.lane(k)) == (if ak >= bk { UInt8(0xFF) } else { UInt8(0) })
+    expect(le_v.lane(k)) == (if ak <= bk { UInt8(0xFF) } else { UInt8(0) })
+  }
+  // bitmask matches lane-by-lane expectations
+  expect(eq_v.bitmask()) == ((1 << 0) | (1 << 6) | (1 << 9) | (1 << 13) | (1 << 14))
+  // ASCII digit range classification: '0'..'9'
+  let txt = U8x16.load_bytes(b"a0b9c/d:01234567", 0)
+  let digits = txt.ge(U8x16.splat(UInt8('0'))).bit_and(txt.le(U8x16.splat(UInt8('9'))))
+  expect(digits.bitmask()) == ((1 << 1) | (1 << 3) | 0xFF00)
+  expect(digits.bit_not().bitmask()) == (0xFFFF ^ ((1 << 1) | (1 << 3) | 0xFF00))
+  expect(digits.bit_or(digits.bit_not()).bitmask()) == 0xFFFF
+  expect(digits.bit_xor(digits).bitmask()) == 0
+
+  // tbl / shuffle (including out-of-range indices >= 16 -> 0)
+  let lut = U8x16.load_bytes(b"0123456789ABCDEF", 0)
+  let idx = U8x16.load_bytes(b"\x0f\x0e\x0a\x00\x10\x7f\x80\xff\x01\x02\x03\x04\x05\x06\x07\x08", 0)
+  let sh = lut.tbl(idx)
+  expect(sh.to_bytes()) == b"FEA0\x00\x00\x00\x0012345678"
+  expect(lut.shuffle(idx).to_bytes()) == b"FEA0\x00\x00\x00\x0012345678"
+
+  // is_ascii across edge lengths and non-ASCII positions
+  expect(is_ascii(b"")) == true
+  for n in [1, 7, 15, 16, 17, 31, 32, 33, 64, 73] {
+    var bb = BytesBuilder.with_capacity(n)
+    for i in 0..n {
+      bb.write_byte(UInt8(i % 128))
+    }
+    let all_asc = bb.freeze()
+    expect(is_ascii(all_asc)) == true
+    // Place 0x80 at first, middle, and last byte
+    for pos in [0, n / 2, n - 1] {
+      var mb = BytesBuilder.with_capacity(n)
+      for i in 0..n {
+        mb.write_byte(if i == pos { UInt8(0x80) } else { UInt8('x') })
+      }
+      expect(is_ascii(mb.freeze())) == false
+    }
+  }
+}
+
+test "Rune Unicode General Categories: is_upper, is_lower, is_title, is_mark >= U+0100 (#2651)" {
+  // ASCII
+  expect('A'.is_upper()) == true
+  expect('a'.is_lower()) == true
+  expect('A'.is_title()) == false
+  expect('A'.is_mark()) == false
+  // Latin-1 (U+0080..U+00FF)
+  expect('\u{00C9}'.is_upper()) == true   // É
+  expect('\u{00E9}'.is_lower()) == true   // é
+  // Latin Extended-A/B (>= U+0100)
+  expect('\u{0100}'.is_upper()) == true   // Ā
+  expect('\u{0101}'.is_lower()) == true   // ā
+  expect('\u{0100}'.is_lower()) == false
+  expect('\u{0101}'.is_upper()) == false
+  // Titlecase letters (Lt)
+  expect('\u{01C5}'.is_title()) == true   // ǅ
+  expect('\u{01C5}'.is_upper()) == false
+  expect('\u{01C5}'.is_lower()) == false
+  expect('\u{01C8}'.is_title()) == true   // ǈ
+  expect('\u{01F2}'.is_title()) == true   // ǲ
+  expect('\u{1F88}'.is_title()) == true   // ᾈ (Greek >= U+0800)
+  // Greek & Cyrillic
+  expect('\u{0394}'.is_upper()) == true   // Δ
+  expect('\u{03B4}'.is_lower()) == true   // δ
+  expect('\u{0414}'.is_upper()) == true   // Д
+  expect('\u{0434}'.is_lower()) == true   // д
+  // Combining Marks (Mn, Mc, Me)
+  expect('\u{0301}'.is_mark()) == true    // Combining Acute Accent (Mn)
+  expect('\u{0308}'.is_mark()) == true    // Combining Diaeresis (Mn)
+  expect('\u{093E}'.is_mark()) == true    // Devanagari Vowel Sign AA (Mc, >= U+0800)
+  expect('\u{20DD}'.is_mark()) == true    // Combining Enclosing Circle (Me, >= U+0800)
+  expect('\u{0301}'.is_upper()) == false
+  expect('\u{0301}'.is_lower()) == false
+  // Supplementary Plane (>= U+10000)
+  expect('\u{10400}'.is_upper()) == true  // Deseret Capital Letter Long I
+  expect('\u{10428}'.is_lower()) == true  // Deseret Small Letter Long I
+  expect('\u{1D400}'.is_upper()) == true  // Mathematical Bold Capital A
+  expect('\u{1D41A}'.is_lower()) == true  // Mathematical Bold Small A
+}
+
 test "blend_f32, scale_f32, add_f32, sub_f32, mul_f32, dot_f32, axpy_f32 parity across edge lengths" {
   for n in [0, 1, 7, 15, 16, 17, 31, 32, 33, 73] {
     var xs: List[Float32] = []

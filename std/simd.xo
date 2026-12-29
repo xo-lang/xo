@@ -256,6 +256,26 @@ fn (v: U8x16) high_mask() -> Int
 fn (v: U8x16) any_eq(byte_val: UInt8) -> Bool
 /// Whether any byte has bit 7 set (>= 0x80).
 fn (v: U8x16) any_non_ascii() -> Bool
+/// Lane-wise equality comparison: each lane is 0xFF if v[k] == other[k], else 0x00.
+fn (v: U8x16) eq(other: U8x16) -> U8x16
+/// Lane-wise unsigned >= comparison: each lane is 0xFF if v[k] >= other[k], else 0x00.
+fn (v: U8x16) ge(other: U8x16) -> U8x16
+/// Lane-wise unsigned <= comparison: each lane is 0xFF if v[k] <= other[k], else 0x00.
+fn (v: U8x16) le(other: U8x16) -> U8x16
+/// Lane-wise bitwise AND.
+fn (v: U8x16) bit_and(other: U8x16) -> U8x16
+/// Lane-wise bitwise OR.
+fn (v: U8x16) bit_or(other: U8x16) -> U8x16
+/// Lane-wise bitwise XOR.
+fn (v: U8x16) bit_xor(other: U8x16) -> U8x16
+/// Lane-wise bitwise NOT.
+fn (v: U8x16) bit_not() -> U8x16
+/// Returns a 16-bit mask where bit k is the MSB (bit 7) of lane k.
+fn (v: U8x16) bitmask() -> Int
+/// 16-byte table lookup (NEON TBL / WASM swizzle semantics): lane k is v[idx[k]] if idx[k] < 16, else 0.
+fn (v: U8x16) tbl(idx: U8x16) -> U8x16
+/// Alias of `tbl(idx)`: 16-byte lane shuffle (out-of-range indices >= 16 yield 0).
+fn (v: U8x16) shuffle(idx: U8x16) -> U8x16
 
 // ---------------------------------------------------------------------------
 // Hardware-accelerated bulk slice kernels (ML, quantization, BPE tokenization)
@@ -284,6 +304,8 @@ fn q4_dequant_row(packed_q4: Bytes, scale: Float32, bias: Float32, n_elems: Int)
 /// Dequantizes grouped affine Q4 weights (`group_size` weights per BFloat16 scale/bias) into View[Float32]
 /// (`q4.ple_fill` and CPU Q4 weight layout). Faults on incompatible lengths or non-positive group_size.
 fn q4_dequant_groups(packed_q4: View[UInt32], scales: View[BFloat16], biases: View[BFloat16], group_size: Int) -> View[Float32]
+/// Returns true iff every byte in bs is ASCII (< 0x80), using SIMD 16-byte scanning.
+fn is_ascii(bs: Bytes) -> Bool
 /// Index of the first byte >= 0x80 at or after start, or b.len() if all are ASCII.
 fn find_non_ascii(b: Bytes, start: Int = 0) -> Int
 /// Index of the first byte equal to target at or after start, or b.len() if absent.

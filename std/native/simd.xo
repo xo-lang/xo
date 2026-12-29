@@ -415,7 +415,7 @@ fn bf16x8_to_list(v: simd.BF16x8) -> List[BFloat16] {
 
 fn u8x16_splat(b: UInt8) -> simd.U8x16 {
   let c = Int(b) & 255
-  let q = c * 0x0101010101010101
+  let q = c.wrapping_mul(0x0101010101010101)
   let w = UInt64.from_bits(q)
   simd.U8x16{lo: w, hi: w}
 }
@@ -471,16 +471,122 @@ fn u8x16_eq_mask(v: simd.U8x16, byte_val: UInt8) -> Int {
 }
 
 fn u8x16_high_mask(v: simd.U8x16) -> Int {
-  let tmp = u8x16_to_bytes(v)
-  let m = cpu.mem_high16_bits(raw.bytes_addr(tmp))
-  if tmp.len() != 16 {
-    simd_fault("u8x16_high_mask")
-  }
-  m
+  u8x16_bitmask(v)
 }
 
 fn u8x16_any_eq(v: simd.U8x16, byte_val: UInt8) -> Bool { u8x16_eq_mask(v, byte_val) != 0 }
-fn u8x16_any_non_ascii(v: simd.U8x16) -> Bool { u8x16_high_mask(v) != 0 }
+fn u8x16_any_non_ascii(v: simd.U8x16) -> Bool { u8x16_bitmask(v) != 0 }
+
+const U8_LO7: Int = 0x7f7f7f7f7f7f7f7f
+const U8_HI8: Int = -9187201950435737472
+
+/// SWAR 8-lane byte equality: returns 0xFF in each byte where a[k] == b[k], else 0x00.
+fn u8_eq_word(a: Int, b: Int) -> Int {
+  let x = a ^ b
+  let lo7 = x & U8_LO7
+  let has_nz = (lo7.wrapping_add(U8_LO7) | x) & U8_HI8
+  let eq_msb = (~has_nz) & U8_HI8
+  eq_msb.shr_logical(7).wrapping_mul(255)
+}
+
+/// SWAR 8-lane unsigned byte >=: returns 0xFF in each byte where a[k] >= b[k], else 0x00.
+fn u8_ge_word(a: Int, b: Int) -> Int {
+  let a7 = a & U8_HI8
+  let b7 = b & U8_HI8
+  let a0 = a & U8_LO7
+  let b0 = b & U8_LO7
+  let d = (a0 | U8_HI8).wrapping_sub(b0)
+  let ge_msb = ((a7 & (~b7)) | ((~(a7 ^ b7)) & d)) & U8_HI8
+  ge_msb.shr_logical(7).wrapping_mul(255)
+}
+
+/// SWAR 8-lane pmovmskb: returns 8-bit mask where bit k is the MSB (bit 7) of byte k.
+fn u8_bitmask_word(w: Int) -> Int {
+  let s = (w & U8_HI8).shr_logical(7)
+  s.wrapping_mul(0x0102040810204080).shr_logical(56) & 255
+}
+
+fn u8x16_eq(v: simd.U8x16, other: simd.U8x16) -> simd.U8x16 {
+  simd.U8x16{
+    lo: UInt64.from_bits(u8_eq_word(v.lo.to_bits(), other.lo.to_bits())),
+    hi: UInt64.from_bits(u8_eq_word(v.hi.to_bits(), other.hi.to_bits())),
+  }
+}
+
+fn u8x16_ge(v: simd.U8x16, other: simd.U8x16) -> simd.U8x16 {
+  simd.U8x16{
+    lo: UInt64.from_bits(u8_ge_word(v.lo.to_bits(), other.lo.to_bits())),
+    hi: UInt64.from_bits(u8_ge_word(v.hi.to_bits(), other.hi.to_bits())),
+  }
+}
+
+fn u8x16_le(v: simd.U8x16, other: simd.U8x16) -> simd.U8x16 {
+  simd.U8x16{
+    lo: UInt64.from_bits(u8_ge_word(other.lo.to_bits(), v.lo.to_bits())),
+    hi: UInt64.from_bits(u8_ge_word(other.hi.to_bits(), v.hi.to_bits())),
+  }
+}
+
+fn u8x16_bit_and(v: simd.U8x16, other: simd.U8x16) -> simd.U8x16 {
+  simd.U8x16{
+    lo: UInt64.from_bits(v.lo.to_bits() & other.lo.to_bits()),
+    hi: UInt64.from_bits(v.hi.to_bits() & other.hi.to_bits()),
+  }
+}
+
+fn u8x16_bit_or(v: simd.U8x16, other: simd.U8x16) -> simd.U8x16 {
+  simd.U8x16{
+    lo: UInt64.from_bits(v.lo.to_bits() | other.lo.to_bits()),
+    hi: UInt64.from_bits(v.hi.to_bits() | other.hi.to_bits()),
+  }
+}
+
+fn u8x16_bit_xor(v: simd.U8x16, other: simd.U8x16) -> simd.U8x16 {
+  simd.U8x16{
+    lo: UInt64.from_bits(v.lo.to_bits() ^ other.lo.to_bits()),
+    hi: UInt64.from_bits(v.hi.to_bits() ^ other.hi.to_bits()),
+  }
+}
+
+fn u8x16_bit_not(v: simd.U8x16) -> simd.U8x16 {
+  simd.U8x16{
+    lo: UInt64.from_bits(~v.lo.to_bits()),
+    hi: UInt64.from_bits(~v.hi.to_bits()),
+  }
+}
+
+fn u8x16_bitmask(v: simd.U8x16) -> Int {
+  u8_bitmask_word(v.lo.to_bits()) | (u8_bitmask_word(v.hi.to_bits()) << 8)
+}
+
+fn u8x16_tbl(v: simd.U8x16, idx: simd.U8x16) -> simd.U8x16 {
+  let vlo = v.lo.to_bits()
+  let vhi = v.hi.to_bits()
+  let ilo = idx.lo.to_bits()
+  let ihi = idx.hi.to_bits()
+  var out_lo = 0
+  var out_hi = 0
+  for k in 0..8 {
+    let sh = k * 8
+    let j0 = ilo.shr_logical(sh) & 255
+    if j0 < 16 {
+      let src = if j0 < 8 { vlo } else { vhi }
+      let b0 = src.shr_logical((j0 & 7) * 8) & 255
+      out_lo = out_lo | b0.wrapping_shl(sh)
+    }
+    let j1 = ihi.shr_logical(sh) & 255
+    if j1 < 16 {
+      let src = if j1 < 8 { vlo } else { vhi }
+      let b1 = src.shr_logical((j1 & 7) * 8) & 255
+      out_hi = out_hi | b1.wrapping_shl(sh)
+    }
+  }
+  simd.U8x16{lo: UInt64.from_bits(out_lo), hi: UInt64.from_bits(out_hi)}
+}
+
+fn u8x16_shuffle(v: simd.U8x16, idx: simd.U8x16) -> simd.U8x16 {
+  u8x16_tbl(v, idx)
+}
 
 // ---------------------------------------------------------------------------
 // Hardware-accelerated bulk slice kernels
@@ -746,6 +852,10 @@ fn q4_dequant_groups(packed_q4: View[UInt32], scales: View[BFloat16], biases: Vi
 
 // ---------------------------------------------------------------------------
 // BPE / byte scanning helpers using NEON / SSE2 / LLVM bitmasks
+
+fn is_ascii(bs: Bytes) -> Bool {
+  find_non_ascii(bs, 0) == bs.len()
+}
 
 fn find_non_ascii(b: Bytes, start: Int = 0) -> Int {
   let n = b.len()
