@@ -1739,7 +1739,8 @@ Dependencies:
   (no scripts, no hooks). A version that cannot be fetched is `XO1302`.
 - Module proxies: `XO_PROXY` lists where versions come
   from, in order: proxy URLs (`http://`, `https://`), `direct` (git), and
-  `off` (no fetching); the default is `direct`. After a comma the next
+  `off` (no fetching); the default is `https://proxy.xolang.org,direct`
+  (or `direct` when `XO_GIT_BASE` or `XO_GIT_REWRITE` is set). After a comma the next
   source is tried only when a proxy answers 404 or 410, after a pipe on
   any error. `XO_NOPROXY=<patterns>` (comma separated globs over leading
   path elements, `github.com/acme/*`) always goes direct. The protocol is

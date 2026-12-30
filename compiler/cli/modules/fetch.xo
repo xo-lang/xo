@@ -31,11 +31,16 @@ fn source_text(s: Source) -> Str {
   s.url
 }
 
-/// mod.ParseProxy: an XO_PROXY value; "" is `direct`.
+/// Default `XO_PROXY` value when unset: try the public Xo module proxy over
+/// HTTPS first, then fall back to `direct` (git) on 404/410 for private or
+/// unpublished modules (matching Go's `GOPROXY=https://proxy.golang.org,direct`).
+const DEFAULT_PROXY = "https://proxy.xolang.org,direct"
+
+/// mod.ParseProxy: an XO_PROXY value; "" is `https://proxy.xolang.org,direct`.
 fn parse_proxy(s0: Str) -> List[Source] ! Str {
   var s = s0.trim()
   if s.is_empty() {
-    return Ok([Source{direct: true}])
+    s = DEFAULT_PROXY
   }
   var out: List[Source] = []
   while !s.is_empty() {
@@ -206,19 +211,30 @@ struct Settings {
   err: Str = ""
 }
 
+/// Resolves the effective proxy source list for `mod_path` given the
+/// environment settings. Uses `DEFAULT_PROXY` when `XO_PROXY` is unset,
+/// except when `XO_NOPROXY` matches or `XO_GIT_BASE`/`XO_GIT_REWRITE` is
+/// set with `XO_PROXY` unset (keeping local git mirrors and offline tests
+/// direct unless `XO_PROXY` is explicitly configured).
+fn resolve_proxy(raw_proxy: Str, noproxy: Str, git_base: Str, git_rewrite: Str, mod_path: Str) -> List[Source] ! Str {
+  if match_patterns(noproxy, mod_path) {
+    return Ok([Source{direct: true}])
+  }
+  if raw_proxy.trim().is_empty() && (!git_base.trim().is_empty() || !git_rewrite.trim().is_empty()) {
+    return Ok([Source{direct: true}])
+  }
+  parse_proxy(raw_proxy)
+}
+
 /// mod settingsFor: XO_PROXY, XO_NOPROXY, XO_SUMDB, and XO_NOSUMDB for
 /// the module path; the log's latest tree head is kept under root.
 fn (c: ModCtx) settings_for(root: Str, mod_path: Str) -> Settings {
   var st = Settings{}
-  if match_patterns(c.getenv("XO_NOPROXY"), mod_path) {
-    st.sources = [Source{direct: true}]
-  } else {
-    match parse_proxy(c.getenv("XO_PROXY")) {
-      Ok(s) => st.sources = s
-      Err(e) => {
-        st.err = e
-        return st
-      }
+  match resolve_proxy(c.getenv("XO_PROXY"), c.getenv("XO_NOPROXY"), c.getenv("XO_GIT_BASE"), c.getenv("XO_GIT_REWRITE"), mod_path) {
+    Ok(s) => st.sources = s
+    Err(e) => {
+      st.err = e
+      return st
     }
   }
   let cfg = c.getenv("XO_SUMDB").trim()
@@ -233,7 +249,7 @@ fn (c: ModCtx) settings_for(root: Str, mod_path: Str) -> Settings {
 }
 
 fn settings_problem(mod_path: Str, err: Str) -> check.Problem {
-  check.Problem{code: "XO1314", module: mod_path, msg: err, notes: ["XO_PROXY is a list of proxy URLs, direct, and off (default direct); XO_SUMDB is off (the default) or <name>+<key id>+<public key> [<URL>]; XO_NOPROXY and XO_NOSUMDB are comma separated path patterns"]}
+  check.Problem{code: "XO1314", module: mod_path, msg: err, notes: ["XO_PROXY is a list of proxy URLs, direct, and off (default https://proxy.xolang.org,direct); XO_SUMDB is off (the default) or <name>+<key id>+<public key> [<URL>]; XO_NOPROXY and XO_NOSUMDB are comma separated path patterns"]}
 }
 
 /// Settings that fetch from git and consult no log (a proxy server

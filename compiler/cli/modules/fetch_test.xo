@@ -1,0 +1,62 @@
+// Unit tests for XO_PROXY default and parsing in fetch.xo (#2654).
+
+test "parse_proxy defaults to https://proxy.xolang.org,direct" {
+  let def = parse_proxy("")?
+  expect(def.len()) == 2
+  expect(def[0].url) == "https://proxy.xolang.org"
+  expect(def[0].direct) == false
+  expect(def[0].off) == false
+  expect(def[0].any_error) == false
+  expect(def[1].direct) == true
+  expect(def[1].any_error) == false
+
+  let ws = parse_proxy("   ")?
+  expect(ws.len()) == 2
+  expect(ws[0].url) == "https://proxy.xolang.org"
+  expect(ws[1].direct) == true
+
+  let dir = parse_proxy("direct")?
+  expect(dir.len()) == 1
+  expect(dir[0].direct) == true
+
+  let off = parse_proxy("off")?
+  expect(off.len()) == 1
+  expect(off[0].off) == true
+
+  let pipe = parse_proxy("https://mirror.example.com/|direct")?
+  expect(pipe.len()) == 2
+  expect(pipe[0].url) == "https://mirror.example.com"
+  expect(pipe[0].any_error) == true
+  expect(pipe[1].direct) == true
+
+  expect(parse_proxy("ftp://bad.example.com").is_err()) == true
+  expect(parse_proxy("direct,").is_err()) == true
+}
+
+test "resolve_proxy uses default proxy unless XO_GIT_BASE, XO_GIT_REWRITE, or XO_NOPROXY overrides" {
+  // Default (no XO_PROXY, no XO_GIT_BASE/REWRITE): https://proxy.xolang.org,direct
+  let s0 = resolve_proxy("", "", "", "", "github.com/xo-lang/x")?
+  expect(s0.len()) == 2
+  expect(s0[0].url) == "https://proxy.xolang.org"
+  expect(s0[1].direct) == true
+
+  // Local git test/mirror via XO_GIT_BASE with unset XO_PROXY goes direct
+  let s1 = resolve_proxy("", "", "/tmp/repos", "", "github.com/acme/billing")?
+  expect(s1.len()) == 1
+  expect(s1[0].direct) == true
+
+  // Local git rewrite via XO_GIT_REWRITE with unset XO_PROXY goes direct
+  let s2 = resolve_proxy("", "", "", "github.com/acme/=file:///tmp/repos/", "github.com/acme/billing")?
+  expect(s2.len()) == 1
+  expect(s2[0].direct) == true
+
+  // Explicit XO_PROXY takes precedence even when XO_GIT_BASE is set
+  let s3 = resolve_proxy("http://127.0.0.1:8080", "", "/tmp/repos", "", "github.com/acme/billing")?
+  expect(s3.len()) == 1
+  expect(s3[0].url) == "http://127.0.0.1:8080"
+
+  // XO_NOPROXY always forces direct
+  let s4 = resolve_proxy("", "github.com/acme/*", "", "", "github.com/acme/billing")?
+  expect(s4.len()) == 1
+  expect(s4[0].direct) == true
+}
