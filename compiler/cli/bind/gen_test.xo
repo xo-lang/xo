@@ -48,3 +48,11 @@ test "extern_emit: LP64 darwin/linux vs LLP64 windows long mapping" {
   expect(emit_map_scalar_or_handle(b, "unsigned long", "unsigned long", true)) == "UInt64"
   expect(emit_ret_type(b, "const char *", "const char *", true)) == "Str"
 }
+
+test "is_pair_ret: 2-scalar structs only, handle typedef fields stay on _r0/_r1 (#2665)" {
+  let pure_pair = CFunc{ret: CRet{kind: "struct", st: Flat{fields: [FlatField{xo: "x", c: "x", sc: Scalar{xo: "Int32", c: "int"}}, FlatField{xo: "y", c: "y", sc: Scalar{xo: "Int32", c: "int"}}]}}}
+  let handle_pair = CFunc{ret: CRet{kind: "struct", st: Flat{fields: [FlatField{xo: "h_process", c: "hProcess", sc: Scalar{xo: "Handle?", c: "HANDLE"}}, FlatField{xo: "dw_id", c: "dwId", sc: Scalar{xo: "UInt32", c: "unsigned"}}]}}}
+  expect(is_pair_ret(pure_pair, true))
+  expect(!is_pair_ret(pure_pair, false))
+  expect(!is_pair_ret(handle_pair, true))
+}

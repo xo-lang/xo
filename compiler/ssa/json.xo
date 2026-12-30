@@ -2564,17 +2564,8 @@ fn (var b: Builder) c_call(x: Expr, ci: check.CallInfo) -> Int {
     }
     Struct => {
       // ARM64 AAPCS64 direct 2-scalar (<= 16 B) C struct return in (x0, x1) (#2649).
-      if b.m.goarch == "arm64" && b.m.types[rt].fields.len() == 2 {
-        var pair_ok = true
-        for fl in b.m.types[rt].fields {
-          if !(b.tkind(fl.ty) is Kind.Int | Kind.Bool | Kind.Handle | Kind.Float) {
-            pair_ok = false
-            break
-          }
-        }
-        if pair_ok {
-          return b.rt(sym, rt, args)
-        }
+      if b.c_pair_ret(rt) {
+        return b.rt(sym, rt, args)
       }
       b.rt(sym, -1, args)
       var fs: List[Int] = []
@@ -2647,6 +2638,21 @@ fn (var b: Builder) c_call(x: Expr, ci: check.CallInfo) -> Int {
     _ => {}
   }
   b.rt(sym, rt, args)
+}
+
+/// Whether a C call returning struct `rt` uses the ARM64 AAPCS64 direct
+/// 2-scalar `(x0, x1)` `xo_pair_t` return instead of `_r0`/`_r1` accessors
+/// (must match `compiler/cli/bind/gen.xo`'s `is_pair_ret`).
+fn (var b: Builder) c_pair_ret(rt: Int) -> Bool {
+  if b.goarch != "arm64" || b.wasm || b.m.types[rt].fields.len() != 2 {
+    return false
+  }
+  for fl in b.m.types[rt].fields {
+    if !(b.tkind(fl.ty) is Kind.Int | Kind.Bool | Kind.Handle | Kind.Float) {
+      return false
+    }
+  }
+  true
 }
 
 /// Field k (of type t) of the struct st a C call returns, read from the
@@ -2802,9 +2808,16 @@ fn (var b: Builder) c_call_fx(name: Str, sym: Str, args: List[Int], rt: Int, has
       b.rt(sym, -1, args)
     }
     Struct => {
-      b.rt(sym, -1, args)
-      for (k, f) in b.m.types[rt].fields.indexed() {
-        vals.push(b.c_result_field(rt, k, "${sym}_r${k}", f.ty))
+      if b.c_pair_ret(rt) {
+        let st = b.rt(sym, rt, args)
+        for (k, f) in b.m.types[rt].fields.indexed() {
+          vals.push(b.add(Op.Field, f.ty, Aux.I(n: k), [st]))
+        }
+      } else {
+        b.rt(sym, -1, args)
+        for (k, f) in b.m.types[rt].fields.indexed() {
+          vals.push(b.c_result_field(rt, k, "${sym}_r${k}", f.ty))
+        }
       }
     }
     _ => vals.push(b.rt(sym, rt, args))
