@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+## v0.69.0 (2026-12-30)
+
 - Changed (`xo mod`, `xo get`, task #2654): changed the default `XO_PROXY` from `direct` to `https://proxy.xolang.org,direct` (matching Go's `GOPROXY=https://proxy.golang.org,direct`) so published Xo modules download over HTTPS without requiring git while falling back to `direct` (git) for private or unpublished modules; when `XO_PROXY` is unset and `XO_GIT_BASE` or `XO_GIT_REWRITE` is set, defaults to `direct` so offline/local git mirrors and test harnesses stay offline.
 
 - Added (`std/simd`, task #2651): extended `U8x16` with lane-wise comparisons (`eq`, `ge`, `le`), bitwise ops (`bit_and`, `bit_or`, `bit_xor`, `bit_not`), `bitmask() -> Int`, 16-byte table lookup (`tbl` / `shuffle`), and `simd.is_ascii(bs: Bytes) -> Bool` across arm64/amd64/wasm/llvm; fixed `U8x16.splat(b)` signed overflow for `b >= 0x80`; verified public `Rune.is_upper()`, `Rune.is_lower()`, `Rune.is_title()`, and `Rune.is_mark()` Unicode General Category coverage for `>= U+0100` (including titlecase digraphs, combining marks, and supplementary planes).
