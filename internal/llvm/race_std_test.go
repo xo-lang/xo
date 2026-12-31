@@ -207,3 +207,75 @@ func TestRaceRuntimeHandleRelease(t *testing.T) {
 		t.Errorf("obj.h_free_n does not call sanhook.acquire before the free")
 	}
 }
+
+// TestRaceHserveResumerStop (task #2667) stresses HTTP server scope
+// cancellation with parked keep-alive connections under --race and
+// XO_LOCKCHECK=1. Previously hserve.xo (cont_fire, kick_resumer, srv_stop)
+// loaded SR_RESUMER under SR_RLOCK, released SR_RLOCK, and then called
+// wake_resumer(w) -> pool.park_signal; the resumer task could wake, clear
+// SR_RESUMER, exit, and free its xo_ctx via free_tc before park_signal ran,
+// causing a TSan heap-use-after-free in x.pool.klock / x.pool.park_signal.
+func TestRaceHserveResumerStop(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a program with ThreadSanitizer")
+	}
+	if why := sanitizerRuns("-fsanitize=thread"); why != "" {
+		t.Skipf("ThreadSanitizer does not run here: %s", why)
+	}
+	dir := t.TempDir()
+	src := `use std/http
+
+fn main(os: Os) {
+  var r = http.router()
+  r.handle("GET /ok", fn(_req) { http.text(200, "ok") })
+  for _ in 0..20 {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let srv = http.server(l, r)
+    let addr = srv.addr()
+    scope s {
+      s.spawn_background(fn() {
+        let _ = srv.serve().ignore_err("serve")
+      })
+      let c = http.client(os.net, timeout: 10s)
+      let resp = c.send(http.new_request("GET", "http://${addr}/ok")).or_fault("get")
+      if resp.status != 200 {
+        fault("bad status ${resp.status}")
+      }
+    }
+  }
+  os.stdio.println("ok")
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "xo.mod"), []byte("module ex\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.xo"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ir, err := xotool.LLVMIRRace(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ll := filepath.Join(t.TempDir(), "prog.ll")
+	if err := os.WriteFile(ll, ir, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := tsanBuild(t, []string{"-Wno-override-module"}, []string{ll})
+	cmd := testtmp.Guard(exec.Command(bin))
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "XO_LOCKCHECK=1", "TSAN_OPTIONS=halt_on_error=0:atexit_sleep_ms=0")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("run failed: %v\nstdout: %s\nstderr: %s", err, stdout.String(), stderr.String())
+	}
+	if strings.TrimSpace(stdout.String()) != "ok" {
+		t.Fatalf("unexpected stdout %q\nstderr: %s", stdout.String(), stderr.String())
+	}
+	if text := stderr.String(); strings.Contains(text, "ThreadSanitizer") {
+		if len(text) > 6000 {
+			text = text[:6000]
+		}
+		t.Fatalf("a ThreadSanitizer report:\n%s", text)
+	}
+}

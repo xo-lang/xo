@@ -325,10 +325,12 @@ pub fn cont_fire(pc: Int) {
   st(pc, PC_NEXT, ld(srv, hconn.SR_READY))
   st(srv, hconn.SR_READY, pc)
   let w = ld(srv, hconn.SR_RESUMER)
-  hconn.runlock(srv)
   if w != 0 {
+    // Signal while SR_RLOCK is held so resume_next cannot clear SR_RESUMER,
+    // return, and free its context before park_signal finishes (#2667).
     wake_resumer(w)
   }
+  hconn.runlock(srv)
 }
 
 fn wake_resumer(w: Int) {
@@ -340,10 +342,10 @@ fn wake_resumer(w: Int) {
 fn kick_resumer(srv: Int) {
   hconn.rlock(srv)
   let w = ld(srv, hconn.SR_RESUMER)
-  hconn.runlock(srv)
   if w != 0 {
     wake_resumer(w)
   }
+  hconn.runlock(srv)
 }
 
 /// Closes the parked connections whose idle deadline passed: each is
@@ -531,12 +533,14 @@ fn stop_at(a: Int) {
     pc = ld(pc, PC_PLINK)
   }
   let w = ld(a, hconn.SR_RESUMER)
+  if w != 0 {
+    // Signal while SR_RLOCK is held so the resumer cannot exit and free its
+    // context during h2_fired cont_fire calls before wake_resumer runs (#2667).
+    wake_resumer(w)
+  }
   hconn.runlock(a)
   for fpc in h2_fired {
     cont_fire(fpc)
-  }
-  if w != 0 {
-    wake_resumer(w)
   }
 }
 
