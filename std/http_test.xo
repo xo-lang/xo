@@ -3,13 +3,12 @@
 // parser's Go-reference properties, and the server and client paths are
 // timed by std/evidence/http/scaling.
 
-
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/http/scaling times, at a size its linear path finishes in
 // well under a tenth of a second, and testing.growth times it against an
 // eighth of that size (a fixed budget failed under --race, task #1976),
 // so a quadratic path fails here.
-test "one request body reads in linear time (scaling guard: body)" uses (net, clock) {
+test "one request body reads in linear time (scaling guard: body)" uses net, clock {
   let g = testing.growth(1000000, fn(n: Int) -> Int ! Str {
     var rt = router()
     rt.handle("POST /x", fn(req) {
@@ -146,14 +145,14 @@ fn hc_outcome(c: Client, url: Str) -> Str uses net.dial {
   }
 }
 
-test "a hostile server's bytes reach the client as net/http reads them (task #1600)" for g: testing.Gen uses (net, clock) {
+test "a hostile server's bytes reach the client as net/http reads them (task #1600)" for g: testing.Gen uses net, clock {
   testing.reference("http")
   let bytes = hc_response(g)
   let l = testing.peer_listen(os.net).or_fault("listen")
   var got = ""
   let peer = Mutex[Str].new("")
   scope s {
-    s.spawn(fn() -> () uses (net.listen, sync) {
+    s.spawn(fn() -> () uses net.listen, sync {
       // an accept that fails after the client side is done (the listener
       // closes at the end of the scope) is recorded, not faulted: the
       // compared string then says whether the client ever reached the
@@ -216,13 +215,13 @@ fn hc_send_error(c: Client, req: Request) -> Str uses net.dial {
 }
 
 // go: TestRequestInvalidMethod
-test "send refuses an invalid method token before dialing, as Go's TestRequestInvalidMethod" uses (net, clock) {
+test "send refuses an invalid method token before dialing, as Go's TestRequestInvalidMethod" uses net, clock {
   let c = client(os.net)
   expect(hc_send_error(c, new_request("bad method", "http://127.0.0.1:1/"))) == "protocol error: net/http: invalid method \"bad method\""
 }
 
 // go: TestRequestInvalidMethod
-test "an empty method sends GET, as Go's TestRequestInvalidMethod" uses (net, clock) {
+test "an empty method sends GET, as Go's TestRequestInvalidMethod" uses net, clock {
   var rt = router()
   rt.handle("GET /m", fn(req) { text(200, req.method) })
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
@@ -236,9 +235,57 @@ test "an empty method sends GET, as Go's TestRequestInvalidMethod" uses (net, cl
 }
 
 // go: TestTransportClosesBodyOnInvalidRequests
-test "send refuses an unusable URL before dialing, as Go's TestTransportClosesBodyOnInvalidRequests" uses (net, clock) {
+test "send refuses an unusable URL before dialing, as Go's TestTransportClosesBodyOnInvalidRequests" uses net, clock {
   let c = client(os.net)
   expect(hc_send_error(c, new_request("GET", "://nope"))) == "invalid URL: parse \"://nope\": missing protocol scheme"
   expect(hc_send_error(c, new_request("POST", "faux://x/"))) == "protocol error: Post \"faux://x/\": unsupported protocol scheme \"faux\""
   expect(hc_send_error(c, new_request("POST", "http://"))) == "invalid URL: absolute URL required: http:///"
+}
+
+test "hijack hands off an HTTP/1.1 connection for bidirectional raw I/O (#2671)" uses (net, clock) {
+  var rt = router()
+  rt.handle("GET /raw", fn(_req) {
+    hijack(fn(c) {
+      let head = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: raw\r\nConnection: Upgrade\r\n\r\n"
+      c.write(head.bytes()).or_fault("write head")
+      let pre = c.buffered()
+      if !pre.is_empty() {
+        c.write(pre).or_fault("write pre")
+      }
+      if let Ok(Some(msg)) = c.read(64) {
+        c.write(msg).or_fault("write echo")
+      }
+      c.close()
+    })
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = server(l, rt)
+  let addr = srv.addr()
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let conn = os.net.dial(addr).or_fault("dial")
+    conn.write("GET /raw HTTP/1.1\r\nHost: ${addr}\r\nConnection: Upgrade\r\nUpgrade: raw\r\n\r\npipelined-".bytes()).or_fault("req")
+    var resp = b""
+    while !resp.to_str_lossy().contains("\r\n\r\n") {
+      let chunk = conn.read(256).or_fault("read head") ?? b""
+      if chunk.is_empty() {
+        break
+      }
+      resp = resp + chunk
+    }
+    expect(resp.to_str_lossy().starts_with("HTTP/1.1 101 Switching Protocols")) == true
+    conn.write(b"ping").or_fault("write ping")
+    var echoed = resp[(resp.find(b"\r\n\r\n") ?? 0) + 4..]
+    while echoed.len() < "pipelined-ping".len() {
+      let chunk = conn.read(256).or_fault("read echo") ?? b""
+      if chunk.is_empty() {
+        break
+      }
+      echoed = echoed + chunk
+    }
+    expect(echoed) == b"pipelined-ping"
+    conn.close()
+    l.close()
+    s.cancel()
+  }
 }

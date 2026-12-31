@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Added (`std/http`, task #2671): public HTTP/1.1 server connection hand-off (`http.HijackConn` and `http.hijack(f) -> http.Response`) with `read`, `write`, `close`, `buffered`, `set_deadline`/`set_read_deadline`/`set_write_deadline`, `local_addr`, and `remote_addr` (returning `501 Not Implemented` on WebAssembly), enabling external modules such as `github.com/xo-lang/x/websocket` to implement `upgrade(req: http.Request, ...)`.
+
 ## v0.69.0 (2026-12-30)
 
 - Changed (`xo mod`, `xo get`, task #2654): changed the default `XO_PROXY` from `direct` to `https://proxy.xolang.org,direct` (matching Go's `GOPROXY=https://proxy.golang.org,direct`) so published Xo modules download over HTTPS without requiring git while falling back to `direct` (git) for private or unpublished modules; when `XO_PROXY` is unset and `XO_GIT_BASE` or `XO_GIT_REWRITE` is set, defaults to `direct` so offline/local git mirrors and test harnesses stay offline.

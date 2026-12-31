@@ -1,5 +1,14 @@
 # std/http changes
 
+## 2026-12-31: feat: public HTTP/1.1 connection hand-off via HijackConn and hijack(f) (task #2671)
+
+- Kind: feat
+- Commit: this push
+- Found by: task #2671 (ADR 0842 Wave 2 migration of `github.com/xo-lang/x/websocket` and downstream `hxo`/`x/ui`)
+- Go reference: net/http Hijacker.Hijack
+- Change: exposed `http.HijackConn` (`read`, `write`, `close`, `buffered`, `set_deadline`/`set_read_deadline`/`set_write_deadline`, `local_addr`, `remote_addr`) and `http.hijack[fx: Effects](f: fn(HijackConn) -> () uses fx) -> Response uses fx` wrapping `std/native/http.handoff_response` (returning 501 on WebAssembly), and classified `HijackConn.set_*deadline` in `compiler/ssa/waits.xo` `NO_WAIT`.
+- Test: std/http_test.xo "hijack hands off an HTTP/1.1 connection for bidirectional raw I/O (#2671)"
+
 ## 2026-12-18: security: request form and multipart Content-Type parsed with Go 1.26.12's strict ParseParams (task #2483)
 
 - Kind: security

@@ -1062,3 +1062,32 @@ struct BodyCoder {
 /// response, which its writes go through (a flush after the coder's).
 /// std/brotli's `responses` is `encoded_responses("br", ...)`.
 fn encoded_responses(token: Str, min_size: Int, whole: fn(Bytes) -> Bytes, stream: fn() -> BodyCoder) -> fn(Request, Next) -> Response
+
+/// A hijacked HTTP/1.1 server connection handed to `hijack`'s callback
+/// (task #2671). The callback owns the connection until it returns, when
+/// the server closes it.
+struct HijackConn {}
+
+/// Reads up to `max` bytes from the hijacked connection (None on EOF).
+fn (c: HijackConn) read(max: Int = 32768) -> Bytes? ! NetErr
+/// Writes all of `data` to the hijacked connection.
+fn (c: HijackConn) write(data: Bytes) -> () ! NetErr
+/// Closes the write side of the hijacked connection (`linger > 0` drains
+/// up to `linger` peer bytes before closing).
+fn (c: HijackConn) close(linger: Int = 0)
+/// Any bytes already read past the HTTP/1.1 request header before hijack
+/// (empty if none, or after they have been taken).
+fn (c: HijackConn) buffered() -> Bytes
+/// Deadlines on the hijacked connection (None clears).
+fn (c: HijackConn) set_deadline(clock: Clock, at: Time?) uses clock
+fn (c: HijackConn) set_read_deadline(clock: Clock, at: Time?) uses clock
+fn (c: HijackConn) set_write_deadline(clock: Clock, at: Time?) uses clock
+/// The connection's local and remote "host:port" addresses.
+fn (c: HijackConn) local_addr() -> Str
+fn (c: HijackConn) remote_addr() -> Str
+
+/// Returns a 101 hand-off response that transfers the underlying HTTP/1.1
+/// connection to `f` (task #2671). On targets without raw HTTP/1.1 server
+/// hijacking (such as WebAssembly), returns 501 Not Implemented without
+/// calling `f`.
+fn hijack[fx: Effects](f: fn(HijackConn) -> () uses fx) -> Response uses fx

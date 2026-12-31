@@ -322,6 +322,121 @@ pub fn handoff_response(f: fn(rthttp.HConn) -> ()) -> http.Response {
   rt.cast[Response, http.Response](Response{status: 101, headers: {}, body: b"", stream: sput(rt.any_of(f))})
 }
 
+/// Public HTTP/1.1 server connection hand-off (task #2671).
+struct HijackConn {
+  h: rthttp.HConn
+  rdl: Atomic[Int]
+  wdl: Atomic[Int]
+  rest: Mutex[Bytes]
+  local: Str
+  remote: Str
+}
+
+fn (c: HijackConn) read(max: Int = 32768) -> Bytes? ! NetErr {
+  if max <= 0 {
+    return Ok(Some(b""))
+  }
+  let pre = c.rest.with(fn(var b: Bytes) -> Bytes {
+    if b.is_empty() {
+      return b""
+    }
+    if b.len() <= max {
+      let out = b
+      b = b""
+      return out
+    }
+    let out = b[0..max]
+    b = b[max..]
+    out
+  })
+  if !pre.is_empty() {
+    return Ok(Some(pre))
+  }
+  let dl = c.rdl.get()
+  if dl != 0 && hconn.past(dl, false) {
+    return Err(NetErr.Timeout)
+  }
+  let b = raw.bytes_buf(max)
+  let r = hconn.recv_until(c.h, raw.bytes_addr(b), max, false, dl)
+  if r == -2 {
+    return Err(NetErr.Timeout)
+  }
+  if r < 0 {
+    return Err(NetErr.Io(msg: "connection closed"))
+  }
+  if r == 0 {
+    return Ok(None)
+  }
+  Ok(Some(raw.bytes_len(b, r)))
+}
+
+fn (c: HijackConn) write(data: Bytes) -> () ! NetErr {
+  if data.is_empty() {
+    return Ok(())
+  }
+  let dl = c.wdl.get()
+  if dl != 0 && hconn.past(dl, true) {
+    return Err(NetErr.Timeout)
+  }
+  let r = hconn.send_until(c.h, raw.bytes_addr(data), data.len(), dl)
+  raw.alive(data)
+  if r == 0 {
+    return Ok(())
+  }
+  if r == -2 {
+    return Err(NetErr.Timeout)
+  }
+  Err(NetErr.Io(msg: "write: connection closed"))
+}
+
+fn (c: HijackConn) close(linger: Int = 0) {
+  if linger > 0 {
+    hconn.linger_close(c.h, max: linger)
+  } else {
+    hconn.shut_wr(c.h)
+  }
+}
+
+fn (c: HijackConn) buffered() -> Bytes {
+  c.rest.with(fn(var b: Bytes) -> Bytes {
+    let out = b
+    b = b""
+    out
+  })
+}
+
+fn (c: HijackConn) deadline_on(which: Int, clock: Clock, at: Time?) uses clock {
+  let v = match at {
+    Some(t) => hconn.deadline((t - clock.now()).nanos())
+    None => 0
+  }
+  if which != 2 {
+    c.rdl.set(v)
+  }
+  if which != 1 {
+    c.wdl.set(v)
+  }
+}
+
+fn (c: HijackConn) set_deadline(clock: Clock, at: Time?) uses clock { c.deadline_on(3, clock, at) }
+fn (c: HijackConn) set_read_deadline(clock: Clock, at: Time?) uses clock { c.deadline_on(1, clock, at) }
+fn (c: HijackConn) set_write_deadline(clock: Clock, at: Time?) uses clock { c.deadline_on(2, clock, at) }
+fn (c: HijackConn) local_addr() -> Str { c.local }
+fn (c: HijackConn) remote_addr() -> Str { c.remote }
+
+fn hijack[fx: Effects](f: fn(http.HijackConn) -> () uses fx) -> http.Response uses fx {
+  if target.arch == TargetArch.Wasm32 {
+    return empty(501)
+  }
+  let g = rt.launder1(f)
+  handoff_response(fn(h: rthttp.HConn) {
+    let (la, ra) = hconn.conn_addrs(h)
+    let rest = http1.take_rest(h)
+    let hc = HijackConn{h: h, rdl: Atomic[Int].new(0), wdl: Atomic[Int].new(0), rest: Mutex[Bytes].new(rest), local: la, remote: ra}
+    g(rt.cast[HijackConn, http.HijackConn](hc))
+  })
+}
+
 /// The body of a request to a handle_stream route (decision 0310).
 struct BodyReader {
   st: Mutex[BodyState]
