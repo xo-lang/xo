@@ -1,17 +1,9 @@
-// std/base64's and std/base32's Encoding (Go's NewEncoding, WithPadding and
-// Strict): a caller's alphabet and padding, and strict decoding, the same on
-// every backend (task #148).
-use std/base32
+// std/base64's Encoding (Go's NewEncoding, WithPadding and Strict): a
+// caller's alphabet and padding, and strict decoding, the same on every
+// backend (task #148).
 use std/base64
 
 fn show(r: Result[Bytes, base64.DecodeErr]) -> Str {
-  match r {
-    Ok(b) => b.to_hex()
-    Err(e) => "${e}"
-  }
-}
-
-fn show32(r: Result[Bytes, base32.DecodeErr]) -> Str {
   match r {
     Ok(b) => b.to_hex()
     Err(e) => "${e}"
@@ -34,13 +26,4 @@ fn main(os: Os) {
     os.stdio.println("std ${t.quote()}: ${show(std.decode(t))}; strict: ${show(strict.decode(t))}")
   }
   os.stdio.println("raw url: ${base64.of(base64.Base64.RawUrl).encode(data)}")
-  // Crockford's base32 alphabet, unpadded
-  let c = base32.custom("0123456789ABCDEFGHJKMNPQRSTVWXYZ", "")
-  let s32 = c.encode(data)
-  os.stdio.println("custom32: ${s32} back ${c.decode(s32) == Ok(data)}")
-  for t in ["CSQPY", "CSQPYRK1", "csqpy", "CSQPYU", "CSQ\r\nPY"] {
-    os.stdio.println("custom32 decode ${t.quote()}: ${show32(c.decode(t))}")
-  }
-  let p = base32.custom("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", "*")
-  os.stdio.println("custom32 padded: ${p.encode(b"foob")} ${show32(p.decode("MZXW6YQ*"))} ${show32(p.decode("MZXW6YQ="))}")
 }

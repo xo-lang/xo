@@ -19,7 +19,7 @@ use native/llrt/mlkem
 use native/llrt/sha256
 use native/llrt/tls13
 use native/llrt/tlsneg
-use std/hpke
+use native/llrt/hpke
 use native/llrt/tlsech
 use native/llrt/tlsname
 use native/llrt/unicode

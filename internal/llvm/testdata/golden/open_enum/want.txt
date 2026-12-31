@@ -1,8 +1,8 @@
 exit 0
 --- stdout
-exceeds 5 > 2
-canceled
-some canceled
+too long
+eof
+some eof
 some other
 none
 --- stderr

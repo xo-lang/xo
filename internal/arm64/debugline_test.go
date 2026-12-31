@@ -524,7 +524,7 @@ func TestDebugLineDerive(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 	// the struct is lines 3 to 6, main starts at line 8
-	prog := "use std/xml\n\nstruct Person {\n  name: Str\n  age: Int\n} derive Xml\n\nfn main(os: Os) {\n  let p = Person{name: \"a\", age: 3}\n  os.stdio.println(xml.encode_value(p).ok() ?? \"error\")\n}\n"
+	prog := "use std/json\n\nstruct Person {\n  name: Str\n  age: Int\n} derive Json\n\nfn main(os: Os) {\n  let p = Person{name: \"a\", age: 3}\n  os.stdio.println(json.encode_str(p))\n}\n"
 	if err := os.WriteFile(filepath.Join(dir, "main.xo"), []byte(prog), 0o644); err != nil {
 		t.Fatal(err)
 	}

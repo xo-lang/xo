@@ -1,5 +1,5 @@
 // Go's crypto/tls ech_test.go (go1.26.11), ported (decision 0644 T13).
-use std/hpke
+use native/llrt/hpke
 use native/llrt/asn1
 
 fn unhex(s: Str) -> Bytes { Bytes.from_hex(s) ?? b"" }
@@ -74,7 +74,7 @@ test "sender seals what std/hpke opens" {
     var s = so ?? fault("no sender")
     let c1 = seal(s, b"aad1", b"hello")
     let c2 = seal(s, b"aad2", b"again")
-    var r = hpke.new_recipient(s.enc, sk, p.kdf, p.aead, info(raw)) ?? e => fault(e.msg)
+    var r = hpke.new_recipient(s.enc(), sk, p.kdf, p.aead, info(raw)) ?? e => fault(e.msg)
     expect(r.open(b"aad1", c1) ?? e => "FAIL ${e.msg}".bytes()) == b"hello"
     expect(r.open(b"aad2", c2) ?? _e => "FAIL".bytes()) == b"again"
   }

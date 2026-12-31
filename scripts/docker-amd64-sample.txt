@@ -54,7 +54,6 @@ async_preempt_alloc
 # shapes that crashed the amd64 backend (2026-10-23, msuccs pads):
 sql_conv
 sql_wire_names
-xml_basic
 fault_pad_proved
 loop_compare_moved
 mutex_poison_leaf
@@ -83,7 +82,6 @@ proc_pid
 proctree
 net_dial_dual_stack
 region_cross_piece
-http_reverse_proxy_ws
 debug_routes
 env_hostname
 host_ifaces

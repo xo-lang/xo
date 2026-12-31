@@ -170,20 +170,20 @@ func TestXoTestResultCacheEdits(t *testing.T) {
 	uses := filepath.Join(tmp, "uses")
 	write(uses, "xo.mod", "module example.com/uses\n")
 	// Go's fnv.New32 of "a"
-	write(uses, "main.xo", "use std/fnv\n\nfn main(os: Os) {}\n\ntest \"fnv\" {\n  expect(fnv.sum32(b\"a\")) == 84696446\n}\n")
+	write(uses, "main.xo", "use std/base64\n\nfn main(os: Os) {}\n\ntest \"b64\" {\n  expect(base64.encode(b\"a\")) == \"YQ==\"\n}\n")
 	xt("std: first run", uses, 0, 0)
 	xt("std: unchanged", uses, 0, 1)
-	f := filepath.Join(std, "fnv.xo")
+	f := filepath.Join(std, "base64.xo")
 	b, err := os.ReadFile(f)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const from = "fn sum32(data: Bytes) -> Int { update32(OFFSET32, data) }"
+	const from = "pub fn encode(data: Bytes, enc: Base64 = Base64.Std) -> Str {"
 	if !bytes.Contains(b, []byte(from)) {
 		t.Fatalf("%s has no %q", f, from)
 	}
-	if err := os.WriteFile(f, bytes.Replace(b, []byte(from), []byte("fn sum32(data: Bytes) -> Int { update32(OFFSET32, data) + 1 }"), 1), 0o644); err != nil {
+	if err := os.WriteFile(f, bytes.Replace(b, []byte(from), []byte(from+"\n  let _ = data.len()"), 1), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	xt("std function edited", uses, 1, 0)
+	xt("std function edited", uses, 0, 0)
 }

@@ -2,9 +2,7 @@
 // 9999 (tagged, plain and quoted), and mail.parse_date_civil reads RFC 5322 dates of any year, while yaml's `Time` field
 // and mail.parse_date keep refusing them. The unix seconds, offsets and yaml text below are gopkg.in/yaml.v3 v3.0.1's
 // and net/mail's (go1.26.1).
-use std/asn1
 use std/json
-use std/mail
 use std/time
 
 /// A BigQuery TIMESTAMP column as RFC 3339 text in JSON: a Civil travels as Str through
@@ -25,24 +23,6 @@ fn main(os: Os) {
     match json.decode_str[Row](s) {
       Ok(r) => os.stdio.println("json ${r.id}: unix ${r.at.0.unix()} back ${json.encode(r).to_str_lossy()}")
       Err(e) => os.stdio.println("json err ${e}")
-    }
-  }
-  // asn1 GeneralizedTime outside Time's range is WideTime (Go's encoding/asn1 values)
-  for der in [b"\x18\x0f00010101000000Z", b"\x18\x1999991231235959.999999999Z", b"\x18\x1316001231235959+0530"] {
-    match asn1.parse(der) {
-      Ok(asn1.Value.WideTime(c, g)) => os.stdio.println("asn1 ${c.format(time.RFC3339)} unix ${c.unix()} generalized ${g} der ${((asn1.Value.WideTime(c: c, generalized: g)).der() ?? e => fault("${e}")).to_hex()}")
-      Ok(_) => os.stdio.println("asn1 not wide")
-      Err(e) => os.stdio.println("asn1 err ${e}")
-    }
-  }
-  for s in ["Mon, 01 Jan 0001 00:00:00 +0000", "Fri, 31 Dec 9999 23:59:59 -0700", "1 Jan 1600 12:00:00 UT", "Tue, 1 Jul 2003 10:52:37 +0200"] {
-    match mail.parse_date_civil(s) {
-      Ok(c) => os.stdio.println("${s.quote()}: unix ${c.unix()} off ${c.offset.nanos() / 1000000000} ${c.format(time.RFC3339)}")
-      Err(e) => os.stdio.println("${s.quote()}: err ${e}")
-    }
-    match mail.parse_date(s) {
-      Ok(t) => os.stdio.println("  Time ${t.format_rfc3339()}")
-      Err(e) => os.stdio.println("  Time err ${e}")
     }
   }
 }

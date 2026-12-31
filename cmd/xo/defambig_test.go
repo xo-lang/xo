@@ -33,18 +33,18 @@ func TestDefBareNameSeveralStdModules(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("xo %s encode = %d, want 0 with every std match\nstdout:\n%s\nstderr:\n%s", cmd, code, out, errOut)
 		}
-		for _, want := range []string{"std/base32.xo:", "std/base64.xo:"} {
+		for _, want := range []string{"std/jsonrpc.xo:", "std/base64.xo:"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("xo %s encode: no %s match\n%s", cmd, want, out)
 			}
 		}
 	}
 	code, out, errOut := run1("refs", "encode")
-	if code != 0 || !strings.Contains(out, "std/base32.xo:") || !strings.Contains(out, "std/base64.xo:") {
+	if code != 0 || !strings.Contains(out, "std/jsonrpc.xo:") || !strings.Contains(out, "std/base64.xo:") {
 		t.Errorf("xo refs encode = %d, want both std declarations\nstdout:\n%s\nstderr:\n%s", code, out, errOut)
 	}
 	code, out, errOut = run1("def", "base64.encode")
-	if code != 0 || !strings.Contains(out, "std/base64.xo:") || strings.Contains(out, "std/base32.xo:") {
+	if code != 0 || !strings.Contains(out, "std/base64.xo:") || strings.Contains(out, "std/jsonrpc.xo:") {
 		t.Errorf("xo def base64.encode = %d, want base64's alone\nstdout:\n%s\nstderr:\n%s", code, out, errOut)
 	}
 	// a name no std module declares still misses

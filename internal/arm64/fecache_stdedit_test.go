@@ -52,28 +52,27 @@ func TestFeCacheStdEditDuringBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const from = "pub fn get_u64_be(b: Bytes, at: Int) -> Int { swap64(get_u64_le(b, at)) }"
+	const from = "pub fn get_u64_le(b: Bytes, at: Int) -> Int {"
 	if strings.Count(string(orig), from) != 1 {
 		t.Fatalf("binary.xo: want one %q", from)
 	}
 	edited := filepath.Join(work, "binary-edited.xo")
-	if err := os.WriteFile(edited, []byte(strings.Replace(string(orig), from, "pub fn get_u64_be(b: Bytes, at: Int, add: Int = 0) -> Int { swap64(get_u64_le(b, at)) + add }", 1)), 0o644); err != nil {
+	if err := os.WriteFile(edited, []byte(strings.Replace(string(orig), from, "pub fn get_u64_le(b: Bytes, at: Int, add: Int = 0) -> Int {", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	prog := filepath.Join(work, progExe)
 	if err := os.MkdirAll(prog, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	src := `use std/cbor
+	if err := os.WriteFile(filepath.Join(prog, "data.bin"), []byte{1, 2, 3, 4, 5, 6, 7, 8}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src := `use std/mmap
 
 fn main(os: Os) ! {
-  match cbor.decode(b"\x1b\x00\x00\x01\x00\x00\x00\x00\x00") {
-    Ok(v) => match cbor.encode(v) {
-      Ok(e) => os.stdio.println("cbor ${e.to_hex()}")
-      Err(e) => os.stdio.println("cbor enc err ${e.display()}")
-    }
-    Err(e) => os.stdio.println("cbor dec err ${e.display()}")
-  }
+  var m = mmap.open(os.fs, "` + filepath.ToSlash(filepath.Join(prog, "data.bin")) + `")?
+  defer { m.close() }
+  os.stdio.println("u64 ${m.u64_le(0).ok() ?? UInt64(0)}")
 }
 `
 	if err := os.WriteFile(filepath.Join(prog, "main.xo"), []byte(src), 0o644); err != nil {
@@ -105,7 +104,7 @@ fn main(os: Os) ! {
 		t.Fatalf("the build of the edited std: %v (want no XO1510: a body lowered against the old std replayed under the new std's key)\n%s", err, log)
 	}
 	out, err := exec.Command(filepath.Join(work, "p3")).CombinedOutput()
-	if err != nil || strings.TrimSpace(string(out)) != "cbor 1b0000010000000000" {
-		t.Fatalf("run: %v, got %q, want \"cbor 1b0000010000000000\"", err, out)
+	if err != nil || strings.TrimSpace(string(out)) != "u64 578437695752307201" {
+		t.Fatalf("run: %v, got %q, want \"u64 578437695752307201\"", err, out)
 	}
 }

@@ -27,16 +27,7 @@ func TestSymbolsStdFile(t *testing.T) {
 		}
 		return out, ns
 	}
-	sig, ns := names("png.xo")
-	for _, w := range []string{"Compression", "Compression.Default", "Compression.None", "Compression.Speed", "Compression.Best"} {
-		if !slices.Contains(ns, w) {
-			t.Errorf("std/png.xo symbols missing %s: %v", w, ns)
-		}
-	}
-	if sig["Compression"] == "" || strings.Contains(sig["Compression"], "Identity") || !strings.Contains(sig["Compression"], "Default") {
-		t.Errorf("std/png.xo Compression signature: %q", sig["Compression"])
-	}
-	sig, ns = names("time.xo")
+	sig, ns := names("time.xo")
 	for _, w := range []string{"ParseErr", "ParseErr.input", "ParseErr.layout", "ParseErr.msg"} {
 		if !slices.Contains(ns, w) {
 			t.Errorf("std/time.xo symbols missing %s", w)
@@ -44,14 +35,5 @@ func TestSymbolsStdFile(t *testing.T) {
 	}
 	if sig["ParseErr"] == "" || strings.Contains(sig["ParseErr"], "struct ParseErr {") && !strings.Contains(sig["ParseErr"], "input") {
 		t.Errorf("std/time.xo ParseErr signature: %q", sig["ParseErr"])
-	}
-	sig, ns = names("cookiejar.xo")
-	for _, w := range []string{"Entry", "Entry.name", "Entry.domain", "Entry.path"} {
-		if !slices.Contains(ns, w) {
-			t.Errorf("std/cookiejar.xo symbols missing %s", w)
-		}
-	}
-	if sig["Entry"] == "" || !strings.Contains(sig["Entry"], "domain") {
-		t.Errorf("std/cookiejar.xo Entry signature: %q", sig["Entry"])
 	}
 }

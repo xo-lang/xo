@@ -714,11 +714,11 @@ fn (c: Checker) is_ndarray_fn(fo: Int) -> Bool {
     return false
   }
   let m = c.objs[fo].module
-  if m >= 0 && c.mods[m].path == "std/ndarray" {
+  if m >= 0 && (c.mods[m].path == "github.com/xo-lang/x/ndarray" || c.mods[m].path == "std/ndarray") {
     return true
   }
   let r = c.objs[fo].recv
-  r >= 0 && c.objs[r].module >= 0 && c.mods[c.objs[r].module].path == "std/ndarray"
+  r >= 0 && c.objs[r].module >= 0 && (c.mods[c.objs[r].module].path == "github.com/xo-lang/x/ndarray" || c.mods[c.objs[r].module].path == "std/ndarray")
 }
 
 /// Checks and propagates shapes for a call `call` to `fo`.

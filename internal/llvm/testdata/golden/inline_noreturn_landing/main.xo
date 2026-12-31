@@ -3,7 +3,6 @@
 // reached only by a fault; prune_func dropped it and the copied message
 // calls landed nowhere while the transaction was held: the inlined module
 // did not verify (XO_INLINE_STRICT=1, which goldens set).
-use std/backoff
 use std/sql
 use std/sqlite
 
@@ -51,8 +50,6 @@ fn (bus: Bus) claim(req: LeaseRequest) -> JobLease? ! sql.SqlErr uses (fs, net.d
   Ok(Some(JobLease{id: row.int("id")?, payload: row.bytes("payload")?, lease_token: token, attempt: Int32(row.int("attempt")?), expires_at: expires}))
 }
 
-const RETRY = backoff.Backoff{initial: 250ms, multiplier: 2.0, randomization: 0.15}
-
 fn invalid(message: Str) -> RpcStatus {
   RpcStatus{code: 3, message: message}
 }
@@ -85,7 +82,7 @@ fn (bus: Bus) finish(id: Int, token: Str, reason: Str?) -> Empty ! RpcStatus use
       state = "dead"
     } else {
       state = "waiting"
-      due += RETRY.delay(attempt - 1, bus.rand).millis()
+      due += 250
     }
   }
   tx.exec("SELECT ?, ?, ?, ?", [sql.str(state), sql.int(due), sql.str(reason ?? ""), sql.int(id)]).map_err(db_error)?

@@ -7,10 +7,7 @@
 //                                       check verifies with Go
 // Encodings: hex fields, "-" for empty; answers hex, "true"/"false",
 // "E <text>" for an error, "F" (or "F:msg") for a fault.
-use std/bcrypt
 use std/crypto
-use std/hpke
-use std/otp
 use std/task
 
 fn unhex(h: Str) -> Bytes {
@@ -81,46 +78,6 @@ fn curve_of(s: Str) -> crypto.EcdhCurve {
 
 fn mlkem_of(s: Str) -> crypto.MlkemParams {
   if s == "Mlkem768" { crypto.MlkemParams.Mlkem768 } else { crypto.MlkemParams.Mlkem1024 }
-}
-
-fn kem_of(s: Str) -> hpke.Kem {
-  match s {
-    "DhkemP256" => hpke.Kem.DhkemP256
-    "DhkemP384" => hpke.Kem.DhkemP384
-    "DhkemP521" => hpke.Kem.DhkemP521
-    "DhkemX25519" => hpke.Kem.DhkemX25519
-    "Mlkem768" => hpke.Kem.Mlkem768
-    "Mlkem1024" => hpke.Kem.Mlkem1024
-    "Mlkem768X25519" => hpke.Kem.Mlkem768X25519
-    "Mlkem768P256" => hpke.Kem.Mlkem768P256
-    "Mlkem1024P384" => hpke.Kem.Mlkem1024P384
-    _ => fault("kem ${s}")
-  }
-}
-
-fn kdf_of(s: Str) -> hpke.Kdf {
-  match s {
-    "HkdfSha256" => hpke.Kdf.HkdfSha256
-    "HkdfSha384" => hpke.Kdf.HkdfSha384
-    "HkdfSha512" => hpke.Kdf.HkdfSha512
-    "Shake128" => hpke.Kdf.Shake128
-    "Shake256" => hpke.Kdf.Shake256
-    _ => fault("kdf ${s}")
-  }
-}
-
-fn haead_of(s: Str) -> hpke.Aead {
-  match s {
-    "Aes128Gcm" => hpke.Aead.Aes128Gcm
-    "Aes256Gcm" => hpke.Aead.Aes256Gcm
-    "ChaCha20Poly1305" => hpke.Aead.ChaCha20Poly1305
-    "ExportOnly" => hpke.Aead.ExportOnly
-    _ => fault("aead ${s}")
-  }
-}
-
-fn enc_of(s: Str) -> otp.Encoder {
-  if s == "Steam" { otp.Encoder.Steam } else { otp.Encoder.Decimal }
 }
 
 /// An error's text with its spaces as `_` (one field of a line).
@@ -290,47 +247,6 @@ fn answer(r: Rand, a: List[Str]) -> Str uses rand {
     "CS" => b(crypto.sign(r, priv(a[2]), hash_of(a[3]), unhex(a[4])))
     "CSR" => b(crypto.sign_raw_ecdsa(r, priv(a[2]), hash_of(a[3]), unhex(a[4])))
     "CSD" => b(crypto.ecdsa_sign_digest(r, priv(a[2]), unhex(a[3])))
-    "HP" | "HPT" | "HPE" | "HPO" | "HPS" => hpke_case(r, a)
-    "BC" => {
-      let h = unhex(a[2]).to_str() ?? fault("hash not UTF-8")
-      match bcrypt.compare(h, unhex(a[3])) {
-        Ok(_) => "ok"
-        Err(e) => "E ${e}"
-      }
-    }
-    "BCC" => match bcrypt.cost(unhex(a[2]).to_str() ?? fault("hash not UTF-8")) {
-      Ok(c) => "${c}"
-      Err(e) => "E ${e}"
-    }
-    "BH" => match bcrypt.hash(unhex(a[2]), r, cost: int(a[3])) {
-      Ok(h) => hx(h.bytes())
-      Err(e) => "E ${e}"
-    }
-    "HO" => otp.hotp(unhex(a[2]), int(a[3]), digits: int(a[4]), algo: hash_of(a[5]), encoder: enc_of(a[6]))
-    "TO" => otp.totp(unhex(a[2]), int(a[3]), period: int(a[4]), digits: int(a[5]), algo: hash_of(a[6]), encoder: enc_of(a[7]))
-    "TV" => {
-      let code = if a[3] == "-" { "" } else { a[3] }
-      tf(otp.verify(unhex(a[2]), code, int(a[4]), period: int(a[5]), digits: int(a[6]), algo: hash_of(a[7]), skew: int(a[8]), encoder: enc_of(a[9])) != None)
-    }
-    "UR" => hx(otp.uri(ustr(a[2]), ustr(a[3]), unhex(a[4]), period: int(a[5]), digits: int(a[6]), algo: hash_of(a[7])).bytes())
-    "URH" => hx(otp.hotp_uri(ustr(a[2]), ustr(a[3]), unhex(a[4]), digits: int(a[5]), algo: hash_of(a[6])).bytes())
-    "PU" => match otp.parse_uri(ustr(a[2])) {
-      Err(e) => "E ${e.msg}"
-      Ok(k) => {
-        let alg = match k.algo {
-          Sha256 => "Sha256"
-          Sha512 => "Sha512"
-          Md5 => "Md5"
-          _ => "Sha1"
-        }
-        let sb = match k.secret_bytes() {
-          Ok(v) => hx(v)
-          Err(_) => "E"
-        }
-        let enc = if k.encoder is Steam { "Steam" } else { "Decimal" }
-        "${hx(k.kind.bytes())} ${hx(k.issuer.bytes())} ${hx(k.account.bytes())} ${hx(k.secret.bytes())} ${k.period} ${k.digits} ${alg} ${enc} ${sb}"
-      }
-    }
     "MB" => {
       var x = crypto.hasher(hash_of(a[2]))
       x.write(unhex(a[3]))
@@ -382,69 +298,6 @@ fn answer(r: Rand, a: List[Str]) -> Str uses rand {
       Err(e) => "E ${e}"
     }
     _ => fault("kind ${a[1]}")
-  }
-}
-
-fn he(r: Result[Bytes, hpke.HpkeErr]) -> Str {
-  match r {
-    Ok(v) => hx(v)
-    Err(e) => "E ${e}"
-  }
-}
-
-fn hpke_case(rnd: Rand, a: List[Str]) -> Str uses rand {
-  let kem = kem_of(a[2])
-  let kdf = kdf_of(a[3])
-  let aead = haead_of(a[4])
-  let k = kem.derive_key_pair(unhex(a[5])).or_fault("derive_key_pair")
-  let info = unhex(a[6])
-  match a[1] {
-    "HP" => {
-      let pb = match k.bytes() {
-        Ok(v) => hx(v)
-        Err(e) => "E ${e}"
-      }
-      var r = hpke.new_recipient(unhex(a[7]), k, kdf, aead, info: info).or_fault("new_recipient")
-      let p1 = he(r.open(unhex(a[8]), unhex(a[9])))
-      let p2 = he(r.open(b"", unhex(a[10])))
-      let ex = he(r.export(unhex(a[11]), int(a[12])))
-      "${hx(k.public_key().bytes())} ${pb} ${us(p1)} ${us(p2)} ${us(ex)}"
-    }
-    "HPT" => {
-      var r = hpke.new_recipient(unhex(a[7]), k, kdf, aead, info: info).or_fault("new_recipient")
-      r.open(unhex(a[8]), unhex(a[9])).ignore_err("the first message moves the sequence on")
-      match r.open(b"", unhex(a[10])) {
-        Ok(_) => "-"
-        Err(e) => "E ${e}"
-      }
-    }
-    "HPE" => match hpke.new_recipient(unhex(a[7]), k, kdf, aead, info: info) {
-      Err(e) => "E ${e}"
-      Ok(r0) => {
-        var r = r0
-        if aead == hpke.Aead.ExportOnly {
-          "ok"
-        } else {
-          match r.open(unhex(a[8]), unhex(a[9])) {
-            Ok(_) => "-"
-            Err(e) => "E ${e}"
-          }
-        }
-      }
-    }
-    "HPO" => he(hpke.open(k, kdf, aead, info, unhex(a[7])))
-    "HPS" => {
-      var s = hpke.new_sender(rnd, k.public_key(), kdf, aead, info: info).or_fault("new_sender")
-      let enc = s.enc()
-      var c1 = "-"
-      var c2 = "-"
-      if aead != hpke.Aead.ExportOnly {
-        c1 = hx(s.seal(unhex(a[7]), unhex(a[8])).or_fault("seal"))
-        c2 = hx(s.seal(b"", unhex(a[9])).or_fault("seal"))
-      }
-      "${hx(enc)} ${c1} ${c2} ${he(s.export(unhex(a[10]), int(a[11])))}"
-    }
-    _ => fault("hpke kind")
   }
 }
 

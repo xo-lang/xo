@@ -623,11 +623,11 @@ func TestDefMissInStdNative(t *testing.T) {
 	t.Parallel()
 	dir := writeFiles(t, map[string]string{"main.xo": toolsProg})
 	var out, errb bytes.Buffer
-	if code := runXo(t, []string{"def", "--dir=" + dir, "Printer.write_indent"}, &out, &errb); code != 1 {
+	if code := runXo(t, []string{"def", "--dir=" + dir, "Decompressor.give"}, &out, &errb); code != 1 {
 		t.Fatalf("exit %d, want 1\n%s%s", code, out.String(), errb.String())
 	}
 	e := errb.String()
-	if !strings.Contains(e, "`Printer.write_indent` is declared in std/native/xml.xo:") || !strings.Contains(e, "--dir=std/native") || strings.Contains(e, "did you mean") {
+	if !strings.Contains(e, "`Decompressor.give` is declared in std/native/compress.xo:") || !strings.Contains(e, "--dir=std/native") || strings.Contains(e, "did you mean") {
 		t.Errorf("stderr = %q", e)
 	}
 }
@@ -1597,7 +1597,7 @@ func TestAgentRefsStdNameAtRoot(t *testing.T) {
 		"app/xo.mod":  "module example.com/app\n",
 		"app/main.xo": "fn main(os: Os) uses stdio {\n  os.stdio.println(\"x\")\n}\n",
 	})
-	for _, name := range []string{"std/time.LayoutErr", "time.LayoutErr", "std/png.encode"} {
+	for _, name := range []string{"std/time.LayoutErr", "time.LayoutErr", "std/base64.encode"} {
 		v := agentJSON(t, 0, "refs", "--dir="+dir, name)
 		d, _ := v["declaration"].(map[string]any)
 		file, _ := d["file"].(string)

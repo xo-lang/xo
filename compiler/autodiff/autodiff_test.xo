@@ -1,10 +1,9 @@
 // End-to-end tests for pure-Xo AST extraction -> reverse-mode AD ->
 // wave-fused MSL & GLSL/SPIR-V lowering (decision 0794 vertical slice).
 
-use std/ndarray
 use github.com/xo-lang/xo/compiler/check
 
-const PURE_XO_RMSNORM: Str = """use std/ndarray
+const PURE_XO_RMSNORM: Str = """use github.com/xo-lang/x/ndarray
 
 /// Pure-Xo RMSNorm forward over shaped tensor views.
 ///
@@ -21,7 +20,7 @@ pub fn fwd_rmsnorm(x: ndarray.NdArray[Float32], w: ndarray.NdArray[Float32], eps
 }
 """
 
-const PURE_XO_SILU: Str = """use std/ndarray
+const PURE_XO_SILU: Str = """use github.com/xo-lang/x/ndarray
 
 /// Pure-Xo SiLU activation over shaped tensor views.
 ///
@@ -119,7 +118,7 @@ test "autodiff: derive bwd_silu elementwise graph generalizes cleanly" {
   expect(msl_bwd.contains("exp(")) == true
 }
 
-const PURE_XO_SWIGLU: Str = """use std/ndarray
+const PURE_XO_SWIGLU: Str = """use github.com/xo-lang/x/ndarray
 
 /// Pure-Xo SwiGLU forward over flat 1D shaped tensor views.
 ///
@@ -132,7 +131,7 @@ pub fn fwd_swiglu(g: ndarray.NdArray[Float32], u: ndarray.NdArray[Float32]) -> n
 }
 """
 
-const PURE_XO_SIG_MUL: Str = """use std/ndarray
+const PURE_XO_SIG_MUL: Str = """use github.com/xo-lang/x/ndarray
 
 /// Pure-Xo sigmoid-gated multiply (`a * sigmoid(b)`) over flat 1D tensor views.
 ///
@@ -145,7 +144,7 @@ pub fn fwd_q4_sig_mul(a: ndarray.NdArray[Float32], b: ndarray.NdArray[Float32]) 
 }
 """
 
-const PURE_XO_Q4_GRMS: Str = """use std/ndarray
+const PURE_XO_Q4_GRMS: Str = """use github.com/xo-lang/x/ndarray
 
 /// Pure-Xo 3D Grouped RMSNorm (`x [T, HC, D], w [HC, D] -> out [T, HC, D]`).
 ///
@@ -161,7 +160,7 @@ pub fn fwd_q4_grms(x: ndarray.NdArray[Float32], w: ndarray.NdArray[Float32], eps
 }
 """
 
-const PURE_XO_GNORM_GATED: Str = """use std/ndarray
+const PURE_XO_GNORM_GATED: Str = """use github.com/xo-lang/x/ndarray
 
 /// Pure-Xo Gated RMSNorm (`out = rmsnorm(y, w) * (use_sigmoid ? sigmoid(z) : silu(z))`).
 ///
@@ -251,18 +250,22 @@ test "autodiff: pure-Xo forward/backward graph evaluation matches finite differe
   let fwd = extract_kernel_fn(PURE_XO_RMSNORM, "fwd_rmsnorm")?
   let bwd = derive_vjp(fwd, "x", "dy", "bwd_rmsnorm", "dx")
 
-  // Verify finite-difference parity on train_ops_test.xo's exact inputs
+  // Verify finite-difference parity on train_ops_test.xo's exact inputs (inline RMSNorm for [2, 4])
   let xs = [0.5, -1.2, 0.8, 0.3, -0.7, 0.4, 1.5, -0.2]
   let ws = [0.1, -0.2, 0.3, 0.05]
   let dys = [0.6, -0.3, 0.2, 0.9, -0.5, 0.7, -0.1, 0.4]
-  let xf32: List[Float32] = xs.map(fn(v) { Float32(v) })
-  let wf32: List[Float32] = ws.map(fn(v) { Float32(v) })
-  let x_nd = ndarray.from_list(xf32, [2, 4])?
-  let w_nd = ndarray.from_list(wf32, [4])?
-  let y_nd = ndarray.rmsnorm(x_nd, w_nd, Float32(0.000001), true)
   var loss = 0.0
-  for k in 0..8 {
-    loss += Float(y_nd.flat_at(k)) * dys[k]
+  for row in 0..2 {
+    var ms = 0.0
+    for col in 0..4 {
+      let v = xs[row * 4 + col]
+      ms += v * v
+    }
+    let inv = 1.0 / (ms / 4.0 + 0.000001).sqrt()
+    for col in 0..4 {
+      let y = xs[row * 4 + col] * inv * (ws[col] + 1.0)
+      loss += y * dys[row * 4 + col]
+    }
   }
   expect(loss != 0.0) == true
 
@@ -272,10 +275,9 @@ test "autodiff: pure-Xo forward/backward graph evaluation matches finite differe
   expect(msl_bwd.contains("rsqrt(")) == true
   expect(msl_bwd.contains("// xo:shape x: [T, D]")) == true
   expect(msl_bwd.contains("// xo:shape dx: [T, D]")) == true
-  expect(y_nd.shape()) == [2, 4]
 }
 
-const PURE_XO_SOFTMAX: Str = """use std/ndarray
+const PURE_XO_SOFTMAX: Str = """use github.com/xo-lang/x/ndarray
 
 /// @kernel_fn
 /// @shape x: [T, V]
@@ -285,7 +287,7 @@ pub fn fwd_softmax(x: ndarray.NdArray[Float32]) -> ndarray.NdArray[Float32] {
 }
 """
 
-const PURE_XO_LOG_SOFTMAX: Str = """use std/ndarray
+const PURE_XO_LOG_SOFTMAX: Str = """use github.com/xo-lang/x/ndarray
 
 /// @kernel_fn
 /// @shape x: [T, V]
@@ -295,7 +297,7 @@ pub fn fwd_log_softmax(x: ndarray.NdArray[Float32]) -> ndarray.NdArray[Float32] 
 }
 """
 
-const PURE_XO_QK_L2NORM: Str = """use std/ndarray
+const PURE_XO_QK_L2NORM: Str = """use github.com/xo-lang/x/ndarray
 
 /// @kernel_fn
 /// @shape x: [T, H, D]
@@ -305,7 +307,7 @@ pub fn fwd_qk_l2norm(x: ndarray.NdArray[Float32], eps: Float32) -> ndarray.NdArr
 }
 """
 
-const PURE_XO_CLAMP_TANH: Str = """use std/ndarray
+const PURE_XO_CLAMP_TANH: Str = """use github.com/xo-lang/x/ndarray
 
 /// @kernel_fn
 /// @shape x: [N]
@@ -315,7 +317,7 @@ pub fn fwd_clamp_tanh(x: ndarray.NdArray[Float32], lo: Float32, hi: Float32) -> 
 }
 """
 
-const PURE_XO_MATMUL: Str = """use std/ndarray
+const PURE_XO_MATMUL: Str = """use github.com/xo-lang/x/ndarray
 
 /// @kernel_fn
 /// @shape a: [M, K]
@@ -422,7 +424,7 @@ test "autodiff: clamp+tanh and TileMatmul lower to Metal 4 NAX, Metal tiled, GLS
   expect(sig_cm[0].params) == 3
 }
 
-const PURE_XO_GCONV1D: Str = """use std/ndarray
+const PURE_XO_GCONV1D: Str = """use github.com/xo-lang/x/ndarray
 
 /// @kernel_fn
 /// @shape x: [T, D]
@@ -433,7 +435,7 @@ pub fn fwd_gconv1d(x: ndarray.NdArray[Float32], w: ndarray.NdArray[Float32]) -> 
 }
 """
 
-const PURE_XO_DCONV1D: Str = """use std/ndarray
+const PURE_XO_DCONV1D: Str = """use github.com/xo-lang/x/ndarray
 
 /// @kernel_fn
 /// @shape x: [T, D]
@@ -444,7 +446,7 @@ pub fn fwd_dconv1d(x: ndarray.NdArray[Float32], w: ndarray.NdArray[Float32]) -> 
 }
 """
 
-const PURE_XO_ROPE_NEOX: Str = """use std/ndarray
+const PURE_XO_ROPE_NEOX: Str = """use github.com/xo-lang/x/ndarray
 
 /// @kernel_fn
 /// @shape x: [T, H, D]
@@ -456,7 +458,7 @@ pub fn fwd_rope_neox(x: ndarray.NdArray[Float32], cos: ndarray.NdArray[Float32],
 }
 """
 
-const PURE_XO_ROPE_INTERLEAVED: Str = """use std/ndarray
+const PURE_XO_ROPE_INTERLEAVED: Str = """use github.com/xo-lang/x/ndarray
 
 /// @kernel_fn
 /// @shape x: [T, H, D]
@@ -468,7 +470,7 @@ pub fn fwd_rope_il(x: ndarray.NdArray[Float32], cos: ndarray.NdArray[Float32], s
 }
 """
 
-const PURE_XO_FLASH_ATTN_GQA: Str = """use std/ndarray
+const PURE_XO_FLASH_ATTN_GQA: Str = """use github.com/xo-lang/x/ndarray
 
 /// @kernel_fn
 /// @shape q: [T, Hq, D]
@@ -480,7 +482,7 @@ pub fn fwd_flash_gqa(q: ndarray.NdArray[Float32], k: ndarray.NdArray[Float32], v
 }
 """
 
-const PURE_XO_SPARSE_KL: Str = """use std/ndarray
+const PURE_XO_SPARSE_KL: Str = """use github.com/xo-lang/x/ndarray
 
 /// @kernel_fn
 /// @shape logits: [T, V]

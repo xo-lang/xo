@@ -27,18 +27,18 @@ func TestDocMergedStdModule(t *testing.T) {
 		}
 		return out.String()
 	}
-	got := doc("std/png")
+	got := doc("std/base64")
 	// the header and the index: up to the first section
 	head := got
 	if i := strings.Index(got, "\n## Types"); i >= 0 {
 		head = got[:i+1]
 	}
-	// the hidden count follows std/png's internals, not its API
+	// the hidden count follows std/base64's internals, not its API
 	if !regexp.MustCompile(`\n[1-9][0-9]* declarations that are not pub are not shown`).MatchString(head) {
-		t.Errorf("xo doc std/png: no note of the declarations it hides:\n%s", head)
+		t.Errorf("xo doc std/base64: no note of the declarations it hides:\n%s", head)
 	}
 	head = regexp.MustCompile(`\n[0-9]+ declarations that are not pub`).ReplaceAllString(head, "\nN declarations that are not pub")
-	golden := filepath.Join("testdata", "doc", "png_index.md")
+	golden := filepath.Join("testdata", "doc", "base64_index.md")
 	if os.Getenv("XO_UPDATE_GOLDEN") == "1" {
 		if err := os.MkdirAll(filepath.Dir(golden), 0o755); err != nil {
 			t.Fatal(err)
@@ -52,15 +52,15 @@ func TestDocMergedStdModule(t *testing.T) {
 		t.Fatal(err)
 	}
 	if head != string(want) {
-		t.Errorf("xo doc std/png's index:\n%s\nwant (%s):\n%s", head, golden, want)
+		t.Errorf("xo doc std/base64's index:\n%s\nwant (%s):\n%s", head, golden, want)
 	}
-	for _, private := range []string{"CT_GRAY", "FlBits", "fn [`paeth`"} {
+	for _, private := range []string{"fn [`encode_with`", "fn [`alphabet`", "fn [`is_nl`"} {
 		if strings.Contains(got, private) {
-			t.Errorf("xo doc std/png shows %q, which is not pub", private)
+			t.Errorf("xo doc std/base64 shows %q, which is not pub", private)
 		}
 	}
-	if all := doc("--all", "std/png"); !strings.Contains(all, "CT_GRAY") || strings.Contains(all, "not shown") {
-		t.Errorf("xo doc --all std/png: no CT_GRAY, or a hidden note:\n%.600s", all)
+	if all := doc("--all", "std/base64"); !strings.Contains(all, "encode_with") || strings.Contains(all, "not shown") {
+		t.Errorf("xo doc --all std/base64: no encode_with, or a hidden note:\n%.600s", all)
 	}
 	if http := doc("std/http"); !strings.Contains(http, "type [`Router`]") || strings.Contains(http, "not shown") {
 		t.Errorf("xo doc std/http (a declaration module, no pub): Router missing or a hidden note:\n%.600s", http)

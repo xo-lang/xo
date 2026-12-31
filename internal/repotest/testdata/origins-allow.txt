@@ -20,8 +20,6 @@ std/evidence/sqlite/scaling/main.xo	// and read back, and one statement of n pla
 std/evidence/sqlite/scaling/main.xo	// allows 32,766). config reads a DSN of n driver keys, the guard (std/sqlite's
 std/evidence/sqlite/scaling/main.xo	// at 10n times the driver and SQLite's B-tree, not pages read again from
 std/native/sqlite.xo	// SQLite's own busy handler sleeps inside the C call, holding the
-std/migrate.xo	/// Turso (libSQL): SQLite's statements and no lock.
-std/migrate.xo	/// is_applied as goose's drivers store it: a boolean, or 0 and 1 (SQLite).
 compiler/arm64/calls.xo	/// GOT, as one in a shared library (libSystem, glibc) has no fixed
 compiler/xo/cffi.xo	/// The defines std/sqlite's amalgamation is compiled with for a Windows
 compiler/ssa/build.xo	// FreeBSD program with no C library (std/sqlite's math functions,
@@ -178,8 +176,6 @@ std/native/llrt/cabi_wincrt.xo	/// malloc and free of the `use c` adapter compil
 std/native/llrt/cabi_wincrt.xo	/// abort (SQLite's, on a broken invariant): the process ends with
 std/native/llrt/cabi_wincrt.xo	/// _localtime64_s (SQLite's localtime modifier): the time *t in the
 std/native/llrt/windows.xo	/// zone, for cabi_wincrt.xo's _localtime64_s (SQLite's localtime
-std/htmlparse.xo	//webtechs//dtd mozilla html 2.0//",
-std/htmlparse.xo	//webtechs//dtd mozilla html//",
 compiler/xo/cffi.xo	/// ThreadSanitizer reports inside one is not Xo's to fix. SQLite's WAL index reads its read
 std/native/sql.xo	/// count, sum, avg, min or max of x over the selected rows (SQLite's
 std/native/sql.xo	// to that row, as SQLite's

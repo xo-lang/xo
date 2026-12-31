@@ -35,33 +35,33 @@ func TestNativeStdCheckErrorsAsThemselves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	impl := filepath.Join(std, "native", "csv.xo")
+	impl := filepath.Join(std, "native", "json.xo")
 	b, err := os.ReadFile(impl)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// the first line of csv.parse's body, whatever its parameters
-	i := bytes.Index(b, []byte("\nfn parse("))
+	// the first line of json.encode_str's body, whatever its parameters
+	i := bytes.Index(b, []byte("\nfn encode_str["))
 	j := -1
 	if i >= 0 {
 		j = bytes.Index(b[i+1:], []byte("{\n"))
 	}
 	if i < 0 || j < 0 {
-		t.Fatalf("%s has no fn parse( line", impl)
+		t.Fatalf("%s has no fn encode_str[ line", impl)
 	}
 	head := string(b[i+1 : i+1+j+2])
 	b = bytes.Replace(b, []byte(head), []byte(head+"  let wrong: Int = \"not an Int\"\n"), 1)
 	if err := os.WriteFile(impl, b, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	dir := writeFiles(t, map[string]string{"main.xo": "use std/csv\n\nfn main(os: Os) {\n  match csv.parse(\"a,b\") {\n    Ok(rows) => os.stdio.println(\"${rows.len()}\")\n    Err(e) => os.stdio.println(e.display())\n  }\n}\n"})
+	dir := writeFiles(t, map[string]string{"main.xo": "use std/json\n\nfn main(os: Os) {\n  os.stdio.println(json.encode_str(1))\n}\n"})
 	var out, errOut bytes.Buffer
 	code := run(t, []string{"build", "--std=" + std, "-o", filepath.Join(t.TempDir(), "prog"), dir}, &out, &errOut)
 	all := out.String() + errOut.String()
 	if code == 0 {
-		t.Fatalf("the build passed with a type error in std/native/csv.xo:\n%s", all)
+		t.Fatalf("the build passed with a type error in std/native/json.xo:\n%s", all)
 	}
-	if strings.Contains(all, "XO1201") || !strings.Contains(all, "native/csv.xo") || !strings.Contains(all, "error XO0") {
-		t.Errorf("want the error at std/native/csv.xo with its own code, not XO1201:\n%s", all)
+	if strings.Contains(all, "XO1201") || !strings.Contains(all, "native/json.xo") || !strings.Contains(all, "error XO0") {
+		t.Errorf("want the error at std/native/json.xo with its own code, not XO1201:\n%s", all)
 	}
 }

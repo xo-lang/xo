@@ -3191,11 +3191,11 @@ fn (var c: Checker) expand_derives(file: Int, f: parser.File) -> (Str, List[Span
   let self_path = c.mods[c.files[file].module].path
   var lines = em.lines
   var codecs: List[Str] = []
-  if any_xml {
-    codecs.push("std/xml")
-    codecs.push("std/xmlcodec")
-  }
   let in_std = self_path.starts_with("std/") || self_path.starts_with("native/")
+  if any_xml {
+    codecs.push(if in_std { "std/xml" } else { "github.com/xo-lang/x/xml" })
+    codecs.push(if in_std { "std/xmlcodec" } else { "github.com/xo-lang/x/xml/xmlcodec" })
+  }
   if any_yaml {
     codecs.push(if in_std { "std/yaml" } else { "github.com/xo-lang/x/yaml" })
   }
@@ -3203,10 +3203,10 @@ fn (var c: Checker) expand_derives(file: Int, f: parser.File) -> (Str, List[Span
     codecs.push(if in_std { "std/protobuf" } else { "github.com/xo-lang/x/protobuf" })
   }
   if any_cbor {
-    codecs.push("std/cbor")
+    codecs.push(if in_std { "std/cbor" } else { "github.com/xo-lang/x/cbor" })
   }
   if any_asn1 {
-    codecs.push("std/asn1")
+    codecs.push(if in_std { "std/asn1" } else { "github.com/xo-lang/x/asn1" })
   }
   for cp in codecs {
     seen[cp] = true
@@ -3309,9 +3309,9 @@ fn (var c: Checker) rewrite_xml_calls(from: Int) {
     // only for a call in the program's main file)
     let fname = text(c.objs[fo].name)
     let mpath = c.mods[c.objs[fo].module].path
-    let cbor = mpath == "std/cbor" || mpath == "std/asn1"
+    let cbor = mpath == "github.com/xo-lang/x/cbor" || mpath == "std/cbor" || mpath == "github.com/xo-lang/x/asn1" || mpath == "std/asn1"
     var dname = "Xml"
-    if mpath == "std/asn1" {
+    if mpath == "github.com/xo-lang/x/asn1" || mpath == "std/asn1" {
       dname = "Asn1"
     } else if cbor {
       dname = "Cbor"

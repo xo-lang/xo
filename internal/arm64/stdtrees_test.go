@@ -208,7 +208,6 @@ func TestStdRecordJsonDefaults(t *testing.T) {
 	}
 	store, facts := lines[0], lines[1]
 	src := `use std/json
-use std/toml
 use std/trace
 
 fn main(os: Os) {
@@ -216,11 +215,6 @@ fn main(os: Os) {
   match json.decode_str[trace.Span](sp) {
     Ok(s) => os.stdio.println("ok ${s.name} [${s.trace_id}] edit 0")
     Err(e) => os.stdio.println("${e} edit 0")
-  }
-  // std/toml decodes through derive Json (decision 0622)
-  match toml.decode[trace.Span]("id = \"r\"\nname = \"t\"\nstart_ms = 1\nmicros = 2\nstatus = 3\n") {
-    Ok(s) => os.stdio.println("ok ${s.name} [${s.trace_id}] toml")
-    Err(e) => os.stdio.println("${e} toml")
   }
 }
 `
@@ -246,7 +240,7 @@ fn main(os: Os) {
 		if err != nil {
 			t.Fatalf("run %d: %v", edit, err)
 		}
-		if want := "ok n [] edit " + string(rune('0'+edit)) + "\nok t [] toml\n"; string(got) != want {
+		if want := "ok n [] edit " + string(rune('0'+edit)) + "\n"; string(got) != want {
 			t.Fatalf("run %d printed %q, want %q", edit, got, want)
 		}
 	}

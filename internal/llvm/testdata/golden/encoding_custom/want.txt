@@ -13,11 +13,4 @@ std "Zm9vYmE=": 666f6f6261; strict: 666f6f6261
 std "Zm9vYmF=": 666f6f6261; strict: illegal base64 data at input byte 7
 std "Zm9v\nYmE=": 666f6f6261; strict: 666f6f6261
 raw url: -_-_YW55IGNhcm5hbCBwbGVhcw
-custom32: ZFZVYRBEF4G66RBJDSGPR83GDHJP2WR back true
-custom32 decode "CSQPY": 666f6f
-custom32 decode "CSQPYRK1": 666f6f6261
-custom32 decode "csqpy": illegal base32 data at input byte 0
-custom32 decode "CSQPYU": illegal base32 data at input byte 5
-custom32 decode "CSQ\r\nPY": 666f6f
-custom32 padded: MZXW6YQ* 666f6f62 illegal base32 data at input byte 7
 --- stderr

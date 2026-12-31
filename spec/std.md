@@ -24,6 +24,23 @@ In 0.68 (ADR 0842 Stage B, 2026-12-28), 17 Tier-2 packages were migrated out of
 (`x/yaml`). `derive Proto` and `derive Yaml` now target
 `github.com/xo-lang/x/protobuf` and `github.com/xo-lang/x/yaml`.
 
+In 0.70 (ADR 0842 Wave 2 Stage B, 2026-12-30), 45 additional non-core packages
+were migrated out of `std/` into 25 first-party modules under
+`github.com/xo-lang/x/<pkg>`: `asn1`, `charset` (`x/asn1`); `backoff`
+(`x/backoff`); `brotli` (`x/brotli`); `cbor` (`x/cbor`); `deque`, `heap`
+(`x/collections`); `cron` (`x/cron`); `bcrypt`, `hpke`, `otp` (`x/crypto`);
+`csv` (`x/csv`); `adler32`, `base32`, `crc64`, `fnv`, `maphash` (`x/hash`);
+`html`, `htmlent`, `htmlparse`, `htmltok` (`x/html`); `cookiejar`, `httpproxy`,
+`idna`, `norm`, `publicsuffix` (`x/httpext`); `gif`, `image`, `jpeg`, `png`
+(`x/image`); `jwt` (`x/jwt`); `mail`, `smtp` (`x/mail`); `migrate`
+(`x/migrate`); `ndarray` (`x/ndarray`); `quant` (`x/quant`); `rate` (`x/rate`);
+`sse` (`x/sse`); `tabwriter` (`x/tabwriter`); `template` (`x/template`);
+`timego` (`x/timego`); `toml` (`x/toml`); `websocket` (`x/websocket`); `xml`,
+`xmlcodec` (`x/xml`). `derive Xml`, `derive Cbor`, and `derive Asn1` now target
+`github.com/xo-lang/x/{xml,cbor,asn1}`, static shape checking recognizes
+`github.com/xo-lang/x/ndarray`, and `std/tls` ECH retains a private HPKE
+implementation in `std/native/llrt/hpke.xo`.
+
 ## 0. Conventions
 
 - **Capabilities and fakes are handles.** Copying a `Net`, `Fs`, `Clock`, ...

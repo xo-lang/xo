@@ -62,7 +62,35 @@ use std/http
 use std/x509
 use std/crypto
 use std/base64
-use std/cookiejar
+
+struct Htl3Jar {
+  mu: Mutex[List[http.Cookie]]
+}
+
+fn htl3_jar() -> Htl3Jar {
+  Htl3Jar{mu: Mutex.new([])}
+}
+
+fn (j: Htl3Jar) set_cookies(_u: http.Url, cs: List[http.Cookie], _now: Time) {
+  j.mu.with(fn(var list: List[http.Cookie]) {
+    for c in cs {
+      var next: List[http.Cookie] = []
+      for e in list {
+        if e.name != c.name {
+          next.push(e)
+        }
+      }
+      if c.max_age >= 0 {
+        next.push(c)
+      }
+      list = next
+    }
+  })
+}
+
+fn (j: Htl3Jar) cookies(_u: http.Url, _now: Time) -> List[http.Cookie] {
+  j.mu.with(fn(list: List[http.Cookie]) { list })
+}
 
 /// A redirect chain within with_redirects is followed and one past the
 /// limit stops, as client_test.go's TestClientRedirects.
@@ -167,7 +195,7 @@ test "a jar sends its cookies, a redirect's Set-Cookie included" uses (net, cloc
   rt.handle("GET /b", htl3_echo_cookies)
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   let srv = http.server(l, rt)
-  let jar = cookiejar.new()
+  let jar = htl3_jar()
   let c = http.client(os.net, timeout: 10s).with_jar(jar, os.clock)
   scope s {
     s.spawn_background(fn() { srv.serve().ignore_err("serve") })
@@ -202,7 +230,7 @@ test "redirects alter the jar's cookies between hops" uses (net, clock) {
   })
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   let srv = http.server(l, rt)
-  let jar = cookiejar.new()
+  let jar = htl3_jar()
   let c = http.client(os.net, timeout: 10s).with_jar(jar, os.clock)
   scope s {
     s.spawn_background(fn() { srv.serve().ignore_err("serve") })

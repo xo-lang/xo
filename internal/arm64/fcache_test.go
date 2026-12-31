@@ -674,8 +674,8 @@ func TestStdTestModulesDisambiguates(t *testing.T) {
 	for _, m := range mods {
 		got[m] = true
 	}
-	if !got["std/cbor"] || got["cbor"] || !got["native/cbor"] {
-		t.Errorf("stdTestModules: want std/cbor and native/cbor, no bare cbor; got %v", mods)
+	if !got["std/testing"] || got["testing"] || !got["native/testing"] {
+		t.Errorf("stdTestModules: want std/testing and native/testing, no bare testing; got %v", mods)
 	}
 	if !got["base64"] {
 		t.Errorf("stdTestModules: want base64 as it is; got %v", mods)
@@ -1202,7 +1202,7 @@ func TestModuleCheckAuto(t *testing.T) {
 	// made before it in another program's build (tls_errors, task #574),
 	// a handle type (websocket, #573) and a list drop function
 	// (grpc_health_watch, #557)
-	fixed := map[string]bool{"tls_errors": true, "websocket": true}
+	fixed := map[string]bool{"tls_errors": true}
 	for i, d := range goldenDirs(t) {
 		if _, err := os.Stat(filepath.Join(d, "main.xo")); err == nil && chkautoSampled(i, filepath.Base(d), fixed, os.Getenv("XO_SELFHOST_TIER"), os.Getenv("XO_CHKCACHE_SLOW")) {
 			dirs = append(dirs, d)
@@ -4760,7 +4760,7 @@ func TestFrontCacheVerifyAcrossPrograms(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, seq := range [][]string{{"http_client_proxy", "http_duplex_h2tls"}, {"http_client", "http_h2c"}} {
+	for _, seq := range [][]string{{"http_client", "http_duplex_h2tls"}, {"http_client", "http_h2c"}} {
 		t.Run(seq[1], func(t *testing.T) {
 			t.Parallel()
 			work, err := testtmp.Dir("xo-feverify-")

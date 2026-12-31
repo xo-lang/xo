@@ -1044,7 +1044,7 @@ func pubRoots(t *testing.T) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(out) < 2000 {
+	if len(out) < 1500 {
 		t.Fatalf("only %d pub std functions: the layout moved", len(out))
 	}
 	sort.Strings(out)

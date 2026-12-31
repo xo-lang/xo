@@ -10,7 +10,7 @@
 // server sends (buildRetryConfigList). HPKE is std/hpke. tls13.xo (the
 // client) and tls13srv.xo (the server) run the handshake.
 
-use std/hpke
+use native/llrt/hpke
 use native/llrt/asn1
 use native/llrt/hkdf
 use native/llrt/rand

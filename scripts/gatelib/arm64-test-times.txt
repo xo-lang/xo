@@ -161,9 +161,6 @@
 9 TestStdModuleRunCache
 8 TestBigBlockReuse
 8 TestBuildSweepsStaleAsm
-8 TestCronEvery5Cost
-8 TestIdnaDecodeCost
-8 TestImageGrayDrawCost
 8 TestLinuxEmitDecidedExit
 8 TestListFilledBulk
 8 TestParseListForTests
@@ -173,7 +170,6 @@
 8 TestWarmBuildWritesLittle
 8 TestWriteListBulk
 7 TestCacheStoreLog
-7 TestCsvFormatCost
 6 TestFloat16NarrowCost
 7 TestFarFrame
 7 TestItoaTextCost

@@ -1,6 +1,6 @@
 exit 0
 --- stdout
-bad: csv: invalid field or comment delimiter
+bad: invalid separator
 good: ok 1 2
-format: csv: invalid field or comment delimiter
+format: invalid separator
 --- stderr

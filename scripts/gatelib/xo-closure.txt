@@ -13,7 +13,6 @@ std/big.xo
 std/compress.xo
 std/crypto.xo
 std/debug.xo
-std/hpke.xo
 std/http.xo
 std/internal.xo
 std/json.xo

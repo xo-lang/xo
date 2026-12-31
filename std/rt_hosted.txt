@@ -8,13 +8,8 @@ std/regexp
 std/textproto
 std/uniclass
 std/binary
-std/image
 std/netip
-std/backoff
 std/trace
 std/metrics
-std/png
-std/jpeg
-std/crc64
 std/task
 std/uuid

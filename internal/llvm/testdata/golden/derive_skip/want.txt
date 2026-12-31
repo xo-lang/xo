@@ -2,6 +2,5 @@ exit 0
 --- stdout
 json {"id":1,"-":2}
 json back 3 0 0 4 unset
-cbor back 1 0 2 s
 sql 7 0 none
 --- stderr

@@ -56,7 +56,7 @@ func TestDevEdges(t *testing.T) {
 	// imports it
 	for _, f := range plain {
 		for _, i := range []int{0, 3, 6} {
-			if strings.HasPrefix(f[i], "std/brotli.xo") || strings.HasPrefix(f[i], "std/native/brotli.xo") || strings.HasPrefix(f[i], "std/xml.xo") || strings.HasPrefix(f[i], "std/protoparse.xo") {
+			if strings.HasPrefix(f[i], "std/archive.xo") || strings.HasPrefix(f[i], "std/base64.xo") {
 				t.Fatalf("xo dev edges %s: an edge in %s, a std module the program does not import: %q", dir, f[i], strings.Join(f, "\t"))
 			}
 		}
@@ -213,12 +213,12 @@ func TestDevEdgesStdGraphSameForEveryProgram(t *testing.T) {
 		t.Errorf("xo dev edges --std took %v of CPU for %d edges, over the 60 s budget (2.6 s alone, 15 s at most under load, when this was written)", cpu.Round(time.Millisecond), len(edges))
 	}
 	for _, f := range edges {
-		if f[6] == "std/sse.xo" && f[2] == "subscribe" && f[5] == "source" {
+		if f[6] == "std/base64.xo" && f[2] == "encode" && f[5] == "encode_with" {
 			hit = true
 		}
 	}
 	if !hit {
-		t.Errorf("xo dev edges --std of a program without `use std/sse`: no edge from sse.subscribe's body to sse.source")
+		t.Errorf("xo dev edges --std of a program without `use std/base64`: no edge from base64.encode's body to base64.encode_with")
 	}
 }
 
@@ -291,15 +291,15 @@ func TestDevEdgesCache(t *testing.T) {
 	// default to the program's import closure only)
 	setenv(t, "XO_EDGES_CACHE", "off")
 	whole := devEdges(t, dir, "--std")
-	brotli := false
+	found := false
 	for _, f := range whole {
-		if f[0] == "std/native/brotli.xo" || f[0] == "std/brotli.xo" {
-			brotli = true
+		if f[0] == "std/base64.xo" || f[0] == "std/uuid.xo" {
+			found = true
 			break
 		}
 	}
-	if !brotli {
-		t.Errorf("xo dev edges --std %s: no site in std/brotli, so the whole std graph lost a module the program does not import (%d lines)", dir, len(whole))
+	if !found {
+		t.Errorf("xo dev edges --std %s: no site in std/base64 or std/uuid, so the whole std graph lost a module the program does not import (%d lines)", dir, len(whole))
 	}
 	verify := edges("", "verify", "cache edges verify (none, ")
 	for _, c := range []struct{ what, got string }{{"miss", miss}, {"hit", hit}, {"verify", verify}} {

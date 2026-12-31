@@ -216,8 +216,11 @@ fn dep_check(os: Os, top: Str, rev: Str) -> Int {
   if bad > 0 { 1 } else { 0 }
 }
 
-/// Modules moved from std/ to github.com/xo-lang/x/<pkg> in v0.68.0 under
-/// ADR 0842 Stage B (owner-approved 2026-12-28).
+/// Modules moved from std/ to github.com/xo-lang/x/<pkg> under ADR 0842
+/// Stage B (Wave 1 in v0.68.0, Wave 2 in v0.70.0; owner-approved).
 fn dep_adr0842_moved(rel: Str) -> Bool {
-  rel is "std/amqp" | "std/amqptest" | "std/gguf" | "std/grpc" | "std/grpchealth" | "std/grpcreflect" | "std/otlp" | "std/protobuf" | "std/protodesc" | "std/protojson" | "std/protoparse" | "std/prototext" | "std/protowire" | "std/protowkt" | "std/safetensors" | "std/ui" | "std/yaml"
+  // Wave 1 (17 packages)
+  (rel is "std/amqp" | "std/amqptest" | "std/gguf" | "std/grpc" | "std/grpchealth" | "std/grpcreflect" | "std/otlp" | "std/protobuf" | "std/protodesc" | "std/protojson" | "std/protoparse" | "std/prototext" | "std/protowire" | "std/protowkt" | "std/safetensors" | "std/ui" | "std/yaml") ||
+  // Wave 2 (45 packages)
+  (rel is "std/asn1" | "std/charset" | "std/backoff" | "std/brotli" | "std/cbor" | "std/deque" | "std/heap" | "std/cron" | "std/bcrypt" | "std/hpke" | "std/otp" | "std/csv" | "std/adler32" | "std/base32" | "std/crc64" | "std/fnv" | "std/maphash" | "std/html" | "std/htmlent" | "std/htmlparse" | "std/htmltok" | "std/cookiejar" | "std/httpproxy" | "std/idna" | "std/norm" | "std/publicsuffix" | "std/gif" | "std/image" | "std/jpeg" | "std/png" | "std/jwt" | "std/mail" | "std/smtp" | "std/migrate" | "std/ndarray" | "std/quant" | "std/rate" | "std/sse" | "std/tabwriter" | "std/template" | "std/timego" | "std/toml" | "std/websocket" | "std/xml" | "std/xmlcodec")
 }

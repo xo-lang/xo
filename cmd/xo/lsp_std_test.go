@@ -321,20 +321,20 @@ func TestLSPStdModuleDiagnostics(t *testing.T) {
 func TestLSPStdRefsOtherModules(t *testing.T) {
 	t.Parallel()
 	std := xoStdDir(t)
-	b, err := os.ReadFile(filepath.Join(std, "time.xo"))
+	b, err := os.ReadFile(filepath.Join(std, "textproto.xo"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	src := string(b)
-	uri := fileURL(filepath.Join(std, "time.xo"))
+	uri := fileURL(filepath.Join(std, "textproto.xo"))
 	c := startLSP(t, repoRoot)
 	c.request("initialize", map[string]any{"processId": nil, "rootUri": fileURL(repoRoot), "capabilities": map[string]any{}})
 	c.notify("initialized", map[string]any{})
 	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "xo", "version": 1, "text": src}})
-	l, ch := lspAt(t, src, "fn (z: Zone) abbreviation_a")
+	l, ch := lspAt(t, src, "pub fn canonical_ke")
 	refs, _ := c.request("textDocument/references", map[string]any{"textDocument": map[string]any{"uri": uri}, "position": map[string]any{"line": l, "character": ch - 1}, "context": map[string]any{"includeDeclaration": false}}).([]any)
 	var got []string
-	timego := 0
+	multipart := 0
 	for _, r := range refs {
 		loc, _ := r.(map[string]any)
 		u, _ := loc["uri"].(string)
@@ -342,13 +342,12 @@ func TestLSPStdRefsOtherModules(t *testing.T) {
 		start, _ := rng["start"].(map[string]any)
 		ln, _ := start["line"].(float64)
 		got = append(got, fmt.Sprintf("%s:%d", filepath.Base(u), int(ln)+1))
-		if strings.HasSuffix(u, "/timego.xo") {
-			timego++
+		if strings.HasSuffix(u, "/multipart.xo") {
+			multipart++
 		}
 	}
-	// std/timego.xo uses it four times (xo refs --dir=std)
-	if timego < 4 {
-		t.Errorf("references to time.Zone.abbreviation_at = %v, want its 4 uses in timego.xo", got)
+	if multipart < 1 {
+		t.Errorf("references to textproto.canonical_key = %v, want its use in multipart.xo", got)
 	}
 }
 
@@ -366,7 +365,7 @@ func TestLSPStdRefsTestsAndPrograms(t *testing.T) {
 	c.notify("initialized", map[string]any{})
 	for _, tc := range []struct{ file, at, want string }{
 		{"time.xo", "fn (z: Zone) abbreviation_a", "/std/testing_test.xo"},
-		{"png.xo", "pub fn encode(", "/bench/perf/png/main.xo"},
+		{"base64.xo", "pub fn encode(", "/std/evidence/base64/stress/main.xo"},
 	} {
 		b, err := os.ReadFile(filepath.Join(std, tc.file))
 		if err != nil {

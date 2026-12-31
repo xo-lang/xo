@@ -4,7 +4,7 @@
 use github.com/xo-lang/xo/compiler/autodiff
 use github.com/xo-lang/xo/compiler/check
 
-const PURE_XO_RMSNORM: Str = """use std/ndarray
+const PURE_XO_RMSNORM: Str = """use github.com/xo-lang/x/ndarray
 
 /// Pure-Xo RMSNorm forward over shaped tensor views.
 ///
@@ -21,7 +21,7 @@ pub fn fwd_rmsnorm(x: ndarray.NdArray[Float32], w: ndarray.NdArray[Float32], eps
 }
 """
 
-const PURE_XO_SWIGLU: Str = """use std/ndarray
+const PURE_XO_SWIGLU: Str = """use github.com/xo-lang/x/ndarray
 
 /// @kernel_fn
 /// @shape g: [N]
@@ -32,7 +32,7 @@ pub fn fwd_swiglu(g: ndarray.NdArray[Float32], u: ndarray.NdArray[Float32]) -> n
 }
 """
 
-const PURE_XO_SIG_MUL: Str = """use std/ndarray
+const PURE_XO_SIG_MUL: Str = """use github.com/xo-lang/x/ndarray
 
 /// @kernel_fn
 /// @shape a: [N]
@@ -43,7 +43,7 @@ pub fn fwd_q4_sig_mul(a: ndarray.NdArray[Float32], b: ndarray.NdArray[Float32]) 
 }
 """
 
-const PURE_XO_Q4_GRMS: Str = """use std/ndarray
+const PURE_XO_Q4_GRMS: Str = """use github.com/xo-lang/x/ndarray
 
 /// @kernel_fn
 /// @shape x: [T, HC, D]
@@ -57,7 +57,7 @@ pub fn fwd_q4_grms(x: ndarray.NdArray[Float32], w: ndarray.NdArray[Float32], eps
 }
 """
 
-const PURE_XO_GNORM_GATED: Str = """use std/ndarray
+const PURE_XO_GNORM_GATED: Str = """use github.com/xo-lang/x/ndarray
 
 /// @kernel_fn
 /// @shape y: [N, Dv]
@@ -73,7 +73,7 @@ pub fn fwd_gnorm_gated(y: ndarray.NdArray[Float32], z: ndarray.NdArray[Float32],
 }
 """
 
-const PURE_XO_QK_L2NORM: Str = """use std/ndarray
+const PURE_XO_QK_L2NORM: Str = """use github.com/xo-lang/x/ndarray
 
 /// @kernel_fn
 /// @shape x: [T, H, D]
@@ -83,7 +83,7 @@ pub fn fwd_qk_l2norm(x: ndarray.NdArray[Float32], eps: Float32) -> ndarray.NdArr
 }
 """
 
-const PURE_XO_SOFTMAX: Str = """use std/ndarray
+const PURE_XO_SOFTMAX: Str = """use github.com/xo-lang/x/ndarray
 
 /// @kernel_fn
 /// @shape x: [T, V]
@@ -93,7 +93,7 @@ pub fn fwd_softmax(x: ndarray.NdArray[Float32]) -> ndarray.NdArray[Float32] {
 }
 """
 
-const PURE_XO_MATMUL: Str = """use std/ndarray
+const PURE_XO_MATMUL: Str = """use github.com/xo-lang/x/ndarray
 
 /// @kernel_fn
 /// @shape a: [M, K]

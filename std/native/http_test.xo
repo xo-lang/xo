@@ -1,6 +1,5 @@
 use std/base64
 use std/compress
-use std/cookiejar
 use std/crypto
 use std/http
 use std/netip
@@ -5282,6 +5281,35 @@ test "a form POST is urlencoded with its Content-Type and length, as Go's TestPo
 }
 
 // net/http's TestClientSendsCookieFromJar (go1.26.11, task #1652 part
+struct TestCookieJar {
+  mu: Mutex[List[http.Cookie]]
+}
+
+fn test_cookie_jar() -> TestCookieJar {
+  TestCookieJar{mu: Mutex.new([])}
+}
+
+fn (j: TestCookieJar) set_cookies(_u: http.Url, cs: List[http.Cookie], _now: Time) {
+  j.mu.with(fn(var list: List[http.Cookie]) {
+    for c in cs {
+      var next: List[http.Cookie] = []
+      for e in list {
+        if e.name != c.name {
+          next.push(e)
+        }
+      }
+      if c.max_age >= 0 {
+        next.push(c)
+      }
+      list = next
+    }
+  })
+}
+
+fn (j: TestCookieJar) cookies(_u: http.Url, _now: Time) -> List[http.Cookie] {
+  j.mu.with(fn(list: List[http.Cookie]) { list })
+}
+
 // 30): cookies set in the client's jar for a URL go with every request
 // to it: GET, HEAD, POST, a form POST, and a request sent as built.
 test "a client sends its jar's cookies on every method, as Go's TestClientSendsCookieFromJar" uses net, clock {
@@ -5292,7 +5320,7 @@ test "a client sends its jar's cookies on every method, as Go's TestClientSendsC
   scope s {
     s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
     let us = "http://${h.addr()}/"
-    let jar = cookiejar.new()
+    let jar = test_cookie_jar()
     let expected = [http.Cookie{name: "ChocolateChip", value: "tasty"}, http.Cookie{name: "First", value: "Hit"}, http.Cookie{name: "Second", value: "Hit"}]
     jar.set_cookies(http.parse_url(us).or_fault("url"), expected, os.clock.now())
     let c = http.client(os.net).with_jar(jar, os.clock)
@@ -6810,7 +6838,7 @@ test "redirects alter the request's cookies as the jar changes, as Go's TestClie
   scope s {
     s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
     let us = "http://${h.addr()}/"
-    let jar = cookiejar.new()
+    let jar = test_cookie_jar()
     let u = http.parse_url(us).or_fault("url")
     jar.set_cookies(u, [http.Cookie{name: "Cookie4", value: "OldValue4", path: "/"}], os.clock.now())
     jar.set_cookies(u, [http.Cookie{name: "Cycle", value: "0", path: "/"}], os.clock.now())

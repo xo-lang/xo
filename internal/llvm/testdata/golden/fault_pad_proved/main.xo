@@ -1,24 +1,25 @@
-// A fault the operands prove (csv.parse's inlined check_delims with a
-// constant invalid separator) inside an isolated function: the block
-// that faults ends in a call that does not return, and its landing pad
-// is reached from no branch once the check is decided. The pad must
-// still be emitted (arm64 mir.xo msuccs; 2026-10-23: "LpGL1jtk_f1_b74 is
-// used but not defined" from the assembler on arm64 and amd64).
-use std/csv
+// A fault the operands prove (an inlined check_delims with a constant
+// invalid separator) inside an isolated function: the block that faults
+// ends in a call that does not return, and its landing pad is reached
+// from no branch once the check is decided. The pad must still be emitted
+// (arm64 mir.xo msuccs; 2026-10-23: "LpGL1jtk_f1_b74 is used but not
+// defined" from the assembler on arm64 and amd64).
 use std/task
 
-fn parse_bad() -> Str ! Int {
-  match csv.parse("a,b\n", sep: '"') {
-    Ok(rs) => "${rs.len()}"
-    Err(e) => "err ${e}"
+fn check_sep(sep: Rune) {
+  if sep == '"' {
+    fault("invalid separator")
   }
 }
 
+fn parse_bad() -> Str ! Int {
+  check_sep('"')
+  Ok("1")
+}
+
 fn parse_good() -> Str ! Int {
-  match csv.parse("a;b\n", sep: ';') {
-    Ok(rs) => "${rs.len()} ${rs[0].len()}"
-    Err(e) => "err ${e}"
-  }
+  check_sep(';')
+  Ok("1 2")
 }
 
 fn show(stdio: Stdio, label: Str, r: Result[Str, task.Isolated[Int]]) uses stdio {
@@ -32,5 +33,5 @@ fn show(stdio: Stdio, label: Str, r: Result[Str, task.Isolated[Int]]) uses stdio
 fn main(os: Os) {
   show(os.stdio, "bad", task.isolate(parse_bad))
   show(os.stdio, "good", task.isolate(parse_good))
-  show(os.stdio, "format", task.isolate(fn() -> Str ! Int { csv.format([["a", "b"]], sep: '"') }))
+  show(os.stdio, "format", task.isolate(fn() -> Str ! Int { check_sep('"'); Ok("a,b") }))
 }

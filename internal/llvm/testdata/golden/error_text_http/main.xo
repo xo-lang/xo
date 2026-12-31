@@ -1,8 +1,6 @@
-// Display of the http, tls, smtp and template errors prints plain
-// messages (decision 0358); Debug keeps the variant form.
+// Display of the http and tls errors prints plain messages (decision
+// 0358); Debug keeps the variant form.
 use std/http
-use std/smtp
-use std/template
 use std/tls
 
 fn main(os: Os) {
@@ -22,7 +20,4 @@ fn main(os: Os) {
   // coverage sweep's walk never credited tls.TlsErr.display; the text is
   // the same either way and want.txt does not change
   os.stdio.println("tls ${tls.TlsErr{msg: "no certificates"}.display()}")
-  os.stdio.println("smtp ${smtp.SmtpErr{code: 550, msg: "5.1.1 no such user"}}")
-  os.stdio.println("smtp0 ${smtp.SmtpErr{code: 0, msg: "smtp: server doesn't support STARTTLS"}}")
-  os.stdio.println("template ${template.TemplateErr{msg: "template: t:1: function \"nope\" not defined"}}")
 }

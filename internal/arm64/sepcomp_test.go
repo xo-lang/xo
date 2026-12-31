@@ -1115,10 +1115,11 @@ func TestSepcompStdNearCode(t *testing.T) {
 	if err := os.MkdirAll(prog, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(prog, "data.bin"), []byte{1, 2, 3, 4, 5, 6, 7, 8}, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	src := `use std/binary
-use std/cbor
-use std/image
-use std/png
+use std/mmap
 use std/regexp
 use std/http
 
@@ -1129,22 +1130,10 @@ fn main(os: Os) ! {
     Ok(r) => os.stdio.println("re ${r.is_match("xxabbbc123")}")
     Err(e) => os.stdio.println("re err ${e.display()}")
   }
-  os.stdio.println("direct ${binary.get_u64_be(b"\x00\x00\x00\x00\x00\x00\x01\x00", 0)}")
-  match cbor.decode(b"\x1b\x00\x00\x01\x00\x00\x00\x00\x00") {
-    Ok(v) => match cbor.encode(v) {
-      Ok(e) => os.stdio.println("cbor ${e.to_hex()}")
-      Err(e) => os.stdio.println("cbor enc err ${e.display()}")
-    }
-    Err(e) => os.stdio.println("cbor dec err ${e.display()}")
-  }
-  let img = image.Image{width: 3, height: 2, model: image.Model.Gray, pix: b"\x10\x20\x30\x40\x50\x60", stride: 3}
-  match png.encode(img) {
-    Ok(data) => match png.decode(data) {
-      Ok(d) => os.stdio.println("png ${d.width}x${d.height} ${d.pix.to_hex()}")
-      Err(e) => os.stdio.println("png decode err ${e.display()}")
-    }
-    Err(e) => os.stdio.println("png encode err ${e.display()}")
-  }
+  os.stdio.println("direct ${binary.get_u64_le(b"\x01\x02\x03\x04\x05\x06\x07\x08", 0)}")
+  var m = mmap.open(os.fs, "` + filepath.ToSlash(filepath.Join(prog, "data.bin")) + `")?
+  defer { m.close() }
+  os.stdio.println("mmap32 ${m.u32_le(0).ok() ?? UInt32(0)} mmap64 ${m.u64_le(0).ok() ?? UInt64(0)}")
 }
 `
 	if err := os.WriteFile(filepath.Join(prog, "main.xo"), []byte(src), 0o644); err != nil {
@@ -1191,35 +1180,36 @@ fn main(os: Os) ! {
 		}
 	}
 	_, base := build()
-	// the inlined helper: facts kept, the set narrowed, png rebuilt
-	edit("pub fn get_u32_be(b: Bytes, at: Int) -> Int { swap32(get_u32_le(b, at)) }", "pub fn get_u32_be(b: Bytes, at: Int) -> Int { swap32(get_u32_le(b, at)) ^ 2 }")
+	// the inlined helper: facts kept, the set narrowed, mmap rebuilt
+	edit("Int(b[at]) | Int(b[at + 1]) << 8 | Int(b[at + 2]) << 16 | Int(b[at + 3]) << 24\n}", "(Int(b[at]) | Int(b[at + 1]) << 8 | Int(b[at + 2]) << 16 | Int(b[at + 3]) << 24) ^ 2\n}")
 	log, out := build()
 	if !strings.Contains(log, "module(s) built from source") || !strings.Contains(log, " 0 changed") || strings.Contains(log, "the full code set") {
-		t.Fatalf("get_u32_be ^ 2: want a narrowed code set with no facts change\n%s", log)
+		t.Fatalf("get_u32_le ^ 2: want a narrowed code set with no facts change\n%s", log)
 	}
 	if log, _ := build("XO_STD_NEAR_CODE=0"); strings.Contains(log, "module(s) built from source") {
 		t.Fatalf("XO_STD_NEAR_CODE=0: want the full code set\n%s", log)
 	}
 	_, whole := build("XO_STD_NEAR=off")
 	if out != whole || out == base {
-		t.Fatalf("get_u32_be ^ 2: the narrowed build printed %q, the whole program %q (before the edit %q)", out, whole, base)
+		t.Fatalf("get_u32_le ^ 2: the narrowed build printed %q, the whole program %q (before the edit %q)", out, whole, base)
 	}
 	log, vout := build("XO_BACKEND_CACHE=verify")
 	if vout != whole || strings.Contains(log, "does not verify") {
-		t.Fatalf("get_u32_be ^ 2: XO_BACKEND_CACHE=verify printed %q, the whole program %q\n%s", vout, whole, log)
+		t.Fatalf("get_u32_le ^ 2: XO_BACKEND_CACHE=verify printed %q, the whole program %q\n%s", vout, whole, log)
 	}
-	// the folded constant (get_u64_be returns 0, so its callers fold it):
-	// cbor's stored code inlined it, so the record puts cbor in the code
+	// the folded constant (get_u64_le returns 0, so its callers fold it):
+	// mmap's stored code inlined it, so the record puts mmap in the code
 	// set and the narrowed build is right
-	edit("pub fn get_u64_be(b: Bytes, at: Int) -> Int { swap64(get_u64_le(b, at)) }", "pub fn get_u64_be(b: Bytes, at: Int) -> Int { 0 }")
+	const u64Body = "Int(b[at]) | Int(b[at + 1]) << 8 | Int(b[at + 2]) << 16 | Int(b[at + 3]) << 24 | Int(b[at + 4]) << 32 | Int(b[at + 5]) << 40 | Int(b[at + 6]) << 48 | Int(b[at + 7]).wrapping_shl(56)"
+	edit(u64Body, "0")
 	log, out = build()
-	t.Logf("get_u64_be returns 0: %s", firstLine(log, "near code: "))
+	t.Logf("get_u64_le returns 0: %s", firstLine(log, "near code: "))
 	_, whole = build("XO_STD_NEAR=off")
 	if out != whole || !strings.Contains(out, "direct 0") {
-		t.Fatalf("get_u64_be returns 0: the near build printed %q, the whole program %q\n%s", out, whole, log)
+		t.Fatalf("get_u64_le returns 0: the near build printed %q, the whole program %q\n%s", out, whole, log)
 	}
 	// the folded constant the other way (decision #597's condition 1): std's
-	// stored variant is built where get_u64_be returns 0, so cbor's stored
+	// stored variant is built where get_u64_le returns 0, so mmap's stored
 	// code may fold it (a known result); the edit gives the body back, the
 	// facts check finds the known result gone and builds the full code set
 	env = append(append([]string{}, env...), "XO_BACKEND_CACHE_DIR="+filepath.Join(work, "cache2"), "XO_BIN_CACHE="+filepath.Join(work, "bin2"))
@@ -1227,18 +1217,18 @@ fn main(os: Os) ! {
 		cmd := testtmp.Guard(exec.Command(xo, "dev", "stdcache", "--conc="+c))
 		cmd.Env = env
 		if out, err := stdRun(cmd.CombinedOutput); err != nil {
-			t.Fatalf("xo dev stdcache --conc=%s (get_u64_be returns 0): %v\n%s", c, err, out)
+			t.Fatalf("xo dev stdcache --conc=%s (get_u64_le returns 0): %v\n%s", c, err, out)
 		}
 	}
 	zero := out
-	edit("pub fn get_u64_be(b: Bytes, at: Int) -> Int { 0 }", "pub fn get_u64_be(b: Bytes, at: Int) -> Int { swap64(get_u64_le(b, at)) }")
+	edit("  0\n}", "  "+u64Body+"\n}")
 	log, out = build()
 	_, whole = build("XO_STD_NEAR=off")
 	if out != whole || out == zero {
-		t.Fatalf("get_u64_be's body back: the near build printed %q, the whole program %q (with the 0 %q)\n%s", out, whole, zero, log)
+		t.Fatalf("get_u64_le's body back: the near build printed %q, the whole program %q (with the 0 %q)\n%s", out, whole, zero, log)
 	}
 	if !strings.Contains(log, "near code: the full code set (a facts change") {
-		t.Fatalf("get_u64_be's body back: want the facts check to fall back to the full code set\n%s", log)
+		t.Fatalf("get_u64_le's body back: want the facts check to fall back to the full code set\n%s", log)
 	}
 }
 

@@ -104,21 +104,21 @@ func TestVuln(t *testing.T) {
 	app := filepath.Join(t.TempDir(), "app")
 	modtest.WriteFiles(t, app, map[string]string{
 		"xo.mod": "module example.com/app\nedition preview\n\nrequire github.com/acme/kv v1.0.0\n",
-		"main.xo": `use std/csv
+		"main.xo": `use std/json
 use github.com/acme/kv
 
 fn main() uses stdio {
-  let rows = csv.parse(kv.get("a,b\n")).ok() ?? []
-  println("${rows.len()}")
+  let s = json.encode(kv.get("a,b\n"))
+  println("${s.len()}")
 }
 `,
 	})
 	xo(t, "mod", "tidy", "--dir", app).want(0)
 	db := filepath.Join(t.TempDir(), "db")
 	vulnDB(t, db, []vulnEntry{
-		{id: "XO-2026-0001", module: "std", introduced: "0", fixed: "999.0.0", imports: []string{"std/csv"}},
-		{id: "XO-2026-0002", module: "std", introduced: "0", fixed: "999.0.0", imports: []string{"std/png"}},
-		{id: "XO-2026-0003", module: "std", introduced: "0", fixed: "0.1.0", imports: []string{"std/csv"}},
+		{id: "XO-2026-0001", module: "std", introduced: "0", fixed: "999.0.0", imports: []string{"std/json"}},
+		{id: "XO-2026-0002", module: "std", introduced: "0", fixed: "999.0.0", imports: []string{"std/base64"}},
+		{id: "XO-2026-0003", module: "std", introduced: "0", fixed: "0.1.0", imports: []string{"std/json"}},
 		{id: "XO-2026-0004", module: "toolchain", introduced: "0", last: tv, backends: []string{"native"}},
 		{id: "XO-2026-0005", module: "github.com/acme/kv", introduced: "0.9.0", fixed: "1.0.1"},
 		{id: "XO-2026-0006", module: "github.com/acme/kv", introduced: "0", fixed: "1.0.0"},
@@ -137,7 +137,7 @@ fn main() uses stdio {
 		got = append(got, fmt.Sprintf("%s %s %s %s [%s]", f.Code, f.ID, f.Module, f.Version, strings.Join(f.Imports, ",")))
 	}
 	want := []string{
-		"XO1321 XO-2026-0001 std " + tv + " [std/csv]",
+		"XO1321 XO-2026-0001 std " + tv + " [std/json]",
 		"XO1321 XO-2026-0004 toolchain " + tv + " []",
 		"XO1322 XO-2026-0005 github.com/acme/kv v1.0.0 []",
 	}
@@ -164,7 +164,7 @@ fn main() uses stdio {
 
 	// nothing found: exit 0
 	clean := filepath.Join(t.TempDir(), "db")
-	vulnDB(t, clean, []vulnEntry{{id: "XO-2026-0001", module: "std", introduced: "0", fixed: "999.0.0", imports: []string{"std/png"}}})
+	vulnDB(t, clean, []vulnEntry{{id: "XO-2026-0001", module: "std", introduced: "0", fixed: "999.0.0", imports: []string{"std/base64"}}})
 	r = xo(t, "vuln", "--json", "--db=file://"+clean, app).want(0)
 	if !strings.Contains(r.out, `"findings": []`) {
 		t.Errorf("clean report: %s", r.out)

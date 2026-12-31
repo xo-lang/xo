@@ -475,7 +475,7 @@ func TestLSPUseCNative(t *testing.T) {
 func TestLSPStdFilePositionQueries(t *testing.T) {
 	t.Parallel()
 	std := xoStdDir(t)
-	b, err := os.ReadFile(filepath.Join(std, "sse.xo"))
+	b, err := os.ReadFile(filepath.Join(std, "base64.xo"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -487,7 +487,7 @@ func TestLSPStdFilePositionQueries(t *testing.T) {
 		}
 		return strings.Count(text[:i], "\n")
 	}
-	uri := fileURL(filepath.Join(std, "sse.xo"))
+	uri := fileURL(filepath.Join(std, "base64.xo"))
 	c := startLSP(t, repoRoot)
 	c.request("initialize", map[string]any{"processId": nil, "rootUri": fileURL(repoRoot), "capabilities": map[string]any{}})
 	c.notify("initialized", map[string]any{})
@@ -497,26 +497,26 @@ func TestLSPStdFilePositionQueries(t *testing.T) {
 		t.Helper()
 		hov, _ := c.request("textDocument/hover", lspPos(uri, line, ch)).(map[string]any)
 		if hov == nil {
-			t.Fatalf("hover at sse.xo:%d:%d = null", line, ch)
+			t.Fatalf("hover at base64.xo:%d:%d = null", line, ch)
 		}
 		return fmt.Sprint(hov["contents"])
 	}
-	// the use parser(max_line) (line 380) and the declaration pub fn encode
-	pl, pc := lspAt(t, src, "var p = pars")
-	if h := hoverText(pl, pc); !strings.Contains(h, "parser(") || !strings.Contains(h, "MAX_LINE") {
-		t.Errorf("hover on parser(max_line) = %q, want its signature", h)
+	// the call encode_with(...) inside encode and the declaration pub fn encode
+	pl, pc := lspAt(t, src, "encode_wit")
+	if h := hoverText(pl, pc); !strings.Contains(h, "encode_with(") {
+		t.Errorf("hover on encode_with = %q, want its signature", h)
 	}
 	el, ec := lspAt(t, src, "pub fn encod")
-	if h := hoverText(el, ec); !strings.Contains(h, "encode(data: Str") {
+	if h := hoverText(el, ec); !strings.Contains(h, "encode(data: Bytes") {
 		t.Errorf("hover on pub fn encode = %q, want its signature", h)
 	}
 
-	// definition: the declarations in std/sse.xo
+	// definition: the declarations in std/base64.xo
 	defLine := func(method string, line, ch int) (string, int) {
 		t.Helper()
 		loc, _ := c.request(method, lspPos(uri, line, ch)).(map[string]any)
 		if loc == nil {
-			t.Fatalf("%s at sse.xo:%d:%d = null", method, line, ch)
+			t.Fatalf("%s at base64.xo:%d:%d = null", method, line, ch)
 		}
 		u, _ := loc["uri"].(string)
 		rng, _ := loc["range"].(map[string]any)
@@ -524,14 +524,14 @@ func TestLSPStdFilePositionQueries(t *testing.T) {
 		l, _ := start["line"].(float64)
 		return u, int(l)
 	}
-	if u, l := defLine("textDocument/definition", pl, pc); !strings.HasSuffix(u, "/sse.xo") || l != lineOf(src, "pub fn parser(") {
-		t.Errorf("definition of parser = %s:%d, want sse.xo:%d", u, l, lineOf(src, "pub fn parser("))
+	if u, l := defLine("textDocument/definition", pl, pc); !strings.HasSuffix(u, "/base64.xo") || l != lineOf(src, "fn encode_with(") {
+		t.Errorf("definition of encode_with = %s:%d, want base64.xo:%d", u, l, lineOf(src, "fn encode_with("))
 	}
-	if u, l := defLine("textDocument/definition", el, ec); !strings.HasSuffix(u, "/sse.xo") || l != lineOf(src, "pub fn encode(") {
-		t.Errorf("definition of encode = %s:%d, want sse.xo:%d", u, l, lineOf(src, "pub fn encode("))
+	if u, l := defLine("textDocument/definition", el, ec); !strings.HasSuffix(u, "/base64.xo") || l != lineOf(src, "pub fn encode(") {
+		t.Errorf("definition of encode = %s:%d, want base64.xo:%d", u, l, lineOf(src, "pub fn encode("))
 	}
 
-	// references: the declaration and uses in sse.xo and its test file
+	// references: the declaration and uses in base64.xo and its test file
 	refLines := func(line, ch int) map[string][]int {
 		t.Helper()
 		res, _ := c.request("textDocument/references", map[string]any{
@@ -559,11 +559,11 @@ func TestLSPStdFilePositionQueries(t *testing.T) {
 		}
 		return false
 	}
-	if got := refLines(pl, pc); !has(got["sse.xo"], lineOf(src, "pub fn parser(")) || !has(got["sse.xo"], lineOf(src, "var p = parser(max_line)")) {
-		t.Errorf("references of parser = %v, want sse.xo:%d and sse.xo:%d", got, lineOf(src, "pub fn parser("), lineOf(src, "var p = parser(max_line)"))
+	if got := refLines(pl, pc); !has(got["base64.xo"], lineOf(src, "fn encode_with(")) {
+		t.Errorf("references of encode_with = %v, want base64.xo:%d", got, lineOf(src, "fn encode_with("))
 	}
-	if got := refLines(el, ec); !has(got["sse.xo"], lineOf(src, "pub fn encode(")) || len(got["sse_test.xo"]) == 0 {
-		t.Errorf("references of encode = %v, want sse.xo:%d and its use in sse_test.xo", got, lineOf(src, "pub fn encode("))
+	if got := refLines(el, ec); !has(got["base64.xo"], lineOf(src, "pub fn encode(")) || len(got["base64_test.xo"]) == 0 {
+		t.Errorf("references of encode = %v, want base64.xo:%d and its use in base64_test.xo", got, lineOf(src, "pub fn encode("))
 	}
 
 	// rename of a std declaration is refused, not null
@@ -660,7 +660,7 @@ func TestLSPStdNestedModuleQueries(t *testing.T) {
 func TestLSPStdEvidenceProgram(t *testing.T) {
 	t.Parallel()
 	std := xoStdDir(t)
-	path := filepath.Join(std, "evidence", "deque", "stress", "main.xo")
+	path := filepath.Join(std, "evidence", "base64", "stress", "main.xo")
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -679,25 +679,25 @@ func TestLSPStdEvidenceProgram(t *testing.T) {
 		}
 	}
 
-	// a call of the program's own replay, and std/deque's new
-	ul, uc := lspAt(t, src, "= repl")
-	decl := strings.Count(src[:strings.Index(src, "fn replay(")], "\n")
+	// a call of the program's own answer, and std/base64's encode
+	ul, uc := lspAt(t, src, "let back = answ")
+	decl := strings.Count(src[:strings.Index(src, "fn answer(")], "\n")
 	hov, _ := c.request("textDocument/hover", lspPos(uri, ul, uc)).(map[string]any)
-	if h := fmt.Sprint(hov["contents"]); hov == nil || !strings.Contains(h, "fn replay(cap: Int, ops: Str)") {
-		t.Errorf("hover on replay = %v, want its signature", hov)
+	if h := fmt.Sprint(hov["contents"]); hov == nil || !strings.Contains(h, "fn answer(") {
+		t.Errorf("hover on answer = %v, want its signature", hov)
 	}
 	loc, _ := c.request("textDocument/definition", lspPos(uri, ul, uc)).(map[string]any)
 	u, _ := loc["uri"].(string)
 	rng, _ := loc["range"].(map[string]any)
 	start, _ := rng["start"].(map[string]any)
 	l, _ := start["line"].(float64)
-	if !strings.HasSuffix(u, "/evidence/deque/stress/main.xo") || int(l) != decl {
-		t.Errorf("definition of replay = %v, want stress/main.xo:%d", loc, decl)
+	if !strings.HasSuffix(u, "/evidence/base64/stress/main.xo") || int(l) != decl {
+		t.Errorf("definition of answer = %v, want stress/main.xo:%d", loc, decl)
 	}
-	nl, nc := lspAt(t, src, "deque.ne")
+	nl, nc := lspAt(t, src, "base64.encod")
 	hov, _ = c.request("textDocument/hover", lspPos(uri, nl, nc)).(map[string]any)
-	if h := fmt.Sprint(hov["contents"]); hov == nil || !strings.Contains(h, "fn new") {
-		t.Errorf("hover on deque.new = %v, want std/deque's new", hov)
+	if h := fmt.Sprint(hov["contents"]); hov == nil || !strings.Contains(h, "fn encode") {
+		t.Errorf("hover on base64.encode = %v, want std/base64's encode", hov)
 	}
 }
 

@@ -19,11 +19,11 @@ func TestBuildListInputs(t *testing.T) {
 	app := filepath.Join(t.TempDir(), "app")
 	modtest.WriteFiles(t, app, map[string]string{
 		"xo.mod": "module example.com/app\nedition preview\n",
-		"main.xo": `use std/csv
+		"main.xo": `use std/json
 
 fn main(os: Os) {
-  let rows = csv.parse("a,b\n").ok() ?? []
-  os.stdio.println("${rows.len()}")
+  let v = json.encode(1)
+  os.stdio.println("${v.len()}")
 }
 `,
 	})
@@ -46,7 +46,7 @@ fn main(os: Os) {
 	if main == "" {
 		t.Errorf("no main.xo in:\n%s", r.out)
 	}
-	for _, f := range []string{"std/csv.xo", "std/native/csv.xo", "std/native/prelude.xo", "std/task.xo"} {
+	for _, f := range []string{"std/json.xo", "std/native/json.xo", "std/native/prelude.xo", "std/task.xo"} {
 		if !has[f] {
 			t.Errorf("%s missing from:\n%s", f, r.out)
 		}
@@ -69,8 +69,8 @@ fn main(os: Os) {
 		t.Errorf("JSON has %d files, text %d", len(rep.Files), len(lines))
 	}
 	for _, f := range rep.Files {
-		if f.Path == "std/csv.xo" && (!f.Std || f.Module != "std/csv") {
-			t.Errorf("std/csv.xo: %+v", f)
+		if f.Path == "std/json.xo" && (!f.Std || f.Module != "std/json") {
+			t.Errorf("std/json.xo: %+v", f)
 		}
 		if f.Path == main && (f.Std || f.Module != "example.com/app") {
 			t.Errorf("main.xo: %+v", f)

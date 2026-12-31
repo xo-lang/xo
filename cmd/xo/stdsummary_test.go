@@ -45,7 +45,7 @@ func stdSummaries(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &mods); err != nil {
 		t.Fatalf("xo doc --json std: %v\n%s", err, out.String())
 	}
-	if len(mods) < 50 {
+	if len(mods) < 40 {
 		t.Fatalf("xo doc --json std listed %d modules", len(mods))
 	}
 	for _, m := range mods {

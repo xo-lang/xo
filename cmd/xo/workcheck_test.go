@@ -166,7 +166,7 @@ func TestCheckWorkspaceMemberStdRecord(t *testing.T) {
 	work := "xo preview\nuse .\n"
 	for i := 1; i <= 9; i++ {
 		fs[fmt.Sprintf("m%d/xo.mod", i)] = fmt.Sprintf("module example.com/m%d\nedition preview\n", i)
-		fs[fmt.Sprintf("m%d/m.xo", i)] = "use std/html\nuse example.com/root\n\npub fn e(s: Str) -> Str {\n  let a: Str = html.escape_string(\"x\")\n  let n: Int = root.root()\n  if a == html.escape_string(s) && n == 0 {\n    return root.name(a)\n  }\n  root.name(s)\n}\n"
+		fs[fmt.Sprintf("m%d/m.xo", i)] = "use std/url\nuse example.com/root\n\npub fn e(s: Str) -> Str {\n  let a: Str = url.query_escape(\"x\")\n  let n: Int = root.root()\n  if a == url.query_escape(s) && n == 0 {\n    return root.name(a)\n  }\n  root.name(s)\n}\n"
 		work += fmt.Sprintf("use ./m%d\n", i)
 	}
 	fs["xo.work"] = work

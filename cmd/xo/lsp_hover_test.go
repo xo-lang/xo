@@ -7,19 +7,19 @@ import (
 	"testing"
 )
 
-// hoverProg uses std/charset (a free fn, a method, a type), a prelude
+// hoverProg uses std/base64 (a free fn, a method, a type), a prelude
 // method with a doc comment (Str.split_where) and one without
 // (List.sort_by), and a fn of its own.
-const hoverProg = `use std/charset
+const hoverProg = `use std/base64
 
 fn helper() -> Int {
   1
 }
 
 fn main(os: Os) {
-  let cs = charset.Charset.Utf16Le
-  match charset.decode("hi".bytes(), cs) {
-    Ok(s) => os.stdio.println(s.split_where(fn(r: Rune) -> Bool { r == ' ' }).join(","))
+  let enc = base64.Base64.Std
+  match base64.decode("aGk=", enc) {
+    Ok(b) => os.stdio.println(b.to_str_lossy().split_where(fn(r: Rune) -> Bool { r == ' ' }).join(","))
     Err(e) => os.stdio.println(e.display())
   }
   let xs = [3, 1, 2].sort_by(fn(x: Int) -> Int { x })
@@ -51,16 +51,16 @@ func TestLSPHoverDocLinks(t *testing.T) {
 	const site = "https://xolang.dev/docs/stdlib/"
 	c := session(map[string]any{})
 	for _, k := range []struct{ mark, sig, link string }{
-		{"charset.decode", "fn decode", "[charset.decode](" + site + "charset/#decode) on xolang.dev"},
-		{"e.display", "display", "[charset.CharsetErr.display](" + site + "charset/#CharsetErr.display) on xolang.dev"},
-		{"charset.Charset", "Charset", "[charset.Charset](" + site + "charset/#Charset) on xolang.dev"},
+		{"base64.decode", "fn decode", "[base64.decode](" + site + "base64/#decode) on xolang.dev"},
+		{"e.display", "display", "[base64.DecodeErr.display](" + site + "base64/#DecodeErr.display) on xolang.dev"},
+		{"base64.Base64", "Base64", "[base64.Base64](" + site + "base64/#Base64) on xolang.dev"},
 	} {
 		if got := hover(c, k.mark); !strings.Contains(got, k.sig) || !strings.Contains(got, k.link) {
 			t.Errorf("hover on %s = %s\nwant %q and the link %s", k.mark, got, k.sig, k.link)
 		}
 	}
 	// the prelude: its doc comment, no link
-	if got := hover(c, "s.split_where"); !strings.Contains(got, "strings.FieldsFunc") || strings.Contains(got, "xolang.dev") {
+	if got := hover(c, "b.to_str_lossy().split_where"); !strings.Contains(got, "strings.FieldsFunc") || strings.Contains(got, "xolang.dev") {
 		t.Errorf("hover on Str.split_where = %s\nwant its doc comment (strings.FieldsFunc) and no link", got)
 	}
 	if got := hover(c, "].sort_by"); !strings.Contains(got, "sort_by") || strings.Contains(got, "xolang.dev") {
@@ -70,8 +70,8 @@ func TestLSPHoverDocLinks(t *testing.T) {
 		t.Errorf("hover on the program's helper = %s\nwant its signature and no link", got)
 	}
 	off := session(map[string]any{"hoverDocLinks": false})
-	if got := hover(off, "charset.decode"); !strings.Contains(got, "fn decode") || strings.Contains(got, "xolang.dev") {
-		t.Errorf("hoverDocLinks false: hover on charset.decode = %s\nwant no link", got)
+	if got := hover(off, "base64.decode"); !strings.Contains(got, "fn decode") || strings.Contains(got, "xolang.dev") {
+		t.Errorf("hoverDocLinks false: hover on base64.decode = %s\nwant no link", got)
 	}
 }
 

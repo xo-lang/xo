@@ -70,7 +70,6 @@ prelude.Cmd.wait_delay	tested by std/proctree_test.xo --real with a background g
 prelude.Cmd.kill_on_parent_exit	tested by std/proctree_test.xo --real (Linux/FreeBSD spawn; others Io) and cmd/xo TestKillOnParentExit; no corpus calls it
 prelude.Proc.detach	tested by cmd/xo TestProcDetach and std/proctree_test.xo --real; a process detached from its session ends at once or no corpus calls it
 
-# std/maphash's API is exercised by std/maphash_test.xo (a module test, not
 # a program the sweep checks); the corpus and goldens have no maphash caller.
 maphash.Hash.block_size	tested by std/maphash_test.xo; no corpus or golden calls it
 maphash.Hash.clone	tested by std/maphash_test.xo; no corpus or golden calls it

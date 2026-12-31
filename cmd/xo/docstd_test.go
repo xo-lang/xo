@@ -21,7 +21,7 @@ func TestDocStdList(t *testing.T) {
 		t.Fatalf("xo doc std: exit %d\n%s%s", code, out.String(), errOut.String())
 	}
 	got := out.String()
-	for _, want := range []string{"std/jwt ", "JSON Web Tokens", "std/http ", "HTTP servers and clients", "modules in "} {
+	for _, want := range []string{"std/json ", "std/http ", "HTTP servers and clients", "modules in "} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in\n%s", want, got)
 		}
@@ -49,7 +49,7 @@ func TestDocStdList(t *testing.T) {
 			t.Errorf("listed %s, not a std module", m.Module)
 		}
 	}
-	for _, want := range []string{"std/term/vt", "std/term", "std/xml"} {
+	for _, want := range []string{"std/term/vt", "std/term", "std/json"} {
 		if !seen[want] {
 			t.Errorf("xo doc --json std does not list %s", want)
 		}
@@ -132,7 +132,7 @@ func TestStdUseMatchesDocList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(mods) < 80 || len(others) < 100 {
+	if len(mods) < 40 || len(others) < 60 {
 		t.Fatalf("%d listed modules and %d other std files: the walk or the list is wrong", len(mods), len(others))
 	}
 	// codes of a program importing paths, one `use` a line (line i+1)
@@ -205,7 +205,7 @@ func TestDocStdSummaries(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &rows); err != nil {
 		t.Fatalf("xo doc --json std: %v\n%s", err, out.String())
 	}
-	if len(rows) < 50 {
+	if len(rows) < 40 {
 		t.Fatalf("only %d modules", len(rows))
 	}
 	for _, r := range rows {

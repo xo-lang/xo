@@ -44,7 +44,7 @@ func TestPropertyFuzzStdModule(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if rel == "adler32_test.xo" {
+		if rel == "base64_test.xo" {
 			b = append(b, "\ntest \"zz fuzz big\" for g: testing.Gen {\n  let n = g.int_in(0, 99999)\n  if n >= 50000 {\n    fault(\"big ${n}\")\n  }\n}\n"...)
 		}
 		return os.WriteFile(filepath.Join(std, rel), b, 0o644)
@@ -58,7 +58,7 @@ func TestPropertyFuzzStdModule(t *testing.T) {
 	setenv(t, "XO_BACKEND_CACHE_DIR", t.TempDir())
 	sum := sha256.Sum256([]byte("50000"))
 	rel := "testdata/fuzz/zz_fuzz_big/" + hex.EncodeToString(sum[:])[:16]
-	code, out := xoTest(t, "--std-module=adler32", "--fuzz=zz", "--cases=100000")
+	code, out := xoTest(t, "--std-module=base64", "--fuzz=zz", "--cases=100000")
 	if w := "    saved to " + rel + ": plain `xo test` replays it\n"; code != 1 || !strings.Contains(out, w) {
 		t.Fatalf("fuzz: exit %d, want 1 and %q in\n%s", code, w, out)
 	}
@@ -68,7 +68,7 @@ func TestPropertyFuzzStdModule(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(wd, "testdata")); err == nil {
 		t.Errorf("the working directory got a testdata directory")
 	}
-	code, out = xoTest(t, "--std-module=adler32", "--run=zz")
+	code, out = xoTest(t, "--std-module=base64", "--run=zz")
 	if w := "property failed on " + rel + " with\n"; code != 1 || !strings.Contains(out, w) {
 		t.Errorf("plain run: exit %d, no %q in\n%s", code, w, out)
 	}

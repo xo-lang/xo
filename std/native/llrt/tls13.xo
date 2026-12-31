@@ -11,7 +11,7 @@
 // and a dummy ChangeCipherSpec, as Go), HelloRetryRequest, an empty
 // client certificate when one is requested, KeyUpdate. Error texts are
 // Go's.
-use std/hpke
+use native/llrt/hpke
 use native/llrt/fxrec
 use native/llrt/asn1
 use native/llrt/ct

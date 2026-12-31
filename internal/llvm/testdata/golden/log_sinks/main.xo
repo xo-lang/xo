@@ -3,8 +3,6 @@
 // writes to a connection (read back here on the accepted side); and
 // httpproxy's environment settings (decision 0617 B), whose values this
 // golden does not print since they follow the environment.
-use std/http
-use std/httpproxy
 use std/log
 
 fn drain(s: Stream) -> Str uses net {
@@ -69,11 +67,4 @@ fn main(os: Os) {
     }
     Err(e) => os.stdio.println("listen: ${e}")
   }
-
-  let cfg = httpproxy.from_env(os.env)
-  let _ = cfg.proxy_func()
-  let pf = httpproxy.proxy_from_env(os.env)
-  let u = http.parse_url("http://127.0.0.1/") ?? _ => return
-  let _ = pf(u).ok()
-  os.stdio.println("proxy settings read")
 }

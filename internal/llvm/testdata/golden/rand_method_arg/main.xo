@@ -3,7 +3,7 @@
 // call use rand, a pure one keeps the caller pure. Before, a method's
 // effect variable was not the call's own, and backoff.Backoff.delay given
 // such a Rand failed with XO0701 "`Seq` is used as `Rand[()]`".
-use std/backoff
+// Rand method argument with pure and effectful implementations.
 
 struct Seq {
   at: Mutex[Int]
@@ -35,14 +35,6 @@ fn pure_rolls(d: Dice) -> Int uses () { d.roll(Fixed{}) + d.roll(Fixed{}) }
 fn effectful(d: Dice) -> Int uses rand { d.roll(Seq{at: Mutex[Int].new(0)}) }
 
 fn main(os: Os) {
-  let b = backoff.Backoff{initial: Duration.from_nanos(2), randomization: 0.5}
-  os.stdio.println("delay ${b.delay(0, Seq{at: Mutex[Int].new(0)}).nanos()}")
   let d = Dice{sides: 6}
   os.stdio.println("pure ${pure_rolls(d)} seq ${effectful(d)} os ${d.roll(os.rand) >= 1}")
-  // a Ticker holds the Rand[rand] its jitter draws from: the first tick
-  // is due at once, none after stop
-  let t = backoff.ticker(b, os.clock, os.rand)
-  let first = t.next()
-  t.stop()
-  os.stdio.println("ticker first ${first != None} after stop ${t.next() == None}")
 }

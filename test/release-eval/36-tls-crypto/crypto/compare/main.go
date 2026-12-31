@@ -247,8 +247,6 @@ func genAll(dir string, n int) {
 		genKdf(g)
 		genEd(g)
 		genEcdh(g)
-		genOtp(g)
-		genUri(g)
 		genExtra(g)
 	}
 	keys := makeKeys()
@@ -259,8 +257,6 @@ func genAll(dir string, n int) {
 	for range max(n/20, 2) {
 		genMlkem(g)
 	}
-	genHpke(g, max(n/30, 1))
-	genBcrypt(g, max(n/15, 4))
 	g.cases.Flush()
 	g.expect.Flush()
 	var ks []string
@@ -292,23 +288,6 @@ func known(g *gen) {
 		{"PB", "4b007901b765489abead49d926f721d065a429c1", []string{"Sha1", hx([]byte("password")), hx([]byte("salt")), "4096", "20"}},
 		// RFC 5869 test case 1 (HKDF-SHA256)
 		{"HK", "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865", []string{"Sha256", "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b", "000102030405060708090a0b0c", "f0f1f2f3f4f5f6f7f8f9", "42"}},
-	}
-	// RFC 4226 appendix D: HOTP of "12345678901234567890", counters 0..9
-	hotpWant := []string{"755224", "287082", "359152", "969429", "338314", "254676", "287922", "162583", "399871", "520489"}
-	sec := hx([]byte("12345678901234567890"))
-	for i, w := range hotpWant {
-		kats = append(kats, kat{"HO", w, []string{sec, strconv.Itoa(i), "6", "Sha1", "Decimal"}})
-	}
-	// RFC 6238 appendix B (8 digits; the SHA-256 and SHA-512 seeds are 32
-	// and 64 bytes)
-	s256 := hx([]byte("12345678901234567890123456789012"))
-	s512 := hx([]byte("1234567890123456789012345678901234567890123456789012345678901234"))
-	for _, v := range []struct {
-		t       int64
-		a, b, c string
-	}{{59, "94287082", "46119246", "90693936"}, {1111111109, "07081804", "68084774", "25091201"}, {1111111111, "14050471", "67062674", "99943326"}, {1234567890, "89005924", "91819424", "93441116"}, {2000000000, "69279037", "90698825", "38618901"}, {20000000000, "65353130", "77737706", "47863826"}} {
-		t := strconv.FormatInt(v.t, 10)
-		kats = append(kats, kat{"TO", v.a, []string{sec, t, "30", "8", "Sha1", "Decimal"}}, kat{"TO", v.b, []string{s256, t, "30", "8", "Sha256", "Decimal"}}, kat{"TO", v.c, []string{s512, t, "30", "8", "Sha512", "Decimal"}})
 	}
 	for _, k := range kats {
 		// Go must agree with the RFC

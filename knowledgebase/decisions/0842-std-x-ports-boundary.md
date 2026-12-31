@@ -78,3 +78,42 @@ Standalone cloud and vendor SDKs (`xo-lang/aws`, `xo-lang/azure`,
   waiting for compiler releases or bloating `std/`.
 - `xo-lang/ports` keeps third-party licensed ports cleanly separated from
   first-party Xo packages.
+
+## Wave 2 Addendum (2026-12-30, v0.70.0)
+
+Following Wave 1 (17 packages in v0.68.0), Wave 2 Stage A migrated 45
+additional non-core `std/` packages into 25 tagged modules in `github.com/xo-lang/x`
+(commit `3319037`, live in `proxy.xolang.org` and `sum.xolang.org`), and Wave 2
+Stage B (task #2668) removes them from `xo/std/`, leaving 48 focused core
+modules in `std/`:
+
+- `x/asn1`: `asn1`, `charset`
+- `x/backoff`: `backoff`
+- `x/brotli`: `brotli`
+- `x/cbor`: `cbor`
+- `x/collections`: `deque`, `heap`
+- `x/cron`: `cron`
+- `x/crypto`: `bcrypt`, `hpke`, `otp`
+- `x/csv`: `csv`
+- `x/hash`: `adler32`, `base32`, `crc64`, `fnv`, `maphash`
+- `x/html`: `html`, `htmlent`, `htmlparse`, `htmltok`
+- `x/httpext`: `cookiejar`, `httpproxy`, `idna`, `norm`, `publicsuffix`
+- `x/image`: `gif`, `image`, `jpeg`, `png`
+- `x/jwt`: `jwt`
+- `x/mail`: `mail`, `smtp`
+- `x/migrate`: `migrate`
+- `x/ndarray`: `ndarray`
+- `x/quant`: `quant`
+- `x/rate`: `rate`
+- `x/sse`: `sse`
+- `x/tabwriter`: `tabwriter`
+- `x/template`: `template`
+- `x/timego`: `timego`
+- `x/toml`: `toml`
+- `x/websocket`: `websocket`
+- `x/xml`: `xml`, `xmlcodec`
+
+Compiler integration:
+- `std/tls` ECH remains self-contained via a private `std/native/llrt/hpke.xo`.
+- `derive Xml`, `derive Cbor`, and `derive Asn1` target `github.com/xo-lang/x/{xml,cbor,asn1}` (and `github.com/xo-lang/x/xml/xmlcodec`).
+- `compiler/check/shapecheck.xo` recognizes `github.com/xo-lang/x/ndarray`.

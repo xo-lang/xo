@@ -66,7 +66,6 @@ fs_files # wasip1 wasip2 # files: WASI has no file modes or locks
 fs_mkdir_mode # wasip1 wasip2 # files: WASI has no file modes or locks: create_dir_all_mode
 fs_ops_edges # wasip1 wasip2 # files: WASI has no times before 1970
 handle_drop_leak # wasip1 wasip2 # processes: XO1515: no processes in a WASI 0.2 world (proc.spawn)
-http_brotli_responses # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_client # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_client_body_reader # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_client_connect_pool # wasip1 # network: the network (`rt.net_status`): WASI preview1 has no sockets
@@ -87,7 +86,6 @@ http_header_fields # wasip1 # network: the network (`rt.net_listen`): WASI previ
 http_multipart_stream # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_reverse_proxy # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_reverse_proxy_retry # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
-http_reverse_proxy_ws # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_server # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_max_body_cap # wasip1 # network: WASI preview1 has no sockets
 http_server_limits # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
@@ -171,11 +169,6 @@ use_c_mutbytes_atomic_align # wasip1 wasip2 # c: use c: no C calls on wasm
 use_c_mutbytes_copy # wasip1 wasip2 # c: use c: no C calls on wasm
 use_c_mutbytes_ring # wasip1 wasip2 # c: use c: no C calls on wasm
 user_caps # wasip1 wasip2 # processes: XO1515: no processes in a WASI 0.2 world (proc.run)
-websocket # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
-websocket_deadline # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
-websocket_stop # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
-websocket_tls_deadline # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
-websocket_tls # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 conn_deadline_move # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_duplex # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_duplex_h2tls # wasip1 # network: the network
@@ -191,10 +184,7 @@ http_client_raw_header_names # wasip1 # network: the network (`rt.net_listen`): 
 tls_verify_conn # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 os_literal_omitted # wasip1 wasip2 # processes: the `proc.run` of an omitted field: no processes in either WASI world (XO1515 on wasip2), and preview1 has no sockets for its denied dial
 proc_read_deadline # wasip1 wasip2 # processes: XO1515: no processes in a WASI 0.2 world (proc.spawn)
-http_client_proxy # wasip1 wasip2 # network: WASI preview1 has no sockets, and a CONNECT tunnel is not supported on wasm (decision 0617 B)
 http_client_https_proxy # wasip1 wasip2 # network: WASI preview1 has no sockets, and a CONNECT tunnel (here inside TLS to the proxy) is not supported on wasm (decision 0617 B, task #2087)
-http_client_jar # wasip1 # network: WASI preview1 has no sockets
-http_client_jar_redirect # wasip1 # network: WASI preview1 has no sockets
 http_client_zone # wasip1 # network: the network (`rt.net_dial`): WASI preview1 has no sockets
 http_continue_after_head # wasip1 # network: the network (`rt.net_status`): WASI preview1 has no sockets
 http_h2_stream_window # wasip1 # network: the network (`rt.net_status`): WASI preview1 has no sockets
@@ -210,12 +200,9 @@ arena_holes # wasip1 # network: WASI preview1 has no sockets
 cap_attenuation # wasip1 wasip2 # processes: XO1515: no processes in a WASI 0.2 world (proc.run); preview1 has no sockets either
 http_real # wasip1 # network: WASI preview1 has no sockets
 http_scoped # wasip1 # network: WASI preview1 has no sockets
-websocket_deflate # wasip1 # network: WASI preview1 has no sockets
-websocket_join # wasip1 # network: WASI preview1 has no sockets
 audit_second_pass # wasip1 wasip2 # processes: XO1515: no processes in a WASI 0.2 world (proc.run)
 gen_proc_cmd # wasip1 wasip2 # processes: XO1515: no processes in a WASI 0.2 world (proc.exec)
 gen_fs_files # wasip1 wasip2 # files: WASI has no file modes or locks (tool.sh's mode)
 http_router # wasip1 # network: the network (`rt.wasi_sock_deadline`): WASI preview1 has no sockets
 sql_basic # wasip1 # network: the network (`rt.net_status`): WASI preview1 has no sockets
-generic_iface_method # wasip1 wasip2 # native: a generic interface method through an interface value is XO1201 on every native backend (decision 0100)
 use_c_mutbytes_own # wasip1 wasip2 # c: use c: no C calls on wasm

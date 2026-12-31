@@ -17,7 +17,13 @@
 // (zlibTests, gunzipTests, deflateTests, TestReaderTruncated, lzwTests)
 // run there; std/testing_test.xo has the round trip properties.
 
-use std/fnv
+fn fnv_sum64a(b: Bytes) -> Int {
+  var h = -3750763034362895579
+  for i in 0..b.len() {
+    h = (h ^ Int(b[i])).wrapping_mul(1099511628211)
+  }
+  h
+}
 
 fn lcg(seed: Int, n: Int, words: Bool) -> Bytes {
   let vocab = ["the ", "quick ", "brown ", "fox ", "jumps ", "over ", "lazy ", "dog ", "and ", "runs ", "\n"]
@@ -61,7 +67,7 @@ fn gen(spec: Str) -> Bytes {
 fn unhex(s: Str) -> Bytes { Bytes.from_hex(s).or_fault("hex") }
 
 fn enc(b: Bytes) -> Str {
-  if b.len() <= 256 { b.to_hex() } else { "len ${b.len()} fnv ${fnv.sum64a(b)}" }
+  if b.len() <= 256 { b.to_hex() } else { "len ${b.len()} fnv ${fnv_sum64a(b)}" }
 }
 
 fn res(r: Result[Bytes, CompressErr]) -> Str {
